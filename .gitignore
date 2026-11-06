@@ -12,3 +12,7 @@ data/*
 # Sealed test labels -- held by Sonika only, never committed
 **/test_labels*
 **/sealed/
+# Local-only: old sealed-label folder name, per-run tool-call logs, macOS metadata
+**/sealed_for_sonika/
+**/tool_calls/
+.DS_Store

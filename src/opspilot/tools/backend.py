@@ -1,0 +1,292 @@
+"""Query backends for the four read-only agent tools (+ evidence lookup for the verifier).
+
+Import: from opspilot.tools.backend import EvidenceTools
+
+Interface (names/arguments) is owned by Adhi; this module is the backend (Pavani).
+Every call is logged to data/store/tool_calls/<run_id>.jsonl together with the evidence IDs it
+returned, so Rohit's check 1 and Sonika's claim-consistency metric can use it.
+
+Every record returned carries `evidence_id` and, where a table has untrusted fields, an
+`_untrusted` list naming them.
+"""
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from opspilot.ingest import config
+from opspilot.ingest.schema import KIND_TO_TABLE, TABLES, untrusted_fields
+from opspilot.ingest.store import connect
+
+
+def _iso(v):
+    if isinstance(v, pd.Timestamp):
+        return v.isoformat()
+    if isinstance(v, datetime):
+        return v.astimezone(timezone.utc).isoformat()
+    return v
+
+
+def _records(df: pd.DataFrame, table: str | None = None) -> list[dict]:
+    unt = untrusted_fields(table) if table else []
+    out = []
+    for row in df.to_dict(orient="records"):
+        rec = {}
+        for k, v in row.items():
+            if isinstance(v, np.ndarray):
+                v = v.tolist()
+            if isinstance(v, np.generic):
+                v = v.item()
+            rec[k] = v if isinstance(v, (list, tuple)) else (None if pd.isna(v) else _iso(v))
+        present = [f for f in unt if f in rec]
+        if present:
+            rec["_untrusted"] = present
+        out.append(rec)
+    return out
+
+
+def _paths(edges: list[dict], source: str, target: str, max_hops: int, limit: int = 50) -> list[dict]:
+    """BFS over simple paths; call edges are directed, shared_host edges undirected."""
+    from collections import deque
+    adj: dict[str, list] = {}
+    for e in edges:
+        adj.setdefault(e["src"], []).append((e["dst"], e))
+        if e["edge_type"] == "shared_host":
+            adj.setdefault(e["dst"], []).append((e["src"], e))
+    paths, queue, expanded = [], deque([(source, [source], [])]), 0
+    while queue and len(paths) < limit and expanded < 20000:
+        node, nodes, used = queue.popleft()
+        expanded += 1
+        if node == target and used:
+            paths.append({"services": nodes, "hops": len(used),
+                          "direction": "source->target" if nodes[0] == source else "target->source",
+                          "edge_types": [u["edge_type"] for u in used],
+                          "evidence_ids": [u["evidence_id"] for u in used]})
+            continue
+        if len(used) >= max_hops:
+            continue
+        for nxt, e in adj.get(node, []):
+            if nxt not in nodes:
+                queue.append((nxt, nodes + [nxt], used + [e]))
+    return paths
+
+
+def evidence_ids(result: dict) -> list[str]:
+    """Every evidence ID a tool result exposes to the agent, in result order."""
+    ids = []
+    if isinstance(result.get("alert"), dict) and "evidence_id" in result["alert"]:
+        ids.append(result["alert"]["evidence_id"])
+    for key in ("records", "points", "edges", "spans", "events", "templates"):
+        for r in result.get(key, []) or []:
+            ids += [r["evidence_id"]] if "evidence_id" in r else list(r.get("sample_evidence_ids", []) or [])
+    for b in result.get("baseline", []) or []:
+        ids.append(b["evidence_id"])
+    return ids
+
+
+def result_digest(result: dict) -> str:
+    """SHA-256 of the full tool result (values included), so a run can be checked for identical results later."""
+    import hashlib
+    return hashlib.sha256(json.dumps(result, sort_keys=True, default=str).encode()).hexdigest()
+
+
+class EvidenceTools:
+    def __init__(self, store: Path | str | None = None, run_id: str | None = None,
+                 log_calls: bool = True):
+        self.store = Path(store or config.STORE_DIR)
+        self.con = connect(self.store)
+        self.run_id = run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:6]
+        self.log_calls = log_calls
+        self._log_path = self.store / "tool_calls" / f"{self.run_id}.jsonl"
+
+    # ------------------------------------------------------------------ plumbing
+    def _q(self, sql: str, params: list | None = None) -> pd.DataFrame:
+        return self.con.execute(sql, params or []).df()
+
+    def _log(self, tool: str, args: dict, result: dict, t0: float) -> dict:
+        if self.log_calls:
+            ids = evidence_ids(result)
+            entry = {"run_id": self.run_id, "ts": datetime.now(timezone.utc).isoformat(),
+                     "tool": tool, "args": {k: _iso(v) for k, v in args.items()},
+                     "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+                     "n_evidence": len(ids), "evidence_ids": ids,
+                     "result_sha256": result_digest(result)}
+            self._log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._log_path, "a") as fh:
+                fh.write(json.dumps(entry) + "\n")
+        return result
+
+    @staticmethod
+    def _window(start, end) -> tuple[str, list]:
+        sql, p = "", []
+        if start is not None:
+            sql += " AND ts >= CAST(? AS TIMESTAMPTZ)"; p.append(str(pd.Timestamp(start)))
+        if end is not None:
+            sql += " AND ts <= CAST(? AS TIMESTAMPTZ)"; p.append(str(pd.Timestamp(end)))
+        return sql, p
+
+    # ------------------------------------------------------------------ discovery
+    def get_alert(self, case_id: str) -> dict:
+        t0 = time.perf_counter()
+        c = self._q("SELECT * FROM cases WHERE case_id = ?", [case_id])
+        if c.empty:
+            raise KeyError(f"case {case_id} not ingested")
+        a = self._q("SELECT * FROM alerts WHERE case_id = ?", [case_id])
+        res = {"alert": _records(a, "alerts")[0], "case": _records(c, "cases")[0]}
+        return self._log("get_alert", {"case_id": case_id}, res, t0)
+
+    def list_metrics(self, case_id: str, entity: str | None = None) -> dict:
+        t0 = time.perf_counter()
+        sql = "SELECT entity, entity_type, metric, count(*) AS n FROM metrics WHERE case_id = ?"
+        p = [case_id]
+        if entity:
+            sql += " AND entity = ?"; p.append(entity)
+        df = self._q(sql + " GROUP BY ALL ORDER BY entity, metric", p)
+        return self._log("list_metrics", {"case_id": case_id, "entity": entity},
+                         {"series": _records(df)}, t0)
+
+    # ------------------------------------------------------------------ tool 1
+    def query_metrics(self, case_id: str, service: str, metric: str | None = None,
+                      start=None, end=None, max_points: int = 300) -> dict:
+        """Readings for one service (or node). `metric` accepts SQL LIKE patterns ('%cpu%').
+        Long series are thinned by stride (each returned point is a real reading with its
+        own evidence ID). Includes the pre-incident baseline for each series."""
+        t0 = time.perf_counter()
+        w, wp = self._window(start, end)
+        msql, mp = "", []
+        if metric:
+            msql, mp = " AND metric LIKE ?", [metric]
+        base = f"FROM metrics WHERE case_id = ? AND entity = ?{msql}{w}"
+        params = [case_id, service] + mp + wp
+        df = self._q(f"""
+            SELECT evidence_id, ts, entity, metric, value FROM (
+              SELECT *, row_number() OVER (PARTITION BY metric ORDER BY ts, seq) - 1 AS rn,
+                     count(*) OVER (PARTITION BY metric) AS cnt {base})
+            WHERE rn % greatest(1, CAST(ceil(cnt / ?) AS BIGINT)) = 0
+            ORDER BY metric, ts, evidence_id""", params + [max_points])
+        bl = self._q(f"""SELECT evidence_id, entity, signal AS metric, window_start, window_end,
+                        n, mean, std, median, mad, p05, p95, min, max FROM baselines
+                        WHERE case_id = ? AND signal_type = 'metric' AND entity = ?
+                        {"AND signal LIKE ?" if metric else ""}""", [case_id, service] + mp)
+        res = {"points": _records(df, "metrics"), "baseline": _records(bl, "baselines"),
+               "n_series": int(df["metric"].nunique()) if len(df) else 0}
+        return self._log("query_metrics", dict(case_id=case_id, service=service, metric=metric,
+                                               start=start, end=end, max_points=max_points), res, t0)
+
+    # ------------------------------------------------------------------ tool 2
+    def search_logs(self, case_id: str, query: str | None = None, service: str | None = None,
+                    level: str | None = None, start=None, end=None, limit: int = 50,
+                    group_by_template: bool = False) -> dict:
+        """Case-insensitive regex search over log messages. With group_by_template=True
+        returns one row per template with counts, time range and sample evidence IDs."""
+        t0 = time.perf_counter()
+        w, wp = self._window(start, end)
+        sql, p = "FROM logs WHERE case_id = ?", [case_id]
+        if service:
+            sql += " AND service = ?"; p.append(service)
+        if level:
+            sql += " AND level = ?"; p.append(level.upper())
+        if query:
+            sql += " AND regexp_matches(message, ?, 'i')"; p.append(query)
+        sql += w; p += wp
+        if group_by_template:
+            df = self._q(f"""SELECT service, template_id, min(template) AS template,
+                    count(*) AS count, min(ts) AS first_ts, max(ts) AS last_ts,
+                    list(evidence_id ORDER BY ts, seq)[1:3] AS sample_evidence_ids,
+                    list(DISTINCT level ORDER BY level) AS levels {sql} GROUP BY service, template_id
+                    ORDER BY count DESC, service, template_id LIMIT ?""", p + [limit])
+            res = {"templates": _records(df, "logs")}
+        else:
+            df = self._q(f"""SELECT evidence_id, ts, service, level, level_source, template_id,
+                    message, req_path, error {sql} ORDER BY ts, seq LIMIT ?""", p + [limit])
+            total = int(self._q(f"SELECT count(*) AS n {sql}", p)["n"][0])
+            res = {"records": _records(df, "logs"), "total_matches": total}
+        return self._log("search_logs", dict(case_id=case_id, query=query, service=service,
+                                             level=level, start=start, end=end, limit=limit,
+                                             group_by_template=group_by_template), res, t0)
+
+    # ------------------------------------------------------------------ tool 3
+    def get_trace_path(self, case_id: str, source: str | None = None, target: str | None = None,
+                       trace_id: str | None = None, include_shared_host: bool = True,
+                       max_hops: int = 6) -> dict:
+        """Dependency edges and paths.
+        - trace_id: spans of that trace.
+        - source+target: all simple paths source -> ... -> target (call edges in call
+          direction, plus undirected shared-host edges if include_shared_host).
+        - source only: edges touching that service."""
+        t0 = time.perf_counter()
+        args = dict(case_id=case_id, source=source, target=target, trace_id=trace_id,
+                    include_shared_host=include_shared_host, max_hops=max_hops)
+        if trace_id:
+            df = self._q("""SELECT evidence_id, ts, trace_id, span_id, parent_span_id, service,
+                            operation, duration_us, status_code, is_error FROM spans
+                            WHERE case_id = ? AND trace_id = ? ORDER BY ts, seq""", [case_id, trace_id])
+            return self._log("get_trace_path", args, {"spans": _records(df, "spans")}, t0)
+        types = ["call", "entry_call"] + (["shared_host"] if include_shared_host else [])
+        edges = self._q(f"""SELECT evidence_id, src, dst, edge_type, trust, host, n_calls,
+                    n_errors, p50_duration_us FROM call_graph WHERE case_id = ?
+                    AND edge_type IN ({','.join('?' * len(types))}) ORDER BY seq""", [case_id] + types)
+        recs = _records(edges, "call_graph")
+        if source and target:
+            # Call-only paths first (in call direction, either orientation), then paths
+            # that need a shared-host hop. Shared hosts would otherwise dominate.
+            call = [e for e in recs if e["edge_type"] != "shared_host"]
+            paths = _paths(call, source, target, max_hops) + _paths(call, target, source, max_hops)
+            if include_shared_host:
+                seen = {tuple(p["evidence_ids"]) for p in paths}
+                paths += [p for p in _paths(recs, source, target, max_hops, limit=20)
+                          if tuple(p["evidence_ids"]) not in seen]
+            paths.sort(key=lambda p: (p["edge_types"].count("shared_host"), p["hops"]))
+            paths = paths[:50]
+            used_ids = {i for p in paths for i in p["evidence_ids"]}
+            res = {"paths": paths, "edges": [e for e in recs if e["evidence_id"] in used_ids]}
+        elif source:
+            res = {"edges": [e for e in recs if source in (e["src"], e["dst"])]}
+        else:
+            res = {"edges": recs}
+        return self._log("get_trace_path", args, res, t0)
+
+    # ------------------------------------------------------------------ tool 4
+    def get_recent_changes(self, case_id: str, start=None, end=None,
+                           service: str | None = None) -> dict:
+        """Deploy/config changes. RCAEval has none, so this returns an empty list plus a note."""
+        t0 = time.perf_counter()
+        w, wp = self._window(start, end)
+        sql, p = f"SELECT * FROM changes WHERE case_id = ?{w}", [case_id] + wp
+        if service:
+            sql += " AND service = ?"; p.append(service)
+        df = self._q(sql + " ORDER BY ts, seq", p)
+        res = {"events": _records(df, "changes"),
+               "note": None if len(df) else "No change events recorded for this case (RCAEval has no deployment events)."}
+        return self._log("get_recent_changes", dict(case_id=case_id, start=start, end=end,
+                                                    service=service), res, t0)
+
+    # ------------------------------------------------------------------ verifier
+    def get_evidence(self, evidence_ids: list[str]) -> dict[str, dict | None]:
+        """Resolve evidence IDs to their stored records. Unknown IDs map to None.
+        Not logged as an agent tool call (the verifier re-reads raw evidence)."""
+        out: dict[str, dict | None] = {e: None for e in evidence_ids}
+        groups: dict[tuple, list[int]] = {}
+        for eid in evidence_ids:
+            try:
+                case_id, kind, seq = eid.split("/")
+                groups.setdefault((case_id, kind), []).append(int(seq))
+            except ValueError:
+                continue
+        for (case_id, kind), seqs in groups.items():
+            table = KIND_TO_TABLE.get(kind)
+            if not table:
+                continue
+            df = self._q(f"SELECT * FROM {table} WHERE case_id = ? AND seq IN (SELECT unnest(?))",
+                         [case_id, seqs])
+            for rec in _records(df, table):
+                rec["_table"] = table
+                out[rec["evidence_id"]] = rec
+        return out

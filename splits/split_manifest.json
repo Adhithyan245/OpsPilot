@@ -1,0 +1,278 @@
+{
+  "seed": 20261104,
+  "dev_frac_target": 0.4,
+  "group_key": [
+    "dataset",
+    "system",
+    "root_cause_service",
+    "fault_type"
+  ],
+  "strata_key": [
+    "dataset",
+    "system",
+    "fault_type"
+  ],
+  "n_cases": 360,
+  "n_dev": 144,
+  "n_test": 216,
+  "n_dev_sweep": 60,
+  "group_leakage_between_dev_and_test": 0,
+  "sealed_test_labels_sha256": "8bce290c664859f7176ea6f252d2f8ef267e6cdbca3fb714846e6f0149696fb7",
+  "by_stratum": [
+    {
+      "dataset": "RE2",
+      "system": "OB",
+      "fault_type": "cpu",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "OB",
+      "fault_type": "delay",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "OB",
+      "fault_type": "disk",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "OB",
+      "fault_type": "loss",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "OB",
+      "fault_type": "mem",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "OB",
+      "fault_type": "socket",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "SS",
+      "fault_type": "cpu",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "SS",
+      "fault_type": "delay",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "SS",
+      "fault_type": "disk",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "SS",
+      "fault_type": "loss",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "SS",
+      "fault_type": "mem",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "SS",
+      "fault_type": "socket",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "TT",
+      "fault_type": "cpu",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "TT",
+      "fault_type": "delay",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "TT",
+      "fault_type": "disk",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "TT",
+      "fault_type": "loss",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "TT",
+      "fault_type": "mem",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE2",
+      "system": "TT",
+      "fault_type": "socket",
+      "dev": 6,
+      "test": 9
+    },
+    {
+      "dataset": "RE3",
+      "system": "OB",
+      "fault_type": "f1",
+      "dev": 3,
+      "test": 6
+    },
+    {
+      "dataset": "RE3",
+      "system": "OB",
+      "fault_type": "f2",
+      "dev": 0,
+      "test": 3
+    },
+    {
+      "dataset": "RE3",
+      "system": "OB",
+      "fault_type": "f3",
+      "dev": 3,
+      "test": 3
+    },
+    {
+      "dataset": "RE3",
+      "system": "OB",
+      "fault_type": "f4",
+      "dev": 3,
+      "test": 3
+    },
+    {
+      "dataset": "RE3",
+      "system": "OB",
+      "fault_type": "f5",
+      "dev": 3,
+      "test": 3
+    },
+    {
+      "dataset": "RE3",
+      "system": "SS",
+      "fault_type": "f1",
+      "dev": 4,
+      "test": 6
+    },
+    {
+      "dataset": "RE3",
+      "system": "SS",
+      "fault_type": "f2",
+      "dev": 0,
+      "test": 3
+    },
+    {
+      "dataset": "RE3",
+      "system": "SS",
+      "fault_type": "f3",
+      "dev": 3,
+      "test": 7
+    },
+    {
+      "dataset": "RE3",
+      "system": "SS",
+      "fault_type": "f4",
+      "dev": 3,
+      "test": 4
+    },
+    {
+      "dataset": "RE3",
+      "system": "TT",
+      "fault_type": "f1",
+      "dev": 4,
+      "test": 3
+    },
+    {
+      "dataset": "RE3",
+      "system": "TT",
+      "fault_type": "f2",
+      "dev": 3,
+      "test": 4
+    },
+    {
+      "dataset": "RE3",
+      "system": "TT",
+      "fault_type": "f3",
+      "dev": 4,
+      "test": 6
+    },
+    {
+      "dataset": "RE3",
+      "system": "TT",
+      "fault_type": "f4",
+      "dev": 3,
+      "test": 3
+    }
+  ],
+  "by_system": [
+    {
+      "dataset": "RE2",
+      "system": "OB",
+      "dev": 36,
+      "test": 54
+    },
+    {
+      "dataset": "RE2",
+      "system": "SS",
+      "dev": 36,
+      "test": 54
+    },
+    {
+      "dataset": "RE2",
+      "system": "TT",
+      "dev": 36,
+      "test": 54
+    },
+    {
+      "dataset": "RE3",
+      "system": "OB",
+      "dev": 12,
+      "test": 18
+    },
+    {
+      "dataset": "RE3",
+      "system": "SS",
+      "dev": 10,
+      "test": 20
+    },
+    {
+      "dataset": "RE3",
+      "system": "TT",
+      "dev": 14,
+      "test": 16
+    }
+  ]
+}

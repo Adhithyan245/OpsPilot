@@ -7,7 +7,7 @@ name = "opspilot"
 version = "0.0.1"
 description = "Deterministic, agent-agnostic verifier for LLM root-cause diagnoses in microservice incidents"
 requires-python = ">=3.11"
-dependencies = ["duckdb", "pyarrow", "pandas", "jsonschema"]
+dependencies = ["duckdb", "pyarrow", "pandas", "numpy", "pytz", "jsonschema"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]

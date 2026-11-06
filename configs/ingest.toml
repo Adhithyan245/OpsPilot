@@ -1,0 +1,32 @@
+# Data-layer settings (owner: Pavani). CLAUDE.md rule 0.3: no hidden numbers.
+# Every value states where it came from. "Pavani's choice" values are NOT in the plans:
+# the team should confirm or change them (changing them means rebuilding the store or splits).
+
+[split]
+# docs/PROJECT_PLAN.md task 1.2: "Generate dev/test split files (≈40/60, grouped)".
+dev_frac = 0.4
+# Fixed seed for reproducibility (CLAUDE.md rule 7.6). The value itself is Pavani's choice.
+seed = 20261104
+# docs/PROJECT_PLAN.md task 1.4: "Run the frontier sweep as agents on about 60 dev cases".
+sweep_n = 60
+
+[baseline]
+# Baseline window = [data start, alert_ts - guard_s]. Pavani's choice; team to confirm.
+guard_s = 30
+# Bin width (seconds) for log-rate and span-error-rate baselines. Pavani's choice; team to confirm.
+rate_bin_s = 10
+
+[case_ids]
+# Salt for opaque case-ID ordering (prevents IDs revealing labels). Changing it renumbers every case.
+salt = "opspilot-case-id-v1"
+
+[systems]
+# Alert symptom service = the user-facing entry service. Observed in the RCAEval data during
+# task 0.1 (these names appear in each system's logs and metrics). Using an entry service plus
+# inject_time as the alert is Pavani's choice; team to confirm.
+entry_service = { OB = "frontend", SS = "front-end", TT = "ts-ui-dashboard" }
+
+[systems.service_aliases]
+# Observed in the data (task 0.1): RE2-OB traces name the frontend "frontendservice",
+# while its metrics and logs use "frontend".
+OB = { frontendservice = "frontend" }
