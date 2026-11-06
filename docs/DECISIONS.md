@@ -37,3 +37,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
      plans and CLAUDE.md are updated in the same PR.
   3. If it is not usable, OpenRCA 2.0 is cut. It is first in the scope-cut order and is a Should
      item, so the Must tier is unaffected.
+- **Outcome (2026-11-06):** Pavani's check (`docs/data/RCABENCH_CHECK.md`) found that RCABench
+  (FSE'26, Zenodo 17105974) is open but has root-cause labels only, with no propagation paths.
+  Adhi accepted the recommendation: **OpenRCA 2.0 is cut** (step 3). Task 4.3 and the OpenRCA 2.0
+  adapter are dropped. The decision can be revisited if OpenRCA 2.0 is released with its data.

@@ -7,6 +7,8 @@ the replacement for OpenRCA 2.0 in task 4.3, and does it have verified propagati
 so it cannot replace OpenRCA 2.0 for the task 4.3 path check without us writing the paths
 ourselves, which D1 rules out.
 
+**Outcome (2026-11-06):** Adhi accepted the recommendation. OpenRCA 2.0 is cut (D1 step 3).
+
 ## Which "RCABench"
 
 The name is used by more than one project:

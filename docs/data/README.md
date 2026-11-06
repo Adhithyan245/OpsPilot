@@ -10,6 +10,7 @@ This folder covers Pavani's tasks in `docs/TEAM_PLAN.md`.
 | 1 | Generate the dev/test split files (≈40/60, grouped; PROJECT_PLAN task 1.2) | Done: 144 dev / 216 test | `../../splits/` |
 | 1 | Seal the test labels for Sonika only (task 1.2) | Sent privately; never in this repo | — |
 | 2 | Poisoned-log variant: classic and plausible-error payloads, plus a benign control (task 2.7) | Done for dev: 144 cases, 6 variants, 5,184 injected lines | `POISONED_LOGS.md` |
+| 2 | OpenRCA 2.0 adapter (Should): RCABench checked as a replacement (decision D1) | **Cut** on 2026-11-06. RCABench has no propagation-path labels | `RCABENCH_CHECK.md` |
 
 Section 3 interfaces owned here:
 - **Evidence store schema** (tables, evidence IDs, trust tags): `STORE_SCHEMA.md`.
