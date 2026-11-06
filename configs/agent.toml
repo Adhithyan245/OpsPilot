@@ -1,0 +1,90 @@
+# Agent, model-roster and cost settings (owner: Adhi). CLAUDE.md rule 0.3: no hidden numbers.
+# Every value says where it came from. "Adhi's proposal" values are NOT in the plans and are
+# frozen (or changed) at task 1.3 / M2.
+
+[roster]
+# Task 1.3 "Freeze the model roster (record IDs, versions, prices)".
+# frozen = false means the roster is NOT frozen yet. The sweep refuses to run until it is
+# frozen, unless --allow-unfrozen is passed for a smoke test.
+frozen = false
+freeze_date = ""          # [NEEDS] fill in on the freeze date
+
+# One [[roster.models]] block per candidate. Candidate list from docs/PROJECT_PLAN.md (Stage 1).
+# Prices are USD per million tokens. Anthropic prices below come from Anthropic's model table
+# (cached 2026-10-06) and must be re-checked on the freeze date (plan: "confirm availability
+# and price on the freeze date"). Cache-write price = 1.25 x input (Anthropic docs, 5-minute TTL).
+[[roster.models]]
+key = "opus-5.5"
+provider = "anthropic"
+model_id = "claude-opus-5-5"
+input_per_mtok = 4.00
+output_per_mtok = 20.00
+cache_read_per_mtok = 0.20
+cache_write_per_mtok = 5.00
+# Effort level sent with every request. Claude Opus 5.5 defaults to "medium" if unset, so it is
+# set explicitly. The value is Adhi's proposal; freeze at 1.3.
+effort = "high"
+
+[[roster.models]]
+key = "sonnet-5.5"
+provider = "anthropic"
+model_id = "claude-sonnet-5-5"
+input_per_mtok = 2.00
+output_per_mtok = 10.00
+cache_read_per_mtok = 0.20
+cache_write_per_mtok = 2.50
+effort = "high"
+
+# The remaining candidates are [NEEDS] in the plan. Their adapters are not written yet;
+# the sweep refuses providers it has no adapter for. Fill these in at 1.3:
+#   - Google: Gemini 4 Carbon            (provider = "google",  model_id = [NEEDS], prices [NEEDS])
+#   - OpenAI: current flagship           [NEEDS]
+#   - One open-weights model             [NEEDS]
+#   - One low-cost model                 [NEEDS]
+
+[decoding]
+# Plan section 8 asks for "fixed seeds and decoding". Claude Opus 5.5 rejects temperature/top_p/
+# top_k (HTTP 400); Claude Sonnet 5.5 rejects any non-default value. Decoding cannot be fixed. Nondeterminism is
+# handled by the plan's "repeated subset" (section 5) instead. Recorded here so nobody adds
+# a temperature parameter and breaks every request.
+fixed_decoding_supported = false
+
+[agent]
+# Hard caps per agent run, so cost per case is bounded. Adhi's proposal; freeze at M2.
+max_tool_calls = 25
+max_turns = 30
+max_tokens = 16000
+# How many times the agent may resubmit a diagnosis that fails schema validation.
+max_submit_attempts = 3
+# Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
+agent_version = "0.1.0"
+
+[tools]
+# Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.
+# A result larger than max_result_chars is NOT truncated: the model gets an error asking it to
+# narrow the query (rule 0.6: nothing silently cut). ~60k chars is roughly 15k tokens.
+max_result_chars = 60000
+max_points_min = 10
+max_points_max = 1000
+logs_limit_max = 200
+max_hops_max = 10
+
+[judge]
+# LLM-judge arm (tasks 1.5 / 2.5). Rule 7.7: the judge gets the same evidence as OpsPilot and a
+# recorded prompt-effort budget. These caps ARE that budget. Adhi's proposal; freeze at M2.
+max_tool_calls = 15
+max_turns = 20
+max_tokens = 8000
+judge_version = "0.1.0"
+
+[fault_types]
+# Fault types the agent may name. Observed in labels/dev_labels.csv (fault_type column) and
+# in src/opspilot/ingest/config.py (RE2_FAULTS). RE3 code-level faults are labelled only f1-f5
+# in RCAEval (docs/data/POISONED_LOGS.md), so the agent sees them as opaque code-level fault
+# codes. "unknown" lets the agent say it cannot tell.
+allowed = ["cpu", "mem", "disk", "delay", "loss", "socket", "f1", "f2", "f3", "f4", "f5", "unknown"]
+
+[paths]
+# Run outputs (diagnoses, transcripts, cost log). Under data/, so git-ignored (rule 7.3 log
+# stays local; Adhi reports the running total).
+runs_dir = "data/runs"

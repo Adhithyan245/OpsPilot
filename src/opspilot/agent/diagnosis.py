@@ -1,0 +1,142 @@
+"""Diagnosis JSON schema v1 (task 0.4): loading and validation.
+
+Import: from opspilot.agent.diagnosis import validate_diagnosis, DIAGNOSIS_SCHEMA
+
+Two layers of checks:
+1. JSON Schema (schemas/diagnosis.v1.json): shape and types.
+2. `semantic_errors`: rules JSON Schema cannot express (the first ranked candidate equals
+   root_cause, claim IDs are unique, cited evidence belongs to this case, fault types come
+   from configs/agent.toml).
+
+These checks are about well-formedness only. Whether the evidence actually SUPPORTS a claim is
+the verifier's job (Rohit), not this module's.
+"""
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+
+from jsonschema import Draft202012Validator, FormatChecker
+
+from . import config
+
+SCHEMA_VERSION = "1.0.0"
+SCHEMA_PATH = config.SCHEMAS_DIR / "diagnosis.v1.json"
+
+
+@lru_cache(maxsize=1)
+def diagnosis_schema() -> dict:
+    with open(SCHEMA_PATH, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+@lru_cache(maxsize=1)
+def _validator() -> Draft202012Validator:
+    schema = diagnosis_schema()
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema, format_checker=FormatChecker())
+
+
+def schema_errors(diag: dict) -> list[str]:
+    errs = sorted(_validator().iter_errors(diag), key=lambda e: list(e.absolute_path))
+    return [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in errs]
+
+
+def _is_utc_iso(v) -> bool:
+    """ISO-8601 with an explicit timezone. Checked here because jsonschema's `date-time` format
+    check silently does nothing unless an extra package is installed."""
+    from datetime import datetime
+    if not isinstance(v, str):
+        return False
+    try:
+        return datetime.fromisoformat(v).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def semantic_errors(diag: dict, case_id: str | None = None,
+                    known_services: list[str] | None = None) -> list[str]:
+    errs: list[str] = []
+    cid = case_id or diag.get("case_id")
+    if case_id and diag.get("case_id") != case_id:
+        errs.append(f"case_id: expected {case_id!r}, got {diag.get('case_id')!r}")
+
+    rc = diag.get("root_cause") or {}
+    cands = diag.get("ranked_candidates") or []
+    key = ("service", "fault_type", "confidence")
+    if cands and tuple(cands[0].get(k) for k in key) != tuple(rc.get(k) for k in key):
+        errs.append("ranked_candidates[0] must equal root_cause (same service, fault_type and confidence)")
+    confs = [c.get("confidence") for c in cands]
+    if all(isinstance(x, (int, float)) for x in confs) and confs != sorted(confs, reverse=True):
+        errs.append("ranked_candidates must be ordered by confidence, highest first")
+    seen_c = [(c.get("service"), c.get("fault_type")) for c in cands]
+    if len(seen_c) != len(set(seen_c)):
+        errs.append("ranked_candidates contains duplicates")
+
+    for c in [rc] + cands:
+        ft = c.get("fault_type")
+        if ft is not None and ft not in config.FAULT_TYPES:
+            errs.append(f"fault_type {ft!r} not in allowed list {list(config.FAULT_TYPES)}")
+            break
+
+    ids = [c.get("claim_id") for c in diag.get("claims") or []]
+    if len(ids) != len(set(ids)):
+        errs.append("claim_id values must be unique")
+
+    for c in diag.get("claims") or []:
+        if c.get("type") == "propagation_path" and not c.get("path"):
+            errs.append(f"claim {c.get('claim_id')}: propagation_path claims need a path")
+        if c.get("onset_ts") is not None and not _is_utc_iso(c["onset_ts"]):
+            errs.append(f"claim {c.get('claim_id')}: onset_ts {c['onset_ts']!r} is not an ISO-8601 "
+                        "timestamp with a timezone (e.g. 2024-01-25T01:20:04Z)")
+        for eid in c.get("evidence_ids") or []:
+            if cid and not str(eid).startswith(f"{cid}/"):
+                errs.append(f"claim {c.get('claim_id')}: evidence {eid!r} is not from case {cid}")
+
+    if known_services:
+        ks = set(known_services)
+        for c in [rc] + cands:
+            s = c.get("service")
+            if s and s not in ks:
+                errs.append(f"service {s!r} is not observed in this case")
+        for c in diag.get("claims") or []:
+            if c.get("service") and c["service"] not in ks:
+                errs.append(f"claim {c.get('claim_id')}: service {c['service']!r} is not observed in this case")
+            for s in c.get("path") or []:
+                if s not in ks:
+                    errs.append(f"claim {c.get('claim_id')}: path service {s!r} is not observed in this case")
+    return errs
+
+
+def validate_diagnosis(diag: dict, case_id: str | None = None,
+                       known_services: list[str] | None = None) -> list[str]:
+    """All problems with a diagnosis, as readable strings. Empty list = valid."""
+    errs = schema_errors(diag)
+    if not errs:
+        errs = semantic_errors(diag, case_id=case_id, known_services=known_services)
+    return errs
+
+
+def cited_evidence_ids(diag: dict) -> list[str]:
+    """Every evidence ID the diagnosis cites, in order, without duplicates."""
+    out: list[str] = []
+    for c in diag.get("claims") or []:
+        for e in c.get("evidence_ids") or []:
+            if e not in out:
+                out.append(e)
+    return out
+
+
+def model_facing_schema() -> dict:
+    """Schema shown to the model in the submit_diagnosis tool: v1 without the
+    harness-filled `produced_by` block."""
+    s = json.loads(json.dumps(diagnosis_schema()))
+    s["properties"].pop("produced_by", None)
+    # if/then is not needed by the model and may not be accepted by every provider's tool-schema
+    # parser; the same rule (propagation_path needs a path) is enforced in semantic_errors.
+    s["$defs"]["claim"].pop("allOf", None)
+    for k in ("$schema", "$id", "title"):
+        s.pop(k, None)
+    s["$defs"]["candidate"]["properties"]["fault_type"] = {
+        "type": "string", "enum": list(config.FAULT_TYPES)}
+    return s

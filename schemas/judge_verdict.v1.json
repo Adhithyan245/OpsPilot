@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Adhithyan245/OpsPilot/schemas/judge_verdict.v1.json",
+  "title": "OpsPilot LLM-judge verdict",
+  "description": "Output of the LLM-judge arm (tasks 1.5 / 2.5, owner Adhi). Separate from Rohit's verdict record for OpsPilot. Consumed by the evaluation harness (Sonika).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "confidence", "reasons"],
+  "properties": {
+    "verdict": {"type": "string", "enum": ["accept", "reject", "not_sure"]},
+    "confidence": {
+      "type": "number", "minimum": 0, "maximum": 1,
+      "description": "Judge's probability that the diagnosed root-cause service is correct. Used for the judge's risk-coverage curve."
+    },
+    "reasons": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    "evidence_ids": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+/[A-Z]/[0-9]+$"}
+    }
+  }
+}

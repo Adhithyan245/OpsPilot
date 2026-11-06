@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Adhithyan245/OpsPilot/schemas/diagnosis.v1.json",
+  "title": "OpsPilot diagnosis",
+  "description": "Structured root-cause diagnosis produced by an LLM agent (task 0.4, owner Adhi). Consumed by the verifier (Rohit) and the evaluation harness (Sonika). Every claim must cite evidence IDs from the store ('<case_id>/<KIND>/<seq>'). See docs/agent/DIAGNOSIS_SCHEMA.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "case_id", "root_cause", "ranked_candidates", "claims", "summary"],
+  "$defs": {
+    "evidence_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+/[A-Z]/[0-9]+$"
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["service", "fault_type", "confidence"],
+      "properties": {
+        "service": {"type": "string", "minLength": 1},
+        "fault_type": {"type": "string", "minLength": 1},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claim_id", "type", "service", "statement", "evidence_ids"],
+      "properties": {
+        "claim_id": {"type": "string", "pattern": "^c[0-9]+$"},
+        "type": {
+          "type": "string",
+          "enum": ["anomaly", "propagation_path", "fault_signature", "log_evidence", "recent_change", "other"]
+        },
+        "service": {"type": "string", "minLength": 1},
+        "statement": {"type": "string", "minLength": 1},
+        "evidence_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/evidence_id"}
+        },
+        "signal": {
+          "type": "string",
+          "description": "Metric name or signal the claim is about (anomaly / fault_signature claims)."
+        },
+        "onset_ts": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC ISO-8601 time the agent says the anomaly started (anomaly claims)."
+        },
+        "path": {
+          "type": "array",
+          "minItems": 2,
+          "items": {"type": "string", "minLength": 1},
+          "description": "propagation_path claims: services in order, from the root cause to the symptom service."
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"type": {"const": "propagation_path"}}},
+          "then": {"required": ["path"]}
+        }
+      ]
+    }
+  },
+  "properties": {
+    "schema_version": {"const": "1.0.0"},
+    "case_id": {"type": "string", "minLength": 1},
+    "root_cause": {"$ref": "#/$defs/candidate"},
+    "ranked_candidates": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {"$ref": "#/$defs/candidate"},
+      "description": "Top candidates, most likely first. The first entry must equal root_cause. Used for AC@1 and AC@3."
+    },
+    "claims": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/claim"}
+    },
+    "summary": {"type": "string", "minLength": 1},
+    "produced_by": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Filled in by the agent harness, not the model.",
+      "properties": {
+        "model_id": {"type": "string"},
+        "provider": {"type": "string"},
+        "agent_version": {"type": "string"},
+        "run_id": {"type": "string"},
+        "attempt": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}

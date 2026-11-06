@@ -1,0 +1,211 @@
+"""Stage 1 runners: frontier sweep (task 1.4) and LLM-judge pass (task 1.5).
+
+    python -m opspilot.agent sweep  --models opus-5.5 sonnet-5.5 --max-cost-usd <budget>
+    python -m opspilot.agent judge  --sweep-dir data/runs/<sweep_id> --judge-models opus-5.5 --max-cost-usd <budget>
+    python -m opspilot.agent costs
+
+Guards (each maps to a team rule):
+- Only cases listed in splits/dev.csv may run (allowlist, fail closed; rule 7.1). Held-out runs
+  happen once, at Stage 3, after M2, through a separate entry point.
+- The roster must be frozen in configs/agent.toml (task 1.3) unless --allow-unfrozen is given
+  for a smoke test; unfrozen runs are marked in every record.
+- --max-cost-usd is required: the API budget is still [NEEDS], so the caller states the limit.
+  Spend is checked after every model request, so a run overshoots by at most one request.
+- Models with a missing price are refused, because the budget could not be enforced.
+- Runs are resumable: a case whose record already exists is skipped.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+from . import config
+from .cost import CostLog
+from .guards import SplitGuardError, assert_dev_cases
+from .loop import new_run_id, run_agent, save_record
+
+DEFAULT_CASES = config.SPLITS_DIR / "dev_sweep60.csv"
+
+
+class GuardError(RuntimeError):
+    pass
+
+
+def read_case_ids(path: Path | str) -> list[str]:
+    with open(path, newline="", encoding="utf-8") as fh:
+        return [r["case_id"] for r in csv.DictReader(fh)]
+
+
+def check_guards(case_ids: list[str], model_keys: list[str], allow_unfrozen: bool) -> list:
+    try:
+        assert_dev_cases(case_ids)
+    except SplitGuardError as e:
+        raise GuardError(str(e)) from e
+    if not config.ROSTER_FROZEN and not allow_unfrozen:
+        raise GuardError("Model roster is not frozen (configs/agent.toml [roster] frozen = false). "
+                         "Freeze it at task 1.3, or pass --allow-unfrozen for a smoke test.")
+    specs = []
+    for k in model_keys:
+        if k not in config.MODELS:
+            raise GuardError(f"Unknown model key {k!r}. Roster: {sorted(config.MODELS)}")
+        s = config.MODELS[k]
+        if None in (s.input_per_mtok, s.output_per_mtok, s.cache_read_per_mtok, s.cache_write_per_mtok):
+            raise GuardError(f"Model {k!r} has no complete price in configs/agent.toml; "
+                             "the budget could not be enforced.")
+        specs.append(s)
+    return specs
+
+
+def _default_backend(run_id: str):
+    from opspilot.tools.backend import EvidenceTools
+    return EvidenceTools(run_id=run_id)
+
+
+def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_cost_usd: float,
+              allow_unfrozen: bool = False, repeats: int = 1,
+              backend_factory: Callable[[str], object] = _default_backend,
+              session_factory=None, log: Callable[[str], None] = print) -> dict:
+    specs = check_guards(case_ids, model_keys, allow_unfrozen)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cost_log = CostLog(out_dir / "cost_log.jsonl")
+    spent = cost_log.total()
+    manifest = {"kind": "agent_sweep", "started_at": datetime.now(UTC).isoformat(),
+                "models": [s.__dict__ for s in specs], "n_cases": len(case_ids), "repeats": repeats,
+                "max_cost_usd": max_cost_usd, "roster_frozen": config.ROSTER_FROZEN,
+                "agent_version": config.AGENT_VERSION, "caps": config.AGENT_CAPS.__dict__}
+    with open(out_dir / "manifest.json", "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=2)
+
+    counts: dict[str, int] = {}
+    stopped = None
+    for spec in specs:
+        for rep in range(1, repeats + 1):
+            for cid in case_ids:
+                path = out_dir / spec.key / (f"{cid}.json" if rep == 1 else f"{cid}.r{rep}.json")
+                if path.exists():
+                    continue
+                if spent >= max_cost_usd:
+                    stopped = f"budget reached: ${spent:.4f} >= ${max_cost_usd:.4f}"
+                    break
+                rid = new_run_id(f"agent-{spec.key}")
+                kw = {"session_factory": session_factory} if session_factory else {}
+                rec = run_agent(cid, backend=backend_factory(rid), spec=spec, run_id=rid,
+                                cost_log=cost_log, max_cost_usd=round(max_cost_usd - spent, 6), **kw)
+                rec["repeat"] = rep
+                spent = round(spent + (rec["cost_usd"] or 0), 6)
+                if rec["status"] == "cost_limit":   # not saved, so a resumed run redoes this case
+                    stopped = f"budget reached during {cid}: ${spent:.4f} >= ${max_cost_usd:.4f}"
+                    break
+                save_record(rec, path)
+                counts[rec["status"]] = counts.get(rec["status"], 0) + 1
+                log(f"{spec.key} {cid} r{rep}: {rec['status']}  ${rec['cost_usd']}  total ${spent:.4f}")
+            if stopped:
+                break
+        if stopped:
+            break
+    summary = {"status_counts": counts, "spent_usd": spent, "stopped": stopped,
+               "finished_at": datetime.now(UTC).isoformat()}
+    with open(out_dir / "summary.json", "w", encoding="utf-8") as fh:
+        json.dump(summary, fh, indent=2)
+    if stopped:
+        log(f"STOPPED: {stopped}")
+    return summary
+
+
+def load_diagnoses(sweep_dir: Path, model_key: str | None = None) -> list[dict]:
+    """Stored first-pass diagnoses (task 2.6: every arm verifies the same ones)."""
+    out = []
+    for p in sorted(sweep_dir.glob("*/*.json")):
+        if p.parent.name == "judge":
+            continue
+        rec = json.loads(p.read_text(encoding="utf-8"))
+        if rec.get("record_type") == "agent_run" and rec.get("diagnosis") and \
+                (model_key is None or rec["model_key"] == model_key):
+            out.append(rec["diagnosis"])
+    return out
+
+
+def run_judges(*, sweep_dir: Path, judge_keys: list[str], max_cost_usd: float,
+               allow_unfrozen: bool = False, backend_factory=_default_backend,
+               session_factory=None, log: Callable[[str], None] = print) -> dict:
+    from .judge import run_judge
+    diags = load_diagnoses(sweep_dir)
+    specs = check_guards([d["case_id"] for d in diags], judge_keys, allow_unfrozen)
+    cost_log = CostLog(sweep_dir / "judge" / "cost_log.jsonl")
+    spent, counts, stopped = cost_log.total(), {}, None
+    for spec in specs:
+        for d in diags:
+            # Keyed by the judged run's ID, so repeats and roster keys sharing a model are all judged.
+            path = sweep_dir / "judge" / spec.key / f"{d['produced_by']['run_id']}.json"
+            if path.exists():
+                continue
+            if spent >= max_cost_usd:
+                stopped = f"budget reached: ${spent:.4f} >= ${max_cost_usd:.4f}"
+                break
+            rid = new_run_id(f"judge-{spec.key}")
+            kw = {"session_factory": session_factory} if session_factory else {}
+            rec = run_judge(d, backend=backend_factory(rid), spec=spec, run_id=rid, cost_log=cost_log,
+                            max_cost_usd=round(max_cost_usd - spent, 6), **kw)
+            spent = round(spent + (rec["cost_usd"] or 0), 6)
+            if rec["status"] == "cost_limit":
+                stopped = f"budget reached during judge run: ${spent:.4f} >= ${max_cost_usd:.4f}"
+                break
+            save_record(rec, path)
+            counts[rec["status"]] = counts.get(rec["status"], 0) + 1
+            log(f"judge {spec.key} on {d['produced_by']['run_id']}: {rec['status']}  total ${spent:.4f}")
+        if stopped:
+            break
+    if stopped:
+        log(f"STOPPED: {stopped}")
+    return {"status_counts": counts, "spent_usd": spent, "stopped": stopped}
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m opspilot.agent")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("sweep", help="Task 1.4: run agents on dev cases")
+    s.add_argument("--models", nargs="+", required=True, help=f"roster keys: {sorted(config.MODELS)}")
+    s.add_argument("--cases", default=str(DEFAULT_CASES), help="CSV with a case_id column")
+    s.add_argument("--out", default=None, help="output dir (default data/runs/<sweep_id>)")
+    s.add_argument("--max-cost-usd", type=float, required=True)
+    s.add_argument("--repeats", type=int, default=1)
+    s.add_argument("--limit", type=int, default=None, help="only the first N cases (smoke test)")
+    s.add_argument("--allow-unfrozen", action="store_true")
+
+    j = sub.add_parser("judge", help="Task 1.5: run LLM judges on a sweep's diagnoses")
+    j.add_argument("--sweep-dir", required=True)
+    j.add_argument("--judge-models", nargs="+", required=True)
+    j.add_argument("--max-cost-usd", type=float, required=True)
+    j.add_argument("--allow-unfrozen", action="store_true")
+
+    c = sub.add_parser("costs", help="Cost totals (rule 7.3)")
+    c.add_argument("--log", default=None, help="cost_log.jsonl (default: all under data/runs)")
+
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "sweep":
+            cases = read_case_ids(a.cases)
+            if a.limit is not None:
+                if a.limit < 1:
+                    raise GuardError("--limit must be at least 1")
+                cases = cases[: a.limit]
+            out = Path(a.out) if a.out else config.RUNS_DIR / new_run_id("sweep")
+            print(json.dumps(run_sweep(case_ids=cases, model_keys=a.models, out_dir=out,
+                                       max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen,
+                                       repeats=a.repeats), indent=2))
+        elif a.cmd == "judge":
+            print(json.dumps(run_judges(sweep_dir=Path(a.sweep_dir), judge_keys=a.judge_models,
+                                        max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen), indent=2))
+        elif a.cmd == "costs":
+            logs = [Path(a.log)] if a.log else sorted(config.RUNS_DIR.rglob("cost_log.jsonl"))
+            print(json.dumps({str(p): CostLog(p).summary() for p in logs}, indent=2))
+    except GuardError as e:
+        print(f"Refused: {e}", file=sys.stderr)
+        return 2
+    return 0
