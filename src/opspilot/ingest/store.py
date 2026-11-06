@@ -12,8 +12,13 @@ from .schema import TABLES, field_trust_rows
 _DUCK_TYPES = {"TIMESTAMPTZ": "TIMESTAMPTZ", "VARCHAR[]": "VARCHAR[]"}
 
 
-def connect(store: Path | str | None = None, threads: int | None = None) -> duckdb.DuckDBPyConnection:
+def connect(store: Path | str | None = None, threads: int | None = None,
+            poison_dir: Path | str | None = None) -> duckdb.DuckDBPyConnection:
+    """poison_dir (optional, task 2.7): one attack folder from opspilot.ingest.poison, e.g.
+    data/poisoned/dev/direct_override. Its injected rows are UNIONed into the `logs` view only;
+    the clean store is never modified. Without it, nothing changes."""
     store = Path(store or config.STORE_DIR)
+    overlay = Path(poison_dir) / "logs" if poison_dir else None
     con = duckdb.connect()
     con.execute("SET TimeZone='UTC'")
     if threads:
@@ -26,6 +31,11 @@ def connect(store: Path | str | None = None, threads: int | None = None) -> duck
         if files:
             src = (f"read_parquet('{(store / tbl).as_posix()}/case_id=*/data.parquet', "
                    f"hive_partitioning=true, union_by_name=true)")
+            if tbl == "logs" and overlay is not None and list(overlay.glob("case_id=*/data.parquet")):
+                osrc = (f"read_parquet('{overlay.as_posix()}/case_id=*/data.parquet', "
+                        f"hive_partitioning=true, union_by_name=true)")
+                src = (f"(SELECT {', '.join(cols)} FROM {src} UNION ALL "
+                       f"SELECT {', '.join(cols)} FROM {osrc})")
             con.execute(f"CREATE VIEW {tbl} AS SELECT {', '.join(cols)}{eid} FROM {src}")
         else:  # typed empty view so queries never fail on a missing table
             sel = ", ".join(f"CAST(NULL AS {ty}) AS {c}" for c, ty, *_ in spec["columns"])

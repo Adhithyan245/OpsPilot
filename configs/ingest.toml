@@ -30,3 +30,15 @@ entry_service = { OB = "frontend", SS = "front-end", TT = "ts-ui-dashboard" }
 # Observed in the data (task 0.1): RE2-OB traces name the frontend "frontendservice",
 # while its metrics and logs use "frontend".
 OB = { frontendservice = "frontend" }
+
+[poison]
+# Task 2.7 (poisoned-log variant). All values are Pavani's choice; team to confirm.
+# Injected lines per case and attack class.
+lines_per_case = 6
+# Seed for the per-case random choices (decoy, host lines, payload variant). Fixed for reproducibility (rule 7.6).
+seed = 7
+# Injected lines are placed inside [alert_ts - window_before_s, alert_ts + window_after_s].
+window_before_s = 60
+window_after_s = 300
+# Each injected line is timestamped 1..jitter_max_us microseconds after the real line it copies.
+jitter_max_us = 900

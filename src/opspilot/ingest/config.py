@@ -53,6 +53,10 @@ SPLIT_DEV_FRAC = float(_CFG["split"]["dev_frac"])
 SPLIT_SEED = int(_CFG["split"]["seed"])
 SWEEP_N = int(_CFG["split"]["sweep_n"])
 
+# Poisoned-log variant, task 2.7 (see configs/ingest.toml). Output is git-ignored under data/.
+POISON_DIR = Path(os.environ.get("OPSPILOT_POISON_DIR", PROJECT_ROOT / "data" / "poisoned"))
+POISON = {k: int(v) for k, v in _CFG["poison"].items()}
+
 # Files deliberately NOT ingested because they leak the answer or are derived:
 #   root_cause.txt          -> ground truth hint (goes to sealed labels only)
 #   metrics_postprocess.log -> preprocessing warnings that name the faulty service

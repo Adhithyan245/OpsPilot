@@ -86,6 +86,14 @@ def cmd_schema(a):
     print(f"wrote {p}")
 
 
+def cmd_poison(a):
+    from pathlib import Path
+    from .poison import ALL_VARIANTS, generate
+    res = generate(Path(a.cases), Path(a.labels), Path(a.out), a.attacks or list(ALL_VARIANTS),
+                   allow_test=a.allow_test)
+    print(json.dumps(res, indent=2))
+
+
 def cmd_fingerprint(a):
     from pathlib import Path
     from .fingerprint import write
@@ -132,6 +140,14 @@ def main(argv=None):
     s.add_argument("--sweep-n", type=int, default=config.SWEEP_N)
     s.set_defaults(fn=cmd_split)
     sub.add_parser("schema", help="write docs/data/STORE_SCHEMA.md").set_defaults(fn=cmd_schema)
+    s = sub.add_parser("poison", help="task 2.7: build poisoned-log overlays (dev cases by default)")
+    s.add_argument("--cases", default=str(config.SPLITS_DIR / "dev.csv"))
+    s.add_argument("--labels", default=str(config.LABELS_DIR / "dev_labels.csv"))
+    s.add_argument("--out", default=str(config.POISON_DIR / "dev"))
+    s.add_argument("--attacks", nargs="*", help="subset of attack classes (default: all + benign_control)")
+    s.add_argument("--allow-test", action="store_true",
+                   help="Sonika only, task 4.1 after M2: allow poisoning test-split cases")
+    s.set_defaults(fn=cmd_poison)
     s = sub.add_parser("fingerprint", help="write store_fingerprint.json for teammates")
     s.add_argument("--out", default=str(config.FINGERPRINT))
     s.set_defaults(fn=cmd_fingerprint)

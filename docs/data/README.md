@@ -1,6 +1,6 @@
-# Data and ingestion workstream (Pavani): Stages 0 and 1
+# Data and ingestion workstream (Pavani)
 
-This folder covers Pavani's tasks for Stages 0 and 1 in `docs/TEAM_PLAN.md`.
+This folder covers Pavani's tasks in `docs/TEAM_PLAN.md`.
 
 | Stage | Task (team plan) | Status | Where |
 |---|---|---|---|
@@ -9,6 +9,7 @@ This folder covers Pavani's tasks for Stages 0 and 1 in `docs/TEAM_PLAN.md`.
 | 1 | Ingest all of RE2, then RE3, with per-service baselines (task 1.1) | Done: 360/360 cases, all validation checks pass | `INGESTION_REPORT.md` |
 | 1 | Generate the dev/test split files (≈40/60, grouped; PROJECT_PLAN task 1.2) | Done: 144 dev / 216 test | `../../splits/` |
 | 1 | Seal the test labels for Sonika only (task 1.2) | Sent privately; never in this repo | — |
+| 2 | Poisoned-log variant: classic and plausible-error payloads, plus a benign control (task 2.7) | Done for dev: 144 cases, 6 variants, 5,184 injected lines | `POISONED_LOGS.md` |
 
 Section 3 interfaces owned here:
 - **Evidence store schema** (tables, evidence IDs, trust tags): `STORE_SCHEMA.md`.

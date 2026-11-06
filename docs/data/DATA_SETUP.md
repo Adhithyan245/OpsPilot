@@ -38,6 +38,8 @@ pytest -q
 - **If a run stops partway,** rerun it with `--skip-existing`.
 - **Just want to try one case?** Run `python -m opspilot.ingest ingest --case-id re2-tt-004`, a dev Train Ticket case. It takes about 10 seconds.
 
+Optional: run `python -m opspilot.ingest poison` (about 2 minutes) to build the poisoned-log variants under `data/poisoned/`. See `POISONED_LOGS.md`.
+
 The store is written to `data/store/`. Set `OPSPILOT_RAW_DIR` or `OPSPILOT_STORE_DIR` to use other locations.
 
 ## 4. Use it

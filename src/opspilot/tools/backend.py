@@ -99,9 +99,10 @@ def result_digest(result: dict) -> str:
 
 class EvidenceTools:
     def __init__(self, store: Path | str | None = None, run_id: str | None = None,
-                 log_calls: bool = True):
+                 log_calls: bool = True, poison_dir: Path | str | None = None):
         self.store = Path(store or config.STORE_DIR)
-        self.con = connect(self.store)
+        self.poison_dir = poison_dir     # optional poisoned-log overlay (task 2.7)
+        self.con = connect(self.store, poison_dir=poison_dir)
         self.run_id = run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:6]
         self.log_calls = log_calls
         self._log_path = self.store / "tool_calls" / f"{self.run_id}.jsonl"
@@ -115,6 +116,7 @@ class EvidenceTools:
             ids = evidence_ids(result)
             entry = {"run_id": self.run_id, "ts": datetime.now(timezone.utc).isoformat(),
                      "tool": tool, "args": {k: _iso(v) for k, v in args.items()},
+                     "poison_dir": str(self.poison_dir) if self.poison_dir else None,
                      "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
                      "n_evidence": len(ids), "evidence_ids": ids,
                      "result_sha256": result_digest(result)}
