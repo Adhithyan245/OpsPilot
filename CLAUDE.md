@@ -8,6 +8,7 @@ Do not deviate from it. If something here blocks you, raise it with the team; do
 1. [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md): the complete project plan (tasks, gates, scope, metrics).
 2. [docs/TEAM_PLAN.md](docs/TEAM_PLAN.md): who does what.
 3. This file: a binding summary of the two above plus repository rules.
+4. [docs/DECISIONS.md](docs/DECISIONS.md): recorded team decisions made after the plans.
 
 Both plans follow a separate **Revised Proposal** (the what and why). It is not in this repo yet.
 Don't guess at its contents.
@@ -30,7 +31,9 @@ If this file and the plans disagree, the plans win. Report the mismatch so this 
    where they came from.
 4. **Don't invent dataset details.** Formats, column names, service names and fault types for
    RCAEval or OpenRCA 2.0 come from inspecting the real data (task 0.1), not from memory. If the data
-   isn't downloaded yet, say so.
+   isn't downloaded yet, say so. **Never synthesise a stand-in for a benchmark dataset** (see
+   decision D1). The only generated data allowed is the poisoned-log variant (task 2.7), which is an
+   overlay on real data.
 5. **Don't invent APIs.** Before calling a library or model API, check its real documentation or
    installed version. If you aren't sure an API, a model ID or a price exists, say you're unsure.
 6. **Report results honestly.** A negative result is a valid outcome if it is measured properly.
@@ -278,6 +281,10 @@ Bootstrap 95% CIs on all of these:
 - **`main` is locked.** Nobody pushes to it directly. The only way in is a PR **from `dev`**,
   approved and merged by Adhi. A CI check fails any PR into `main` from another branch.
 - Never force-push or delete `dev` or `main`.
+- **No AI co-author lines.** Commits and PRs must not name an AI tool as co-author
+  (no `Co-Authored-By: Claude …`, no "Generated with Claude Code"). See decision D2.
+  After cloning, run `git config core.hooksPath .githooks` once; the hook strips those lines.
+  The `no-ai-coauthor` CI check fails any push or PR that still has them.
 - Never commit `data/`, `.env`, API keys, raw datasets or sealed labels.
 - Put the task ID in commit messages and PRs, e.g. `0.3: ingest one Train Ticket RE2 case`.
 - Fill in the PR template: task ID, workstream, reviewer, interfaces touched, cost logged.
@@ -286,6 +293,7 @@ Bootstrap 95% CIs on all of these:
 ## 9. Setup
 
 ```bash
+git config core.hooksPath .githooks
 python -m venv .venv
 .venv\Scripts\activate        # Windows; use source .venv/bin/activate elsewhere
 pip install -e ".[dev]"

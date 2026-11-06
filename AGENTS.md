@@ -8,3 +8,5 @@ The short version:
 - Stay in your user's workstream (CLAUDE.md section 3). Don't change shared interfaces alone.
 - Never touch sealed test labels or the test split. All tuning on dev.
 - Never push to `main`. Work on `dev`.
+- Never add an AI co-author or "Generated with" line to commits or PRs.
+- Never synthesise a stand-in for a benchmark dataset.

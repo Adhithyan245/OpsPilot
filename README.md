@@ -25,6 +25,7 @@ diagnoses than an LLM-judge verifier and a BARO-agreement filter, on held-out RC
 ## Setup
 
 ```bash
+git config core.hooksPath .githooks   # strips AI co-author lines from commits
 python -m venv .venv
 .venv\Scripts\activate        # Windows; use source .venv/bin/activate elsewhere
 pip install -e ".[dev]"
