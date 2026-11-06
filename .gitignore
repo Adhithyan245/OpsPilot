@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.env
+# Raw and processed datasets (RCAEval is several GB) -- never commit
+data/*
+!data/README.md
+# Sealed test labels -- held by Sonika only, never committed
+**/test_labels*
+**/sealed/
