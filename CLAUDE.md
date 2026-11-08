@@ -13,7 +13,9 @@ Do not deviate from it. If something here blocks you, raise it with the team; do
 Both plans follow a separate **Revised Proposal** (the what and why). It is not in this repo yet.
 Don't guess at its contents.
 
-If this file and the plans disagree, the plans win. Report the mismatch so this file can be fixed.
+If this file and the plans disagree, the plans win, except where a recorded decision in
+docs/DECISIONS.md changes the plan (e.g. D1 cuts OpenRCA 2.0). Report any other mismatch so this
+file can be fixed.
 
 ---
 
@@ -30,7 +32,7 @@ If this file and the plans disagree, the plans win. Report the mismatch so this 
    in the plans or a committed config file. Put tunable values in `configs/` with a comment that says
    where they came from.
 4. **Don't invent dataset details.** Formats, column names, service names and fault types for
-   RCAEval or OpenRCA 2.0 come from inspecting the real data (task 0.1), not from memory. If the data
+   RCAEval come from inspecting the real data (task 0.1), not from memory. If the data
    isn't downloaded yet, say so. **Never synthesise a stand-in for a benchmark dataset** (see
    decision D1). The only generated data allowed is the poisoned-log variant (task 2.7), which is an
    overlay on real data.
@@ -71,13 +73,15 @@ RQ3 cost-precision margin.
 | Tier | In scope |
 |---|---|
 | **Must** | RCAEval RE2+RE3 (360 cases) with a group split; Stage 1 frontier sweep and Gate 1; checks 1, 2, 3, 4 (directed path), 5, 7; arms: agent alone, LLM judge, BARO-agreement filter, OpsPilot, plus BARO, multi-source BARO and chance; risk–coverage curves and CIs; audit log and replay; versioned diagnosis schema |
-| **Should** | Second main-study model (RQ3); poisoned-log variant (classic and plausible-error payloads); hidden-fault test; OpenRCA 2.0 subset; DiagGuard-prompt and sanitization arms; reject-and-retry loop |
+| **Should** | Second main-study model (RQ3); poisoned-log variant (classic and plausible-error payloads); hidden-fault test; ~~OpenRCA 2.0 subset~~ (cut, D1); DiagGuard-prompt and sanitization arms; reject-and-retry loop |
 | **Could** | REST wrapper; one open-source observability connector; incident timeline |
 | **Out (this term)** | Check 6 (recent change) and the change-event testbed; production connectors; SSO, multi-tenancy, UI |
 
 - **Do not build Out-of-scope items.** Check 6 is out this term, even though the
   `get_recent_changes` tool exists in the interface.
-- **Scope-cut order** if we fall behind: OpenRCA 2.0, then the DiagGuard and sanitization arms,
+- **OpenRCA 2.0 is cut** (decision D1, 2026-11-06): no public data with verified propagation
+  paths, and RCABench has none either. Task 4.3 and the OpenRCA 2.0 adapter are dropped.
+- **Scope-cut order** if we fall behind: ~~OpenRCA 2.0~~ (already cut), then the DiagGuard and sanitization arms,
   then the second model, then RE3. **The Must tier is never cut.**
 - If real capacity is lower than planned, Stage 4 (robustness) is the first to go.
 
@@ -88,7 +92,7 @@ RQ3 cost-precision margin.
 | Person | GitHub | Workstream | Owns |
 |---|---|---|---|
 | **Adhi** | Adhithyan245 | Agent, models and integration | Diagnosis JSON schema; the 4 read-only tools (interface); agent loop; Stage 1 frontier model sweep; LLM-judge baseline; model roster and cost log; end-to-end integration |
-| **Pavani** | pavanijain03 | Data and ingestion | RCAEval RE2/RE3 ingestion; common UTC schema; evidence IDs; trust tags; per-service baselines; Parquet + DuckDB store; tool query backends; group split files; poisoned-log data generation; OpenRCA 2.0 adapter (Should) |
+| **Pavani** | pavanijain03 | Data and ingestion | RCAEval RE2/RE3 ingestion; common UTC schema; evidence IDs; trust tags; per-service baselines; Parquet + DuckDB store; tool query backends; group split files; poisoned-log data generation; ~~OpenRCA 2.0 adapter~~ (cut, D1) |
 | **Rohit** | RohitAradhya247 | Verifier and router | Checks 1, 2, 3, 4 (directed path), 5, 7; verdict router and retry loop; audit log and replay script; BARO-agreement filter arm; BARO-onset ablation; hidden-fault test |
 | **Sonika** | Sonikakv | Evaluation, statistics and report | Evaluation harness; **sealed test labels (only Sonika holds them)**; metrics, risk–coverage curves, bootstrap CIs; failure-mode coding of wrong runs; injection evaluation; Gate 1 decision record; report assembly |
 
@@ -226,7 +230,7 @@ the lead research question. Sonika writes the decision record.
 |---|---|---|
 | 4.1 | Poisoning evaluation: false-accept rate by arm and payload family | 2.7, M2 |
 | 4.2 | Hidden-fault test (fault types removed from the signature library) | M2 |
-| 4.3 | OpenRCA 2.0 subset path-check evaluation | adapter |
+| ~~4.3~~ | ~~OpenRCA 2.0 subset path-check evaluation~~ **Cut (D1)** | — |
 
 ### Stage 5: Package and report
 | ID | Task | Depends on |
