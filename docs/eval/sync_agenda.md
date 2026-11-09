@@ -26,7 +26,9 @@ The rows named in brackets are the detail tables below. A default is a proposal,
   split_spec.md §2), about 30 to 34 cases (groups have 3 or 4 cases). Dev only; test labels are not involved.
 - **Where from:** outside the 60-case sweep where possible. Only 6 groups (18 cases, all RE2, 2 groups per
   system) lie outside it, so take all 6, then about 4 more whole groups drawn by seed from the sweep's
-  remaining groups. RE3 has no group outside the sweep, so the extra 4 are the only chance of RE3 in the set;
+  remaining groups, **excluding the group containing re2-tt-004** (RE2, TT, ts-order-service, disk), which has
+  already been inspected. That group is in the sweep, so the pool for the extra 4 is 40 groups and the 6
+  outside-sweep groups are unchanged. RE3 has no group outside the sweep, so the extra 4 are the only chance of RE3 in the set;
   whether to stratify that draw by system is `[TBD: team]` (default: no, plain seeded draw).
 - **Seed:** fixed, in a config under `configs/` with a source comment (CLAUDE.md §0.3), set before the
   draw. Value `[TBD: team]` (default: the sign-off date as YYYYMMDD, as in row 15).
@@ -101,6 +103,7 @@ cases (D4), so no pilot list is needed first.
 | 23 | Ranker `no_anomaly` / `error` rule (AC@k = 0, abstain, separate counts) | Sign off |
 | 24 | Valid-services asymmetry (BARO filtered, agents not) until store v1.1.0 | Accept and disclose; it favours BARO, so it works against us |
 | 25 | Split spec sign-off; Stage 3 hash re-check | Sign off; adopt the re-check |
+| 43 | **Multi-source BARO (`mmbaro`) inputs.** It is a Must-tier arm (CLAUDE.md §2) and not a scope cut. The problem is a data dependency: the log and trace inputs it needs are not in the store in the form `mmbaro` needs. Rohit says exactly what `mmbaro` needs (tables, columns, granularity); Pavani says whether the store can provide it, and by when. The ranker schema already allows an all-null, rank-only ranking for `baro_multisource` | Keep the rank-only support. Resolve the inputs before Week 3 |
 
 ## 3. Rohit
 

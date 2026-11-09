@@ -2,10 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Adhithyan245/OpsPilot/schemas/ranker_output.v1.json",
   "title": "OpsPilot root-cause ranker output",
-  "description": "Output of one root-cause ranker (BARO or multi-source BARO) on one case. One record per case per ranker (per variant). Interface owned by Sonika (evaluation harness, which reads it); the producer is Rohit. Rankers return a ranking, not a verdict: the harness computes AC@1 and AC@3 from `ranked` (docs/eval/metrics.md, section 2 and section 10). Conventions follow verdict_record.v1.json. Rules a JSON Schema cannot express (sort order, no duplicate service, completeness against the case's candidate services) are checked by the harness; see docs/eval/metrics.md section 10.",
+  "description": "Output of one root-cause ranker (BARO or multi-source BARO) on one case. One record per case per ranker (per variant). Interface owned by Sonika (evaluation harness, which reads it); the producer is Rohit. Rankers return a ranking, not a verdict: the harness computes AC@1 and AC@3 from `ranked` (docs/eval/metrics.md, section 2 and section 10). Conventions follow verdict_record.v1.json. Rules a JSON Schema cannot express (sort order, unscored entries last, no duplicate service, completeness against the case's candidate services) are checked by the harness; see docs/eval/metrics.md section 10.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "case_id", "ranker", "ranked", "status", "versions", "produced_at"],
+  "required": ["schema_version", "case_id", "run_id", "ranker", "implementation", "ranked", "status",
+               "versions", "produced_at"],
   "$defs": {
     "utc_timestamp": {
       "type": "string",
@@ -26,8 +27,8 @@
       "properties": {
         "service": {"$ref": "#/$defs/service"},
         "score": {
-          "type": "number",
-          "description": "Ranker score for this service. Higher means more likely to be the root cause. Scale is ranker-specific; only the order is compared."
+          "type": ["number", "null"],
+          "description": "The service's score: its best column's score (the maximum over the service's metric columns). Higher means more likely to be the root cause. Scale is ranker-specific; only the order and equality are used. Null means unscored: allowed only for entries placed after every scored entry, in service-name order, and (for ranker baro_multisource) for all entries at once, which is a rank-only ranking (see `ranked`). The harness never counts a null-score entry as a hit in a ranking that has any scored entry."
         }
       }
     }
@@ -35,6 +36,11 @@
   "properties": {
     "schema_version": {"const": "1.0.0"},
     "case_id": {"type": "string", "minLength": 1},
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Identifier of this ranker run, produced by the ranker code (not by the harness). Unique per record."
+    },
     "ranker": {
       "type": "string",
       "enum": ["baro", "baro_multisource"],
@@ -45,30 +51,46 @@
       "minLength": 1,
       "description": "Optional. Null or absent for the main version of the ranker; a name for an ablation, e.g. 'baro_onset' (task 3.3)."
     },
+    "implementation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["package", "version", "function"],
+      "description": "The code that produced the ranking, so a result can be replayed.",
+      "properties": {
+        "package": {"type": "string", "minLength": 1},
+        "version": {"type": "string", "minLength": 1, "description": "Version of the upstream package named in `package` (the BARO code itself), not of OpsPilot code."},
+        "function": {"type": "string", "minLength": 1}
+      }
+    },
     "ranked": {
       "type": "array",
       "items": {"$ref": "#/$defs/ranked_entry"},
-      "description": "Every candidate service of the case (cases.services minus the five non-service entities), sorted by score descending, ties broken by service name (ascending, byte order). Each service appears once. The position in the list is the rank (index 0 = rank 1). Must be empty when status is 'error' and non-empty when status is 'ok'."
+      "description": "Every candidate service of the case (cases.services minus the five non-service entities), each once. Scored entries come first, sorted by score descending, ties broken by service name ascending (byte order). Unscored entries (score null) come after all scored entries, in service-name order. If every entry is unscored (ranker baro_multisource only), the list is the ranker's own order and position is the rank. Position in the list is the rank (index 0 = rank 1). Must be empty when status is 'error' and non-empty when status is 'ok'."
     },
     "onset_ts": {
       "oneOf": [{"$ref": "#/$defs/utc_timestamp"}, {"type": "null"}],
-      "description": "Optional. The anomaly onset time the ranker used or estimated, in UTC. Null or absent when the ranker has none."
+      "description": "Optional. The anomaly onset time the ranker used or estimated, in UTC. Null or absent when the ranker has none. The main version of baro (ranker baro, variant null or absent) never sets it; other rankers or variants may."
     },
     "status": {
       "type": "string",
       "enum": ["ok", "no_anomaly", "error"],
       "description": "ok: the ranker ranked the services. no_anomaly: the ranker found no anomaly in the case. error: the ranker failed on this case."
     },
+    "error_reason": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional. Why the ranker failed, in words. Allowed only when status is 'error'."
+    },
     "versions": {
       "type": "object",
       "additionalProperties": false,
       "required": ["ranker_version", "config_sha256", "store_schema_version"],
       "properties": {
-        "ranker_version": {"type": "string", "minLength": 1},
+        "ranker_version": {"type": "string", "minLength": 1, "description": "Version of our OpsPilot wrapper code that calls the ranker (the adapter that prepares its inputs and writes this record), not of the upstream package; that is implementation.version."},
         "config_sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "SHA-256 of the ranker's config after parsing (sorted, compact JSON), so comment-only edits do not change it."
+          "description": "SHA-256 of configs/verifier.toml after parsing (sorted, compact JSON), so comment-only edits do not change it. The same hash as verifier_config_sha256 in the verdict records, so a ranker record and a verdict record built from the same config carry the same value."
         },
         "store_schema_version": {"type": "string", "minLength": 1}
       }
@@ -85,7 +107,18 @@
     },
     {
       "if": {"properties": {"status": {"const": "error"}}},
-      "then": {"properties": {"ranked": {"maxItems": 0}}}
+      "then": {"properties": {"ranked": {"maxItems": 0}}},
+      "else": {"not": {"required": ["error_reason"]}}
+    },
+    {
+      "description": "Ranker baro always has at least one scored entry when it ranks: all-null (rank-only) scores are for baro_multisource only.",
+      "if": {"properties": {"ranker": {"const": "baro"}, "status": {"const": "ok"}}, "required": ["ranker"]},
+      "then": {"properties": {"ranked": {"contains": {"properties": {"score": {"type": "number"}}}}}}
+    },
+    {
+      "description": "The main version of baro never sets onset_ts.",
+      "if": {"properties": {"ranker": {"const": "baro"}, "variant": {"type": "null"}}, "required": ["ranker"]},
+      "then": {"properties": {"onset_ts": {"type": "null"}}}
     }
   ]
 }
