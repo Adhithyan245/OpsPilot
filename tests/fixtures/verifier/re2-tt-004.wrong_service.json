@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0.0",
+  "case_id": "re2-tt-004",
+  "root_cause": {
+    "service": "ts-route-service",
+    "fault_type": "cpu",
+    "confidence": 0.7
+  },
+  "ranked_candidates": [
+    {
+      "service": "ts-route-service",
+      "fault_type": "cpu",
+      "confidence": 0.7
+    },
+    {
+      "service": "ts-travel-service",
+      "fault_type": "cpu",
+      "confidence": 0.2
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "c1",
+      "type": "anomaly",
+      "service": "ts-route-service",
+      "signal": "container-cpu-usage-seconds-total",
+      "onset_ts": "2024-01-23T04:53:48Z",
+      "statement": "CPU usage rose far above its baseline after the alert, peaking at about 5.51.",
+      "evidence_ids": [
+        "re2-tt-004/M/1540713",
+        "re2-tt-004/M/1540958",
+        "re2-tt-004/B/1161"
+      ]
+    },
+    {
+      "claim_id": "c2",
+      "type": "propagation_path",
+      "service": "ts-route-service",
+      "path": [
+        "ts-route-service",
+        "ts-travel-service",
+        "ts-ui-dashboard"
+      ],
+      "statement": "ts-ui-dashboard calls ts-travel-service, which calls ts-route-service, so the CPU saturation propagated to the entry service.",
+      "evidence_ids": [
+        "re2-tt-004/E/46",
+        "re2-tt-004/E/67"
+      ]
+    }
+  ],
+  "summary": "CPU saturation in ts-route-service propagated through ts-travel-service to ts-ui-dashboard."
+}
