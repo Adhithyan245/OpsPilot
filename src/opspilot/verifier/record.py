@@ -1,4 +1,4 @@
-"""Verdict-record schema v1 (task 0.4, owner Rohit): Pydantic model, loading and validation.
+"""Verdict-record schema v1.1.0 (task 0.4, owner Rohit): Pydantic model, loading and validation.
 
 Import: from opspilot.verifier.record import VerdictRecord, validate_verdict_record
 
@@ -8,12 +8,19 @@ verifier can build records in code, and add the rules JSON Schema cannot express
 1. check_id values are unique within a record.
 2. Every evidence ID belongs to the record's case ('<case_id>/...').
 3. Top-level missing_evidence is the ordered, de-duplicated union of checks[].missing_evidence.
-4. retries[].attempt strictly increases and is lower than diagnosis.attempt.
+4. diagnosis.previous_run_id is null exactly when diagnosis.attempt is 1.
 5. produced_at is ISO-8601 with a UTC offset.
 6. arm 'baro_filter' holds exactly one check, 'baro_agreement'; arm 'opspilot' never holds it.
+7. score equals the number of checks with status 'pass'.
+8. router.feedback is set exactly when router.action is 'sent_back'; an accept and any
+   baro_filter record are always 'final'.
+9. checks[] lists exactly the checks configured for the arm in configs/verifier.toml [checks],
+   in that order, with status 'abstain' for a check that could not run (Sonika's rule, so the
+   pass-count score is comparable across records). Validate a record against the config it was
+   produced with (`config_path`); its hash is in versions.verifier_config_sha256.
 
 Deliberately NOT enforced (undecided, see docs/verifier/VERDICT_RECORD.md): how check statuses
-map to the verdict (Q8), the retry cap (Q9), and what `score` means (Q10).
+map to the verdict (Q8) and the retry cap (Q9).
 """
 from __future__ import annotations
 
@@ -31,13 +38,14 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
 
 from . import VERIFIER_VERSION
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = PROJECT_ROOT / "schemas" / "verdict_record.v1.json"
 CONFIG_PATH = PROJECT_ROOT / "configs" / "verifier.toml"
@@ -47,6 +55,8 @@ EVIDENCE_ID_PATTERN = r"^[A-Za-z0-9._-]+/[A-Z]/[0-9]+$"
 Verdict = Literal["accept", "reject", "not_sure"]
 CheckId = Literal["check1", "check2", "check3", "check4", "check5", "check7", "baro_agreement"]
 Arm = Literal["opspilot", "baro_filter"]
+ARMS: tuple[str, ...] = ("opspilot", "baro_filter")
+CHECK_IDS: tuple[str, ...] = ("check1", "check2", "check3", "check4", "check5", "check7", "baro_agreement")
 EvidenceId = Annotated[str, Field(pattern=EVIDENCE_ID_PATTERN)]
 NonEmpty = Annotated[str, Field(min_length=1)]
 
@@ -63,18 +73,16 @@ class CheckResult(_Strict):
     missing_evidence: list[NonEmpty]
 
 
-class Retry(_Strict):
-    attempt: Annotated[int, Field(ge=1)]
-    run_id: NonEmpty
-    verdict: Literal["reject", "not_sure"]
-    reasons: Annotated[list[NonEmpty], Field(min_length=1)]
-    check_ids: list[CheckId]
+class Router(_Strict):
+    action: Literal["final", "sent_back"]
+    feedback: NonEmpty | None
 
 
 class DiagnosisRef(_Strict):
     run_id: NonEmpty
     attempt: Annotated[int, Field(ge=1)]
     model_id: NonEmpty
+    previous_run_id: NonEmpty | None
 
 
 class Versions(_Strict):
@@ -85,16 +93,16 @@ class Versions(_Strict):
 
 
 class VerdictRecord(_Strict):
-    schema_version: Literal["1.0.0"] = SCHEMA_VERSION
+    schema_version: Literal["1.1.0"] = SCHEMA_VERSION
     case_id: NonEmpty
     arm: Arm
     variant: NonEmpty | None = None
     diagnosis: DiagnosisRef
     verdict: Verdict
-    score: float | None  # PROVISIONAL (Q10): required, null until defined
+    score: Annotated[int, Field(ge=0)]  # number of checks with status 'pass' (decision V3)
     checks: Annotated[list[CheckResult], Field(min_length=1)]
     missing_evidence: list[NonEmpty]
-    retries: list[Retry]
+    router: Router
     versions: Versions
     produced_at: str
 
@@ -110,30 +118,49 @@ class VerdictRecord(_Strict):
         return v
 
     @model_validator(mode="after")
-    def _semantic(self) -> VerdictRecord:
+    def _semantic(self, info: ValidationInfo) -> VerdictRecord:
         errs: list[str] = []
         ids = [c.check_id for c in self.checks]
         if len(ids) != len(set(ids)):
             errs.append("check_id values must be unique")
+
+        ctx = info.context or {}
+        configured = ctx.get("configured_checks") or configured_checks(ctx.get("config_path", CONFIG_PATH))
+        want = configured[self.arm]
+        if ids != want:
+            missing = [c for c in want if c not in ids]
+            extra = [c for c in ids if c not in want]
+            detail = (f"missing {missing}" if missing else "") + ("; " if missing and extra else "") \
+                + (f"not configured {extra}" if extra else "")
+            errs.append(f"checks must list exactly the checks configured for arm '{self.arm}', in order "
+                        f"{want} (abstain for a check that cannot run); got {ids}"
+                        + (f" ({detail})" if detail else " (wrong order)"))
 
         for c in self.checks:
             for eid in c.evidence_ids_used:
                 if not eid.startswith(f"{self.case_id}/"):
                     errs.append(f"{c.check_id}: evidence {eid!r} is not from case {self.case_id}")
 
+        n_pass = sum(c.status == "pass" for c in self.checks)
+        if self.score != n_pass:
+            errs.append(f"score must equal the number of checks with status 'pass' ({n_pass}), got {self.score}")
+
         expected = union_missing_evidence(self.checks)
         if self.missing_evidence != expected:
             errs.append(f"missing_evidence must be the ordered union of the checks' missing_evidence "
                         f"{expected!r}, got {self.missing_evidence!r}")
 
-        prev = 0
-        for r in self.retries:
-            if r.attempt <= prev:
-                errs.append("retries must be in strictly increasing attempt order")
-                break
-            prev = r.attempt
-        if self.retries and self.retries[-1].attempt >= self.diagnosis.attempt:
-            errs.append(f"retries must be earlier than diagnosis.attempt ({self.diagnosis.attempt})")
+        d = self.diagnosis
+        if (d.attempt == 1) != (d.previous_run_id is None):
+            errs.append("diagnosis.previous_run_id must be null exactly when diagnosis.attempt is 1")
+
+        r = self.router
+        if (r.action == "sent_back") != (r.feedback is not None):
+            errs.append("router.feedback must be set exactly when router.action is 'sent_back'")
+        if r.action == "sent_back" and self.verdict == "accept":
+            errs.append("an accepted attempt is never sent back (router.action must be 'final')")
+        if r.action == "sent_back" and self.arm == "baro_filter":
+            errs.append("arm 'baro_filter' has no retry loop (router.action must be 'final')")
 
         if self.arm == "baro_filter" and ids != ["baro_agreement"]:
             errs.append("arm 'baro_filter' must hold exactly one check, 'baro_agreement'")
@@ -167,12 +194,53 @@ def config_hash(path: Path = CONFIG_PATH) -> str:
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
+def _load_checks_config(path: Path) -> dict[str, list[str]]:
+    with open(path, "rb") as fh:
+        section = tomllib.load(fh).get("checks")
+    if not isinstance(section, dict):
+        raise ValueError(f"{path}: missing [checks] table (the checks each arm runs)")
+    errs: list[str] = []
+    if set(section) != set(ARMS):
+        errs.append(f"[checks] must have exactly the arms {list(ARMS)}, got {sorted(section)}")
+    for arm, ids in section.items():
+        if not (isinstance(ids, list) and ids and all(isinstance(c, str) for c in ids)):
+            errs.append(f"[checks].{arm} must be a non-empty list of check IDs")
+            continue
+        if len(ids) != len(set(ids)):
+            errs.append(f"[checks].{arm} has duplicate check IDs")
+        if bad := [c for c in ids if c not in CHECK_IDS]:
+            errs.append(f"[checks].{arm} has unknown check IDs {bad}")
+    if section.get("baro_filter") not in (None, ["baro_agreement"]):
+        errs.append("[checks].baro_filter must be exactly ['baro_agreement'] (rule 6)")
+    if "baro_agreement" in (section.get("opspilot") or []):
+        errs.append("[checks].opspilot must not include 'baro_agreement' (rule 6)")
+    if errs:
+        raise ValueError(f"{path}: " + "; ".join(errs))
+    return {arm: list(ids) for arm, ids in section.items()}
+
+
+@lru_cache(maxsize=8)
+def _checks_cached(path: str, mtime_ns: int) -> dict[str, list[str]]:
+    return _load_checks_config(Path(path))
+
+
+def configured_checks(config_path: Path = CONFIG_PATH) -> dict[str, list[str]]:
+    """{arm: [check_id, ...]} from configs/verifier.toml [checks]: what every record of that arm lists."""
+    p = Path(config_path).resolve()
+    return {k: list(v) for k, v in _checks_cached(str(p), p.stat().st_mtime_ns).items()}
+
+
 def current_versions(diagnosis_schema_version: str, config_path: Path = CONFIG_PATH) -> Versions:
     """Versions block for a record produced now. diagnosis_schema_version comes from the run record."""
     from opspilot.ingest import config as ingest_config
     return Versions(verifier_version=VERIFIER_VERSION, verifier_config_sha256=config_hash(config_path),
                     store_schema_version=ingest_config.SCHEMA_VERSION,
                     diagnosis_schema_version=diagnosis_schema_version)
+
+
+def pass_count(checks: list[CheckResult] | list[dict]) -> int:
+    """The score for a record: how many checks have status 'pass'."""
+    return sum((c.status if isinstance(c, CheckResult) else c.get("status")) == "pass" for c in checks)
 
 
 def utc_now() -> str:
@@ -200,18 +268,20 @@ def schema_errors(rec: dict) -> list[str]:
     return [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in errs]
 
 
-def semantic_errors(rec: dict) -> list[str]:
+def semantic_errors(rec: dict, config_path: Path = CONFIG_PATH) -> list[str]:
     try:
-        VerdictRecord.model_validate(rec)
+        VerdictRecord.model_validate(rec, context={"config_path": config_path})
     except ValidationError as e:
         return [f"{'/'.join(map(str, err['loc'])) or '<root>'}: {err['msg']}" for err in e.errors()]
     return []
 
 
-def validate_verdict_record(rec: dict) -> list[str]:
+def validate_verdict_record(rec: dict, config_path: Path = CONFIG_PATH) -> list[str]:
     """All problems with a verdict record, as readable strings. Empty list = valid.
-    JSON Schema first (shape and types), then the Pydantic model (semantic rules)."""
+    JSON Schema first (shape and types), then the Pydantic model (semantic rules).
+    `config_path` is the verifier config the record was produced with (rule 9: the checks each arm
+    lists); it defaults to the committed configs/verifier.toml."""
     errs = schema_errors(rec)
     if not errs:
-        errs = semantic_errors(rec)
+        errs = semantic_errors(rec, config_path)
     return errs
