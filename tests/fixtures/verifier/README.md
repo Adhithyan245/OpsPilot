@@ -22,3 +22,12 @@ mapping yet (questions Q1–Q10 in `docs/verifier/verifier_interfaces.md`).
 
 `tests/test_verifier_fixtures.py` checks all of the above. Its store-dependent tests skip unless
 `re2-tt-004` is ingested locally.
+
+## Verdict-record examples
+
+`verdict_record.valid.json` and `verdict_record.invalid.json` are hand-made examples of the
+verdict-record schema v1 (`schemas/verdict_record.v1.json`, doc `docs/verifier/VERDICT_RECORD.md`).
+They are **shape-only**: run IDs and model ID are placeholders, and the check results, verdict and
+retry are made up, not expected outputs of any check. The invalid one has three schema errors:
+`arm` is missing, `verdict` is `accepted`, and `check_id` is `check6`.
+`tests/test_verdict_record.py` checks both.
