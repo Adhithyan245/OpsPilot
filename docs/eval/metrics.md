@@ -11,10 +11,10 @@ Nothing in this file has been run; no numbers here are results.
 Sources: [PROJECT_PLAN.md](../PROJECT_PLAN.md) §1 and §6, [CLAUDE.md](../../CLAUDE.md) §6,
 [schemas/diagnosis.v1.json](../../schemas/diagnosis.v1.json),
 [schemas/judge_verdict.v1.json](../../schemas/judge_verdict.v1.json),
-`schemas/verdict_record.v1.json` and `docs/verifier/VERDICT_RECORD.md` (Rohit's PR #2, branch
-`rohit/verdict-schema`, not yet on `dev`), [docs/data/STORE_SCHEMA.md](../data/STORE_SCHEMA.md),
+[schemas/verdict_record.v1.json](../../schemas/verdict_record.v1.json) and
+[docs/verifier/VERDICT_RECORD.md](../verifier/VERDICT_RECORD.md) (Rohit), [docs/data/STORE_SCHEMA.md](../data/STORE_SCHEMA.md),
 [docs/agent/README.md](../agent/README.md) (run statuses), and open question Q10 in
-`docs/verifier/verifier_interfaces.md` §6A (same branch).
+[docs/verifier/verifier_interfaces.md](../verifier/verifier_interfaces.md) §6A.
 
 Defined here: AC@1, AC@3, accepted precision, coverage, risk–coverage curves, AURC, bootstrap CIs,
 handling of non-submitted runs, ranking scores, valid services, the requirements the harness places on

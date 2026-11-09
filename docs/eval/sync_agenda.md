@@ -1,0 +1,140 @@
+# Weekly sync agenda: evaluation items
+
+Prepared by Sonika. Sources: open items in [metrics.md](metrics.md) §11, every `[TBD]` in
+[gate1_rules.md](gate1_rules.md) and [split_spec.md](split_spec.md). Date and attendees: `[TBD]`.
+**Every default below is a proposal, not a decision.** Where I have no grounded number I say "no default":
+a value in this table must not be taken from here (CLAUDE.md §0.2).
+
+## Decide today (6 items)
+
+The rows named in brackets are the detail tables below. A default is a proposal, not a decision.
+
+| # | Decision | Recommended default |
+|---|---|---|
+| D1 | **Gate 1 sign-off: thresholds and precedence** (blocks the sweep) [rows 1, 2, 4, 6, 7] | Accept the §3 precedence as written (G1a over G1b if agreement persists; G1d then G1f); proposed `ε = 5` points, `τ = 0.8`, `δ = 5` points; "cheapest" = total spend / N. Do **not** fill the date line until rows 3, 5, 8, 9, 11 and 12 are also settled; they must be done before Stage 1 runs, so they cannot wait past this week |
+| D2 | **Q10 score definition** (count of passed checks; then verdict tier, score, agent confidence) [row 13] | Sign off, conditional on D5 and Rohit applying R1 (integer score; row 26) |
+| D3 | **Ranker `no_anomaly` / `error` rule** (AC@1 = AC@3 = 0, abstain, still in N, separate counts; `error` follows the `api_error` re-run policy) [row 23] | Sign off |
+| D4 | **Reserve clean re-measurement groups before Rohit's pilot runs** (option 2 of §0; the pilot is Rohit's task, not Adhi's) [rows 5, 34, 40; §0] | See the proposal below. Reserve first, then Rohit draws the pilot only from non-reserved groups |
+| D5 | **`checks[]` completeness request** to Rohit: always list every configured check, `abstain` where it cannot run [row 27] | Accept. Without it a score is not comparable across records, and D2 fails |
+| D6 | **Budget** (Adhi): the total, the planned runs and repeats, the projection formula [row 10] | The number is Adhi's; **no default**. Projection = cost per case × planned runs. Needed to evaluate G1f at all |
+
+### Proposal for D4: draw the reserved groups now
+
+*Needs team sign-off first. The file below is not created yet.*
+
+- **What:** about 10 whole dev groups (group = `(dataset, system, root_cause_service, fault_type)`,
+  split_spec.md §2), about 30 to 34 cases (groups have 3 or 4 cases). Dev only; test labels are not involved.
+- **Where from:** outside the 60-case sweep where possible. Only 6 groups (18 cases, all RE2, 2 groups per
+  system) lie outside it, so take all 6, then about 4 more whole groups drawn by seed from the sweep's
+  remaining groups. RE3 has no group outside the sweep, so the extra 4 are the only chance of RE3 in the set;
+  whether to stratify that draw by system is `[TBD: team]` (default: no, plain seeded draw).
+- **Seed:** fixed, in a config under `configs/` with a source comment (CLAUDE.md §0.3), set before the
+  draw. Value `[TBD: team]` (default: the sign-off date as YYYYMMDD, as in row 15).
+- **Record:** `splits/reserved_remeasure.json`, holding **case IDs only** (no labels, no group keys). The
+  seed and procedure live in the config and split_spec.md, not in the file.
+- **Rules once drawn:** nobody inspects these groups' diagnoses, verdicts or check outputs to strengthen
+  checks 4, 5 or 7, and the failure-mode coding (G1c) skips them. They still count in the G1b and G1d model
+  comparisons, which tune nothing. Rohit's pilot cases come only from non-reserved groups. Sonika's
+  disjointness check (row 41) then covers the pilot, the strengthening log and this set.
+- **Cost:** a smaller G1c coding sample. If the draw yields fewer than the minimum size (row 17), the
+  team decides; nothing is substituted silently.
+- **Ownership:** `splits/` holds Pavani's split files, so she confirms it is the right home before the file
+  is created; the draw code is Sonika's (`src/opspilot/eval/`).
+- **Order:** sign-off, then draw, then Rohit's pilot cases, then strengthening. The draw cannot follow the
+  pilot, or the pilot may already have used some of those groups.
+
+# Can wait / async
+
+Rows already on today's list (1, 2, 4–7, 10, 13, 23, 27, and the pilot/reservation rows 5, 34, 40) are
+decided above; the tables below keep the full detail and the remaining items.
+
+## 0. Feasibility question (needs an answer before item 1 can be signed)
+
+G1a's re-measurement needs a fresh 30-case dev subset, disjoint **by group** from the pilot and from the
+cases used to strengthen checks 4, 5 and 7. From `labels/dev_labels.csv` and `splits/dev_sweep60.csv`:
+
+- Dev has 144 cases in 47 groups. The 60-case sweep touches **41** of those groups.
+- Only **6 groups (18 cases, all RE2, 6 per system)** lie wholly outside the sweep. RE3 has none.
+- So if the pilot or the strengthening uses *any* sweep case in a group, a clean 30-case subset **does not
+  exist** (18 < 30; and 6 groups is below the proposed 10-group minimum for a cluster CI).
+- The pilot case list is not in the repo, and the pilot (task 1.7) depends on the sweep (1.4), so it very
+  likely draws on sweep groups.
+
+**Ask:** which of these? (a) shrink the subset to the 18 clean cases and accept no cluster CI; (b) reserve
+the subset from groups outside the *pilot* only (about 10 groups, 30 cases, may be in the sweep), and
+bar Rohit and the failure-mode coding (G1c) from inspecting those groups; (c) drop the CI criterion for
+"persists". **Recommend (b):** the held-out groups still count in G1b/G1d model comparison, which tunes
+nothing, and cost is a smaller G1c coding sample. Draw the reserved groups before Rohit picks the pilot
+cases (D4), so no pilot list is needed first.
+
+## 1. Team: Gate 1 sign-off (blocks the sweep, so first)
+
+| # | Item | Recommended default |
+|---|---|---|
+| 1 | Date and sign-off of gate1_rules.md (before Stage 1 runs) | Sign at this meeting, with items 2–11 settled or explicitly left `[TBD]` and the rules then blocked |
+| 2 | §3 rule precedence (G1a over G1b if agreement persists; G1d then G1f) | Accept as written |
+| 3 | Compare point estimates or CI bounds in the rules | Point estimates decide, CIs reported beside them (a 60-case sweep gives CIs too wide to decide on) |
+| 4 | G1a: "persists" = upper 95% CI bound of (OpsPilot − BARO filter) precision at `c_ops` below `ε`; and `ε` | Accept the definition; `ε = 5` points |
+| 5 | G1a: disjoint re-measurement protocol, group-level draw seed, minimum size | Item 0 (b); minimum 20 cases and at least the min-groups figure (item 17); seed by the date convention (item 15) |
+| 6 | G1b: rate threshold; τ; "wrong-but-confident" definition | τ = 0.8 and the definition as written; **threshold: no default** (needs team judgement) |
+| 7 | G1d: δ; "cheapest" = total spend / N; if no model within δ | δ = 5 points; definition as written; if none, the top model runs alone and the second model stays Should tier |
+| 8 | G1e: margin for "matches" | No default; set before the sweep, not after |
+| 9 | G1c: failure-mode taxonomy, mode → check mapping, tie-break | Sonika drafts taxonomy by the next sync, Rohit maps modes to checks; ties go to the mode with more wrong-but-confident runs |
+| 10 | G1f: budget, planned runs and repeats, reduced repeats | Budget from Adhi (no default); projection = cost per case × planned runs; reduced repeats = 1 |
+| 11 | Tier 1 cut-offs for "measurement not trustworthy" | `missing` sweep cases ≠ 0 stops the rules; non-submitted-share cut-off: no default, judged on the data |
+| 12 | Success thresholds (plan §1): coverage target `c*`, precision margin, poisoned false-accept ceiling, RQ3 margin | No default (plan's "e.g. 50%" is an example). Write them, dated, before the sweep |
+
+## 2. Team: metric definitions (metrics.md §11)
+
+| # | Item | Recommended default |
+|---|---|---|
+| 13 | Q10 sign-off (score = number of passed checks; tier, then score, then agent confidence) | Sign off, conditional on items 26 and 27 |
+| 14 | Service-only as the primary AC match; strict variant as sensitivity | Yes |
+| 15 | Bootstrap seed and chance seed, and the config file | Seed = sign-off date as YYYYMMDD (as the split seed 20261104 was); chance seed = that + 1; file `configs/eval.toml` with a source comment |
+| 16 | Coverage-matching tolerance | ±5 coverage points (one sweep case is 1.7 points) |
+| 17 | Undefined-precision resample cut-off; minimum groups for a cluster CI | 5% of resamples; 10 groups (allows RE2 per system, 12 groups each; not RE3, 3–4) |
+| 18 | Re-run policy for `api_error`, `cost_limit`, ranker `error` | Re-run `api_error` and ranker `error` up to 3 tries, same for all models; do not re-run `cost_limit` (a protocol cap), report it |
+| 19 | Summary of repeated runs | Primary analysis uses the first run; report the AC@1 range across repeats per model, never pooled |
+| 20 | Judge ranked by verdict tier first, as the verifiers are | Yes (same rule for all three verdict arms); keep confidence-only as a sensitivity curve |
+| 21 | Keep the (tier, score)-only sensitivity curve | Keep |
+| 22 | Score and curve for BARO and multi-source BARO | Curve from the top-1 score, secondary to AC@k |
+| 23 | Ranker `no_anomaly` / `error` rule (AC@k = 0, abstain, separate counts) | Sign off |
+| 24 | Valid-services asymmetry (BARO filtered, agents not) until store v1.1.0 | Accept and disclose; it favours BARO, so it works against us |
+| 25 | Split spec sign-off; Stage 3 hash re-check | Sign off; adopt the re-check |
+
+## 3. Rohit
+
+| # | Item | Recommended default |
+|---|---|---|
+| 26 | `schemas/verdict_record.v1.json` still has `score` as `number \| null`, provisional. R1 (integer, equals passed-check count, validator rule) not applied | Apply R1 with the Q10 sign-off, as a versioned schema change, Sonika told before merge |
+| 27 | `checks[]` "holds only the checks that ran", so scores are not comparable | `checks[]` always lists every configured check, `abstain` where it cannot run |
+| 28 | Location of replay records | A separate directory the harness is never given |
+| 29 | Q7: BARO source and the agreement rule. Blocks tasks 1.6, 1.7 and G1a | Rohit proposes; needed before the pilot |
+| 30 | Strengthening-case log: open it before strengthening starts (IDs only) | Yes, dated, frozen when strengthening ends |
+| 31 | Producer of the ranker output (schema already defined) | Rohit, as in metrics.md §10 |
+| 34 | Pilot case list (the pilot is Rohit's task): draw only from non-reserved groups | After the reservation (D4); send the list to Sonika |
+
+## 4. Adhi
+
+| # | Item | Recommended default |
+|---|---|---|
+| 32 | Does the cost log hold `cost_limit` spend that run records lack? Are repeats' spend separable? | Confirm; if not, state the understatement. Sweep run once for the cost comparison |
+| 33 | Which model's diagnoses the pilot uses; which judge for G1e | Pilot: top sweep model by AC@1; judge: same model family as the top agent |
+| 35 | Roster freeze (OpenAI flagship, open-weights, low-cost models are still `[NEEDS]`) | Freeze before the sweep |
+
+## 5. Pavani
+
+| # | Item | Recommended default |
+|---|---|---|
+| 36 | Confirm split_spec.md matches `splits.py` (key includes `dataset`; seed; hash procedure) | Confirm or correct |
+| 37 | Date for store v1.1.0 (ends the valid-services workaround) | Give a date; until then the workaround stands |
+| 38 | Hand test labels to Sonika privately; delete her copy afterwards | As the sealed README says, at Stage 3 |
+
+## 6. Sonika (my own)
+
+| # | Item | Recommended default |
+|---|---|---|
+| 39 | Test group count (needs the sealed labels) | Record at Stage 3 |
+| 40 | Draw the fresh re-measurement subset by group, with a seed, before strengthening starts | After item 0 is answered |
+| 41 | Check disjointness (by group) of the fresh subset and Rohit's log before the re-measurement | Yes; any overlap is an error |
+| 42 | Draft the G1c taxonomy | Next sync (item 9) |
