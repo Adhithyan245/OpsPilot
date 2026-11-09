@@ -2,6 +2,7 @@
 
 Owner: Sonika. Consumers: Adhi, Rohit, Pavani (so they know what the harness reads), and the report.
 Status: **DRAFT for team sign-off.** Every threshold, target and seed value is `[TBD: team]`.
+Q10 (the verifier score) is **decided, pending team sign-off** (§8).
 Nothing in this file has been run; no numbers here are results.
 
 ## 0. Scope and sources
@@ -9,28 +10,31 @@ Nothing in this file has been run; no numbers here are results.
 Sources: [PROJECT_PLAN.md](../PROJECT_PLAN.md) §1 and §6, [CLAUDE.md](../../CLAUDE.md) §6,
 [schemas/diagnosis.v1.json](../../schemas/diagnosis.v1.json),
 [schemas/judge_verdict.v1.json](../../schemas/judge_verdict.v1.json),
-`schemas/verdict_record.v1.json` and `docs/verifier/VERDICT_RECORD.md` (Rohit's branch
-`origin/rohit/verdict-schema`, not yet on `dev`), [docs/data/STORE_SCHEMA.md](../data/STORE_SCHEMA.md),
+`schemas/verdict_record.v1.json` and `docs/verifier/VERDICT_RECORD.md` (Rohit's PR #2, branch
+`rohit/verdict-schema`, not yet on `dev`), [docs/data/STORE_SCHEMA.md](../data/STORE_SCHEMA.md),
 [docs/agent/README.md](../agent/README.md) (run statuses), and open question Q10 in
 `docs/verifier/verifier_interfaces.md` §6A (same branch).
 
 Defined here: AC@1, AC@3, accepted precision, coverage, risk–coverage curves, AURC, bootstrap CIs,
-handling of non-submitted runs, ranking scores, valid services.
+handling of non-submitted runs, ranking scores, valid services, the requirements the harness places on
+the verifier's records (§9), and the harness's internal run table and per-source adapters (§10).
 
 **Not defined here** (plan §6 lists them; they need their own definitions): unsupported-diagnosis
 rate, claim consistency, injection false-accept rate, cost and latency per accepted diagnosis.
 
-**Field notation.** Three record types are read:
+**Field notation.** Four record types are read:
 
 | Short name | What it is | Where it is defined |
 |---|---|---|
-| `label` | One row of `labels/dev_labels.csv` | CSV header: `case_id, root_cause_service, fault_type, …` |
+| `label` | One row of `labels/dev_labels.csv` | CSV header: `case_id, dataset, system, root_cause_service, fault_type, …` |
 | `agent_run` | Agent run record (one per case × model × attempt) | Returned by `run_agent` in `src/opspilot/agent/loop.py`. Its `diagnosis` field follows `schemas/diagnosis.v1.json`. Not a JSON schema itself. |
 | `judge_run` | LLM-judge run record | Returned by `run_judge` in `src/opspilot/agent/judge.py`. Its `verdict` field follows `schemas/judge_verdict.v1.json`. |
 | `verdict_record` | Verifier verdict | `schemas/verdict_record.v1.json` (Rohit) |
 
-The harness reads only `case_id`, `root_cause_service` and `fault_type` from the label file. It never
-reads `raw_key` or `root_cause_note` (the first encodes the answer; the second is free text).
+A fifth input, the BARO ranker output, has no schema yet; a proposed format is in §10.
+
+The harness reads only `case_id`, `system`, `root_cause_service` and `fault_type` from the label file.
+It never reads `raw_key` or `root_cause_note` (the first encodes the answer; the second is free text).
 
 **Sealed labels.** These definitions apply unchanged to the held-out run, but this file says
 nothing about its contents. The harness never reads the sealed test labels before M2 (CLAUDE.md §7.1).
@@ -39,16 +43,19 @@ nothing about its contents. The harness never reads the sealed test labels befor
 
 - The case list comes from the split file, **not** from the run records: `splits/dev.csv` (144 cases)
   or `splits/dev_sweep60.csv` (60 cases). `N` is the number of cases in that list. A case that has
-  no record is still in `N` (see §3).
-- Metrics are computed **per model**. Results from different models are never pooled.
-- One run per (case, model, arm). Primary analysis uses the **first pass**
-  (`agent_run.attempt = 1`, equivalently `verdict_record.diagnosis.attempt = 1`) for every arm, because
+  no agent record is still in `N` (see §3).
+- Metrics are computed **per model**, where "model" is the model that wrote the diagnosis
+  (`agent_run.model_id`). Results from different models are never pooled.
+- Everything is computed from the harness's internal run table (§10): one row per
+  (case, model, arm, variant, run, attempt). Primary analysis uses **attempt 1** for every arm, because
   the first diagnosis is shared across arms (task 2.6). Retry-loop results (final attempt) are a
   separate, labelled analysis.
 - Repeated runs (the `--repeats` subset) are not pooled into the primary analysis. How they are
   summarised is `[TBD: team]`.
 - Arms: agent alone, LLM judge, BARO-agreement filter, OpsPilot (all four read the same shared
   first-pass diagnosis), plus BARO, multi-source BARO and chance (root-cause rankers, no verdict).
+- **Group.** Cases are grouped by `(label.system, label.root_cause_service, label.fault_type)`. This is
+  the unit of the primary bootstrap (§7). The group is read from the label file only.
 
 ## 2. Correctness: AC@1 and AC@3
 
@@ -82,6 +89,8 @@ Let `s*` = `label.root_cause_service` and `t*` = `label.fault_type`. For a submi
   The conditional value (submitted runs only) is reported next to it, never instead of it.
 - `correct_i` in later sections means the primary AC@1 hit for run `i`. Strict variants swap in the
   strict hit and are reported as a sensitivity analysis, not a second primary.
+- For the BARO rankers and chance, AC@k is computed from the ranked service list (§10) in the same way
+  (service level only; they have no fault type, so the strict variants do not apply to them).
 
 ### Valid services (until store v1.1.0)
 
@@ -98,7 +107,10 @@ defines, per case,
   ("non-service answers"). It is not a separate status because the agent harness accepts it in v1.0.0
   (it checks against `cases.services`, which still lists these entities).
 - The same applies to a `ranked_candidates[].service` outside `valid_services`: it can never match.
-- The chance arm draws uniformly from `valid_services` of the case, with the fixed seed (§7).
+- The chance arm draws uniformly from `valid_services` of the case, with a fixed seed (§7).
+- BARO rankers are given `valid_services` as their candidate set (§10); an entity outside it in a ranker
+  output is an input error. Agents still see the unfiltered `cases.services` in v1.0.0, which is a small
+  asymmetry in BARO's favour: `[TBD: team]` whether to accept it or to filter the agent's list too.
 - None of the five entities is a label in `labels/dev_labels.csv` (STORE_SCHEMA.md), so the exclusion
   never removes a correct answer. The harness asserts this and stops if a label is in the excluded set.
 - When store v1.1.0 lands, this set is replaced by `cases.services` and this section is updated in the
@@ -129,30 +141,33 @@ Rules:
    Also reported: the coverage ceiling `c_max = n_submitted / N`, and AC@k over submitted runs only.
 3. **`invalid_submission` is not scored** even though `agent_run.rejected_submission` holds content;
    the field is never read by the harness.
-4. **No record.** The sweep does not save `cost_limit` runs (docs/agent/README.md), and a resumed
-   sweep re-runs them. A split case with no record is counted as non-submitted, status `missing`, and
-   listed in the report. For a frozen dev or held-out result, `missing` should be zero; a non-zero
-   count is a warning in the report, not a silent drop.
+4. **No agent record.** The sweep does not save `cost_limit` runs (docs/agent/README.md), and a resumed
+   sweep re-runs them. A split case with no `agent_run` record is counted as non-submitted, status
+   `missing`, and listed in the report. For a frozen dev or held-out result, `missing` should be zero; a
+   non-zero count is a warning in the report, not a silent drop.
+   **This is different from a missing verifier record** for a diagnosis that *was* submitted, which is a
+   harness error (§9, R5).
 5. **`api_error` and `cost_limit` are not model behaviour.** They count as above (your proposal), but
    whether they are re-run before a result is frozen is `[TBD: team]`. Any re-run policy is decided
    before the result is seen and applies to all models.
 6. **Judge runs.** `judge_run.status` uses the same list. If the agent did not submit, there is nothing
    to judge and the case is already non-submitted for every arm. If the agent submitted but the judge
    did not (`judge_run.status ≠ "submitted"`), the judge arm **abstains** on that case: not accepted,
-   no score, counted in `N`. Judge statuses are tabulated separately from agent statuses.
+   no score, counted in `N`. Judge statuses are tabulated separately from agent statuses. (A submitted
+   diagnosis with no `judge_run` record at all is an error, not an abstain; see §10, adapter B.)
 7. **Accuracy belongs to the diagnosis, not the verifier.** AC@1 and AC@3 are identical across arms that
    share a first-pass diagnosis. Verifier arms change which diagnoses are accepted, not which are right.
 
 ## 4. Acceptance precision and coverage
 
-**Decision `d_i`** for run `i` (case, model):
+**Decision `d_i`** for run `i` (case, model), as it appears in the run table (§10):
 
 | Arm | Field | Mapping |
 |---|---|---|
 | Agent alone | `agent_run.status` | `accept` if submitted, else abstain. The agent has no verdict. |
 | LLM judge | `judge_run.verdict.verdict` | `accept` / `reject` / `not_sure` as given; abstain if `judge_run.status ≠ "submitted"` |
 | OpsPilot | `verdict_record.verdict` where `arm = "opspilot"` and `variant` is null | as given |
-| BARO-agreement filter | `verdict_record.verdict` where `arm = "baro_filter"` | as given |
+| BARO-agreement filter | `verdict_record.verdict` where `arm = "baro_filter"` and `variant` is null | as given |
 
 Join judge to diagnosis via `judge_run.judged_run_id = agent_run.run_id`. Join the verdict record to
 the diagnosis via `verdict_record.diagnosis.run_id = agent_run.run_id`. Abstain is the same as
@@ -174,50 +189,55 @@ Let `A` = set of runs with `d_i = accept`, `N` as in §1.
 - Precision is conditioned on acceptance, so it can look high at tiny coverage. It is always printed
   with coverage and `|A|`.
 - **Matched coverage.** The primary comparison (plan §1, §6) is accepted precision at equal coverage.
-  Because OpsPilot's three-way verdict gives one operating point, matching is defined on the
-  risk–coverage curves in §6, not on verdicts alone.
+  Because a three-way verdict gives one operating point, matching is defined on the risk–coverage
+  curves in §6, not on verdicts alone.
 
 ## 5. Ranking score per arm
 
-A ranking score `s_i` orders runs for the curve in §6. Higher = more likely correct. Only submitted
-runs have one.
+A ranking order orders runs for the curve in §6. Only submitted runs are ranked.
 
-| Arm | Score | Field (exact path) | Range |
+| Arm | Ordering (first key first; higher = ranked earlier) | Exact fields | Range |
 |---|---|---|---|
 | Agent alone | agent confidence in its root cause | `agent_run.diagnosis.root_cause.confidence` | [0, 1] (`diagnosis.v1.json`); equals `ranked_candidates[0].confidence` by Adhi's rule |
 | LLM judge | judge confidence that the diagnosed service is correct | `judge_run.verdict.confidence` | [0, 1] (`judge_verdict.v1.json`) |
-| OpsPilot | verifier score | `verdict_record.score` (`arm = "opspilot"`) | **Undecided (Q10).** Nullable and provisional in the schema |
-| BARO-agreement filter | verifier score | `verdict_record.score` (`arm = "baro_filter"`) | `[TBD: team]`: Q10 is stated for OpsPilot only |
-| BARO, multi-source BARO | none defined | – | accuracy only; curve `[TBD: team]` (depends on what score BARO exposes) |
+| OpsPilot | 1. verdict tier: `accept` > `not_sure` > `reject`; 2. `score`; 3. agent confidence | `verdict_record.verdict`, `verdict_record.score`, then `agent_run.diagnosis.root_cause.confidence` (joined via `verdict_record.diagnosis.run_id`) | `score` is an integer 0..len(`checks`) (Q10, §8) |
+| BARO-agreement filter | same three keys as OpsPilot, with `arm = "baro_filter"` | same | `score` ∈ {0, 1}: its one check is `baro_agreement` |
+| BARO, multi-source BARO | score of the top-ranked service | `ranked[0].score` in the ranker output (§10) | ranker-specific; whether it gets a curve is `[TBD: team]` |
 | Chance | seeded uniform random number per case | none (generated by the harness) | [0, 1); gives a flat expected curve |
 
 Rules:
 
-- **Null score.** If any submitted run of an arm has `score = null`, the harness reports only that arm's
-  single operating point (coverage and precision at its accepts). It does not plot a curve, compute
-  AURC, or substitute 0. This is the state of OpsPilot until Q10 is decided.
+- **Missing score is an error.** `verdict_record.score` is required and non-null under Q10 (§8, §9 R1).
+  A null or missing score in a verifier record stops the harness. The harness never substitutes 0.
 - The agent-alone and judge scores are self-reported by LLMs and may be coarse or bunched (many runs at
-  the same value). Ties are handled in §6; the number of distinct score values is reported per arm.
+  the same value). Ties are handled in §6; the number of distinct ranking values is reported per arm.
 - The judge verdict (`accept`/`reject`/`not_sure`) and the judge confidence are separate outputs.
-  The curve uses the confidence; the operating point uses the verdict.
-- Scores never use the label. Any tuned score parameter is fitted on dev only and frozen at M2.
+  The judge's curve uses the confidence only; its operating point uses the verdict.
+- **Asymmetry to confirm.** The OpsPilot and BARO-filter ordering uses the verdict tier first; the judge's
+  does not (it uses its confidence alone, as decided). Whether the judge should also rank by its own
+  verdict tier first is `[TBD: team]`; the fairness rule (CLAUDE.md §7.7) argues for a decision either way
+  before Stage 1 runs.
+- Scores never use the label. Any tuned parameter is fitted on dev only and frozen at M2.
 
 ## 6. Risk–coverage curves and area under them
 
-For one arm and model, with ranking score `s_i` on submitted runs:
+For one arm and model, order the submitted runs by the arm's ordering from §5. Let a **rank key** be
+the full tuple of ordering values (for OpsPilot: tier, `score`, confidence; for the others a single
+number). For each distinct rank key `κ` (best first), let `S(κ)` = the submitted runs whose key is `κ`
+or better:
 
-- For each distinct score value `τ` (descending), let `S(τ) = {submitted i : s_i ≥ τ}`.
-  - `coverage(τ) = |S(τ)| / N`
-  - `risk(τ) = 1 − (Σ_{i∈S(τ)} correct_i) / |S(τ)|`  (= 1 − precision)
-- The curve is the set of points `(coverage(τ), risk(τ))`, plus the start `coverage = 0`.
-- **Ties** are never split: all runs with the same score enter together, so the curve has a point per
-  distinct score, not per run. No random or file-order tie-break.
-- The curve ends at `c_max = n_submitted / N` because non-submitted runs have no score and are never
-  accepted (§3). It does not extend to coverage 1 unless every run submitted.
+- `coverage(κ) = |S(κ)| / N`
+- `risk(κ) = 1 − (Σ_{i∈S(κ)} correct_i) / |S(κ)|`  (= 1 − precision)
+- The curve is the set of points `(coverage(κ), risk(κ))`, plus the start `coverage = 0`.
+- **Ties** are never split: runs with an identical rank key enter together, so the curve has a point per
+  distinct key, not per run. No random or file-order tie-break.
+- The curve ends at `c_max = n_submitted / N` because non-submitted runs are never ranked or accepted
+  (§3). It does not extend to coverage 1 unless every run submitted.
 
 **Operating point.** For arms with a verdict (judge, OpsPilot, BARO filter) the point
-`(coverage, risk)` of §4 is plotted on top of the curve. It is the arm's actual decision; the curve
-shows what a different threshold would do.
+`(coverage, risk)` of §4 is plotted on top of the curve. For OpsPilot and the BARO filter this point lies
+**on** the curve: the accepts are exactly the best tier, so they form a prefix of the ordering and the
+tier boundary is always a curve point. For the judge it need not lie on the confidence curve.
 
 **Area (AURC).** Lower is better. To compare arms with different `c_max`, areas are taken over the
 **common coverage range** `[0, c_cmp]`:
@@ -226,97 +246,224 @@ shows what a different threshold would do.
 consecutive curve points, risk at the first point extended back to coverage 0), then divided by
 `c_cmp` so it reads as a mean risk.
 
-- `c_cmp = min(c_max)` over the arms and model being compared. Each arm's own `c_max` is printed.
+- `c_cmp = min(c_max)` over the arms and model being compared, computed on the original sample and held
+  fixed in every bootstrap resample. Each arm's own `c_max` is printed.
 - Not normalising by `c_max` would favour arms that submit less; extending the curve past `c_max`
   (treating non-submitted as accepted-wrong) would contradict §3.
 - Reference lines: the chance arm (§5) and the "perfect ranking" curve (all correct runs first),
   both computed with the same code. The perfect curve uses labels and is a plot reference only.
 
 **Precision at matched coverage (primary).** For a target coverage `c`, an arm's matched precision is
-the precision of the smallest set `S(τ)` with `coverage(τ) ≥ c`. Because of ties the realised coverage
+the precision of the smallest set `S(κ)` with `coverage(κ) ≥ c`. Because of ties the realised coverage
 can exceed `c`; it is printed with the result. Two targets:
 
 1. `c*` = coverage target from plan §1, **`[TBD: team]`**. (The "e.g. 50%" in the plan is an example,
-   not a decision, and is not used here.)
+   not a decision, and is not used here.) It is fixed in every bootstrap resample.
 2. `c_ops` = OpsPilot's own accept coverage (§4), so baselines are compared at OpsPilot's operating
    point. In a bootstrap resample, `c_ops` is recomputed on that resample.
 
 If realised coverages of the compared arms differ by more than `[TBD: team]`, the comparison is
 marked "not matched".
 
+**Sensitivity curve for the confidence tie-break.** Because the third key is the agent's own confidence,
+OpsPilot's curve is partly the agent-alone ordering within each (tier, score) cell. So that this can be
+read, OpsPilot and the BARO filter are also plotted with the ordering **(tier, score) only**, with ties
+kept together. This addition is mine, not part of the Q10 decision; it is cheap, and it makes visible how
+much of the curve comes from the verifier and how much from the agent's confidence.
+
 ## 7. Bootstrap confidence intervals
 
 Applies to every metric in this file (AC@1, AC@3, coverage, accepted precision, rates, matched
 precision, AURC).
 
-- **Resampling unit:** the case. Draw `N` case IDs with replacement from the evaluation set (§1),
-  including cases whose runs did not submit. A case brings along all of its runs and labels.
-- **Resamples:** `B = 10,000`.
+- **Primary: cluster (group-level) resampling.** The group of case `i` is
+  `g(i) = (label.system, label.root_cause_service, label.fault_type)`. Let `G` be the number of distinct
+  groups in the evaluation set. Draw `G` groups with replacement; the resampled set is **all cases of
+  the drawn groups** (a group drawn twice contributes its cases twice). The resampled size `N_b` varies
+  by resample, and every metric is recomputed with `N_b` as its denominator. A case brings along all of
+  its runs and labels, including non-submitted ones.
+- **Why primary.** The split is grouped by system × service × fault type (CLAUDE.md §5), and each group
+  holds repeated injections of the same fault. Cases in a group are correlated, so a case-level
+  bootstrap would give intervals that are too narrow. From `labels/dev_labels.csv` at time of writing:
+  the 144 dev cases form 47 groups (44 of size 3, 3 of size 4); the 60 sweep cases form 41 groups
+  (sizes 1 to 3). The harness prints `G` and the group-size distribution with every result.
+- **Sensitivity: case-level resampling.** Draw `N` case IDs with replacement. Reported next to the
+  primary result, labelled as a sensitivity check. The headline CI is the cluster one.
+- **Resamples:** `B = 10,000`, for both.
 - **Interval:** 95% percentile interval: the 2.5th and 97.5th percentiles of the `B` resampled
   values (linear interpolation, numpy's default).
 - **Seed:** one fixed seed. Value `[TBD: team]`, stored in a committed config under `configs/` with a
-  comment saying where it came from (CLAUDE.md §0.3); not hard-coded.
-- **Shared resamples:** the `B × N` index matrix is generated once from the seed and reused for every
-  arm, model and metric. So arms are compared on the same resampled cases.
+  comment saying where it came from (CLAUDE.md §0.3); not hard-coded. The chance arm's seed is a
+  separate config value, also `[TBD: team]`.
+- **Shared resamples:** the group draws (and the case draws for the sensitivity run) are generated once
+  from the seed and reused for every arm, model and metric. So arms are compared on the same resampled
+  cases.
 - **Differences:** a CI on "arm X minus arm Y" (e.g. precision margin over a baseline, at the same
   matched coverage) is the percentile interval of the per-resample differences, not a comparison of two
   separate intervals.
 - **Undefined resamples.** Accepted precision is undefined when `|A| = 0`. Such resamples are left out
   of the percentile calculation, and their number is printed beside the interval. If it is more than
   `[TBD: team]`, no CI is reported for that metric.
+- **Too few groups.** For a subset (e.g. one system, or RE3 only) with fewer than `[TBD: team]` groups,
+  no cluster CI is reported, only the point estimate and the group count.
 - **Point estimate** is computed on the original sample, not the bootstrap mean.
 - Per-system and per-dataset (RE2/RE3, OB/SS/TT) breakdowns, if reported, are bootstrapped within the
-  subset and labelled as such.
+  subset (by group) and labelled as such.
 
-**Limitation to state in the report.** Case-level resampling treats cases as independent. The labels
-file has a `repetition` column (the same service and fault injected repeatedly), and the split is
-grouped by system × service × fault type, so cases within a group are correlated. Case-level CIs are
-then probably too narrow. A group-level (cluster) bootstrap would address this; whether to report it as
-a secondary is `[TBD: team]`.
+## 8. Q10: the OpsPilot verifier score — DECIDED, pending team sign-off
 
-## 8. Open question Q10: the OpsPilot verifier score
+Q10 (`docs/verifier/verifier_interfaces.md` §6A): a three-way verdict gives one operating point, not a
+curve, so the verifier needs a score to order its output. Owners: Rohit (schema, verifier) and Sonika
+(metric).
 
-`verdict_record.score` is `null` in schema v1 ("PROVISIONAL (open question Q10)"). A three-way verdict
-is one operating point; the curve needs an ordering. Owner: Rohit (schema and verifier) with Sonika
-(metric). **No option is chosen here.**
+**Decision (Sonika, 2026-11-09; the team has not signed off yet):**
 
-**Requirements any option must meet** (from §5–6): defined for every submitted run, not only accepted
-ones (otherwise the curve stops at the accept coverage); deterministic and replayable (VERDICT_RECORD.md
-replay rule); computed without labels; a documented range written into the schema and
-`verdict_record.score` filled in (a schema-doc update, version bump if the type changes).
+1. `verdict_record.score` is set on **every** record, as an integer: the number of entries in
+   `checks[]` whose `status` is `pass`. Range 0..`len(checks)`. `fail` and `abstain` both count as not
+   passed. This applies to both of Rohit's arms; a `baro_filter` record has one check, so its score is
+   0 or 1.
+2. The ranking for the risk–coverage curve is lexicographic: **verdict tier** (`accept` > `not_sure` >
+   `reject`), then **`score`**, then **`agent_run.diagnosis.root_cause.confidence`** (§5, §6).
+3. The ordering is computed by the harness, not stored in the record.
 
-| | Option A: fraction of checks passed | Option B: dev-fitted weighted combination | Option C: continuous check margins |
+This is Option A of the three I laid out earlier (fraction of checks passed), as a count, with the
+agent's confidence as the final tie-break. Options B (dev-fitted weights) and C (continuous margins)
+are not used.
+
+**Consequences, so they are on the record:**
+
+- Few distinct values: with N checks the score has N+1 values (e.g. 7 for 6 checks), so within a verdict
+  tier most of the ordering comes from the agent's confidence. That is why §6 adds the
+  (tier, score)-only sensitivity curve.
+- The equal weighting of checks is a convention, not a measurement.
+- A count is comparable across records only if the same checks appear in each. VERDICT_RECORD.md says
+  `checks[]` "holds only the checks that actually ran". If a check can be left out of one record and not
+  another, scores are not comparable. Either `checks[]` always lists every configured check (with
+  `abstain` where it cannot run), or the score is normalised. **Open, owner Rohit (§11).**
+- The score changes between Stage 1 (checks 1–3) and the full set. Curves are only compared within one
+  verifier version (`verdict_record.versions.verifier_version`).
+- Requirements on the verifier that follow are in §9, R1–R2.
+
+## 9. Input requirements on the verifier's records
+
+What the harness needs from `verdict_record` files. These are requests to Rohit (shared interface,
+CLAUDE.md §4); the schema, the validator and `docs/verifier/VERDICT_RECORD.md` change together and the
+version is bumped as that file's "Changing this schema" section says. Sonika is told before merge.
+
+| # | Requirement | Fields | Harness behaviour |
 |---|---|---|---|
-| **What** | `pass` count over checks that ran (`verdict_record.checks[].status`); a rule for `abstain` is needed (count as not passed, or leave out of the denominator) | Weights per check status, fitted on dev (e.g. a logistic fit of `correct_i`), frozen at M2 | Each check reports how far its measured statistic is from its threshold; combine (e.g. the smallest or the mean normalised margin) |
-| **Needs from the schema** | Nothing new: uses `checks[].status` | Nothing new in the record; adds fitted weights to `configs/verifier.toml` | A per-check numeric field, which `check_result` does not have: a schema change (bump, Rohit's interface) |
-| **Pros** | Simplest; no tuning; easy to audit and replay; keeps the verifier label-free | Finer ordering; can be read as a probability; can weight strong checks more | Many distinct values, so smooth curve and well-resolved AURC; reflects how robustly supported a claim is |
-| **Cons** | At most about 7 distinct values (6 checks), so a coarse staircase with many ties; equal weights are arbitrary; the score scale changes between Stage 1 (checks 1–3) and the full set; the `abstain` rule changes the ordering | Uses labels, so it is no longer purely rule-based; 144 correlated dev cases risk overfitting; more parameters to freeze at M2; the judge gets no equivalent fitting (fairness, CLAUDE.md §7.7) | Thresholds are undecided (task 2.9), so margins are undefined now; margins on different checks have different scales and need normalising; heavier to audit; larger change to every check |
+| **R1** | **Score is set on every record**, an integer equal to the count of `checks[]` with `status = "pass"`, and `0 ≤ score ≤ len(checks)`. The schema type changes from `number \| null` to `integer`, minimum 0, no `null`. The validator gets a rule that `score` equals the count of passed checks. The description "orders accepted diagnoses" is replaced: the score is defined for reject and not_sure records too. | `verdict_record.score`, `verdict_record.checks[].status` | A null, missing, non-integer or inconsistent score stops the harness, listing the record. |
+| **R2** | **Ordering is not stored.** The harness builds the key (verdict tier, `score`, `agent_run.diagnosis.root_cause.confidence`). The verifier does not write the confidence into its record. | `verdict_record.verdict`, `.score`; `agent_run.diagnosis.root_cause.confidence` via the join | The harness fails if the joined agent run has no confidence. |
+| **R3** | **One record per attempt.** Every diagnosis attempt the verifier judges gets its own record, with `diagnosis.attempt = k`, including attempts the router sends back. `retries[]` is history only; the harness never takes the verdict of attempt k from a later record's `retries[]`. | `verdict_record.diagnosis.attempt`, `.diagnosis.run_id`, `.retries[]` | The primary analysis reads the `attempt = 1` record. Cross-check: for a record with `retries`, each `retries[j].verdict` equals the `verdict` of that attempt's own record; a mismatch is an error. |
+| **R4** | **Replays are stored separately** from original records (location `[TBD: Rohit]`, task 2.4). The replay comparison (all fields except `produced_at`) stays Rohit's. | `verdict_record.produced_at` | The harness is given explicit input directories and never the replay one. |
+| **R5** | **Uniqueness and completeness.** The key is `(case_id, arm, variant, diagnosis.run_id, diagnosis.attempt)`, with an absent `variant` treated as null. For every submitted agent diagnosis in the evaluation set there must be a record for each verifier arm (main variant). | `verdict_record.case_id`, `.arm`, `.variant`, `.diagnosis.run_id`, `.diagnosis.attempt` | **Duplicate key: error**, naming both files (never "keep first"). **Missing record for a submitted diagnosis: harness error**, never an abstain. A verifier crash is fixed and re-run. A variant record is required only for the variant analysis being run (e.g. `baro_onset`, task 3.3). |
+| **R6** | **Join consistency.** A record must agree with the agent run it points to. | `verdict_record.case_id` = `agent_run.case_id`; `.diagnosis.model_id` = `agent_run.model_id`; `.diagnosis.attempt` = `agent_run.attempt`; `.versions.diagnosis_schema_version` = `agent_run.diagnosis_schema_version` | A mismatch, a record whose `diagnosis.run_id` matches no agent run, or a record for an agent run whose `status ≠ "submitted"`, is an error. |
 
-**Considerations across options**
+Not required, and not asked of Rohit: the router mapping from check statuses to verdict (Q8), the retry
+cap (Q9), and the thresholds (task 2.9).
 
-- **Tie-breaking by agent confidence.** Any coarse score (mainly A) could be refined by
-  `root_cause.confidence`. That makes OpsPilot's curve partly the agent-alone curve, which blurs the
-  comparison the project is about. If used, it must be stated and a no-tie-break version reported.
-- **Gating.** Whether `reject` and `not_sure` runs also get a score (full-ranking curve) or only
-  accepted ones do (curve ends at the accept coverage). The first needs a score for every verdict.
-- **Same question for the BARO-agreement filter** (`verdict_record.score` with `arm = "baro_filter"`),
-  and for what BARO exposes as a score.
-- **Timing.** The choice must be made and any tuning frozen before M2; for tuned options it must be
-  recorded before the dev dry run (task 2.10).
+## 10. Internal run table and per-source adapters
 
-## 9. Open items (all `[TBD: team]`)
+### Run table
+
+The harness turns every source into one table. It contains **no labels**, so adapters can run before the
+labels are opened. Correctness is joined afterwards (§2).
+
+Grain: one row per `(case_id, model_id, arm, variant, run_id, attempt)`. The primary analysis keeps
+`attempt = 1`. Columns requested are the first eight; the last three are additions I need.
+
+| Column | Meaning |
+|---|---|
+| `case_id` | Case, from the split file |
+| `model_id` | The model that wrote the diagnosis (`agent_run.model_id`). `none` for model-independent arms (BARO rankers, chance), which are reported once and overlaid on each model's results |
+| `arm` | `agent_alone`, `llm_judge`, `opspilot`, `baro_filter`, `baro`, `baro_multi_source`, `chance` |
+| `variant` | `null` for the main version; otherwise the ablation name (`verdict_record.variant`) |
+| `run_id` | `agent_run.run_id` of the diagnosis judged (for `agent_alone`, `llm_judge`, `opspilot`, `baro_filter`); the ranker's run ID for BARO rankers; a harness-generated ID for chance |
+| `status` | Run status of the arm's own source run (see adapters), or `missing` |
+| `decision` | `accept`, `reject`, `not_sure`, `abstain`, or `none` (arms with no verdict: BARO rankers, chance) |
+| `score` | The arm's native score (§5): confidence for agent alone and judge, the integer `score` for verifier arms, the top-ranked service's score for BARO rankers, the random number for chance. `null` when not ranked |
+| `attempt` *(addition)* | Attempt number of the diagnosis judged; 1 for rankers and chance. Needed for the de-duplication key |
+| `agent_confidence` *(addition)* | `agent_run.diagnosis.root_cause.confidence`; the third ordering key |
+| `judge_model_id` *(addition)* | `judge_run.judge_model_id` for `llm_judge` rows, else null. Judges are run with the same models as the agents, so the author model and the judge model can differ |
+
+Every `(case in split) × (model) × (arm)` has exactly one attempt-1 row. A diagnosis that was not
+submitted yields an `abstain` row with `score = null` for every arm, so all arms share `N`.
+
+### Adapters (one per source)
+
+Common rules: adapters are label-free; they read only the fields listed; a duplicate key is an error
+(§9 R5); a join failure is an error, not a dropped row.
+
+| Adapter | Reads | Emits | Errors |
+|---|---|---|---|
+| **A. `agent_alone`** | `agent_run`: `case_id`, `run_id`, `attempt`, `model_id`, `status`, `diagnosis.root_cause.confidence` | One row per (case, model). `status = agent_run.status`; `decision = accept` if submitted else `abstain`; `score = agent_confidence = root_cause.confidence` if submitted else null. A split case with no record: `status = missing`, `abstain` (§3 rule 4) | Duplicate key |
+| **B. `llm_judge`** | `judge_run`: `judged_run_id`, `judge_model_id`, `status`, `verdict.verdict`, `verdict.confidence`; plus adapter A's rows | One row per submitted agent diagnosis. `status = judge_run.status`; `decision = verdict.verdict` if the judge submitted, else `abstain`; `score = verdict.confidence`. For a non-submitted diagnosis, an `abstain` row with the agent's status | A submitted diagnosis with no `judge_run` (an extension of R5 to the judge, not in your decision); `judged_run_id` matching no agent run |
+| **C. `opspilot`, `baro_filter`** | `verdict_record` (main variant `variant` null; non-null variants emit their own rows with `variant` set); `agent_run` for `status` and confidence | One row per record. `decision = verdict`, `score = score`, `status = agent_run.status` (always `submitted` if a record exists), `attempt = diagnosis.attempt`. For a non-submitted diagnosis, an `abstain` row with the agent's status and no record expected | All of §9 R1, R3, R5, R6 |
+| **D. `baro`, `baro_multi_source`** | BARO ranker output (format below) | One row per case, `model_id = none`, `decision = none`, `score = ranked[0].score`, `status = ok`. AC@k from `ranked[].service` | A split case with no ranker output, a service outside `valid_services`, or a malformed list (an error: the rankers are deterministic and have no run failures to hide behind) |
+| **E. `chance`** | `valid_services` per case (§2); the chance seed | One row per case, `model_id = none`, `decision = none`. A seeded draw of 3 distinct services from `valid_services` (fewer if the case has fewer) gives the ranked list; the first is the answer. `score` = a seeded uniform number | A case with no valid services |
+
+Notes:
+
+- The OpsPilot and BARO-filter rows for retry attempts (`attempt > 1`) are kept in the table but only
+  used in the retry-loop analysis (§1).
+- The agreement rule inside the BARO-agreement filter (top-1, top-k, or with fault type; Q7) is Rohit's
+  and is **not** defined here. The ranker output only has to give him what he needs.
+
+### BARO ranker-output format (proposal)
+
+No BARO code is in the repo and the plans do not say where it comes from (Rohit's notes Q7(c), I11), so
+this is the harness's **input** format. Turning BARO's own output into it is the producer's job. Owner:
+`[TBD: team]`; for review by Rohit and Pavani. It is not yet a schema file, and I have not seen BARO's
+real output.
+
+```json
+{
+  "schema_version": "1.0.0",
+  "case_id": "re2-tt-004",
+  "ranker": "baro",
+  "implementation": {"name": "…", "version": "…", "source_tables": ["simple_metrics"]},
+  "config_sha256": "<64 hex characters>",
+  "ranked": [
+    {"rank": 1, "service": "…", "score": 0.0},
+    {"rank": 2, "service": "…", "score": 0.0},
+    {"rank": 3, "service": "…", "score": 0.0}
+  ],
+  "produced_at": "2026-11-09T12:00:00+00:00"
+}
+```
+
+Rules the harness checks:
+
+- `ranker` is `baro` or `baro_multi_source` (chance is generated by the harness and has no file).
+- `ranked` has at least 3 entries (or every service in `valid_services`, if fewer). Ranks are 1, 2, 3, …
+  in order; scores are non-increasing, with the ranker's own tie-break already applied. Higher means
+  more likely the root cause.
+- Every `service` is in the case's `valid_services` (§2) and appears once. Only services are ranked;
+  there is no fault type, so the strict AC variants do not apply.
+- `implementation` records exactly which code and which store tables produced the file;
+  `config_sha256` is the hash of its config, as for the verdict record, so a result can be replayed.
+- No labels, no raw RCAEval folder names, no use of test data before M2.
+- `case_id` must be in the split being evaluated.
+
+## 11. Open items (all `[TBD: team]` unless an owner is named)
 
 | Item | Used in |
 |---|---|
+| Team sign-off on the Q10 decision | §8 |
+| Fixed check set per record, or a normalised score (owner: Rohit) | §8, §9 |
+| Location of replay records (owner: Rohit) | §9 R4 |
 | Coverage target `c*` (plan §1) | §6 |
 | Coverage-matching tolerance | §6 |
-| Bootstrap seed value and the config file that holds it | §7 |
+| Bootstrap seed value and the config file that holds it; chance seed | §7 |
 | Cut-off for undefined-precision resamples | §7 |
-| Secondary cluster bootstrap: yes or no | §7 |
+| Minimum number of groups for a cluster CI | §7 |
 | Re-run policy for `api_error` and `cost_limit` | §3 |
 | Summary of repeated runs | §1 |
-| Verifier score definition (Q10), also for the BARO filter | §5, §8 |
-| Score for BARO and multi-source BARO | §5 |
+| Judge ranked by verdict tier first, as the verifiers are, or by confidence alone | §5 |
+| Whether to keep the (tier, score)-only sensitivity curve (my addition) | §6 |
+| Score and curve for BARO and multi-source BARO | §5 |
+| BARO ranker-output format, its owner, and where BARO comes from | §10 |
+| Valid-services asymmetry between BARO (filtered) and agents (unfiltered) | §2 |
 | Sign-off on service-only as the primary AC match | §2 |
 | Success thresholds: precision margin, poisoned false-accept ceiling, RQ3 margin | plan §1 |
 
