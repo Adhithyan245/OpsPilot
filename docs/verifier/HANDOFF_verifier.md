@@ -10,6 +10,7 @@ verifier depends on is [verifier_interfaces.md](verifier_interfaces.md).
 | Item | State |
 |---|---|
 | Interface mapping (schema, tools, store, plan definitions) | **Done:** [verifier_interfaces.md](verifier_interfaces.md) |
+| Check definitions | **DRAFT, awaiting team confirmation:** [check_definitions_draft.md](check_definitions_draft.md) (checks 1, 2, 3, 4, 5, 7; proposal wording where the plans are silent, per amended V1). No check code |
 | Local setup (venv, tests, one dev case ingested) | Done on Rohit's machine: `pytest -q` → 55 passed, 10 skipped; `re2-tt-004` ingested in 7.1 s |
 | One real diagnosis on a dev case | **Not run yet.** Checked 2026-11-08: no stored sweep diagnoses exist (no `data/runs/` locally, nothing in git on `origin/dev` or `origin/main`; docs/agent/README.md says tasks 0.6 and 1.4 have "not yet run on a real case"). Rohit is asking Adhi before any paid run |
 | Test fixtures for the verifier | **Done, hand-made:** three diagnoses for `re2-tt-004` in `tests/fixtures/verifier/` (correct, wrong service, nonexistent evidence ID), checked by `tests/test_verifier_fixtures.py`. **They are hand-written, not agent output. Replace them with real run records once Adhi runs the agent (task 0.6).** |
@@ -83,7 +84,8 @@ The questions for Rohit (Q1–Q11) and the plan-vs-code findings (I1–I12) are 
 
 | ID | Date | Decision | By |
 |---|---|---|---|
-| V1 | 2026-11-08 | **docs/PROJECT_PLAN.md and docs/TEAM_PLAN.md are the source of truth for all verifier definitions:** checks 1, 2, 3, 4, 5 and 7, the BARO-agreement filter and the router's verdict types. The proposal PDF (`docs/OpsPilot_Proposal.pdf`) is background only. Where the plans leave something undefined, it is listed as an open question and asked, not filled from the proposal. | Rohit ("the team has moved on from the proposal") |
+| V1 (amended) | 2026-11-08 | **docs/PROJECT_PLAN.md and docs/TEAM_PLAN.md are the source of truth wherever they define something:** checks 1, 2, 3, 4, 5 and 7, the BARO-agreement filter and the router's verdict types. **Where the plans are silent (checks 1, 2, 3, 5 and 7), the proposal's check descriptions are used as a DRAFT only, for the team to confirm:** [check_definitions_draft.md](check_definitions_draft.md). Nothing in that draft is decided until the team confirms it. Anything neither the plans nor the proposal settle stays an open question. | Rohit |
+| V1 (original, superseded) | 2026-11-08 | The plans are the source of truth for all verifier definitions; the proposal PDF is background only; gaps are asked, not filled from the proposal. | Rohit ("the team has moved on from the proposal") |
 | V2 | 2026-11-08 | Verifier workstream docs live in `docs/verifier/`, following `docs/agent/` and `docs/data/`. | Rohit |
 
 V1 is recorded here as Rohit's workstream decision. If it should bind the whole team, it belongs in
@@ -92,5 +94,5 @@ V1 is recorded here as Rohit's workstream decision. If it should bind the whole 
 ## Next step
 
 1. No paid runs for now (Rohit, 2026-11-08). Ask Adhi whether he has a real run record for a dev case; when one exists, add it next to the hand-made fixtures.
-2. Get answers to Q1–Q3, Q7 and Q8–Q10, then draft the verdict-record schema v1 (task 0.4) for Sonika.
+2. Take [check_definitions_draft.md](check_definitions_draft.md) to the team for confirmation (it also covers Q1–Q6 and the check-3 symptom-onset question). Get answers to Q7–Q10, then draft the verdict-record schema v1 (task 0.4) for Sonika.
 3. Prototype checks 1 and 3 on the fixtures (TP week 1), then check 2 and the BARO-agreement filter (task 1.6).

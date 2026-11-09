@@ -8,10 +8,11 @@ This page maps every interface the verifier depends on: the diagnosis schema (Ad
 plans say about the verifier's own checks and where the plans leave gaps.
 
 **Sources of truth.** Definitions come from [docs/PROJECT_PLAN.md](../PROJECT_PLAN.md) and
-[docs/TEAM_PLAN.md](../TEAM_PLAN.md) only, each with a section citation. The proposal PDF
-(`docs/OpsPilot_Proposal.pdf`) is background only (decision V1 in
-[HANDOFF_verifier.md](HANDOFF_verifier.md)). Where the plans are silent, section 6 lists it as an
-open question. The gap is **not** filled from the proposal.
+[docs/TEAM_PLAN.md](../TEAM_PLAN.md) only, each with a section citation. Where the plans are
+silent, section 6 lists it as an open question. Under decision V1 (amended, in
+[HANDOFF_verifier.md](HANDOFF_verifier.md)), the proposal's descriptions of checks 1, 2, 3, 5 and 7
+are collected separately as a **DRAFT for team confirmation** in
+[check_definitions_draft.md](check_definitions_draft.md). This page uses only the plans.
 
 Everything in sections 1–4 was checked against the code on `dev`. The examples in section 2 come
 from real calls on dev case `re2-tt-004`.
@@ -329,10 +330,12 @@ without spans.
 | I11 | **The plans don't define BARO itself or where it comes from** (see Q7). `simple_metrics` is marked "Used by BARO" in the store schema, but no BARO code exists. | Rohit |
 | I12 | **Fixed decoding is impossible for the Anthropic models** (`configs/agent.toml [decoding]`). Verdicts are deterministic, but the diagnoses they verify are not; replay must use stored diagnoses, not re-run the agent. | Rohit (task 2.4 design) |
 
-### C. Proposal versus plan (background only, per decision V1)
+### C. Proposal versus plan (per decision V1, amended)
 
 The proposal PDF differs from the plans in several places. Listed so nobody builds from the PDF
 by mistake: it treats OpenRCA 2.0 as a main dataset (cut, D1); it describes seven checks, including
 check 6 (out of scope, PP §2); it uses a split stratified by system and fault type (the plan groups
 by system × service × fault type, CM §5); it has no BARO-agreement filter, no Gate 1 and no
-frontier sweep. Its descriptions of checks 1–7 are **not** used here.
+frontier sweep. Its descriptions of checks 1–7 are **not** used on this page. Where the plans are
+silent, they appear as a DRAFT in [check_definitions_draft.md](check_definitions_draft.md), which
+also marks where the plan overrides the proposal (check 4: directed, spans only).
