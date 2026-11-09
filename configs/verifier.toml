@@ -1,0 +1,8 @@
+# Verifier and router settings (owner: Rohit). CLAUDE.md rule 0.3: no hidden numbers.
+#
+# Every threshold the checks, the router and the BARO-agreement filter use goes in this file,
+# with a comment saying where it came from. None are set yet: they are [NEEDS] in the plans and
+# are tuned on the dev split only at task 2.9, then frozen at M2.
+#
+# The verdict record stores a hash of this file's parsed contents
+# (opspilot.verifier.record.config_hash), so comment-only edits do not change the hash.

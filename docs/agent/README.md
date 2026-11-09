@@ -25,8 +25,8 @@ Prerequisites: Pavani's store built under `data/store/` (see [docs/data/DATA_SET
 and Anthropic credentials (`ANTHROPIC_API_KEY`, or an `ant auth login` profile).
 
 ```bash
-# Smoke test: one model, 1 dev case, $1 limit (checked after every request), roster not yet frozen
-python -m opspilot.agent sweep --models opus-5.5 --limit 1 --max-cost-usd 1 --allow-unfrozen
+# Gate 0 run: one model, one named dev case, $1 limit (checked after every request), roster not yet frozen
+python -m opspilot.agent sweep --models opus-5.5 --case re2-tt-004 --max-cost-usd 1 --allow-unfrozen
 
 # Full Stage 1 sweep (after the roster is frozen and Gate 1 rules are signed off)
 python -m opspilot.agent sweep --models opus-5.5 sonnet-5.5 --max-cost-usd <budget>

@@ -1,0 +1,33 @@
+# Verifier fixtures (hand-made)
+
+**These are hand-written diagnoses, not agent output.** Rohit wrote them on 2026-11-08 so the
+verifier can be built and tested before any paid agent run. Replace them with real run records
+once Adhi has run the agent on a dev case (task 0.6). See `docs/verifier/HANDOFF_verifier.md`.
+
+All three are for dev case `re2-tt-004` (RE2, Train Ticket). They validate against diagnosis
+schema v1.0.0 (`schemas/diagnosis.v1.json`), including the semantic rules. `produced_by` is left
+out on purpose because no model produced them. Confidence values are arbitrary, picked by hand.
+
+Dev label (`labels/dev_labels.csv`): root cause `ts-order-service`, fault `disk`.
+Alert: `ts-ui-dashboard` at 2024-01-23T04:48:01Z.
+
+| File | What it is | What is true in the store |
+|---|---|---|
+| `re2-tt-004.correct.json` | Matches the dev label: `ts-order-service` / `disk` | Every cited ID exists. `container-fs-writes-bytes-total` first exceeds its baseline p95 (≈2.24e5) at 04:48:06 (`M/1159008`, ≈1.04e7). Block I/O peaks at ≈1.6e10 (`M/1151024`) against a p95 of ≈2.24e7 (`B/888`). `E/64` is a real `entry_call` edge `ts-ui-dashboard → ts-order-service`. |
+| `re2-tt-004.wrong_service.json` | Wrong root cause: `ts-route-service` / `cpu` | Every cited ID exists, but the claim overstates them: post-alert mean CPU is ≈4.73 against a baseline mean of ≈4.65 (`B/1161`, about 0.15 std above); the peak (`M/1540958`, ≈5.51) is only just above p95 (≈5.38). The path `ts-route-service → ts-travel-service → ts-ui-dashboard` is real (`E/46`, `E/67`). |
+| `re2-tt-004.nonexistent_evidence.json` | Same as `correct`, except claim `c1` cites `re2-tt-004/M/9999999` instead of `M/1159008` | That ID matches the evidence-ID pattern and the case, but no such row exists (max metrics `seq` in this case is 2264977). It is the only unresolved ID. |
+
+No expected verdicts are given here: the plans don't define checks 1, 2, 3, 5 and 7 or the router
+mapping yet (questions Q1–Q10 in `docs/verifier/verifier_interfaces.md`).
+
+`tests/test_verifier_fixtures.py` checks all of the above. Its store-dependent tests skip unless
+`re2-tt-004` is ingested locally.
+
+## Verdict-record examples
+
+`verdict_record.valid.json` and `verdict_record.invalid.json` are hand-made examples of the
+verdict-record schema v1 (`schemas/verdict_record.v1.json`, doc `docs/verifier/VERDICT_RECORD.md`).
+They are **shape-only**: run IDs and model ID are placeholders, and the check results, verdict and
+retry are made up, not expected outputs of any check. The invalid one has three schema errors:
+`arm` is missing, `verdict` is `accepted`, and `check_id` is `check6`.
+`tests/test_verdict_record.py` checks both.
