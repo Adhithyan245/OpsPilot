@@ -1,0 +1,98 @@
+# Handoff: verifier and router workstream (Rohit)
+
+**Last updated:** 2026-11-08. **Branch:** `rohit/setup` (based on `origin/dev` at `b099319`; nothing pushed yet).
+
+Read this first if you are picking up the verifier work. The technical map of everything the
+verifier depends on is [verifier_interfaces.md](verifier_interfaces.md).
+
+## Status
+
+| Item | State |
+|---|---|
+| Interface mapping (schema, tools, store, plan definitions) | **Done:** [verifier_interfaces.md](verifier_interfaces.md) |
+| Check definitions | **DRAFT, awaiting team confirmation:** [check_definitions_draft.md](check_definitions_draft.md) (checks 1, 2, 3, 4, 5, 7; proposal wording where the plans are silent, per amended V1). No check code |
+| Local setup (venv, tests, one dev case ingested) | Done on Rohit's machine: `pytest -q` → 55 passed, 10 skipped; `re2-tt-004` ingested in 7.1 s |
+| One real diagnosis on a dev case | **Not run yet.** Checked 2026-11-08: no stored sweep diagnoses exist (no `data/runs/` locally, nothing in git on `origin/dev` or `origin/main`; docs/agent/README.md says tasks 0.6 and 1.4 have "not yet run on a real case"). Rohit is asking Adhi before any paid run |
+| Test fixtures for the verifier | **Done, hand-made:** three diagnoses for `re2-tt-004` in `tests/fixtures/verifier/` (correct, wrong service, nonexistent evidence ID), checked by `tests/test_verifier_fixtures.py`. **They are hand-written, not agent output. Replace them with real run records once Adhi runs the agent (task 0.6).** |
+| Verdict-record schema v1 (task 0.4) | Not started |
+| Checks 1–3 prototype, BARO-agreement filter (task 1.6) | Not started. Blocked on the definitions (Q1–Q3, Q7 in the interfaces doc) |
+| Checks 4, 5, 7, router, audit/replay (tasks 2.1–2.4) | Not started (Stage 2, after Gate 1) |
+
+## What's on dev
+
+Nothing from this workstream yet. `src/opspilot/verifier/`, `router/` and `audit/` contain only empty
+`__init__.py` files. These docs, the fixtures and their test are in PR
+[Adhithyan245/OpsPilot#1](https://github.com/Adhithyan245/OpsPilot/pull/1) (`rohit/setup` → `dev`),
+opened 2026-11-08 and waiting for review by one member of another workstream.
+
+Dependencies already on dev, which the verifier builds on:
+- Adhi: diagnosis schema v1.0.0 (`schemas/diagnosis.v1.json`), tool interface v1.0.0, agent loop, sweep runner.
+- Pavani: evidence store schema v1.0.0, tool backend (`EvidenceTools`, including `get_evidence`), dev/test split (144 / 216).
+
+## How to run it
+
+```bash
+git config core.hooksPath .githooks
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]" && pytest -q
+# Ingest one dev case from the RCAEval zips (free, ~10 s). Zips are in ~/Downloads on Rohit's machine.
+OPSPILOT_RAW_DIR=~/Downloads python -m opspilot.ingest ingest --case-id re2-tt-004 --workers 1
+```
+
+Exploring the evidence (free) and getting a diagnosis (paid) are covered in sections 2 and 4 of
+[verifier_interfaces.md](verifier_interfaces.md). Use dev cases only. `re2-tt-001` is a **test**
+case: don't use it.
+
+## Interfaces I own
+
+| Interface | State | Used by |
+|---|---|---|
+| Verdict record (verdict, per-check results, missing evidence, versions; starts at v1) | Not drafted yet. Will live at `schemas/verdict_record.v1.json` (proposed name) | Sonika |
+| `configs/verifier.toml` for all check thresholds (proposed name, Q11) | Not created | — |
+
+### Tests and a partial store
+
+With only `re2-tt-004` ingested, `pytest -q` gives **2 failures in Pavani's tests**
+(`test_ingest.py::test_trace_path_from_symptom_reaches_services`,
+`test_poison.py::test_every_variant_poisons_every_case`). They skip when no store exists, but once a
+store exists they assume the full one: they pick the first dev OB/SS case, which isn't ingested
+here. That's not a code bug. With no store (as in CI): 60 passed, 14 skipped. With the full store
+built per docs/data/DATA_SETUP.md, they should pass. Before opening a PR, either build the full
+store or run with `OPSPILOT_STORE_DIR` pointing at an empty folder.
+
+## Who's unblocked
+
+Nobody yet: nothing new from this workstream is on dev.
+
+Messages to send now:
+
+- **To Adhi:** "I've mapped your diagnosis schema and tool interface for the verifier (docs/verifier/verifier_interfaces.md). I can't confirm the field-per-check table in DIAGNOSIS_SCHEMA.md until the team defines checks 1, 2, 3, 5 and 7; the plan only names them. Heads-up: if check 1 ends up comparing cited numbers with stored values, the schema has no structured value field, so that would be a v2 change."
+- **To Pavani:** "In re2-tt-004, `cases.services` includes an entity called `ts` next to the real services. Is that a real service or a parsing leftover? The verifier treats `services` as the valid-service list."
+- **To Sonika:** "The verdict-record schema v1 is next on my list. Before I draft it: how should OpsPilot's three-way verdict feed the risk–coverage curve? The plan doesn't say what score orders the accepts."
+- **To the team:** "Recorded decision: PROJECT_PLAN.md and TEAM_PLAN.md are the source of truth for the verifier's checks, the BARO-agreement filter and the router. The proposal PDF is background only. The plan only names checks 1, 2, 3, 5 and 7; we need definitions before task 1.6 (list in docs/verifier/verifier_interfaces.md §6A). Also, PROJECT_PLAN.md still lists OpenRCA 2.0 although D1 cut it."
+
+## Open issues
+
+The questions for Rohit (Q1–Q11) and the plan-vs-code findings (I1–I12) are in
+[verifier_interfaces.md §6](verifier_interfaces.md#6-missing-unclear-or-inconsistent). The ones that block the next tasks:
+
+- **Q1–Q3:** checks 1, 2 and 3 are named in the plan but not defined. These block task 1.6.
+- **Q7:** the BARO-agreement filter's "agreement" rule and BARO source are undefined, and no BARO code exists. Blocks tasks 1.6 and 1.7, and Gate 1 rule G1a.
+- **Q8–Q10:** router mapping, retry count, OpsPilot's risk–coverage score. These shape the verdict record.
+
+## Decisions
+
+| ID | Date | Decision | By |
+|---|---|---|---|
+| V1 (amended) | 2026-11-08 | **docs/PROJECT_PLAN.md and docs/TEAM_PLAN.md are the source of truth wherever they define something:** checks 1, 2, 3, 4, 5 and 7, the BARO-agreement filter and the router's verdict types. **Where the plans are silent (checks 1, 2, 3, 5 and 7), the proposal's check descriptions are used as a DRAFT only, for the team to confirm:** [check_definitions_draft.md](check_definitions_draft.md). Nothing in that draft is decided until the team confirms it. Anything neither the plans nor the proposal settle stays an open question. | Rohit |
+| V1 (original, superseded) | 2026-11-08 | The plans are the source of truth for all verifier definitions; the proposal PDF is background only; gaps are asked, not filled from the proposal. | Rohit ("the team has moved on from the proposal") |
+| V2 | 2026-11-08 | Verifier workstream docs live in `docs/verifier/`, following `docs/agent/` and `docs/data/`. | Rohit |
+
+V1 is recorded here as Rohit's workstream decision. If it should bind the whole team, it belongs in
+`docs/DECISIONS.md`, which needs team agreement.
+
+## Next step
+
+1. No paid runs for now (Rohit, 2026-11-08). Ask Adhi whether he has a real run record for a dev case; when one exists, add it next to the hand-made fixtures.
+2. Take [check_definitions_draft.md](check_definitions_draft.md) to the team for confirmation (it also covers Q1–Q6 and the check-3 symptom-onset question). Get answers to Q7–Q10, then draft the verdict-record schema v1 (task 0.4) for Sonika.
+3. Prototype checks 1 and 3 on the fixtures (TP week 1), then check 2 and the BARO-agreement filter (task 1.6).
