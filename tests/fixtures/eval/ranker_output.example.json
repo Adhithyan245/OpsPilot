@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0.0",
+  "case_id": "example-case-001",
+  "ranker": "baro",
+  "variant": null,
+  "ranked": [
+    {"service": "service-b", "score": 0.91},
+    {"service": "service-a", "score": 0.40},
+    {"service": "service-c", "score": 0.40},
+    {"service": "service-d", "score": 0.05}
+  ],
+  "onset_ts": "2026-01-01T12:00:00+00:00",
+  "status": "ok",
+  "versions": {
+    "ranker_version": "0.0.0-example",
+    "config_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "store_schema_version": "0.0.0-example"
+  },
+  "produced_at": "2026-01-01T12:05:00+00:00"
+}
