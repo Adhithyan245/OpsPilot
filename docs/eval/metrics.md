@@ -55,7 +55,7 @@ nothing about its contents. The harness never reads the sealed test labels befor
   summarised is `[TBD: team]`.
 - Arms: agent alone, LLM judge, BARO-agreement filter, OpsPilot (all four read the same shared
   first-pass diagnosis), plus BARO, multi-source BARO and chance (root-cause rankers, no verdict).
-- **Group.** Cases are grouped by `(label.system, label.root_cause_service, label.fault_type)`. This is
+- **Group.** Cases are grouped by `(label.dataset, label.system, label.root_cause_service, label.fault_type)`. This is
   the unit of the primary bootstrap (§7). The group is read from the label file only.
 
 ## 2. Correctness: AC@1 and AC@3
@@ -278,7 +278,7 @@ Applies to every metric in this file (AC@1, AC@3, coverage, accepted precision, 
 precision, AURC).
 
 - **Primary: cluster (group-level) resampling.** The group of case `i` is
-  `g(i) = (label.system, label.root_cause_service, label.fault_type)`. Let `G` be the number of distinct
+  `g(i) = (label.dataset, label.system, label.root_cause_service, label.fault_type)`. Let `G` be the number of distinct
   groups in the evaluation set. Draw `G` groups with replacement; the resampled set is **all cases of
   the drawn groups** (a group drawn twice contributes its cases twice). The resampled size `N_b` varies
   by resample, and every metric is recomputed with `N_b` as its denominator. A case brings along all of
