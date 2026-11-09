@@ -28,6 +28,9 @@ mapping yet (questions Q1–Q10 in `docs/verifier/verifier_interfaces.md`).
 `verdict_record.valid.json` and `verdict_record.invalid.json` are hand-made examples of the
 verdict-record schema v1 (`schemas/verdict_record.v1.json`, doc `docs/verifier/VERDICT_RECORD.md`).
 They are **shape-only**: run IDs and model ID are placeholders, and the check results, verdict and
-retry are made up, not expected outputs of any check. The invalid one has three schema errors:
+router action are made up, not expected outputs of any check. Schema version 1.1.0. The invalid one has three schema errors:
 `arm` is missing, `verdict` is `accepted`, and `check_id` is `check6`.
 `tests/test_verdict_record.py` checks both.
+
+`joinable/re2-tt-004/` holds a hand-made, mutually consistent agent run + judge run + verdict records
+set for testing the evaluation harness end to end; see its README.

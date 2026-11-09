@@ -1,16 +1,28 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "case_id": "re2-tt-004",
-  "diagnosis": {"run_id": "example-run-1", "attempt": 1, "model_id": "example-model"},
+  "diagnosis": {
+    "run_id": "example-run-1",
+    "attempt": 1,
+    "model_id": "example-model",
+    "previous_run_id": null
+  },
   "verdict": "accepted",
-  "score": null,
+  "score": 1,
   "checks": [
-    {"check_id": "check6", "status": "pass",
-     "reason": "Illustrative: check 6 is out of scope this term.",
-     "evidence_ids_used": [], "missing_evidence": []}
+    {
+      "check_id": "check6",
+      "status": "pass",
+      "reason": "Illustrative: check 6 is out of scope this term.",
+      "evidence_ids_used": [],
+      "missing_evidence": []
+    }
   ],
   "missing_evidence": [],
-  "retries": [],
+  "router": {
+    "action": "final",
+    "feedback": null
+  },
   "versions": {
     "verifier_version": "0.1.0",
     "verifier_config_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",

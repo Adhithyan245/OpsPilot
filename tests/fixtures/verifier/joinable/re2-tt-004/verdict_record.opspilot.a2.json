@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.1.0",
+  "case_id": "re2-tt-004",
+  "arm": "opspilot",
+  "variant": null,
+  "diagnosis": {
+    "run_id": "example-agent-run-a2",
+    "attempt": 2,
+    "model_id": "example-model",
+    "previous_run_id": "example-agent-run-a1"
+  },
+  "verdict": "accept",
+  "score": 3,
+  "checks": [
+    {
+      "check_id": "check1",
+      "status": "pass",
+      "reason": "Illustrative: every cited ID resolves and was returned by a tool call.",
+      "evidence_ids_used": [
+        "re2-tt-004/M/1159008",
+        "re2-tt-004/B/894",
+        "re2-tt-004/M/1150362",
+        "re2-tt-004/M/1151024",
+        "re2-tt-004/B/888",
+        "re2-tt-004/E/64"
+      ],
+      "missing_evidence": []
+    },
+    {
+      "check_id": "check2",
+      "status": "pass",
+      "reason": "Illustrative: fs write bytes far above the baseline p95 after onset.",
+      "evidence_ids_used": [
+        "re2-tt-004/M/1159008",
+        "re2-tt-004/B/894"
+      ],
+      "missing_evidence": []
+    },
+    {
+      "check_id": "check3",
+      "status": "pass",
+      "reason": "Illustrative: root-cause onset precedes the symptom onset.",
+      "evidence_ids_used": [
+        "re2-tt-004/M/1159008"
+      ],
+      "missing_evidence": []
+    }
+  ],
+  "missing_evidence": [],
+  "router": {
+    "action": "final",
+    "feedback": null
+  },
+  "versions": {
+    "verifier_version": "0.1.0",
+    "verifier_config_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "store_schema_version": "1.0.0",
+    "diagnosis_schema_version": "1.0.0"
+  },
+  "produced_at": "2026-11-09T12:11:00+00:00"
+}

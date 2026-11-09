@@ -1,4 +1,4 @@
-"""Verdict-record schema v1 (task 0.4, owner Rohit): Pydantic model, loading and validation.
+"""Verdict-record schema v1.1.0 (task 0.4, owner Rohit): Pydantic model, loading and validation.
 
 Import: from opspilot.verifier.record import VerdictRecord, validate_verdict_record
 
@@ -8,12 +8,15 @@ verifier can build records in code, and add the rules JSON Schema cannot express
 1. check_id values are unique within a record.
 2. Every evidence ID belongs to the record's case ('<case_id>/...').
 3. Top-level missing_evidence is the ordered, de-duplicated union of checks[].missing_evidence.
-4. retries[].attempt strictly increases and is lower than diagnosis.attempt.
+4. diagnosis.previous_run_id is null exactly when diagnosis.attempt is 1.
 5. produced_at is ISO-8601 with a UTC offset.
 6. arm 'baro_filter' holds exactly one check, 'baro_agreement'; arm 'opspilot' never holds it.
+7. score equals the number of checks with status 'pass'.
+8. router.feedback is set exactly when router.action is 'sent_back'; an accept and any
+   baro_filter record are always 'final'.
 
 Deliberately NOT enforced (undecided, see docs/verifier/VERDICT_RECORD.md): how check statuses
-map to the verdict (Q8), the retry cap (Q9), and what `score` means (Q10).
+map to the verdict (Q8) and the retry cap (Q9).
 """
 from __future__ import annotations
 
@@ -37,7 +40,7 @@ from pydantic import (
 
 from . import VERIFIER_VERSION
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = PROJECT_ROOT / "schemas" / "verdict_record.v1.json"
 CONFIG_PATH = PROJECT_ROOT / "configs" / "verifier.toml"
@@ -63,18 +66,16 @@ class CheckResult(_Strict):
     missing_evidence: list[NonEmpty]
 
 
-class Retry(_Strict):
-    attempt: Annotated[int, Field(ge=1)]
-    run_id: NonEmpty
-    verdict: Literal["reject", "not_sure"]
-    reasons: Annotated[list[NonEmpty], Field(min_length=1)]
-    check_ids: list[CheckId]
+class Router(_Strict):
+    action: Literal["final", "sent_back"]
+    feedback: NonEmpty | None
 
 
 class DiagnosisRef(_Strict):
     run_id: NonEmpty
     attempt: Annotated[int, Field(ge=1)]
     model_id: NonEmpty
+    previous_run_id: NonEmpty | None
 
 
 class Versions(_Strict):
@@ -85,16 +86,16 @@ class Versions(_Strict):
 
 
 class VerdictRecord(_Strict):
-    schema_version: Literal["1.0.0"] = SCHEMA_VERSION
+    schema_version: Literal["1.1.0"] = SCHEMA_VERSION
     case_id: NonEmpty
     arm: Arm
     variant: NonEmpty | None = None
     diagnosis: DiagnosisRef
     verdict: Verdict
-    score: float | None  # PROVISIONAL (Q10): required, null until defined
+    score: Annotated[int, Field(ge=0)]  # number of checks with status 'pass' (decision V3)
     checks: Annotated[list[CheckResult], Field(min_length=1)]
     missing_evidence: list[NonEmpty]
-    retries: list[Retry]
+    router: Router
     versions: Versions
     produced_at: str
 
@@ -121,19 +122,26 @@ class VerdictRecord(_Strict):
                 if not eid.startswith(f"{self.case_id}/"):
                     errs.append(f"{c.check_id}: evidence {eid!r} is not from case {self.case_id}")
 
+        n_pass = sum(c.status == "pass" for c in self.checks)
+        if self.score != n_pass:
+            errs.append(f"score must equal the number of checks with status 'pass' ({n_pass}), got {self.score}")
+
         expected = union_missing_evidence(self.checks)
         if self.missing_evidence != expected:
             errs.append(f"missing_evidence must be the ordered union of the checks' missing_evidence "
                         f"{expected!r}, got {self.missing_evidence!r}")
 
-        prev = 0
-        for r in self.retries:
-            if r.attempt <= prev:
-                errs.append("retries must be in strictly increasing attempt order")
-                break
-            prev = r.attempt
-        if self.retries and self.retries[-1].attempt >= self.diagnosis.attempt:
-            errs.append(f"retries must be earlier than diagnosis.attempt ({self.diagnosis.attempt})")
+        d = self.diagnosis
+        if (d.attempt == 1) != (d.previous_run_id is None):
+            errs.append("diagnosis.previous_run_id must be null exactly when diagnosis.attempt is 1")
+
+        r = self.router
+        if (r.action == "sent_back") != (r.feedback is not None):
+            errs.append("router.feedback must be set exactly when router.action is 'sent_back'")
+        if r.action == "sent_back" and self.verdict == "accept":
+            errs.append("an accepted attempt is never sent back (router.action must be 'final')")
+        if r.action == "sent_back" and self.arm == "baro_filter":
+            errs.append("arm 'baro_filter' has no retry loop (router.action must be 'final')")
 
         if self.arm == "baro_filter" and ids != ["baro_agreement"]:
             errs.append("arm 'baro_filter' must hold exactly one check, 'baro_agreement'")
@@ -173,6 +181,11 @@ def current_versions(diagnosis_schema_version: str, config_path: Path = CONFIG_P
     return Versions(verifier_version=VERIFIER_VERSION, verifier_config_sha256=config_hash(config_path),
                     store_schema_version=ingest_config.SCHEMA_VERSION,
                     diagnosis_schema_version=diagnosis_schema_version)
+
+
+def pass_count(checks: list[CheckResult] | list[dict]) -> int:
+    """The score for a record: how many checks have status 'pass'."""
+    return sum((c.status if isinstance(c, CheckResult) else c.get("status")) == "pass" for c in checks)
 
 
 def utc_now() -> str:
