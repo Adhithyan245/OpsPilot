@@ -23,8 +23,10 @@ How to work:
   do not rely on them as the only support for a claim.
 - If the evidence does not let you decide, say so: lower your confidence, or use fault_type
   "unknown". A confident wrong answer is worse than an honest uncertain one.
-- Fault types you may use: {", ".join(config.FAULT_TYPES)}. f1-f5 are code-level faults whose
-  meaning is not described further.
+- Fault types you may use: {", ".join(config.FAULT_TYPES)}. f1-f5 are code-level faults
+  (bugs in a service's source code): f1 incorrect parameter values, f2 missing parameters, f3
+  missing function call, f4 incorrect return values, f5 missing exception handlers. Code-level
+  faults usually show up as errors and stack traces in the faulty service's own logs.
 
 When you are done, call the submit_diagnosis tool exactly once with your diagnosis. Its first
 ranked candidate must be the same as root_cause. Give at most 3 ranked candidates.

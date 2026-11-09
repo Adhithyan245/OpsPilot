@@ -460,3 +460,16 @@ def test_judge_keys_by_run_id_so_repeats_are_judged(tmp_path, monkeypatch):
                    backend_factory=lambda rid: FakeBackend(), session_factory=factory, log=lambda m: None)
     assert r["status_counts"] == {"submitted": 2}
     assert sorted(p.name for p in (sweep / "judge" / "fake").glob("*.json")) == ["run-1.json", "run-2.json"]
+
+
+def test_sweep_refuses_case_missing_from_store(tmp_path, monkeypatch):
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+
+    class NoCase(FakeBackend):
+        def get_alert(self, case_id):
+            raise KeyError(f"case {case_id} not ingested")
+    with pytest.raises(GuardError, match="not ingested"):
+        run_sweep(case_ids=[CID], model_keys=["fake"], out_dir=tmp_path, max_cost_usd=1.0,
+                  allow_unfrozen=True, backend_factory=lambda rid: NoCase(),
+                  session_factory=scripted([])[0], log=lambda m: None)
+    assert CostLog(tmp_path / "cost_log.jsonl").entries() == []   # no model call was made

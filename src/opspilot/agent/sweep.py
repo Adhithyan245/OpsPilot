@@ -94,8 +94,12 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
                     break
                 rid = new_run_id(f"agent-{spec.key}")
                 kw = {"session_factory": session_factory} if session_factory else {}
-                rec = run_agent(cid, backend=backend_factory(rid), spec=spec, run_id=rid,
-                                cost_log=cost_log, max_cost_usd=round(max_cost_usd - spent, 6), **kw)
+                try:
+                    rec = run_agent(cid, backend=backend_factory(rid), spec=spec, run_id=rid,
+                                    cost_log=cost_log, max_cost_usd=round(max_cost_usd - spent, 6), **kw)
+                except KeyError as e:   # raised by the backend before any model call
+                    raise GuardError(f"{e.args[0] if e.args else e}. Build the store first "
+                                     "(docs/data/DATA_SETUP.md) or set OPSPILOT_STORE_DIR.") from e
                 rec["repeat"] = rep
                 spent = round(spent + (rec["cost_usd"] or 0), 6)
                 if rec["status"] == "cost_limit":   # not saved, so a resumed run redoes this case
@@ -108,7 +112,7 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
                 break
         if stopped:
             break
-    summary = {"status_counts": counts, "spent_usd": spent, "stopped": stopped,
+    summary = {"out_dir": str(out_dir), "status_counts": counts, "spent_usd": spent, "stopped": stopped,
                "finished_at": datetime.now(UTC).isoformat()}
     with open(out_dir / "summary.json", "w", encoding="utf-8") as fh:
         json.dump(summary, fh, indent=2)
@@ -172,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("sweep", help="Task 1.4: run agents on dev cases")
     s.add_argument("--models", nargs="+", required=True, help=f"roster keys: {sorted(config.MODELS)}")
     s.add_argument("--cases", default=str(DEFAULT_CASES), help="CSV with a case_id column")
+    s.add_argument("--case", action="append", default=None,
+                   help="run only this dev case ID (repeatable); overrides --cases")
     s.add_argument("--out", default=None, help="output dir (default data/runs/<sweep_id>)")
     s.add_argument("--max-cost-usd", type=float, required=True)
     s.add_argument("--repeats", type=int, default=1)
@@ -190,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "sweep":
-            cases = read_case_ids(a.cases)
+            cases = a.case if a.case else read_case_ids(a.cases)
             if a.limit is not None:
                 if a.limit < 1:
                     raise GuardError("--limit must be at least 1")

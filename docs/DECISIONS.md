@@ -5,6 +5,23 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D3: Agent runs happen on Pavani's machine
+
+- **Date:** 2026-11-09
+- **Decided by:** Adhi
+- **Decision:** The Gate 0 run (re2-tt-004) and the Stage 1 sweep (task 1.4) and judge runs (1.5)
+  run on Pavani's machine, which has the full evidence store.
+- **Why:** The store is built only there. Pavani's backend writes the tool-call logs she needs
+  for backend optimisation to `data/store/tool_calls/<run_id>.jsonl` on the machine that runs the
+  agent, so running there gives her the logs directly.
+- **How:** [docs/agent/RUNBOOK.md](agent/RUNBOOK.md). Run records and logs stay under `data/`,
+  which is git-ignored (CLAUDE.md section 8). They are not committed. Pavani shares the run ID and
+  `summary.json` with the team.
+- **Still open:** whose Anthropic API key is used, and the API budget (`[NEEDS]`). The full sweep
+  also still needs the roster frozen (task 1.3) and the Gate 1 rules signed off (rule 7.2).
+
+---
+
 ## D2: No AI co-author lines in commits or PRs
 
 - **Date:** 2026-11-06

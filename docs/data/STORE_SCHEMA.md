@@ -56,7 +56,7 @@ One row per case. Contains NO ground-truth labels and no raw folder name.
 | `has_metrics` | BOOLEAN | meta |  |
 | `has_logs` | BOOLEAN | meta |  |
 | `has_traces` | BOOLEAN | meta | False for all Sock Shop cases |
-| `services` | VARCHAR[] | trusted | Services observed in any source |
+| `services` | VARCHAR[] | trusted | Services observed in any source. In v1.0.0 this also lists a few network-only entities that aren't services; see "Known data quirks" |
 | `schema_version` | VARCHAR | meta |  |
 
 ## `alerts`
@@ -217,3 +217,40 @@ Deployment / config change events. EMPTY for RCAEval (testbed stretch goal).
 | RE3 | TT | yes | yes | yes | from logs |
 
 These raw files are not ingested: `cluster_info.json`, `logts.csv`, `metrics.png`, `metrics_postprocess.log`, `root_cause.txt`, `tracets_err.csv`, `tracets_lat.csv`. `root_cause.txt` and `metrics_postprocess.log` reveal the answer. The others are precomputed aggregates, and the store already has their equivalents.
+
+## Known data quirks
+
+### Network-only entities in `cases.services` (answers Rohit's I10)
+
+This affects `cases.services` and `metrics` rows with `entity_type = 'service'`.
+
+**What they are.** Some entities have only the 8 `container-network-*` metrics, and no logs or spans:
+
+| System | Entity | Cases |
+|---|---|---|
+| TT | `ts` | all 120 |
+| SS | `front`, `session`, `queue` | all 120 |
+| OB, SS | `loadgenerator` | all 120 per system |
+
+**Why.** The raw RCAEval `metrics.csv` files label network metrics by the pod name cut at the first
+hyphen. I checked the column names (`<entity>_container-network-...`) in the RE2 zips:
+- In TT every pod name starts with `ts-`, so all TT network traffic collapses into a single `ts`
+  series. No `ts-<service>_container-network-*` columns exist.
+- In SS, `front-end` has no network columns of its own; they sit under `front`. `session` and
+  `queue` look like the same truncation of `session-db` and `queue-master`.
+- `loadgenerator` is the real traffic-generator pod, not an application service.
+
+**Effect.**
+- `ts`, `front`, `session` and `queue` are **not services**. Don't treat them as valid root-cause
+  answers.
+- None of them is a root cause in `labels/dev_labels.csv`.
+- TT network metrics can't be attributed to individual services.
+
+**Planned fix (store v1.1.0, team heads-up first).** It changes the store, so everyone will need to
+re-run ingestion:
+- Give these entities their own `entity_type`, keeping the metrics queryable.
+- Exclude them from `cases.services`.
+
+**Until then,** the verifier should drop entities whose only metrics are `container-network-*` from
+the valid-service list.
+
