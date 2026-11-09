@@ -12,6 +12,8 @@ Guards (each maps to a team rule):
 - --max-cost-usd is required: the API budget is still [NEEDS], so the caller states the limit.
   Spend is checked after every model request, so a run overshoots by at most one request.
 - Models with a missing price are refused, because the budget could not be enforced.
+- Until the Gate 1 rules are signed off (configs/agent.toml [gate1]), only ONE run is allowed:
+  the Gate 0 case (rule 7.2). No override.
 - Runs are resumable: a case whose record already exists is skipped.
 """
 from __future__ import annotations
@@ -41,7 +43,17 @@ def read_case_ids(path: Path | str) -> list[str]:
         return [r["case_id"] for r in csv.DictReader(fh)]
 
 
-def check_guards(case_ids: list[str], model_keys: list[str], allow_unfrozen: bool) -> list:
+def check_guards(case_ids: list[str], model_keys: list[str], allow_unfrozen: bool,
+                 n_runs: int | None = None) -> list:
+    """n_runs: how many agent/judge runs the caller is about to start. Before Gate 1 sign-off
+    only one is allowed (the Gate 0 case); rule 7.2."""
+    if n_runs is None:
+        n_runs = len(case_ids) * len(model_keys)
+    if not config.GATE1_SIGNED_OFF and n_runs > 1:
+        raise GuardError(f"{n_runs} runs requested, but the Gate 1 rules and success thresholds are "
+                         f"not signed off yet (configs/agent.toml [gate1] signed_off = false; see "
+                         f"{config.GATE1_RECORD}). Until then only a single run (the Gate 0 case) "
+                         "is allowed (CLAUDE.md rule 7.2).")
     try:
         assert_dev_cases(case_ids)
     except SplitGuardError as e:
@@ -70,7 +82,8 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
               allow_unfrozen: bool = False, repeats: int = 1,
               backend_factory: Callable[[str], object] = _default_backend,
               session_factory=None, log: Callable[[str], None] = print) -> dict:
-    specs = check_guards(case_ids, model_keys, allow_unfrozen)
+    specs = check_guards(case_ids, model_keys, allow_unfrozen,
+                         n_runs=len(case_ids) * len(model_keys) * repeats)
     out_dir.mkdir(parents=True, exist_ok=True)
     cost_log = CostLog(out_dir / "cost_log.jsonl")
     spent = cost_log.total()
@@ -139,7 +152,8 @@ def run_judges(*, sweep_dir: Path, judge_keys: list[str], max_cost_usd: float,
                session_factory=None, log: Callable[[str], None] = print) -> dict:
     from .judge import run_judge
     diags = load_diagnoses(sweep_dir)
-    specs = check_guards([d["case_id"] for d in diags], judge_keys, allow_unfrozen)
+    specs = check_guards([d["case_id"] for d in diags], judge_keys, allow_unfrozen,
+                         n_runs=len(diags) * len(judge_keys))
     cost_log = CostLog(sweep_dir / "judge" / "cost_log.jsonl")
     spent, counts, stopped = cost_log.total(), {}, None
     for spec in specs:

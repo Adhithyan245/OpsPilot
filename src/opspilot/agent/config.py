@@ -52,6 +52,9 @@ MODELS: dict[str, ModelSpec] = {
     for m in _CFG["roster"].get("models", [])
 }
 
+GATE1_SIGNED_OFF: bool = bool(_CFG["gate1"]["signed_off"])
+GATE1_RECORD: str = _CFG["gate1"]["record"]
+
 AGENT_CAPS = Caps(**{k: int(_CFG["agent"][k]) for k in ("max_tool_calls", "max_turns", "max_tokens")})
 MAX_SUBMIT_ATTEMPTS: int = int(_CFG["agent"]["max_submit_attempts"])
 AGENT_VERSION: str = _CFG["agent"]["agent_version"]
