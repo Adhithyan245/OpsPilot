@@ -20,7 +20,9 @@ verifier depends on is [verifier_interfaces.md](verifier_interfaces.md).
 ## What's on dev
 
 Nothing from this workstream yet. `src/opspilot/verifier/`, `router/` and `audit/` contain only empty
-`__init__.py` files. The docs in this folder are uncommitted on `rohit/setup`.
+`__init__.py` files. These docs, the fixtures and their test are in PR
+[Adhithyan245/OpsPilot#1](https://github.com/Adhithyan245/OpsPilot/pull/1) (`rohit/setup` → `dev`),
+opened 2026-11-08 and waiting for review by one member of another workstream.
 
 Dependencies already on dev, which the verifier builds on:
 - Adhi: diagnosis schema v1.0.0 (`schemas/diagnosis.v1.json`), tool interface v1.0.0, agent loop, sweep runner.
