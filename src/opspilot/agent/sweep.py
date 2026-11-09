@@ -112,7 +112,7 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
                 break
         if stopped:
             break
-    summary = {"status_counts": counts, "spent_usd": spent, "stopped": stopped,
+    summary = {"out_dir": str(out_dir), "status_counts": counts, "spent_usd": spent, "stopped": stopped,
                "finished_at": datetime.now(UTC).isoformat()}
     with open(out_dir / "summary.json", "w", encoding="utf-8") as fh:
         json.dump(summary, fh, indent=2)

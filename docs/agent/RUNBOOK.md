@@ -1,0 +1,73 @@
+# Runbook: agent runs on Pavani's machine (decision D3)
+
+For Pavani, who runs the agent on the machine that has the full store. Owner of the agent code: Adhi.
+
+## 0. One-time setup
+
+```bash
+git checkout dev
+git pull
+git config core.hooksPath .githooks
+pip install -e ".[dev]"          # adds the anthropic SDK
+pytest -q                        # should pass, with fewer skips than CI because your store exists
+```
+
+Set the API key **in your own terminal only**. Never put it in a file in the repo.
+
+```bash
+export ANTHROPIC_API_KEY=...     # PowerShell: $env:ANTHROPIC_API_KEY = "..."
+```
+
+Whose key, and the spend limit, are Adhi's call (D3, still open). Use only the key Adhi gives you.
+
+## 1. Gate 0 run: one case
+
+```bash
+python -m opspilot.agent sweep --models opus-5.5 --case re2-tt-004 --max-cost-usd 1 --allow-unfrozen
+```
+
+- `--allow-unfrozen` is needed because the roster isn't frozen yet. The record says so (`roster_frozen: false`).
+- Spend is checked after every model request, so the run can overshoot $1 by at most one request.
+- The last lines printed are a JSON summary. Note the output folder: `data/runs/sweep-<timestamp>-<id>/`.
+
+**Check the result:**
+
+```bash
+python -m opspilot.agent costs
+```
+
+Then open `data/runs/<sweep_id>/opus-5.5/re2-tt-004.json`:
+
+| Field | What to look for |
+|---|---|
+| `status` | `submitted` means a valid diagnosis. Anything else is a failure mode: see the table in [README.md](README.md). Report it as it is; don't re-run to get a better one (rule 0.6). |
+| `diagnosis` | The diagnosis Rohit's checks will read |
+| `run_id` | Send this to the team |
+| `cost_usd`, `turns`, `tool_calls_used` | For the cost table |
+| `cited_but_unseen_evidence_ids` | Should be empty. If not, the model cited IDs no tool returned |
+
+The tool-call log for that run is `data/store/tool_calls/<run_id>.jsonl`.
+
+## 2. Full Stage 1 sweep (not yet)
+
+**Do not start it** until all three of these are true:
+
+1. The roster is frozen: `frozen = true` in `configs/agent.toml` (task 1.3, Adhi).
+2. The budget is set (Adhi).
+3. The Gate 1 rules and success thresholds are written, dated and signed off (rule 7.2, Sonika).
+
+When they are, Adhi will post the exact command. It will look like:
+
+```bash
+python -m opspilot.agent sweep --models <frozen roster keys> --max-cost-usd <budget>
+```
+
+If it stops partway (budget or an interruption), run the same command with `--out data/runs/<sweep_id>`
+to resume. Finished cases are skipped.
+
+## 3. What to share, and how
+
+- Share the **run ID**, the **`summary.json`** and the **cost total** in the team channel.
+- Don't commit anything under `data/` (CLAUDE.md section 8). Agree with the team how full run
+  records reach Rohit (verifier) and Sonika (harness). They contain dev cases only, no labels.
+- Never pass a test-split case. The runner refuses them anyway (rule 7.1).

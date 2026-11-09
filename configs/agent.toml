@@ -57,7 +57,7 @@ max_tokens = 16000
 # How many times the agent may resubmit a diagnosis that fails schema validation.
 max_submit_attempts = 3
 # Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
-agent_version = "0.1.0"
+agent_version = "0.2.0"   # 0.2.0: f1-f5 meanings added to the prompt
 
 [tools]
 # Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.
@@ -79,9 +79,12 @@ judge_version = "0.1.0"
 
 [fault_types]
 # Fault types the agent may name. Observed in labels/dev_labels.csv (fault_type column) and
-# in src/opspilot/ingest/config.py (RE2_FAULTS). RE3 code-level faults are labelled only f1-f5
-# in RCAEval (docs/data/POISONED_LOGS.md), so the agent sees them as opaque code-level fault
-# codes. "unknown" lets the agent say it cannot tell.
+# in src/opspilot/ingest/config.py (RE2_FAULTS). RE3 code-level faults are labelled f1-f5 in the
+# data. Their meaning comes from the RCAEval paper (arXiv 2412.17015, section 3.2): f1 incorrect
+# parameter values, f2 missing parameters, f3 missing function call, f4 incorrect return values,
+# f5 missing exception handlers. The same section says these root causes are found from stack
+# traces in the service's logs. In our dev labels f5 occurs only in Online Boutique, matching the
+# RCAEval README. "unknown" lets the agent say it cannot tell.
 allowed = ["cpu", "mem", "disk", "delay", "loss", "socket", "f1", "f2", "f3", "f4", "f5", "unknown"]
 
 [paths]
