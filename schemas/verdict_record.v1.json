@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Adhithyan245/OpsPilot/schemas/verdict_record.v1.json",
+  "title": "OpsPilot verdict record",
+  "description": "Verdict on one diagnosis from one of Rohit's arms (OpsPilot or the BARO-agreement filter) (task 0.4, owner Rohit). Consumed by the evaluation harness (Sonika). Holds the verdict, per-check results, missing evidence, earlier sent-back attempts and the versions it was produced with. Separate from Adhi's LLM-judge verdict (judge_verdict.v1.json). See docs/verifier/VERDICT_RECORD.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "case_id", "arm", "diagnosis", "verdict", "score", "checks",
+               "missing_evidence", "retries", "versions", "produced_at"],
+  "$defs": {
+    "evidence_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+/[A-Z]/[0-9]+$"
+    },
+    "verdict": {"type": "string", "enum": ["accept", "reject", "not_sure"]},
+    "check_id": {
+      "type": "string",
+      "enum": ["check1", "check2", "check3", "check4", "check5", "check7", "baro_agreement"],
+      "description": "Checks 1-5 and 7 belong to the opspilot arm (check 6 is out of scope this term). baro_agreement is the single result of the baro_filter arm."
+    },
+    "missing_item": {"type": "string", "minLength": 1},
+    "check_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check_id", "status", "reason", "evidence_ids_used", "missing_evidence"],
+      "properties": {
+        "check_id": {"$ref": "#/$defs/check_id"},
+        "status": {"type": "string", "enum": ["pass", "fail", "abstain"]},
+        "reason": {"type": "string", "minLength": 1},
+        "evidence_ids_used": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/evidence_id"},
+          "description": "Stored records the check read to reach its status."
+        },
+        "missing_evidence": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/missing_item"},
+          "description": "Evidence the check needed but could not find, in words (missing evidence has no evidence ID)."
+        }
+      }
+    },
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attempt", "run_id", "verdict", "reasons", "check_ids"],
+      "description": "An earlier attempt on the same case that the router sent back to the agent.",
+      "properties": {
+        "attempt": {"type": "integer", "minimum": 1},
+        "run_id": {"type": "string", "minLength": 1},
+        "verdict": {"type": "string", "enum": ["reject", "not_sure"]},
+        "reasons": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "check_ids": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/check_id"},
+          "description": "Checks that failed or abstained on that attempt."
+        }
+      }
+    }
+  },
+  "properties": {
+    "schema_version": {"const": "1.0.0"},
+    "case_id": {"type": "string", "minLength": 1},
+    "arm": {
+      "type": "string",
+      "enum": ["opspilot", "baro_filter"],
+      "description": "Which of Rohit's arms produced this record."
+    },
+    "variant": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Optional. Null or absent for the main version of the arm; a name for an ablation, e.g. 'baro_onset' for the BARO-onset ablation of check 2 (task 3.3)."
+    },
+    "diagnosis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "attempt", "model_id"],
+      "description": "The diagnosis this verdict is about, as recorded in the agent's run record. Its schema version is in versions.diagnosis_schema_version.",
+      "properties": {
+        "run_id": {"type": "string", "minLength": 1},
+        "attempt": {"type": "integer", "minimum": 1, "description": "1 = first pass, 2+ = router retries."},
+        "model_id": {"type": "string", "minLength": 1}
+      }
+    },
+    "verdict": {"$ref": "#/$defs/verdict"},
+    "score": {
+      "type": ["number", "null"],
+      "description": "PROVISIONAL (open question Q10). Orders accepted diagnoses on the risk-coverage curve. Definition and range not decided; null until they are."
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/check_result"},
+      "description": "Results of the checks that ran, one per check_id."
+    },
+    "missing_evidence": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/missing_item"},
+      "description": "Union of checks[].missing_evidence, in check order, without duplicates."
+    },
+    "retries": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/retry"},
+      "description": "Earlier attempts sent back by the router, oldest first. Empty for a first pass. The cap (open question Q9) is enforced by the router, not here."
+    },
+    "versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verifier_version", "verifier_config_sha256", "store_schema_version",
+                   "diagnosis_schema_version"],
+      "properties": {
+        "verifier_version": {"type": "string", "minLength": 1},
+        "verifier_config_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of configs/verifier.toml after parsing (sorted, compact JSON), so comment-only edits do not change it."
+        },
+        "store_schema_version": {"type": "string", "minLength": 1},
+        "diagnosis_schema_version": {"type": "string", "minLength": 1}
+      }
+    },
+    "produced_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC time the record was produced. Differs between a run and its replay."
+    }
+  }
+}
