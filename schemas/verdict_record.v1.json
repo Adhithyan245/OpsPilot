@@ -79,7 +79,7 @@
       "type": "array",
       "minItems": 1,
       "items": {"$ref": "#/$defs/check_result"},
-      "description": "Results of the checks that ran, one per check_id."
+      "description": "One result per check configured for the arm in configs/verifier.toml [checks], in that order; a check that cannot run is listed with status 'abstain'. The validator enforces the list against the config the record was produced with (rule 9; JSON Schema cannot)."
     },
     "missing_evidence": {
       "type": "array",

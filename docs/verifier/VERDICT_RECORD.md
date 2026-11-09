@@ -29,6 +29,7 @@ values: `accept / reject / not_sure`.
 |---|---|
 | `score` is a required integer ≥ 0 = number of checks with status `pass`; no longer nullable | Decision V3 (answers Q10), Sonika's PR #2 review item 1 |
 | `retries` removed; `router` (`action`, `feedback`) and `diagnosis.previous_run_id` added | One record per attempt (review item 2). Each earlier attempt now has its own record, so copying it into `retries` would duplicate it |
+| `checks` lists **every check configured for the arm** (`configs/verifier.toml [checks]`), in that order, with `abstain` for a check that can't run. New validator rule 9 | Sonika's rule (docs/eval/metrics.md §8 on `sonika/week1`): a pass count is only comparable across records that list the same checks |
 | `schema_version` const `"1.1.0"` | Version bump. The file name stays `verdict_record.v1.json` |
 
 No v1.0.0 records were produced, so nothing needs migrating.
@@ -53,7 +54,7 @@ No v1.0.0 records were produced, so nothing needs migrating.
   ],
   "missing_evidence": [],
   "router": {"action": "final", "feedback": null},
-  "versions": {"verifier_version": "0.1.0", "verifier_config_sha256": "44136fa3...",
+  "versions": {"verifier_version": "0.1.0", "verifier_config_sha256": "56fcc0fa...",
                "store_schema_version": "1.0.0", "diagnosis_schema_version": "1.0.0"},
   "produced_at": "2026-11-09T12:11:00+00:00"
 }
@@ -72,7 +73,7 @@ All fields are required unless marked optional. No extra fields are allowed at a
 | `diagnosis` | Which attempt was judged: `run_id`, `attempt` (1 = first pass, 2+ = router retries; same meaning as Adhi's `produced_by.attempt`), `model_id`, all copied from the agent's run record; and `previous_run_id`, the `run_id` of the attempt this one retries (`null` exactly when `attempt` is 1). |
 | `verdict` | `accept`, `reject` or `not_sure`. |
 | `score` | Integer ≥ 0: the number of checks in this record with status `pass` (so 0..`len(checks)`). Set on every record, whatever the verdict. `pass_count(checks)` computes it. See decision V3. |
-| `checks` | At least one `check_result`, one per check that ran (see below). |
+| `checks` | One `check_result` per check **configured for the arm**, in the configured order (see below). |
 | `missing_evidence` | The union of every check's `missing_evidence`, in check order, without duplicates. Build it with `union_missing_evidence(checks)`. |
 | `router` | What the router did with this attempt (see below). |
 | `versions` | `verifier_version` (`opspilot.verifier.VERIFIER_VERSION`), `verifier_config_sha256` (see below), `store_schema_version` (`opspilot.ingest.config.SCHEMA_VERSION`), `diagnosis_schema_version` (from the run record). `current_versions(diagnosis_schema_version)` fills it. |
@@ -88,7 +89,14 @@ All fields are required unless marked optional. No extra fields are allowed at a
 | `evidence_ids_used` | Stored records the check read (`<case_id>/<KIND>/<seq>`). May be empty. |
 | `missing_evidence` | What the check needed but couldn't find, in words (missing evidence has no ID). May be empty. |
 
-The list holds only the checks that actually ran. In Stage 1 that's checks 1–3 at most.
+**The list always holds every check configured for the arm**, in the order of
+[configs/verifier.toml](../../configs/verifier.toml) `[checks]`. A check that can't run (missing
+evidence, or it doesn't apply to the case) is still listed, with status `abstain` and a reason. So
+`score` (the pass count) is comparable across records made with the same config: a record never
+scores lower just because a check was left out. Configured now (Stage 1, task 1.6): `opspilot` =
+`check1, check2, check3`; `baro_filter` = `baro_agreement`. Checks 4, 5 and 7 are added to the
+config after Gate 1. That changes `verifier_config_sha256`, so records from before and after are told
+apart. Compare scores only between records with the same config hash.
 
 ### `router`
 
@@ -110,8 +118,8 @@ chain is linked by `diagnosis.previous_run_id`.
 
 `verifier_config_sha256` is the SHA-256 of [configs/verifier.toml](../../configs/verifier.toml)
 **after parsing**, serialised as sorted, compact JSON (`config_hash()`). Comment-only edits don't
-change it; any change to a value does. The file holds no values yet: thresholds are `[NEEDS]` and set
-at task 2.9.
+change it; any change to a value does. Today the file holds only `[checks]` (the checks each arm
+lists). Thresholds are `[NEEDS]` and set at task 2.9.
 
 ## Ordering for the risk–coverage curve (decision V3)
 
@@ -136,6 +144,10 @@ Agreed with Sonika in her PR #2 review (2026-11-09); answers Q10. The harness or
 6. A `baro_filter` record holds exactly one check, `baro_agreement`. An `opspilot` record never holds it.
 7. `score` equals the number of checks with status `pass`.
 8. `router.feedback` is set exactly when `router.action` is `sent_back`. An `accept`, and any `baro_filter` record, is always `final`.
+9. `checks[].check_id` equals the arm's list in `configs/verifier.toml [checks]`: same checks, same
+   order. `validate_verdict_record(rec, config_path=...)` takes the config the record was produced
+   with (default: the committed file). `configured_checks()` reads the lists, and refuses a config
+   whose `[checks]` is missing, has unknown or duplicate IDs, or breaks rule 6.
 
 ## Date-time checking
 

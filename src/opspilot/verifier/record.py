@@ -14,6 +14,10 @@ verifier can build records in code, and add the rules JSON Schema cannot express
 7. score equals the number of checks with status 'pass'.
 8. router.feedback is set exactly when router.action is 'sent_back'; an accept and any
    baro_filter record are always 'final'.
+9. checks[] lists exactly the checks configured for the arm in configs/verifier.toml [checks],
+   in that order, with status 'abstain' for a check that could not run (Sonika's rule, so the
+   pass-count score is comparable across records). Validate a record against the config it was
+   produced with (`config_path`); its hash is in versions.verifier_config_sha256.
 
 Deliberately NOT enforced (undecided, see docs/verifier/VERDICT_RECORD.md): how check statuses
 map to the verdict (Q8) and the retry cap (Q9).
@@ -34,6 +38,7 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -50,6 +55,8 @@ EVIDENCE_ID_PATTERN = r"^[A-Za-z0-9._-]+/[A-Z]/[0-9]+$"
 Verdict = Literal["accept", "reject", "not_sure"]
 CheckId = Literal["check1", "check2", "check3", "check4", "check5", "check7", "baro_agreement"]
 Arm = Literal["opspilot", "baro_filter"]
+ARMS: tuple[str, ...] = ("opspilot", "baro_filter")
+CHECK_IDS: tuple[str, ...] = ("check1", "check2", "check3", "check4", "check5", "check7", "baro_agreement")
 EvidenceId = Annotated[str, Field(pattern=EVIDENCE_ID_PATTERN)]
 NonEmpty = Annotated[str, Field(min_length=1)]
 
@@ -111,11 +118,23 @@ class VerdictRecord(_Strict):
         return v
 
     @model_validator(mode="after")
-    def _semantic(self) -> VerdictRecord:
+    def _semantic(self, info: ValidationInfo) -> VerdictRecord:
         errs: list[str] = []
         ids = [c.check_id for c in self.checks]
         if len(ids) != len(set(ids)):
             errs.append("check_id values must be unique")
+
+        ctx = info.context or {}
+        configured = ctx.get("configured_checks") or configured_checks(ctx.get("config_path", CONFIG_PATH))
+        want = configured[self.arm]
+        if ids != want:
+            missing = [c for c in want if c not in ids]
+            extra = [c for c in ids if c not in want]
+            detail = (f"missing {missing}" if missing else "") + ("; " if missing and extra else "") \
+                + (f"not configured {extra}" if extra else "")
+            errs.append(f"checks must list exactly the checks configured for arm '{self.arm}', in order "
+                        f"{want} (abstain for a check that cannot run); got {ids}"
+                        + (f" ({detail})" if detail else " (wrong order)"))
 
         for c in self.checks:
             for eid in c.evidence_ids_used:
@@ -175,6 +194,42 @@ def config_hash(path: Path = CONFIG_PATH) -> str:
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
+def _load_checks_config(path: Path) -> dict[str, list[str]]:
+    with open(path, "rb") as fh:
+        section = tomllib.load(fh).get("checks")
+    if not isinstance(section, dict):
+        raise ValueError(f"{path}: missing [checks] table (the checks each arm runs)")
+    errs: list[str] = []
+    if set(section) != set(ARMS):
+        errs.append(f"[checks] must have exactly the arms {list(ARMS)}, got {sorted(section)}")
+    for arm, ids in section.items():
+        if not (isinstance(ids, list) and ids and all(isinstance(c, str) for c in ids)):
+            errs.append(f"[checks].{arm} must be a non-empty list of check IDs")
+            continue
+        if len(ids) != len(set(ids)):
+            errs.append(f"[checks].{arm} has duplicate check IDs")
+        if bad := [c for c in ids if c not in CHECK_IDS]:
+            errs.append(f"[checks].{arm} has unknown check IDs {bad}")
+    if section.get("baro_filter") not in (None, ["baro_agreement"]):
+        errs.append("[checks].baro_filter must be exactly ['baro_agreement'] (rule 6)")
+    if "baro_agreement" in (section.get("opspilot") or []):
+        errs.append("[checks].opspilot must not include 'baro_agreement' (rule 6)")
+    if errs:
+        raise ValueError(f"{path}: " + "; ".join(errs))
+    return {arm: list(ids) for arm, ids in section.items()}
+
+
+@lru_cache(maxsize=8)
+def _checks_cached(path: str, mtime_ns: int) -> dict[str, list[str]]:
+    return _load_checks_config(Path(path))
+
+
+def configured_checks(config_path: Path = CONFIG_PATH) -> dict[str, list[str]]:
+    """{arm: [check_id, ...]} from configs/verifier.toml [checks]: what every record of that arm lists."""
+    p = Path(config_path).resolve()
+    return {k: list(v) for k, v in _checks_cached(str(p), p.stat().st_mtime_ns).items()}
+
+
 def current_versions(diagnosis_schema_version: str, config_path: Path = CONFIG_PATH) -> Versions:
     """Versions block for a record produced now. diagnosis_schema_version comes from the run record."""
     from opspilot.ingest import config as ingest_config
@@ -213,18 +268,20 @@ def schema_errors(rec: dict) -> list[str]:
     return [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in errs]
 
 
-def semantic_errors(rec: dict) -> list[str]:
+def semantic_errors(rec: dict, config_path: Path = CONFIG_PATH) -> list[str]:
     try:
-        VerdictRecord.model_validate(rec)
+        VerdictRecord.model_validate(rec, context={"config_path": config_path})
     except ValidationError as e:
         return [f"{'/'.join(map(str, err['loc'])) or '<root>'}: {err['msg']}" for err in e.errors()]
     return []
 
 
-def validate_verdict_record(rec: dict) -> list[str]:
+def validate_verdict_record(rec: dict, config_path: Path = CONFIG_PATH) -> list[str]:
     """All problems with a verdict record, as readable strings. Empty list = valid.
-    JSON Schema first (shape and types), then the Pydantic model (semantic rules)."""
+    JSON Schema first (shape and types), then the Pydantic model (semantic rules).
+    `config_path` is the verifier config the record was produced with (rule 9: the checks each arm
+    lists); it defaults to the committed configs/verifier.toml."""
     errs = schema_errors(rec)
     if not errs:
-        errs = semantic_errors(rec)
+        errs = semantic_errors(rec, config_path)
     return errs

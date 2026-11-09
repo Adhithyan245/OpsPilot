@@ -18,8 +18,10 @@ from opspilot.verifier import VERIFIER_VERSION
 from opspilot.verifier.record import (
     SCHEMA_PATH,
     SCHEMA_VERSION,
+    CONFIG_PATH,
     VerdictRecord,
     config_hash,
+    configured_checks,
     current_versions,
     pass_count,
     schema_errors,
@@ -275,3 +277,72 @@ def test_joinable_verdict_records(joinable):
                  key=lambda v: v["diagnosis"]["attempt"])
     assert [v["router"]["action"] for v in ops] == ["sent_back", "final"]
     assert [v["diagnosis"]["attempt"] for v in ops] == [1, 2]
+
+
+# ---------------------------------------------------------------- rule 9: every configured check is listed
+
+
+def _cfg(tmp_path, body: str) -> Path:
+    p = tmp_path / "verifier.toml"
+    p.write_text(body, encoding="utf-8")
+    return p
+
+
+def test_committed_config_lists_checks():
+    assert configured_checks() == {"opspilot": ["check1", "check2", "check3"],
+                                   "baro_filter": ["baro_agreement"]}
+
+
+def test_fixtures_list_every_configured_check(valid, joinable):
+    cfg = configured_checks()
+    for rec in [valid, *joinable["verdicts"]]:
+        assert [c["check_id"] for c in rec["checks"]] == cfg[rec["arm"]]
+
+
+@pytest.mark.parametrize("mutate, fragment", [
+    (lambda r: (r["checks"].pop(), r.update(missing_evidence=union_missing_evidence(r["checks"]))),
+     "missing ['check3']"),
+    (lambda r: r["checks"].append({"check_id": "check4", "status": "abstain", "reason": "x",
+                                   "evidence_ids_used": [], "missing_evidence": []}),
+     "not configured ['check4']"),
+    (lambda r: (r["checks"].reverse(), r.update(missing_evidence=union_missing_evidence(r["checks"]))),
+     "(wrong order)"),
+])
+def test_checks_must_match_configured_list(valid, mutate, fragment):
+    mutate(valid)
+    errs = validate_verdict_record(valid)
+    assert any("configured for arm 'opspilot'" in e and fragment in e for e in errs), errs
+
+
+def test_abstain_keeps_a_check_that_cannot_run(valid):
+    # A check that cannot run stays in the list as abstain; it never counts towards the score.
+    for c in valid["checks"]:
+        c.update(status="abstain", evidence_ids_used=[])
+    valid.update(score=0, verdict="not_sure")
+    assert validate_verdict_record(valid) == []
+
+
+def test_validate_against_the_config_a_record_was_made_with(valid, tmp_path):
+    later = _cfg(tmp_path, '[checks]\nopspilot = ["check1", "check2", "check3", "check4"]\n'
+                           'baro_filter = ["baro_agreement"]\n')
+    assert any("missing ['check4']" in e for e in validate_verdict_record(valid, config_path=later))
+    valid["checks"].append({"check_id": "check4", "status": "abstain", "reason": "Stage 2 check not run.",
+                            "evidence_ids_used": [], "missing_evidence": []})
+    assert validate_verdict_record(valid, config_path=later) == []
+    assert any("not configured ['check4']" in e for e in validate_verdict_record(valid, config_path=CONFIG_PATH))
+
+
+@pytest.mark.parametrize("body, fragment", [
+    ("", "missing [checks] table"),
+    ('[checks]\nopspilot = ["check1"]\n', "exactly the arms"),
+    ('[checks]\nopspilot = []\nbaro_filter = ["baro_agreement"]\n', "non-empty list"),
+    ('[checks]\nopspilot = ["check1", "check1"]\nbaro_filter = ["baro_agreement"]\n', "duplicate"),
+    ('[checks]\nopspilot = ["check6"]\nbaro_filter = ["baro_agreement"]\n', "unknown check IDs"),
+    ('[checks]\nopspilot = ["check1"]\nbaro_filter = ["check1"]\n', "exactly ['baro_agreement']"),
+    ('[checks]\nopspilot = ["check1", "baro_agreement"]\nbaro_filter = ["baro_agreement"]\n',
+     "must not include 'baro_agreement'"),
+])
+def test_bad_checks_config_is_refused(tmp_path, body, fragment):
+    with pytest.raises(ValueError, match=None) as e:
+        configured_checks(_cfg(tmp_path, body))
+    assert fragment in str(e.value)
