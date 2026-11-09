@@ -1,0 +1,282 @@
+# Multi-source BARO (`mmbaro`): what it reads, and what the store needs
+
+**Author:** Rohit (verifier workstream, producer of the BARO ranker output). **For:** Pavani (store),
+Sonika (ranker format, arms). **Date:** 2026-11-09. **Status:** findings from reading the code plus a
+one-case inspection. Nothing here changes the store schema; section 4 is a **suggestion** for Pavani
+to accept, change or reject.
+
+Multi-source BARO is a Must-tier arm (CLAUDE.md §2; sync agenda item 43 on `sonika/week1`).
+
+## 0. Short answers
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Which raw files does `mmbaro` read? | `simple_metrics.csv` (as the metric input: RE2/RE3 have no `data.csv`), `logts.csv`, `tracets_err.csv`, `tracets_lat.csv` and `inject_time.txt`. It does **not** read `metrics.csv`, `logs.csv`, `traces.csv` or `cluster_info.json`. |
+| 2 | Columns, units, resolution, preprocessing | §2. Metrics: 1-s wide table, `<service>_<indicator>`. Logs and traces: 15-s epoch-aligned bins of counts, `<service>_<template id>` and `<service>_<operation>`. RCAEval windows them to ±10 min around the inject time, samples the metrics every 15th second, fills NaNs and drops constant columns. |
+| 3 | Do the files exist for all systems? | **RE2: yes**, except that Sock Shop has no trace files. **RE3: none of the 90 cases has `logts.csv`, `tracets_err.csv` or `tracets_lat.csv`**, in any system. Our zips are byte-identical to RCAEval's Zenodo release, so this is the public data. On RE2 Sock Shop `mmbaro` runs on metrics and logs only. On RE3, RCAEval's `main.py` crashes (it reads `logts.csv` without a fallback). §3. |
+| 4 | Store tables | Two new tables: `log_template_counts` (from `logts.csv`) and `trace_op_series` (from both `tracets_*` files). No new metrics table: the existing `simple_metrics` table reproduces the raw file exactly for re2-tt-004. §4. |
+| 5 | Mapping to Sonika's ranker format | `mmbaro` returns only `{"ranks": [column names]}`. Map each name to a service with RCAEval's own rule and keep the first occurrence. Rank-only output can't mark the services `mmbaro` never ranked, so I recommend a wrapper that keeps the scores (§5, option A). |
+
+Decisions needed from the team are in §6.
+
+## 1. Sources and method
+
+- **Code:** RCAEval **1.12.0**, wheel `rcaeval-1.12.0-py3-none-any.whl` from PyPI. It was downloaded and
+  unpacked into a scratch folder and is **not installed in the project**. `mmbaro` lives in
+  `RCAEval/e2e/baro.py`. The data loading that feeds it is in `main.py`, which is **not in the
+  wheel**. I read it from GitHub at tag `1.12.0` (commit `90b63a4`, `phamquiluan/RCAEval`), where
+  `RCAEval/e2e/baro.py` is byte-identical to the wheel's copy. Line numbers below refer to these files.
+- **Data, one case only: `re2-tt-004`** (dev, Train Ticket). Its raw files were copied from
+  `~/Downloads/RE2-TT.zip` into a scratch folder through Pavani's catalog
+  (`opspilot.ingest.catalog.load_catalog`), and compared with the store built from the same zip.
+- **Other cases:** for question 3 I read **only the zip directories** (file names and sizes) and
+  counted them per dataset and system. No file contents and no folder names were read or printed
+  (folder names encode the answer).
+- **Zip provenance:** all six zips match the Zenodo record `14590730` that RCAEval downloads from, by
+  size, and for RE2-TT, RE3-OB, RE3-SS and RE3-TT also by MD5 (checked 2026-11-09).
+- **Not done:** I did **not run** `mmbaro`. Running the downloaded package was blocked in my session,
+  so everything about its behaviour comes from reading the code. §7 lists what needs a run to confirm.
+
+## 2. What `mmbaro` reads, and how RCAEval prepares it
+
+`mmbaro(data, inject_time, dataset, ...)` (`baro.py:180`) is `mmnsigma` with
+`scaler_function=RobustScaler` (`baro.py:73-177`). `data` is a dict with keys `metric`, `logts`,
+`tracets_err` and `tracets_lat`, built by `main.py` `process()` (`main.py:216-332`). Defaults:
+`--length 20` (minutes) and `--tdelta 0`.
+
+**Inject time.** `inject_time.txt`: one integer, Unix seconds (`main.py:259-260`). For re2-tt-004 it
+is `1705985281` (2024-01-23 04:48:01 UTC). It equals the store's `alerts.alert_ts` exactly.
+
+**The `dataset` argument matters.** `mmnsigma` uses the trace series only if `dataset` is one of
+`mm-ob`, `mm-tt`, `re2-ob`, `re2-tt`, `re3-ob` or `re3-tt` (`baro.py:65-70`). `preprocess` drops
+constant columns and converts memory **only if `dataset` is not None** (`time_series.py:99-115`). A
+wrapper must pass the RCAEval dataset name (e.g. `re2-tt`), or traces are silently ignored.
+
+### 2.1 Metric input: `simple_metrics.csv`
+
+`main.py` takes `**/data.csv` and falls back to `**/simple_metrics.csv` (`main.py:154-156`). **No RE2
+or RE3 case has a `data.csv`** (§3), so the metric input is always `simple_metrics.csv`. Not
+`metrics.csv`.
+
+| Property | re2-tt-004 |
+|---|---|
+| Shape | 1,441 rows × 372 columns (`time` + 371) |
+| `time` | int64, Unix seconds, **1-s steps** (1,440 steps of exactly 1 s), 04:36:01 to 05:00:01 UTC. Not aligned to 15 s |
+| Columns | `<service>_<indicator>`. Indicators in this case: `cpu` 68, `mem` 68, `socket` 68, `diskio` 67, `workload` 28, `latency-50` 28, `latency-90` 28, `error` 16 |
+| Services | 68 prefixes, all of them in this case's `valid_services` (also 68), including the `*-mongo` and `*-mysql` containers |
+| Values | float64/int64; 2,414 empty (NaN) cells, no inf; 48 constant columns |
+| Units | **Not documented in the RCAEval code I read.** The only unit-dependent step is `convert_mem_mb` dividing `*_mem` by 1e6. That suggests bytes, but I can't confirm it from the code. Other units don't affect the score: RobustScaler cancels any rescaling unless a column's IQR is zero (then the scale is 1; scikit-learn `_data.py:1743`) |
+
+Preparation, in order:
+1. Drop a repeated `time.1` header; **drop every `*_latency-50` column** (`main.py:241-245`).
+2. Only if the path contains `mm-tt` or `torai-TT` (it doesn't for `data/RE2/RE2-TT/...`): keep only
+   `ts-*` columns (`main.py:247-250`).
+3. inf → NaN, then **forward-fill, then fill the remaining NaNs with 0** (`main.py:253-257`).
+4. **Window:** the last 600 rows before `inject_time` plus the first 600 rows at or after it
+   (`main.py:262-263`; `length*60//2`).
+5. Rename `*_latency-90` → `*_latency` (`main.py:279-285`).
+6. In `mmnsigma`: **take every 15th row** of the window (`iloc[::15]`, `baro.py:88`). This samples; it
+   does not average. That leaves 40 points before and 40 at or after the inject time.
+7. Split at `inject_time`. **On each half separately:** drop `time`, drop constant columns, divide
+   `*_mem` by 1e6 (`preprocess`, `time_series.py:99-115`). Keep only columns present in both halves
+   (`baro.py:91-97`). A column that is flat before the inject time and moves after it is therefore
+   **dropped**.
+
+### 2.2 `logts.csv`: log-template counts
+
+| Property | re2-tt-004 |
+|---|---|
+| Shape | 97 rows × 310 columns (`time` + 309) |
+| `time` | int64, Unix seconds, **15-s bins aligned to the epoch** (`time % 15 == 0`), 04:36:00 to 05:00:00 UTC. The value is the **bin start** |
+| Columns | `<container>_<cluster id>`, e.g. `ts-auth-service_1`. The suffix after the last `_` is always an integer. 309 columns over 20 services (`ts-consign-service` alone has 109). `cluster_info.json` maps each id to `{"template", "container"}`, but `mmbaro` doesn't read it |
+| Values | int64 counts, 0 to 550; no NaN; no constant column over the whole file |
+| Unit | Number of log lines of that template from that container in that 15-s bin. RCAEval's converter says so (`convert/derive.py:1-7`), and the integer values agree |
+
+Preparation: **window** = the last 40 bins before `inject_time` plus the first 40 at or after it
+(`main.py:312-315`; `length*4//2`). Drop constant columns over the window (`baro.py:100`), then split.
+**No NaN fill** for `logts` in `main.py` or `mmnsigma`. RCAEval's agent toolkit does fill (`ffill`,
+then 0), but `mmbaro` doesn't. re2-tt-004 has no NaNs, so it makes no difference there.
+
+Bin boundary: `inject_time % 15 = 1` for re2-tt-004, so the bin labelled `1705985280` counts as
+**before** the inject time even though 14 of its 15 seconds come after it. The store must keep
+RCAEval's bin labels exactly, or the before/after split moves.
+
+### 2.3 `tracets_err.csv` and `tracets_lat.csv`: per-operation trace series
+
+The two files have the same layout and the same columns.
+
+| Property | re2-tt-004 |
+|---|---|
+| Shape | 97 rows × 158 columns (`time` + 157), each file |
+| `time` | Same 15-s epoch-aligned bins as `logts.csv` (bin start) |
+| Columns | `<service>_<operation>`, e.g. `ts-auth-service_POST-users-login`, `ts-auth-service_UserRepository.findByUsername`. 27 services. The service is the text before the **first** `_` |
+| Values | float64/int64. 300 NaN cells, in rows 0–3 and 93–96 (the file's edges, outside the ±40-bin window for this case), in 104 columns |
+| `tracets_lat` unit | Count of "slow" spans in the bin. The converter defines slow as longer than mean + 3 sd of that operation's spans that ended before the failure. Values are integers 0–105 |
+| `tracets_err` unit | For re2-tt-004, **every value is 0 or NaN.** The converter's docstring says the **released** files "summed status codes instead of counting error spans" (`derive.py:16-21`), so the unit may be a sum of status codes, not a count. This case can't confirm either |
+
+Preparation (`baro.py:105-119`, `main.py:317-325`): the same ±40-bin window, then **forward-fill,
+then fill with 0**, then drop constant columns over the window. For `tracets_err` only, the **last
+2 bins before the inject time are left out of the baseline** (`[:-2]`, `baro.py:149`).
+
+Consequence for re2-tt-004: after the fill, every `tracets_err` column is constant 0, so **trace errors
+contribute nothing** for this case.
+
+### 2.4 Scoring (all four sources)
+
+For every surviving column (`baro.py:122-166`), `RobustScaler` is fit on the before-inject values
+(median, 25–75 IQR; a zero IQR becomes 1). The score is the **maximum** scaled value after the inject
+time. All columns from all sources go into one list, appended in this order: metrics, logs, trace
+errors, trace latency. The list is sorted by score descending with Python's stable `sorted`, so **ties
+keep that order and the raw column order**. Only the names are returned: `{"ranks": [...]}`
+(`baro.py:168-177`). No scores, no `node_names`.
+
+## 3. Which files exist, per system
+
+Counts from the zip directories (all cases, names and sizes only):
+
+| Dataset | Cases | `simple_metrics.csv` | `data.csv` | `logts.csv` | `tracets_err.csv` | `tracets_lat.csv` | `traces.csv` | `logs.csv` |
+|---|---|---|---|---|---|---|---|---|
+| RE2-OB | 90 | 90 | 0 | 90 | 90 | 90 | 90 | 90 |
+| RE2-SS | 90 | 90 | 0 | 90 | **0** | **0** | 0 | 90 |
+| RE2-TT | 90 | 90 | 0 | 90 | 90 | 90 | 90 | 90 |
+| RE3-OB | 30 | 30 | 0 | **0** | **0** | **0** | 30 | 30 |
+| RE3-SS | 30 | 30 | 0 | **0** | **0** | **0** | 13, all 116 bytes (header only) | 30 |
+| RE3-TT | 30 | 30 | 0 | **0** | **0** | **0** | 30 | 30 |
+
+(Inspecting the contents of these files for other cases, e.g. for empty `tracets_err`, wasn't done.)
+
+**Sock Shop, RE2.** No trace files. `main.py` catches the `FileNotFoundError` and passes empty
+frames (`main.py:305-309`). `mmnsigma` also skips traces because `re2-ss` isn't in its list
+(`baro.py:70`). So on RE2-SS `mmbaro` ranks **metrics plus log templates**. This is RCAEval's
+intended behaviour, not an error.
+
+**All of RE3.** No `logts.csv`, `tracets_err.csv` or `tracets_lat.csv` in any system. `main.py` reads
+`logts.csv` without a `try` (`main.py:301`), so `--method mmbaro --dataset re3-*` raises
+`FileNotFoundError` on the first case. The read comes before the method's `try` block, so nothing
+catches it and the whole run stops. So **RCAEval 1.12.0
+cannot run `mmbaro` on RE3 from the published files**, even though its README says the RE2/RE3
+datasets "include the required" files. The options (§6, D-1) are a team decision. The store can't fix
+this by ingesting files that don't exist.
+
+## 4. Suggested store tables (for Pavani)
+
+These follow `docs/data/STORE_SCHEMA.md`: long format, Hive-partitioned by case, UTC `TIMESTAMPTZ`,
+`seq` unique within the case, an evidence-ID kind letter (Pavani's choice) and a trust tag per column.
+Both new tables are **precomputed by RCAEval, not by us**, so they get a `source` column. They
+supersede the "not ingested" line for these three files in STORE_SCHEMA.md.
+
+**Metrics: no new table.** `simple_metrics` already holds what `mmbaro` reads. For re2-tt-004, pivoting
+`simple_metrics` back to wide reproduces the raw `simple_metrics.csv` **exactly**: all 532,197
+values, the same NaN pattern, the same 1,441 timestamps, no sub-second times. One gap: the store's
+`seq` order isn't the raw column order, and that order only matters for exact ties (§2.4, §5).
+
+### `log_template_counts` (from `logts.csv`)
+
+Dense: one row per (bin, column), **zeros included** (re2-tt-004: 97 × 309 = 29,973 rows).
+
+| Column | Type | Trust | Notes |
+|---|---|---|---|
+| `case_id` | VARCHAR | meta |  |
+| `seq` | BIGINT | meta | Unique within case |
+| `ts` | TIMESTAMPTZ | derived | Bin start (UTC) = RCAEval `time`, 15-s bins aligned to the epoch. Keep RCAEval's value exactly (§2.2) |
+| `service` | VARCHAR | derived | Container: the column name before the last `_` |
+| `template_key` | VARCHAR | untrusted | Cluster id: the column name after the last `_`. Drain3 assigns it from message text, which is user-influenced |
+| `column_name` | VARCHAR | meta | Raw column name, e.g. `ts-auth-service_1`. `mmbaro`'s `ranks` contain this exact string |
+| `col_order` | INTEGER | meta | Position in the raw header (0-based, `time` excluded). Needed only to reproduce tie order |
+| `count` | BIGINT | untrusted | Lines of this template in this bin. **Untrusted**: which template a line falls into depends on its text, so crafted or poisoned messages can move counts. Never sole proof |
+| `source` | VARCHAR | meta | `rcaeval_released` for the zip's file (or a converter version string if D-1 adds derived files) |
+
+Template text (`cluster_info.json`) isn't needed by `mmbaro`. If wanted for the agent later, it
+belongs in a separate small table with the text tagged `untrusted`.
+
+### `trace_op_series` (from `tracets_err.csv` and `tracets_lat.csv`)
+
+One table, with `series` telling the two files apart. Dense, rows for NaN cells kept with
+`value = NULL` (re2-tt-004: 2 × 97 × 157 = 30,458 rows). OB and TT only; Sock Shop has no rows.
+
+| Column | Type | Trust | Notes |
+|---|---|---|---|
+| `case_id` | VARCHAR | meta |  |
+| `seq` | BIGINT | meta |  |
+| `ts` | TIMESTAMPTZ | derived | Bin start (UTC), same bins as `log_template_counts` |
+| `series` | VARCHAR | meta | `err` (from `tracets_err.csv`) or `lat` (from `tracets_lat.csv`) |
+| `service` | VARCHAR | derived | Column name before the **first** `_` (span `serviceName`) |
+| `operation` | VARCHAR | derived | Column name after the first `_` (method or operation name) |
+| `column_name` | VARCHAR | meta | Raw column name; appears in `mmbaro`'s `ranks` |
+| `col_order` | INTEGER | meta | Position in the raw header (0-based, `time` excluded) |
+| `value` | DOUBLE | derived | As published; **NULL where the raw cell is empty**, because `mmbaro` forward-fills (a 0 would change the result). `lat` = slow-span count; `err` = see §2.3 (may be a status-code sum in the released files) |
+| `source` | VARCHAR | meta | As above |
+
+**Case flags (suggestion).** `cases` has `has_logs` and `has_traces`. Two more flags, e.g.
+`has_log_series` and `has_trace_series`, would let the wrapper tell "RCAEval published no series"
+(all of RE3; SS traces) from "ingestion missed it".
+
+**Poisoned variant (task 2.7) heads-up.** The released `logts.csv` was computed before any poisoning,
+so a poisoned-log overlay won't change it. On poisoned cases `mmbaro` would then be immune by
+construction. That decision (rebuild the counts for poisoned variants or not) belongs to Pavani and
+Sonika (4.1).
+
+**Reserved dev groups (D4).** Ingestion is Pavani's and isn't a verifier run, so rule V4 doesn't stop
+it. The wrapper that runs `mmbaro` over many cases waits for Sonika's `load_reserved_case_ids()`
+(HANDOFF V4).
+
+## 5. Mapping `mmbaro`'s output to `schemas/ranker_output.v1.json`
+
+The format is on `sonika/week1`, not on dev; this follows its §10 rules. `mmbaro` returns
+`{"ranks": [name, ...]}`: column names from all four sources, most anomalous first.
+
+Steps common to both options:
+1. **Name → service** with RCAEval's own rule, `to_service`: the text before the first `_`, with
+   `-db` removed (`RCAEval/benchmark/scoring.py:17-20`). This works for all three name shapes
+   (`ts-x_cpu`, `ts-x_12`, `ts-x_POST-...`). For TT, no name contains `-db`, and the `*-mongo` and
+   `*-mysql` containers stay separate services, which matches `valid_services` for re2-tt-004. For SS,
+   `carts-db`-style containers would **fold into their service**. Whether that matches SS's
+   `valid_services` is unchecked (only re2-tt-004 inspected) and links to Q7d in
+   `baro_filter_plan.md`.
+2. **Deduplicate, keeping the first occurrence** (as RCAEval's `service_ranks` does). That gives the
+   service order.
+3. **Keep only `valid_services`.** Drop and count any other entity (`ts`, `front`, `session`, `queue`,
+   `loadgenerator`). None of them appear in re2-tt-004's inputs.
+4. `implementation = {package: "RCAEval", version: "1.12.0", function: "RCAEval.e2e.baro.mmbaro"}`,
+   `ranker = "baro_multisource"`, `onset_ts = null`. `mmbaro` has no "no anomaly" outcome, so
+   `status` is `ok` or `error` (an exception, or missing inputs).
+
+The problem: the format requires `ranked` to hold **exactly** `valid_services`. Services with no
+surviving column (every column dropped as constant, §2.1 step 7) are absent from `ranks`.
+
+- **Option B, rank-only** (what the schema allows today): all scores null, position = rank. Absent
+  services have to be appended somewhere, and in rank-only mode **a position always counts**, so an
+  appended service can be scored as a hit at AC@3. There is no way to say "`mmbaro` didn't rank this".
+  This would need a rule from Sonika.
+- **Option A, keep the scores (my recommendation):** our wrapper computes each column's score with the
+  same steps as `mmnsigma` (§2.1–2.4). It **checks per case that sorting those scores gives exactly
+  upstream `mmbaro`'s `ranks`**, and writes `status = error` if not. A service's score is its first
+  (best) column's score, which is Sonika's "best column's score" rule. Then the record is an ordinary
+  scored ranking: scored services sorted by score and then name, with unranked `valid_services` at the
+  end as `score: null`, never a hit. This fits schema 1.0.0 unchanged, and gives the arm a
+  risk–coverage curve, which a rank-only ranking can't have (metrics.md §5).
+
+  Caveats: (a) the scores mix scales across sources, as `mmbaro` itself does. (b) Within an exact tie,
+  the stored order (by name) differs from upstream's insertion order. The harness's tie-aware credit
+  makes that irrelevant for AC@k, but to reproduce the upstream order in the check, the wrapper needs
+  the raw column order (`col_order` above; for `simple_metrics`, a column order too).
+
+## 6. Decisions needed
+
+| ID | Question | Who |
+|---|---|---|
+| D-1 | **RE3 has no multi-source series.** Options: (a) run `mmbaro` on RE2 only, and report RE3 as not covered; (b) give every RE3 case `status = error` (counts as 0 under metrics.md §10); (c) build RE3's series with `rcaeval-convert derive`. Its docstring lists four ways it differs from the released files, so RE2 and RE3 inputs would then come from different generators; (d) run `mmbaro` on RE3 with metrics only, which `main.py` can't do, so it needs our wrapper. None is my call alone; it changes what the arm measures | Sonika (arms, metrics), Pavani (data), with the team |
+| D-2 | Option A (scored, verified against upstream) or option B (rank-only) for `baro_multisource` (§5) | Rohit proposes A; Sonika owns the format |
+| D-3 | Fold `-db` containers into their service as RCAEval does, or not (SS); same question as Q7d | Rohit with Sonika (`valid_services`) |
+| D-4 | Poisoned variants: rebuild `logts` for them or not (§4) | Pavani and Sonika |
+| D-5 | Accept, change or reject the two tables in §4, and give them evidence kinds | Pavani |
+
+## 7. Not verified
+
+- `mmbaro` was **not run**. The run order, the score-keeping copy's agreement with upstream and the
+  exact column survivors after preprocessing need a run on re2-tt-004 (single case, no paid calls).
+- Units of `simple_metrics` indicators and of `tracets_err` (count vs. status-code sum) aren't confirmed.
+- Only re2-tt-004's file **contents** were inspected. Column patterns, NaN layout and the empty
+  `tracets_err` may differ in other cases and systems (OB and SS contents not seen).
+- That RCAEval's paper numbers for multi-source BARO used these exact files is an inference from the
+  converter's docstring, not checked.
