@@ -80,7 +80,8 @@ Groups, counted from `labels/dev_labels.csv` (dev labels, not sealed):
 | Test | 216 | **not recorded** | `[TBD: Sonika]` |
 
 The manifest has no test group count, and it cannot be derived without the sealed labels. Sonika
-records it from the sealed file at Stage 3, when the test labels are opened. No value is stated here.
+records it from the sealed file at Stage 3, when the test labels are opened (they are held unopened until
+then, §5). No value is stated here.
 
 `metrics.md` §1 and §7 previously used the group `(system, root_cause_service, fault_type)` without
 `dataset`. Using the split's key gives the same dev group counts (47 and 41), so the figures above hold
@@ -92,6 +93,10 @@ The manifest field `sealed_test_labels_sha256` is the SHA-256 of the sealed `tes
 by `make_splits` when it wrote the file:
 
 `8bce290c664859f7176ea6f252d2f8ef267e6cdbca3fb714846e6f0149696fb7`
+
+Timing: the hand-off happens **now, when the split is generated** (task 1.2 seals the labels; CLAUDE.md §3:
+Pavani creates the split files, Sonika holds the sealed labels), before Stage 1 runs. Sonika checks the
+hash on receipt and holds the file **unopened until Stage 3**, after M2 (CLAUDE.md §7.1).
 
 Procedure (from the sealed folder's own hand-off instructions in `splits.py`):
 

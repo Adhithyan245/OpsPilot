@@ -31,7 +31,7 @@ The rows named in brackets are the detail tables below. A default is a proposal,
   outside-sweep groups are unchanged. RE3 has no group outside the sweep, so the extra 4 are the only chance of RE3 in the set;
   whether to stratify that draw by system is `[TBD: team]` (default: no, plain seeded draw).
 - **Seed:** fixed, in a config under `configs/` with a source comment (CLAUDE.md §0.3), set before the
-  draw. Value `[TBD: team]` (default: the sign-off date as YYYYMMDD, as in row 15).
+  draw. Value `[TBD: team]` (default: any fixed integer chosen at sign-off, as in row 15).
 - **Record:** `splits/reserved_remeasure.json`, holding **case IDs only** (no labels, no group keys). The
   seed and procedure live in the config and split_spec.md, not in the file.
 - **Rules once drawn:** nobody inspects these groups' diagnoses, verdicts or check outputs to strengthen
@@ -77,7 +77,7 @@ cases (D4), so no pilot list is needed first.
 | 2 | §3 rule precedence (G1a over G1b if agreement persists; G1d then G1f) | Accept as written |
 | 3 | Compare point estimates or CI bounds in the rules | Point estimates decide, CIs reported beside them (a 60-case sweep gives CIs too wide to decide on) |
 | 4 | G1a: "persists" = the agreement rate re-measured on the disjoint set is still ≥ 90% (the plan's metric). Separate proposal P2: upper 95% CI bound of (OpsPilot − BARO filter) precision at `c_ops` below `ε` | Accept the 90% reading; adopt P2 only as extra evidence, `ε = 5` points |
-| 5 | G1a: disjoint re-measurement protocol, group-level draw seed, minimum size | Item 0 (b); minimum 20 cases and at least the min-groups figure (item 17); seed by the date convention (item 15) |
+| 5 | G1a: disjoint re-measurement protocol, group-level draw seed, minimum size | Item 0 (b); minimum 20 cases and at least the min-groups figure (item 17); seed as in item 15 |
 | 6 | G1b: rate threshold; τ; "wrong-but-confident" definition | τ = 0.8 and the definition as written; **threshold: no default** (needs team judgement) |
 | 7 | G1d: δ; "cheapest" = total spend / N; if no model within δ | δ = 5 points; definition as written; if none, the top model runs alone and the second model stays Should tier |
 | 8 | G1e: margin for "matches" | No default; set before the sweep, not after |
@@ -92,7 +92,7 @@ cases (D4), so no pilot list is needed first.
 |---|---|---|
 | 13 | Q10 sign-off (score = number of passed checks; tier, then score, then agent confidence) | Sign off; rows 26 and 27 are done in v1.1.0, verify |
 | 14 | Service-only as the primary AC match; strict variant as sensitivity | Yes |
-| 15 | Bootstrap seed and chance seed, and the config file | Seed = sign-off date as YYYYMMDD (as the split seed 20261104 was); chance seed = that + 1; file `configs/eval.toml` with a source comment |
+| 15 | Bootstrap seed and chance seed, and the config file | Any fixed integers chosen at the meeting, recorded in `configs/eval.toml` (planned, not created) with a source comment; no convention claimed |
 | 16 | Coverage-matching tolerance | ±5 coverage points (one sweep case is 1.7 points) |
 | 17 | Undefined-precision resample cut-off; minimum groups for a cluster CI | 5% of resamples; 10 groups (allows RE2 per system, 12 groups each; not RE3, 3–4) |
 | 18 | Re-run policy for `api_error`, `cost_limit`, ranker `error` | Aligned with the runner. `cost_limit`: nothing to decide; it is not saved and the runner re-runs it on resume, and `missing ≠ 0` blocks Gate 1 only after the resume completes. `api_error`: its record is saved and a resume skips it, so default: Adhi re-runs up to 3 tries by deleting the record, same for all models, decided before results. Ranker `error`: same 3 tries |
@@ -103,6 +103,9 @@ cases (D4), so no pilot list is needed first.
 | 23 | Ranker `no_anomaly` / `error` rule (AC@k = 0, abstain, separate counts) | Sign off |
 | 24 | Valid-services asymmetry (BARO filtered, agents not) until store v1.1.0 | Accept and disclose; it favours BARO, so it works against us |
 | 25 | Split spec sign-off; Stage 3 hash re-check | Sign off; adopt the re-check |
+| 47 | Sign off the proposals: "highest AC@1" as best/top model (G1b, G1d), `B = 10,000` and the percentile interpolation (metrics.md §7); all planned for `configs/eval.toml` with source comments | Accept all; create `configs/eval.toml` in the sign-off PR |
+| 48 | Sign off the metrics.md §12 definitions (unsupported-diagnosis rate, claim consistency, injection false-accept rate, cost and latency per case and per accepted diagnosis). Open asks: should Adhi store tool outputs (content-level claim consistency), should verdict records and ranker output carry a latency field (Rohit) | Accept as proposals; ask both |
+| 49 | Ranker-output schema ownership: Sonika owns `schemas/ranker_output.v1.json`, Rohit produces the records. Propose a CLAUDE.md change (needs team agreement): repo map `schemas/` gains "Sonika (ranker-output schema; Rohit produces the records)", and the §4 shared-interfaces table gains "Ranker output (ranker, ranked, status, versions) \| Sonika (schema), Rohit (producer) \| Sonika (harness)" | Accept both lines |
 | 43 | **Multi-source BARO (`mmbaro`) inputs.** It is a Must-tier arm (CLAUDE.md §2) and not a scope cut. The problem is a data dependency: the log and trace inputs it needs are not in the store in the form `mmbaro` needs. Rohit says exactly what `mmbaro` needs (tables, columns, granularity); Pavani says whether the store can provide it, and by when. The ranker schema already allows an all-null, rank-only ranking for `baro_multisource` | Keep the rank-only support. Resolve the inputs before Week 3 |
 
 ## 3. Rohit
@@ -132,7 +135,7 @@ cases (D4), so no pilot list is needed first.
 |---|---|---|
 | 36 | Confirm split_spec.md matches `splits.py` (key includes `dataset`; seed; hash procedure) | Confirm or correct |
 | 37 | Date for store v1.1.0 (ends the valid-services workaround) | Give a date; until then the workaround stands |
-| 38 | Hand test labels to Sonika privately; delete her copy afterwards | As the sealed README says, at Stage 3 |
+| 38 | Hand test labels to Sonika privately **now** (task 1.2 seals them), if not already done; delete her copy afterwards. Sonika checks the hash on receipt and holds them unopened until Stage 3 | As the sealed README says: steps 1–3 at generation; opening only at Stage 3, after M2 |
 
 ## 6. Sonika (my own)
 

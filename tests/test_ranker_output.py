@@ -244,3 +244,18 @@ def test_rank_only_credit_uses_position():
     assert ac_credit(rec, "service-z", 1) == 1.0
     assert ac_credit(rec, "service-m", 3) == 1.0
     assert ac_credit(rec, "service-b", 3) == 0.0
+
+
+def test_no_anomaly_with_empty_ranked_is_valid():
+    rec = copy.deepcopy(EXAMPLE)
+    rec["status"] = "no_anomaly"
+    rec["ranked"] = []
+    assert errors(rec) == []
+
+
+def test_error_reason_on_no_anomaly_is_rejected():
+    rec = copy.deepcopy(EXAMPLE)
+    rec["status"] = "no_anomaly"
+    rec["ranked"] = []
+    rec["error_reason"] = "why"
+    assert errors(rec)

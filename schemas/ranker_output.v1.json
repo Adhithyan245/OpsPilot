@@ -18,7 +18,7 @@
       "type": "string",
       "minLength": 1,
       "not": {"enum": ["ts", "front", "session", "queue", "loadgenerator"]},
-      "description": "A service name as in the store's cases.services. The five entities that are not services (ts, front, session, queue, loadgenerator; STORE_SCHEMA.md, Known data quirks) are never ranked."
+      "description": "A service name as in the store's cases.services. The five entities that are not services (ts, front, session, queue, loadgenerator; STORE_SCHEMA.md, Known data quirks) are never ranked. This exclusion list matches the store as of schema 1.0.0 (cases.services still lists these entities). When store v1.1.0 lands and cases.services no longer contains them, this list must be revisited and the schema version bumped, because it changes which records are valid."
     },
     "ranked_entry": {
       "type": "object",

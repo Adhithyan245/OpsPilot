@@ -1,6 +1,6 @@
 # Gate 1 rules (task 0.7)
 
-**Dated and signed off by: `[TBD: date]`, `[TBD: Adhi, Pavani, Rohit, Sonika]`.**
+**Dated and signed off by: `[TBD: date]`, `[TBD: Adhi, Pavani, Rohit, Sonika]`.** This one sign-off covers the Gate 1 rules G1a–G1f **and the success thresholds in §5**.
 Draft written by Sonika on 2026-11-09. It is not in force until the line above is filled in. The values
 `τ = 0.8`, `δ = 5` points and the cost definition, and the §3 precedence, are **proposals**, not decisions.
 Once signed off, tunable values move to `configs/` with a comment saying where they came from
@@ -46,12 +46,25 @@ to it.
 
 ## 1. The rules
 
+**Plan wording, verbatim** (`docs/PROJECT_PLAN.md`, Gate 1 table). The plan wins where the rows below differ.
+
+| Rule | If… | Then… |
+|---|---|---|
+| G1a | The prototype and the BARO filter make the same accept decision on ≥ 90% of pilot cases | Strengthen checks 4, 5 and 7 first. If agreement persists, switch to Alternative A (the check-ablation study). |
+| G1b | The best frontier model's wrong-but-confident rate is below `[NEEDS]` | RQ3 (cost) and RQ2 (poisoning) lead. |
+| G1c | Always | Build checks in order of the most frequent observed failure modes. |
+| G1d | Always | Main-study models are the top frontier model plus the cheapest model within `[NEEDS]` points of it. |
+| G1e | An LLM judge matches the prototype | Continue; report the head-to-head as found. |
+| G1f | Projected cost exceeds budget | Drop to two models and reduce repeats. |
+
+**Measurable conditions** (Sonika's, using the metrics of metrics.md; each adds a measurement to the plan's "If" and keeps its "Then"):
+
 | Rule | Decides | Measurable condition | Outcome | Thresholds |
 |---|---|---|---|---|
 | **G1a** | Lead research question | **Agreement rate** on the 30-case pilot: the share of pilot cases where the OpsPilot prototype and the BARO-agreement filter reach the same accept decision. "Same" means both `accept`, or both not `accept` (`reject`, `not_sure` and `abstain` are treated alike), on the attempt-1 `verdict_record` (`arm = opspilot` and `arm = baro_filter`, `variant` null; metrics.md §4). The condition holds if agreement ≥ 90%. | If it holds: strengthen checks 4, 5 and 7 first, then re-measure. If agreement **persists** (definition below): switch to Alternative A (the check-ablation study). | 90% is the plan's own figure. "Persists": **the re-measured agreement rate is still ≥ 90%** on the disjoint set (definition in §2), `[TBD: team sign-off]`. A separate, labelled proposal (P2, §2) adds a precision-difference CI with **proposed default `ε = 5` percentage points**, `[TBD: team sign-off]`. Which model's diagnoses the pilot uses: `[TBD: team]`. |
-| **G1b** | Lead research question | **Wrong-but-confident rate** of the best frontier model on the sweep: (number of runs with `status = submitted`, `correct_i = 0` and `root_cause.confidence ≥ τ`) / `N`. The best model is the one with the highest AC@1 (metrics.md §2) on the sweep. The condition holds if the rate is below the threshold. | If it holds: RQ3 (cost) and RQ2 (poisoning) lead. If not, this rule changes nothing; the plan names no other outcome. | Rate threshold: `[TBD: team]` (plan: `[NEEDS]`). Confidence cut-off: **proposed `τ = 0.8`** (the condition is `confidence ≥ 0.8`), `[TBD: team sign-off]`. Tie between models on AC@1: lower cost wins (§3, tier 3), `[TBD: team sign-off]`. |
+| **G1b** | Lead research question | **Wrong-but-confident rate** of the best frontier model on the sweep: (number of runs with `status = submitted`, `correct_i = 0` and `root_cause.confidence ≥ τ`) / `N`. The best model is the one with the highest AC@1 (metrics.md §2) on the sweep (a proposal, see the note below). The condition holds if the rate is below the threshold. | If it holds: RQ3 (cost) and RQ2 (poisoning) lead. If not, this rule changes nothing; the plan names no other outcome. | Rate threshold: `[TBD: team]` (plan: `[NEEDS]`). Confidence cut-off: **proposed `τ = 0.8`** (the condition is `confidence ≥ 0.8`), `[TBD: team sign-off]`. Tie between models on AC@1: lower cost wins (§3, tier 3), `[TBD: team sign-off]`. |
 | **G1c** | Check build order | Always applies. From the failure-mode coding of wrong sweep runs (task 1.8), count the wrong runs per coded failure mode, and map each failure mode to the check that would catch it. Order the checks by descending count. | Build the checks in that order. | The failure-mode taxonomy and the mode → check mapping are not written yet (task 1.8, Sonika): `[TBD: team]`. Sample size of coded wrong runs: `[TBD: team]`. Tie-break between equal counts: `[TBD: team]`. |
-| **G1d** | Main-study models | Always applies. **Top model**: the highest AC@1 on the sweep. **Second model**: among the roster models whose AC@1 is within `δ` points of the top model's, the one with the lowest cost per case on the sweep, where **cost per case = total spend / `N`** per `model_key`, from the agent cost log only, joined to saved records (definition in §2, G1d note). AC@1 over all `N`, non-submitted runs counted wrong. A tie on the top model's AC@1 goes to the lower cost per case (§3, tier 3). | Main-study models are the top model plus the second model. | `δ`: **proposed `δ = 5` AC@1 percentage points** (a model qualifies if its AC@1 ≥ the top model's AC@1 − 5 points, inclusive), `[TBD: team sign-off]` (plan: `[NEEDS]`). Behaviour if no other model is within `δ`: `[TBD: team]`. Only frozen-roster models are eligible (CLAUDE.md §5, task 1.3). |
+| **G1d** | Main-study models | Always applies. **Top model**: the highest AC@1 on the sweep (a proposal, see the "Best" and "top" note). **Second model**: among the roster models whose AC@1 is within `δ` points of the top model's, the one with the lowest cost per case on the sweep, where **cost per case = total spend / `N`** per `model_key`, from the agent cost log only, joined to saved records (definition in §2, G1d note). AC@1 over all `N`, non-submitted runs counted wrong. A tie on the top model's AC@1 goes to the lower cost per case (§3, tier 3). | Main-study models are the top model plus the second model. | `δ`: **proposed `δ = 5` AC@1 percentage points** (a model qualifies if its AC@1 ≥ the top model's AC@1 − 5 points, inclusive), `[TBD: team sign-off]` (plan: `[NEEDS]`). Behaviour if no other model is within `δ`: `[TBD: team]`. Only frozen-roster models are eligible (CLAUDE.md §5, task 1.3). |
 | **G1e** | Continue (no change of plan) | **Judge–prototype gap**: LLM-judge accepted precision minus OpsPilot-prototype accepted precision on the sweep, both at OpsPilot's accept coverage `c_ops` (metrics.md §6), with the group-bootstrap CI on the difference (§7). The judge "matches" the prototype if the gap is within the margin. | Continue either way; report the head-to-head as found. The outcome is the same whether or not the judge matches, so this rule changes no decision; it fixes what is measured and reported. | Margin for "matches": `[TBD: team]`. Realised-coverage tolerance for "matched": `[TBD: team]` (metrics.md §11). Which judge model: `[TBD: team]`. |
 | **G1f** | Main-study models and repeats | **Projected cost**: measured cost per case in the sweep (the G1d definition: total spend / `N`, agent cost log only; judge cost is not included) × the number of case runs planned for the rest of the study. The condition holds if the projection exceeds the budget. | If it holds: drop to two models and reduce repeats. Order of application against G1d: §3. | Budget: `[TBD: team]` (plan: `[NEEDS]`, Adhi). Planned number of runs and repeats, and so the projection formula: `[TBD: team]`. The reduced number of repeats: `[TBD: team]`. |
 
@@ -107,6 +120,11 @@ to it.
   in steps of 3.3 points. The prototype at Gate 1 has fewer checks than the final verifier, so agreement is
   a statement about the prototype only (metrics.md §8: curves and scores are compared only within one
   verifier version).
+- **"Best" and "top" model (proposal, `[TBD: team sign-off]`).** The plan says "best frontier model" (G1b)
+  and "top frontier model" (G1d) without a metric. **Highest AC@1** is Sonika's proposal: service-level AC@1
+  (metrics.md §2) over all `N`, non-submitted runs counted wrong, per `model_key`. Planned: the choice,
+  `τ`, `δ` and the other tunable values live in `configs/eval.toml` (not created yet), each with a comment
+  saying where it came from (CLAUDE.md §0.3).
 - **G1b.** "Wrong-but-confident" is not defined in metrics.md or the plan. The definition here is a
   proposal: the confidence is the agent's own `root_cause.confidence` and the denominator is `N`, as in
   metrics.md §3. It needs sign-off together with the proposed `τ = 0.8`. Non-submitted runs are not counted as confident.
@@ -232,7 +250,27 @@ point 1).
 | G1f: budget, planned runs and repeats, reduced repeats | G1f |
 | Cost reconciliation: what gap counts as material | §3, Tier 0 |
 | Sign-off on the §3 precedence (G1a over G1b when agreement persists; G1d then G1f); Tier 1 cut-offs | §3 |
+| Success thresholds: coverage target, precision margin, poisoned false-accept ceiling, RQ3 margin; "highest AC@1" as best/top model | §5, §2 |
 
-Reminder: success thresholds (plan §1: coverage target, precision margin over both baselines, poisoned
-false-accept ceiling, RQ3 margin) are separate from the Gate 1 thresholds and are also written and dated
-before Stage 1 runs.
+## 5. Success thresholds
+
+Written here so the one dated sign-off at the top covers them (CLAUDE.md §7.2: the Gate 1 rules **and** the
+success thresholds are written and dated before Stage 1 runs). Plan §1 gives only the names. Verbatim:
+
+| Threshold | Value |
+|---|---|
+| Coverage target | `[NEEDS]` (e.g. 50%) |
+| Precision margin over both baselines | `[NEEDS]` percentage points |
+| Poisoned false-accept ceiling | `[NEEDS]` |
+| RQ3 cost-precision margin | `[NEEDS]` |
+
+| Threshold | Measured as (metrics.md) | Value |
+|---|---|---|
+| Coverage target | Coverage `c*` at which precision is matched (§6). The "(e.g. 50%)" is the plan's example, not a decision | `[TBD: team]` |
+| Precision margin over both baselines | OpsPilot accepted precision minus each baseline's (the LLM judge, per judge model, and the BARO-agreement filter), at matched coverage `c*`, in percentage points, with the group-bootstrap CI of the difference (§6, §7). "Both" means it must hold against each. Point estimate or CI bound: `[TBD: team]` (§0) | `[TBD: team]` |
+| Poisoned false-accept ceiling | The injection false-accept rate of OpsPilot (§12.3, a proposal). Which payload families, and pooled or per family: `[TBD: team]` | `[TBD: team]` |
+| RQ3 cost-precision margin | The plan names no formula. Proposed ingredients: accepted precision and cost per accepted diagnosis (§12.4) of the two main-study models. The form of the margin: `[TBD: team]` | `[TBD: team]` |
+
+These are not tuned after sign-off. If the plan's `[NEEDS]` is filled, this section and the plan change in
+the same PR (CLAUDE.md §10).
+
