@@ -119,7 +119,8 @@ chain is linked by `diagnosis.previous_run_id`.
 `verifier_config_sha256` is the SHA-256 of [configs/verifier.toml](../../configs/verifier.toml)
 **after parsing**, serialised as sorted, compact JSON (`config_hash()`). Comment-only edits don't
 change it; any change to a value does. Today the file holds only `[checks]` (the checks each arm
-lists). Thresholds are `[NEEDS]` and set at task 2.9.
+lists). Thresholds are `[NEEDS]` and set at task 2.9. The validator checks the stored hash
+against the config it validates with (rule 10).
 
 ## Ordering for the risk–coverage curve (decision V3)
 
@@ -148,6 +149,9 @@ Agreed with Sonika in her PR #2 review (2026-11-09); answers Q10. The harness or
    order. `validate_verdict_record(rec, config_path=...)` takes the config the record was produced
    with (default: the committed file). `configured_checks()` reads the lists, and refuses a config
    whose `[checks]` is missing, has unknown or duplicate IDs, or breaks rule 6.
+10. `versions.verifier_config_sha256` equals `config_hash()` of the config the record is validated
+   against (the same `config_path` as rule 9). A placeholder such as 64 zeros, or a hash from any
+   other config, fails even when the `[checks]` lists match. Sonika's follow-up 1 on PR #3.
 
 ## Date-time checking
 
