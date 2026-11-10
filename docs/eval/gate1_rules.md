@@ -141,14 +141,18 @@ to it.
     but were saved (any non-`submitted` status in metrics.md §3 except `cost_limit`).
   - **Entries with no saved record are excluded from the comparison and reported separately**, per
     `model_key` (count and USD). They are chiefly `cost_limit` runs, which the runner does not save and
-    re-runs on resume. Their spend is real spend: it is reported next to the G1f budget check (whether it
-    also enters the G1f projection is `[TBD: team]`; default: yes, since it is billed). Saved runs with
-    `repeat > 1` are likewise reported separately.
+    re-runs on resume. Their spend is real spend: it is reported separately, next to the G1f budget check,
+    and **is not part of the G1d or G1f cost per case** (decided by Sonika, 2026-11-10; team sign-off
+    pending with the rest of G1d). Saved runs with `repeat > 1` are likewise reported separately.
+  - **Moot when nothing is cut off.** If the budget is large enough that no run hits `cost_limit`, every
+    log entry has a saved record and the separate cut-off figure is zero. The rule still applies as
+    written; it is not skipped.
   - `N` is the number of cases in the list (60), not the number of submitted runs, so a model that fails
     often is not made to look cheap or expensive by its denominator.
-  - **The harness does not use `CostLog.summary()["cost_per_case_usd"]`.** That figure divides all spend,
-    saved or not, repeats included, by the distinct cases in the log, so it differs from the definition
-    above. `python -m opspilot.agent costs --log <sweep>/cost_log.jsonl` is still used for the log total
+  - **`CostLog.summary()["cost_per_case_usd"]` is never used as is, in G1d, G1f or anywhere else the
+    harness reports cost per case.** That figure divides all spend, saved or not, repeats included, by the
+    distinct cases in the log, so it differs from the definition above: **cost per case = spend from
+    agent-log lines whose `run_id` has a saved run record, divided by `N`.** `python -m opspilot.agent costs --log <sweep>/cost_log.jsonl` is still used for the log total
     in the billing reconciliation (§3, Tier 0), and for `unpriced_calls`.
   - **The harness stops if `unpriced_calls > 0`** (§3, Tier 1).
   Price and model-version fields are those frozen at task 1.3.
@@ -245,7 +249,7 @@ point 1).
 | G1a: sign-off on the "persists" definition (re-measured agreement rate ≥ 90% on the disjoint set) **before the pilot runs**; whether to adopt the separate precision-difference proposal P2 (upper CI bound below `ε`, proposed `ε = 5` points); the disjoint-subset protocol (group-level draw, its seed, minimum size, Rohit's strengthening-case list, Sonika's disjointness check); what to do if no adequate subset exists; which model's diagnoses | G1a |
 | G1b: rate threshold; sign-off on the proposed `τ = 0.8` and on the "wrong-but-confident" definition | G1b |
 | G1c: failure-mode taxonomy, mode → check mapping, sample size, tie-break | G1c |
-| G1d: sign-off on the proposed `δ = 5` AC@1 points and on "cheapest" = total spend / `N`; whether spend of entries with no saved record enters the G1f projection; no-model-within-`δ` behaviour. (Closed: `cost_limit` spend is in the cost log; repeats' spend is reported separately, main analysis `repeat = 1`.) | G1d |
+| G1d: sign-off on the proposed `δ = 5` AC@1 points and on "cheapest" = total spend / `N`; no-model-within-`δ` behaviour. (Closed: spend of entries with no saved record is reported separately and is not in the cost per case; `cost_limit` spend is in the cost log; repeats' spend is reported separately, main analysis `repeat = 1`.) | G1d |
 | G1e: margin for "matches"; coverage tolerance; which judge | G1e |
 | G1f: budget, planned runs and repeats, reduced repeats | G1f |
 | Cost reconciliation: what gap counts as material | §3, Tier 0 |

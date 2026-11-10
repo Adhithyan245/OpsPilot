@@ -152,8 +152,9 @@ Rules:
 3. **`invalid_submission` is not scored** even though `agent_run.rejected_submission` holds content;
    the field is never read by the harness.
 4. **No agent record.** The sweep does not save `cost_limit` runs (docs/agent/README.md), and a resumed
-   sweep re-runs them. Their spend is not lost: Adhi confirms the agent cost log includes `cost_limit` runs,
-   so cost per case (gate1_rules.md, G1d) is unaffected by the missing run record. A split case with no `agent_run` record is counted as non-submitted, status
+   sweep re-runs them. Their spend is not lost: Adhi confirms the agent cost log includes `cost_limit` runs.
+   It is reported separately and is not in the G1d/G1f cost per case, which counts only log lines whose
+   `run_id` has a saved run record (gate1_rules.md, G1d). A split case with no `agent_run` record is counted as non-submitted, status
    `missing`, and listed in the report. For a frozen dev or held-out result, `missing` should be zero; a
    non-zero count is a warning in the report, not a silent drop. **`missing ≠ 0` blocks Gate 1 only after
    the resume has completed**: until then a `cost_limit` case is `missing` by construction, because the
@@ -525,7 +526,7 @@ strict variants do not apply). For a record with `status = ok`, `s*` = `label.ro
   above 1. A case whose record is `no_anomaly` or `error` counts 0 (adapter D above). The conditional
   AC@k over `ok` records is reported next to it. A tie across the boundary also changes the bootstrap only
   through these per-case credits; no random tie-break is drawn.
-- The reference implementation used by the tests is `ac_credit` in `tests/test_ranker_output.py`.
+- The reference implementation used by the tests is `ac_credit` in `src/opspilot/eval/ranker.py` (tested in `tests/test_ranker_output.py`).
 
 ## 11. Open items (all `[TBD: team]` unless an owner is named)
 
@@ -623,7 +624,10 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
 - **Per accepted diagnosis** = (sum of the arm's cost, or latency, over all `N` cases) / `|A|`: everything
   spent, divided by what was accepted. Undefined if `|A| = 0`.
 - Runs the sweep does not save (`cost_limit`) have no `agent_run.cost_usd`; their spend is in the cost log
-  only and is reported separately, as in gate1_rules.md §2 (G1d). The G1d cost-per-case definition (agent
-  cost log, joined to saved records) and this one should agree on saved runs; the harness checks that.
+  only and is reported separately, as in gate1_rules.md §2 (G1d); it is not in any cost per case. The G1d/G1f
+  cost per case is spend from agent-log lines whose `run_id` has a saved run record, divided by `N`;
+  `CostLog.summary()["cost_per_case_usd"]` is not used as is. If no run is cut off, the separate figure is
+  zero and the rule is moot, but it still applies. This definition and §12.4 should agree on saved runs;
+  the harness checks that.
 - Retry-loop analysis (§1) sums all attempts of a case; the primary analysis is attempt 1.
 
