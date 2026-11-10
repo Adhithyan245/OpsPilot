@@ -144,7 +144,8 @@ Rules:
 3. **`invalid_submission` is not scored** even though `agent_run.rejected_submission` holds content;
    the field is never read by the harness.
 4. **No agent record.** The sweep does not save `cost_limit` runs (docs/agent/README.md), and a resumed
-   sweep re-runs them. A split case with no `agent_run` record is counted as non-submitted, status
+   sweep re-runs them. Their spend is not lost: Adhi confirms the agent cost log includes `cost_limit` runs,
+   so cost per case (gate1_rules.md, G1d) is unaffected by the missing run record. A split case with no `agent_run` record is counted as non-submitted, status
    `missing`, and listed in the report. For a frozen dev or held-out result, `missing` should be zero; a
    non-zero count is a warning in the report, not a silent drop.
    **This is different from a missing verifier record** for a diagnosis that *was* submitted, which is a

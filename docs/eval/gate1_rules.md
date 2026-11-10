@@ -8,6 +8,12 @@ Once signed off, tunable values move to `configs/` with a comment saying where t
 CLAUDE.md §7.2 it must be dated and signed off **before Stage 1 runs**, and the team follows it even if
 it dislikes the outcome.
 
+**The sign-off PR also flips the runner's switch.** It must set `[gate1] signed_off = true` (and
+`signed_off_date`) in `configs/agent.toml`. Until then the runner refuses any sweep or judge pass of more
+than one run (`src/opspilot/agent/sweep.py`, enforced and tested; on `dev`, not yet on this branch). Adhi
+confirms no sweep has run. `test_gate1_not_signed_off_in_committed_config` asserts the value is `False`,
+so the same PR must change that test (Adhi's file); coordinate with Adhi.
+
 Status: **DRAFT for team sign-off.** Every `[TBD: team]` is undecided; none is filled in with a guess
 (CLAUDE.md §0.2). Nothing here is a result.
 
@@ -45,9 +51,9 @@ to it.
 | **G1a** | Lead research question | **Agreement rate** on the 30-case pilot: the share of pilot cases where the OpsPilot prototype and the BARO-agreement filter reach the same accept decision. "Same" means both `accept`, or both not `accept` (`reject`, `not_sure` and `abstain` are treated alike), on the attempt-1 `verdict_record` (`arm = opspilot` and `arm = baro_filter`, `variant` null; metrics.md §4). The condition holds if agreement ≥ 90%. | If it holds: strengthen checks 4, 5 and 7 first, then re-measure. If agreement **persists** (definition below): switch to Alternative A (the check-ablation study). | 90% is the plan's own figure. "Persists": **proposed definition below**, `[TBD: team sign-off]`; **proposed default `ε = 5` percentage points**, `[TBD: team sign-off]`. Which model's diagnoses the pilot uses: `[TBD: team]`. |
 | **G1b** | Lead research question | **Wrong-but-confident rate** of the best frontier model on the sweep: (number of runs with `status = submitted`, `correct_i = 0` and `root_cause.confidence ≥ τ`) / `N`. The best model is the one with the highest AC@1 (metrics.md §2) on the sweep. The condition holds if the rate is below the threshold. | If it holds: RQ3 (cost) and RQ2 (poisoning) lead. If not, this rule changes nothing; the plan names no other outcome. | Rate threshold: `[TBD: team]` (plan: `[NEEDS]`). Confidence cut-off: **proposed `τ = 0.8`** (the condition is `confidence ≥ 0.8`), `[TBD: team sign-off]`. Tie between models on AC@1: lower cost wins (§3, tier 3), `[TBD: team sign-off]`. |
 | **G1c** | Check build order | Always applies. From the failure-mode coding of wrong sweep runs (task 1.8), count the wrong runs per coded failure mode, and map each failure mode to the check that would catch it. Order the checks by descending count. | Build the checks in that order. | The failure-mode taxonomy and the mode → check mapping are not written yet (task 1.8, Sonika): `[TBD: team]`. Sample size of coded wrong runs: `[TBD: team]`. Tie-break between equal counts: `[TBD: team]`. |
-| **G1d** | Main-study models | Always applies. **Top model**: the highest AC@1 on the sweep. **Second model**: among the roster models whose AC@1 is within `δ` points of the top model's, the one with the lowest cost per case on the sweep, where **cost per case = total spend / `N`** (definition in §2, G1d note). AC@1 over all `N`, non-submitted runs counted wrong. A tie on the top model's AC@1 goes to the lower cost per case (§3, tier 3). | Main-study models are the top model plus the second model. | `δ`: **proposed `δ = 5` AC@1 percentage points** (a model qualifies if its AC@1 ≥ the top model's AC@1 − 5 points, inclusive), `[TBD: team sign-off]` (plan: `[NEEDS]`). Behaviour if no other model is within `δ`: `[TBD: team]`. Only frozen-roster models are eligible (CLAUDE.md §5, task 1.3). |
+| **G1d** | Main-study models | Always applies. **Top model**: the highest AC@1 on the sweep. **Second model**: among the roster models whose AC@1 is within `δ` points of the top model's, the one with the lowest cost per case on the sweep, where **cost per case = total spend / `N`**, from the agent cost log only (definition in §2, G1d note). AC@1 over all `N`, non-submitted runs counted wrong. A tie on the top model's AC@1 goes to the lower cost per case (§3, tier 3). | Main-study models are the top model plus the second model. | `δ`: **proposed `δ = 5` AC@1 percentage points** (a model qualifies if its AC@1 ≥ the top model's AC@1 − 5 points, inclusive), `[TBD: team sign-off]` (plan: `[NEEDS]`). Behaviour if no other model is within `δ`: `[TBD: team]`. Only frozen-roster models are eligible (CLAUDE.md §5, task 1.3). |
 | **G1e** | Continue (no change of plan) | **Judge–prototype gap**: LLM-judge accepted precision minus OpsPilot-prototype accepted precision on the sweep, both at OpsPilot's accept coverage `c_ops` (metrics.md §6), with the group-bootstrap CI on the difference (§7). The judge "matches" the prototype if the gap is within the margin. | Continue either way; report the head-to-head as found. The outcome is the same whether or not the judge matches, so this rule changes no decision; it fixes what is measured and reported. | Margin for "matches": `[TBD: team]`. Realised-coverage tolerance for "matched": `[TBD: team]` (metrics.md §11). Which judge model: `[TBD: team]`. |
-| **G1f** | Main-study models and repeats | **Projected cost**: measured cost per case in the sweep (the G1d definition: total spend / `N`) × the number of case runs planned for the rest of the study. The condition holds if the projection exceeds the budget. | If it holds: drop to two models and reduce repeats. Order of application against G1d: §3. | Budget: `[TBD: team]` (plan: `[NEEDS]`, Adhi). Planned number of runs and repeats, and so the projection formula: `[TBD: team]`. The reduced number of repeats: `[TBD: team]`. |
+| **G1f** | Main-study models and repeats | **Projected cost**: measured cost per case in the sweep (the G1d definition: total spend / `N`, agent cost log only; judge cost is not included) × the number of case runs planned for the rest of the study. The condition holds if the projection exceeds the budget. | If it holds: drop to two models and reduce repeats. Order of application against G1d: §3. | Budget: `[TBD: team]` (plan: `[NEEDS]`, Adhi). Planned number of runs and repeats, and so the projection formula: `[TBD: team]`. The reduced number of repeats: `[TBD: team]`. |
 
 ## 2. Notes on the conditions
 
@@ -104,13 +110,18 @@ to it.
 - **G1c.** The rule is mechanical once the taxonomy exists, but the taxonomy is a judgement; it is
   written down and signed off before the coded runs are counted.
 - **G1d.** **Proposed definition of "cheapest": cost per case = total spend / `N`**, `[TBD: team sign-off]`.
-  Total spend is every logged API call for that model on the sweep list (CLAUDE.md §7.3 cost log),
-  including retries and calls of runs that did not submit (any non-`submitted` status in metrics.md §3,
-  and `missing` cases where the log has calls). `N` is the number of cases in the list (60), not the number
-  of submitted runs, so a model that fails often is not made to look cheap or expensive by its
-  denominator. Two cautions: (a) the sweep does not save `cost_limit` runs (docs/agent/README.md), so
-  their spend is counted only if the cost log, not the run record, holds it; Adhi confirms it does, and
-  if not, the definition understates that model's cost; (b) if repeated runs exist, whether their spend is
+  **Source: the agent cost log only**, `<sweep>/cost_log.jsonl` (CLAUDE.md §7.3), entries with
+  `role = agent`. **Judge cost (`role = judge`) is excluded** from G1d and G1f and is reported separately,
+  per judge model, for RQ3. Total spend is every agent call for that model on the sweep list, including
+  retries and calls of runs that did not submit (any non-`submitted` status in metrics.md §3). `N` is the
+  number of cases in the list (60), not the number of submitted runs, so a model that fails often is not
+  made to look cheap or expensive by its denominator.
+  Adhi confirms the cost log includes `cost_limit` runs even though the sweep does not save them, so their
+  spend is counted (this closes the earlier caution (a)), and that
+  `python -m opspilot.agent costs --log <sweep>/cost_log.jsonl` reports total spend over distinct cases,
+  including retries and non-submitted runs. Under the Tier 1 completeness condition (§3: every sweep case
+  has at least one logged agent call for every model) its distinct-case denominator equals `N`, so its
+  `cost_per_case_usd` is used as it is. One caution remains: if repeated runs exist, whether their spend is
   included is `[TBD: team]`. Price and model-version fields are those frozen at task 1.3. A case with no agent record counts as `missing` (metrics.md §3 rule 4)
   and is reported.
 - **G1e.** This rule has no branch, so it cannot change a decision. It is kept because the plan lists
@@ -130,12 +141,30 @@ AC@1 and the status counts per model, the cost per case, the agreement rate, the
 rate, the failure-mode counts, the judge gap. No rule is applied until all are in the record, so no rule
 sees a partial picture.
 
+**After the sweep, before any rule is applied: reconcile cost with billing.** Adhi compares the logged
+total (`python -m opspilot.agent costs --log <sweep>/cost_log.jsonl`, all roles) with the provider billing
+dashboard for each provider used, over the same time window and API key or project, and records any
+gap (billed minus logged, in USD and as a share of billed) in the Gate 1 record. The gap does not change
+the figures G1d and G1f use, which come from the log. If it is material, the G1f projection is also shown
+with billed cost. What counts as material: `[TBD: team]`; default: record the gap and flag any gap above
+5% of billed (a proposal).
+
 **Tier 1: hard constraints.**
 
 1. *Measurement validity.* If a measurement cannot be trusted, the rules that depend on it are not
    applied silently (CLAUDE.md §0.6); the record says so and the team decides. Examples: `missing`
    sweep cases (metrics.md §3 rule 4), fewer than 30 usable pilot cases, a failure-status rate (non-
    submitted share, `c_max`) too high to compare models. Cut-offs: `[TBD: team]`.
+   **Cost validity (hard):** `unpriced_calls` must be **0 for every model** before G1d or G1f is applied.
+   The cost log's priced total leaves out calls with no price in `configs/agent.toml`, so a non-zero count
+   means the cost per case is understated (`costs` reports it as `unpriced_calls`, and per model as
+   `price_missing_calls`). Both must be 0. If not, Adhi supplies the missing price and the cost table is
+   regenerated; G1d and G1f are not applied to a partial total.
+   **Sweep completeness (hard):** every sweep case has at least one logged agent call (`role = agent`) for
+   every model. The harness checks this against `splits/dev_sweep60.csv` and the cost log. If any model has
+   a sweep case with no logged call, that model's sweep is **incomplete** and is re-run before G1d or G1f
+   is applied; nothing is substituted or averaged over. With this condition met, the `costs` command's
+   distinct-case denominator equals `N`.
 2. *Budget (G1f).* Applied to the model set that G1d selects. G1d's selection is computed first,
    because G1f's projection needs a model set; but G1f then **constrains** it. G1d can name only two
    models, so when G1f holds, "drop to two models" is already satisfied and what G1f changes is the
@@ -191,9 +220,10 @@ point 1).
 | G1a: sign-off on the "persists" definition (upper CI bound of the OpsPilot-minus-BARO-filter precision difference below `ε`) and on the difference metric, **before the pilot runs**; sign-off on the proposed `ε = 5` points; the disjoint-subset protocol (group-level draw, its seed, minimum size, Rohit's strengthening-case list, Sonika's disjointness check); what to do if no adequate subset exists; which model's diagnoses | G1a |
 | G1b: rate threshold; sign-off on the proposed `τ = 0.8` and on the "wrong-but-confident" definition | G1b |
 | G1c: failure-mode taxonomy, mode → check mapping, sample size, tie-break | G1c |
-| G1d: sign-off on the proposed `δ = 5` AC@1 points and on "cheapest" = total spend / `N`; spend of `cost_limit` runs and of repeats; no-model-within-`δ` behaviour | G1d |
+| G1d: sign-off on the proposed `δ = 5` AC@1 points and on "cheapest" = total spend / `N`; spend of repeats (`cost_limit` spend is closed: it is in the cost log); no-model-within-`δ` behaviour | G1d |
 | G1e: margin for "matches"; coverage tolerance; which judge | G1e |
 | G1f: budget, planned runs and repeats, reduced repeats | G1f |
+| Cost reconciliation: what gap counts as material | §3, Tier 0 |
 | Sign-off on the §3 precedence (G1a over G1b when agreement persists; G1d then G1f); Tier 1 cut-offs | §3 |
 
 Reminder: success thresholds (plan §1: coverage target, precision margin over both baselines, poisoned

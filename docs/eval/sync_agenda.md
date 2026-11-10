@@ -121,7 +121,8 @@ cases (D4), so no pilot list is needed first.
 
 | # | Item | Recommended default |
 |---|---|---|
-| 32 | Does the cost log hold `cost_limit` spend that run records lack? Are repeats' spend separable? | Confirm; if not, state the understatement. Sweep run once for the cost comparison |
+| 32 | ~~Does the cost log hold `cost_limit` spend that run records lack?~~ **Closed:** Adhi confirms it does (and that `costs` counts retries and non-submitted runs). Still open: are repeats' spend separable? | Sweep run once for the cost comparison |
+| 46 | After the sweep, compare the logged total with each provider's billing dashboard and record the gap; what gap counts as material | Record the gap (USD and % of billed); flag above 5% of billed; the G1d/G1f figures stay the log's |
 | 33 | Which model's diagnoses the pilot uses; which judge for G1e | Pilot: top sweep model by AC@1; judge: same model family as the top agent |
 | 35 | Roster freeze (OpenAI flagship, open-weights, low-cost models are still `[NEEDS]`) | Freeze before the sweep |
 
