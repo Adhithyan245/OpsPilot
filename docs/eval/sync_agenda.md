@@ -141,3 +141,5 @@ cases (D4), so no pilot list is needed first.
 | 40 | Draw the fresh re-measurement subset by group, with a seed, before strengthening starts | After item 0 is answered |
 | 41 | Check disjointness (by group) of the fresh subset and Rohit's log before the re-measurement | Yes; any overlap is an error |
 | 42 | Draft the G1c taxonomy | Next sync (item 9) |
+| 44 | Write negative harness fixtures for the non-submitted, `missing` and judge-failed paths (Rohit's joinable set has only `submitted` runs) | Hand-made like Rohit's, placeholder IDs, one per status in metrics.md §3 plus a submitted diagnosis whose judge did not submit; before the harness adapters are written |
+| 45 | Add `rfc3339-validator` once Rohit lands it, to strengthen the ranker schema's date checks (today only a UTC-suffix pattern guards `onset_ts` and `produced_at`, so `garbageZ` passes) | Add it to `pyproject.toml` when it is on dev, add tests that a malformed timestamp is rejected, and re-run the ranker tests |
