@@ -1,4 +1,4 @@
-# OpsPilot evidence store schema (v1.0.0)
+# OpsPilot evidence store schema (v1.1.0)
 
 Owner: Pavani. Consumers: Adhi (agent tools), Rohit (verifier). Do not change without telling everyone (team plan section 3).
 
@@ -31,6 +31,8 @@ Open it with `opspilot.ingest.store.connect()`, which returns a DuckDB connectio
 | `A` | alerts |
 | `M` | metrics |
 | `K` | simple_metrics |
+| `G` | log_template_counts |
+| `O` | trace_op_series |
 | `L` | logs |
 | `S` | spans |
 | `E` | call_graph |
@@ -56,7 +58,9 @@ One row per case. Contains NO ground-truth labels and no raw folder name.
 | `has_metrics` | BOOLEAN | meta |  |
 | `has_logs` | BOOLEAN | meta |  |
 | `has_traces` | BOOLEAN | meta | False for all Sock Shop cases |
-| `services` | VARCHAR[] | trusted | Services observed in any source. In v1.0.0 this also lists a few network-only entities that aren't services; see "Known data quirks" |
+| `has_log_series` | BOOLEAN | meta | RCAEval published logts.csv for this case (RE2 only) |
+| `has_trace_series` | BOOLEAN | meta | RCAEval published tracets_err/lat.csv (RE2 OB and TT only) |
+| `services` | VARCHAR[] | trusted | Entities observed in any source, excluding entity_type='network_group'. Still contains a few non-service entities; see "Known data quirks" |
 | `schema_version` | VARCHAR | meta |  |
 
 ## `alerts`
@@ -81,7 +85,7 @@ Per-entity metric readings from metrics.csv, long format, 1 s resolution.
 | `seq` | BIGINT | meta | Unique within case |
 | `ts` | TIMESTAMPTZ | trusted | Reading time (UTC) |
 | `entity` | VARCHAR | trusted | Service name, or node name when entity_type='node' |
-| `entity_type` | VARCHAR | trusted | service | node |
+| `entity_type` | VARCHAR | trusted | service | node | network_group. network_group = network metrics labelled by a pod-name prefix (e.g. `ts`), not a service; see "Known data quirks" |
 | `metric` | VARCHAR | trusted | e.g. container-cpu-usage-seconds-total, istio-latency-90 |
 | `value` | DOUBLE | trusted | Reading as published by RCAEval |
 
@@ -97,6 +101,51 @@ RCAEval simple_metrics.csv (cpu, mem, diskio, socket, latency-50/90, error, work
 | `entity` | VARCHAR | trusted |  |
 | `metric` | VARCHAR | trusted | cpu | mem | diskio | socket | latency-50 | latency-90 | error | workload |
 | `value` | DOUBLE | trusted |  |
+
+## `simple_metrics_columns`
+
+Raw column order of simple_metrics.csv. Needed only to reproduce RCAEval's tie order (multi-source BARO sorts stably).
+
+| Column | Type | Trust | Notes |
+|---|---|---|---|
+| `case_id` | VARCHAR | meta |  |
+| `column_name` | VARCHAR | meta | Raw column name, `<entity>_<metric>` |
+| `col_order` | INTEGER | meta | 0-based position in the raw header, `time` columns excluded |
+| `entity` | VARCHAR | trusted |  |
+| `metric` | VARCHAR | trusted |  |
+
+## `log_template_counts`
+
+RCAEval logts.csv as published: log lines per (container, Drain template) per 15 s bin. Dense (zeros kept). RE2 only.
+
+| Column | Type | Trust | Notes |
+|---|---|---|---|
+| `case_id` | VARCHAR | meta |  |
+| `seq` | BIGINT | meta | Unique within case |
+| `ts` | TIMESTAMPTZ | derived | Bin start (UTC) exactly as RCAEval labels it |
+| `service` | VARCHAR | derived | Container: the column name before the last `_` |
+| `template_key` | VARCHAR | untrusted | Drain cluster id: the column name after the last `_`. Set from message text |
+| `column_name` | VARCHAR | meta | Raw column name; multi-source BARO ranks these strings |
+| `col_order` | INTEGER | meta | 0-based position in the raw header, `time` excluded |
+| `count` | BIGINT | untrusted | Lines of this template in this bin. Which template a line falls into depends on its text, so never sole proof |
+| `source` | VARCHAR | meta | rcaeval_released |
+
+## `trace_op_series`
+
+RCAEval tracets_err.csv and tracets_lat.csv as published: per-operation series in 15 s bins. Dense; NULL where the raw cell is empty. RE2 OB and TT only.
+
+| Column | Type | Trust | Notes |
+|---|---|---|---|
+| `case_id` | VARCHAR | meta |  |
+| `seq` | BIGINT | meta | Unique within case |
+| `ts` | TIMESTAMPTZ | derived | Bin start (UTC) exactly as RCAEval labels it |
+| `series` | VARCHAR | meta | err (tracets_err.csv) | lat (tracets_lat.csv) |
+| `service` | VARCHAR | derived | Column name before the first `_`, with configs/ingest.toml service aliases applied |
+| `operation` | VARCHAR | derived | Column name after the first `_` |
+| `column_name` | VARCHAR | meta | Raw column name; multi-source BARO ranks these strings |
+| `col_order` | INTEGER | meta | 0-based position in the raw header, `time` excluded |
+| `value` | DOUBLE | derived | As published. lat = slow-span count. err: unit not confirmed (RCAEval's converter says the released files may sum status codes) |
+| `source` | VARCHAR | meta | rcaeval_released |
 
 ## `logs`
 
@@ -207,50 +256,38 @@ Deployment / config change events. EMPTY for RCAEval (testbed stretch goal).
 
 ## Source coverage
 
-| Dataset | System | Metrics | Logs | Traces | Hosts |
-|---|---|---|---|---|---|
-| RE2 | OB | yes | yes | yes | pod-node.csv |
-| RE2 | SS | yes | yes | **no** (no call edges; shared-host edges only) | pod-node.csv |
-| RE2 | TT | yes | yes | yes | pod-node.csv |
-| RE3 | OB | yes | yes | yes | from log pod/node fields |
-| RE3 | SS | yes | yes | **no** (files are header-only; shared-host edges only) | from logs |
-| RE3 | TT | yes | yes | yes | from logs |
+| Dataset | System | Metrics | Logs | Traces | Hosts | Log series | Trace series |
+|---|---|---|---|---|---|---|---|
+| RE2 | OB | yes | yes | yes | pod-node.csv | yes | yes |
+| RE2 | SS | yes | yes | **no** (no call edges; shared-host edges only) | pod-node.csv | yes | **no** |
+| RE2 | TT | yes | yes | yes | pod-node.csv | yes | yes |
+| RE3 | OB | yes | yes | yes | from log pod/node fields | **no** | **no** |
+| RE3 | SS | yes | yes | **no** (files are header-only; shared-host edges only) | from logs | **no** | **no** |
+| RE3 | TT | yes | yes | yes | from logs | **no** | **no** |
 
-These raw files are not ingested: `cluster_info.json`, `logts.csv`, `metrics.png`, `metrics_postprocess.log`, `root_cause.txt`, `tracets_err.csv`, `tracets_lat.csv`. `root_cause.txt` and `metrics_postprocess.log` reveal the answer. The others are precomputed aggregates, and the store already has their equivalents.
+Log and trace series are RCAEval's own precomputed `logts.csv` and `tracets_*.csv`, stored as published. RCAEval publishes none for RE3, and no trace series for Sock Shop. The `has_log_series` and `has_trace_series` flags tell the two apart from an ingestion gap.
+
+These raw files are not ingested: `cluster_info.json`, `metrics.png`, `metrics_postprocess.log`, `root_cause.txt`. `root_cause.txt` and `metrics_postprocess.log` reveal the answer. `metrics.png` is a plot, and `cluster_info.json` holds template text that nothing reads.
 
 ## Known data quirks
 
-### Network-only entities in `cases.services` (answers Rohit's I10)
+### Network-only pseudo-entities (`entity_type = 'network_group'`, since v1.1.0)
 
-This affects `cases.services` and `metrics` rows with `entity_type = 'service'`.
+The raw RCAEval `metrics.csv` files label network metrics by the pod name cut at the first hyphen (columns `<entity>_container-network-*`, checked in the RE2 zips). In Train Ticket every pod name starts with `ts-`, so all TT network traffic collapses into one `ts` series, and no per-service TT network metrics exist. Sock Shop has the same effect: `front`, `session` and `queue`. These are not services (verifier issue I10).
 
-**What they are.** Some entities have only the 8 `container-network-*` metrics, and no logs or spans:
+**Rule** (`configs/ingest.toml [entities]`): an entity whose metrics all start with `container-network-`, and that never appears as a pod, a log source or a span service in the case, gets `entity_type = 'network_group'` and is left out of `cases.services`. Its metrics stay in `metrics` and keep their evidence IDs.
+
+Result over all 360 cases: `ts` in every TT case; `front`, `session` and `queue` in every SS case; `loadgenerator` in RE3 OB and SS only. In RE2, `loadgenerator` appears in the pod-node file as a real pod, so it stays in `services` there. None of these is a root cause in `labels/dev_labels.csv`.
+
+### Other non-service entities still in `cases.services`
+
+These are also observed only in `metrics.csv` (never as a pod, log source or span service). They stay in `services` because a rule broad enough to drop them would also drop real RE3 services, which have no pod-node file and don't all log. **The verifier should not treat every `services` entry as a valid answer.**
 
 | System | Entity | Cases |
 |---|---|---|
-| TT | `ts` | all 120 |
-| SS | `front`, `session`, `queue` | all 120 |
-| OB, SS | `loadgenerator` | all 120 per system |
+| OB | `frontend-external`, `PassthroughCluster`, `InboundPassthroughClusterIpv4` (istio metric targets) | 118, 1, 1 |
+| OB, SS, TT | `istio-init` (sidecar init container) | 1, 2, 12 |
+| OB | Sock Shop container names (e.g. `carts`, `front-end`, `user-db`) | 2 |
+| SS | Online Boutique container names (e.g. `adservice`, `frontend`) | 1 |
 
-**Why.** The raw RCAEval `metrics.csv` files label network metrics by the pod name cut at the first
-hyphen. I checked the column names (`<entity>_container-network-...`) in the RE2 zips:
-- In TT every pod name starts with `ts-`, so all TT network traffic collapses into a single `ts`
-  series. No `ts-<service>_container-network-*` columns exist.
-- In SS, `front-end` has no network columns of its own; they sit under `front`. `session` and
-  `queue` look like the same truncation of `session-db` and `queue-master`.
-- `loadgenerator` is the real traffic-generator pod, not an application service.
-
-**Effect.**
-- `ts`, `front`, `session` and `queue` are **not services**. Don't treat them as valid root-cause
-  answers.
-- None of them is a root cause in `labels/dev_labels.csv`.
-- TT network metrics can't be attributed to individual services.
-
-**Planned fix (store v1.1.0, team heads-up first).** It changes the store, so everyone will need to
-re-run ingestion:
-- Give these entities their own `entity_type`, keeping the metrics queryable.
-- Exclude them from `cases.services`.
-
-**Until then,** the verifier should drop entities whose only metrics are `container-network-*` from
-the valid-service list.
-
+The last two rows look like containers left over from the other system in the same cluster; they have only `container-memory-*` style metrics.

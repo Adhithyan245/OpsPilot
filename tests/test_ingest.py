@@ -20,10 +20,20 @@ HAVE_RAW = any(config.RAW_DIR.glob("RE*-*.zip"))
 needs_raw = pytest.mark.skipif(not HAVE_RAW, reason="RCAEval zips not in data/")
 
 
-def _dev_case(system: str) -> str:
-    """First DEV case of a system. Tests never touch test-split cases (CLAUDE.md rule 7.1)."""
+def _stored_cases() -> set[str]:
+    return {d.name.split("=", 1)[1] for d in (config.STORE_DIR / "cases").glob("case_id=*")}
+
+
+def _dev_case(system: str, dataset: str | None = None) -> str:
+    """First DEV case of a system that is in the store (so a partial store works). Tests never
+    touch test-split cases (CLAUDE.md rule 7.1). Skips the test if the store has none."""
     dev = pd.read_csv(config.SPLITS_DIR / "dev.csv")
-    return sorted(dev[dev.system == system].case_id)[0]
+    dev = dev[(dev.system == system) & (dev.case_id.isin(_stored_cases()))]
+    if dataset:
+        dev = dev[dev.dataset == dataset]
+    if dev.empty:
+        pytest.skip(f"no {dataset or ''} {system} dev case in this store")
+    return sorted(dev.case_id)[0]
 
 
 # ---------------------------------------------------------------- pure units
@@ -152,3 +162,71 @@ def test_store_has_no_label_columns():
     cols = set(con.execute("DESCRIBE cases").df().column_name)
     assert not cols & {"root_cause_service", "fault_type", "raw_key"}
 
+
+
+# ---------------------------------------------------------------- store v1.1.0
+def test_new_tables_have_unique_kinds_and_tagged_untrusted_counts():
+    kinds = [v["kind"] for v in TABLES.values() if v["kind"]]
+    assert len(kinds) == len(set(kinds))
+    assert TABLES["log_template_counts"]["kind"] == "G" and TABLES["trace_op_series"]["kind"] == "O"
+    assert {"template_key", "count"} <= set(untrusted_fields("log_template_counts"))
+
+
+@needs_store
+def test_network_groups_are_not_services():
+    from opspilot.ingest.store import connect
+    con = connect()
+    for system in ("TT", "SS"):
+        cid = _dev_case(system)
+        groups = con.execute("""SELECT entity, bool_and(metric LIKE ? || '%') only_net FROM metrics
+                                WHERE case_id=? AND entity_type='network_group' GROUP BY 1""",
+                             [config.NETWORK_ONLY_PREFIX, cid]).df()
+        services = set(con.execute("SELECT services FROM cases WHERE case_id=?", [cid]).fetchone()[0])
+        assert len(groups) and groups.only_net.all(), system
+        assert not set(groups.entity) & services, system
+        assert config.ENTRY_SERVICE[system] in services, system
+
+
+@needs_store
+def test_series_tables_and_flags():
+    from opspilot.tools.backend import EvidenceTools
+    t = EvidenceTools(log_calls=False)
+    cid = _dev_case("TT", "RE2")
+    c = t.con.execute("SELECT has_log_series, has_trace_series FROM cases WHERE case_id=?", [cid]).fetchone()
+    assert c == (True, True)
+    g = t.con.execute("SELECT evidence_id, count FROM log_template_counts WHERE case_id=? AND count > 0 LIMIT 1", [cid]).fetchone()
+    o = t.con.execute("SELECT evidence_id, series FROM trace_op_series WHERE case_id=? LIMIT 1", [cid]).fetchone()
+    got = t.get_evidence([g[0], o[0]])
+    assert got[g[0]]["count"] == g[1] and "count" in got[g[0]]["_untrusted"]
+    assert got[o[0]]["series"] == o[1]
+    # RCAEval publishes no series for RE3, and no trace series for Sock Shop.
+    for system, dataset, want in (("TT", "RE3", (False, False)), ("SS", "RE2", (True, False))):
+        cid = _dev_case(system, dataset)
+        assert t.con.execute("SELECT has_log_series, has_trace_series FROM cases WHERE case_id=?",
+                             [cid]).fetchone() == want
+
+
+@needs_raw
+@needs_store
+def test_series_reproduce_raw_files():
+    """log_template_counts and trace_op_series pivot back to RCAEval's files exactly."""
+    import io
+    import zipfile
+    import numpy as np
+    from opspilot.ingest.catalog import get_case
+    from opspilot.ingest.store import connect
+    con = connect()
+    cid = _dev_case("TT", "RE2")
+    ref = get_case(cid)
+    with zipfile.ZipFile(ref.zip_path) as z:
+        for fname, sql in (("logts.csv", "SELECT epoch(ts)::BIGINT t, column_name c, count::DOUBLE v, col_order "
+                                         "FROM log_template_counts WHERE case_id=?"),
+                           ("tracets_lat.csv", "SELECT epoch(ts)::BIGINT t, column_name c, value v, col_order "
+                                               "FROM trace_op_series WHERE case_id=? AND series='lat'")):
+            raw = pd.read_csv(io.BytesIO(z.read(ref.prefix + fname))).set_index("time")
+            df = con.execute(sql, [cid]).df()
+            order = df.drop_duplicates("c").sort_values("col_order").c.tolist()
+            wide = df.pivot(index="t", columns="c", values="v")[order]
+            assert list(raw.columns) == order, fname
+            assert np.array_equal(raw.index.values, wide.index.values), fname
+            assert np.allclose(raw.astype(float).values, wide.values, equal_nan=True), fname
