@@ -71,6 +71,7 @@ def run_judge(diagnosis: dict, *, backend: Any, spec: ModelSpec, run_id: str | N
         "judge_model_key": spec.key, "judge_model_id": spec.model_id, "provider": spec.provider,
         "served_models": res.served_models, "effort": spec.effort,
         "judge_version": config.JUDGE_VERSION, "interface_version": INTERFACE_VERSION,
+        "store_schema_version": alert.get("case", {}).get("schema_version"),
         "status": res.status, "verdict": res.submission if res.status == "submitted" else None,
         "validation_errors": res.validation_errors, "refusal_category": res.refusal_category,
         "error": res.error, "turns": res.turns, "tool_calls_used": res.tool_calls_used,

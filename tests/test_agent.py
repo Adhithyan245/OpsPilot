@@ -54,6 +54,7 @@ class FakeBackend:
         return {"alert": {"evidence_id": f"{case_id}/A/0", "symptom_service": "frontend",
                           "alert_ts": "2024-01-01T00:10:00+00:00"},
                 "case": {"case_id": case_id, "system": "OB", "symptom_service": "frontend",
+                         "schema_version": "1.1.0",
                          "services": ["frontend", "cartservice", "redis-cart"]}}
 
     def list_metrics(self, case_id, entity=None):
@@ -507,3 +508,12 @@ def test_gate1_sign_off_is_recorded_consistently():
     record = PROJECT_ROOT / g["record"]
     assert record.exists(), f"sign-off record {g['record']} is missing"
     assert date in record.read_text(encoding="utf-8"), f"{g['record']} does not mention the sign-off date {date}"
+
+
+def test_records_carry_store_schema_version(tmp_path):
+    factory, _ = scripted([turn([("submit_diagnosis", good_diag())])])
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["store_schema_version"] == "1.1.0"
+    factory, _ = scripted([turn([("submit_verdict", {"verdict": "accept", "confidence": 0.8, "reasons": ["x"]})])])
+    jr = run_judge(good_diag(), backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert jr["store_schema_version"] == "1.1.0"
