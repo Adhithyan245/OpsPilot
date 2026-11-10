@@ -11,11 +11,11 @@ The rows named in brackets are the detail tables below. A default is a proposal,
 
 | # | Decision | Recommended default |
 |---|---|---|
-| D1 | **Gate 1 sign-off: thresholds and precedence** (blocks the sweep) [rows 1, 2, 4, 6, 7] | Accept the §3 precedence as written (G1a over G1b if agreement persists; G1d then G1f); proposed `ε = 5` points, `τ = 0.8`, `δ = 5` points; "cheapest" = total spend / N. Do **not** fill the date line until rows 3, 5, 8, 9, 11 and 12 are also settled; they must be done before Stage 1 runs, so they cannot wait past this week |
-| D2 | **Q10 score definition** (count of passed checks; then verdict tier, score, agent confidence) [row 13] | Sign off, conditional on D5 and Rohit applying R1 (integer score; row 26) |
+| D1 | **Gate 1 sign-off: thresholds and precedence** (blocks the sweep) [rows 1, 2, 4, 6, 7] | Accept the §3 precedence as written (G1a over G1b if agreement persists; G1d then G1f); G1a "persists" = re-measured agreement rate still ≥ 90% on the disjoint set (the plan's metric), with the precision-difference CI (`ε = 5` points) as a separate, optional proposal; `τ = 0.8`, `δ = 5` points; "cheapest" = total spend / N from the agent cost log, joined to saved records. Do **not** fill the date line until rows 3, 5, 8, 9, 11 and 12 are also settled; they must be done before Stage 1 runs, so they cannot wait past this week |
+| D2 | **Q10 score definition** (count of passed checks; then verdict tier, score, agent confidence) [row 13] | Sign off. R1 (integer score) is done in verdict_record v1.1.0 (PR #3, on `dev`); verify on a v1.1.0 record before relying on it (row 26) |
 | D3 | **Ranker `no_anomaly` / `error` rule** (AC@1 = AC@3 = 0, abstain, still in N, separate counts; `error` follows the `api_error` re-run policy) [row 23] | Sign off |
 | D4 | **Reserve clean re-measurement groups before Rohit's pilot runs** (option 2 of §0; the pilot is Rohit's task, not Adhi's) [rows 5, 34, 40; §0] | See the proposal below. Reserve first, then Rohit draws the pilot only from non-reserved groups |
-| D5 | **`checks[]` completeness request** to Rohit: always list every configured check, `abstain` where it cannot run [row 27] | Accept. Without it a score is not comparable across records, and D2 fails |
+| D5 | **`checks[]` completeness** (always list every configured check, `abstain` where it cannot run) [row 27] | Done in verdict_record v1.1.0 (rule 9, enforced by the validator against `configs/verifier.toml`); verify. One gap to raise with Rohit: the validator does not compare `versions.verifier_config_sha256` with the config it validates against |
 | D6 | **Budget** (Adhi): the total, the planned runs and repeats, the projection formula [row 10] | The number is Adhi's; **no default**. Projection = cost per case × planned runs. Needed to evaluate G1f at all |
 
 ### Proposal for D4: draw the reserved groups now
@@ -76,26 +76,26 @@ cases (D4), so no pilot list is needed first.
 | 1 | Date and sign-off of gate1_rules.md (before Stage 1 runs) | Sign at this meeting, with items 2–11 settled or explicitly left `[TBD]` and the rules then blocked |
 | 2 | §3 rule precedence (G1a over G1b if agreement persists; G1d then G1f) | Accept as written |
 | 3 | Compare point estimates or CI bounds in the rules | Point estimates decide, CIs reported beside them (a 60-case sweep gives CIs too wide to decide on) |
-| 4 | G1a: "persists" = upper 95% CI bound of (OpsPilot − BARO filter) precision at `c_ops` below `ε`; and `ε` | Accept the definition; `ε = 5` points |
+| 4 | G1a: "persists" = the agreement rate re-measured on the disjoint set is still ≥ 90% (the plan's metric). Separate proposal P2: upper 95% CI bound of (OpsPilot − BARO filter) precision at `c_ops` below `ε` | Accept the 90% reading; adopt P2 only as extra evidence, `ε = 5` points |
 | 5 | G1a: disjoint re-measurement protocol, group-level draw seed, minimum size | Item 0 (b); minimum 20 cases and at least the min-groups figure (item 17); seed by the date convention (item 15) |
 | 6 | G1b: rate threshold; τ; "wrong-but-confident" definition | τ = 0.8 and the definition as written; **threshold: no default** (needs team judgement) |
 | 7 | G1d: δ; "cheapest" = total spend / N; if no model within δ | δ = 5 points; definition as written; if none, the top model runs alone and the second model stays Should tier |
 | 8 | G1e: margin for "matches" | No default; set before the sweep, not after |
 | 9 | G1c: failure-mode taxonomy, mode → check mapping, tie-break | Sonika drafts taxonomy by the next sync, Rohit maps modes to checks; ties go to the mode with more wrong-but-confident runs |
 | 10 | G1f: budget, planned runs and repeats, reduced repeats | Budget from Adhi (no default); projection = cost per case × planned runs; reduced repeats = 1 |
-| 11 | Tier 1 cut-offs for "measurement not trustworthy" | `missing` sweep cases ≠ 0 stops the rules; non-submitted-share cut-off: no default, judged on the data |
+| 11 | Tier 1 cut-offs for "measurement not trustworthy" | `missing` sweep cases ≠ 0 stops the rules, checked only after the resume completes; non-submitted-share cut-off: no default, judged on the data |
 | 12 | Success thresholds (plan §1): coverage target `c*`, precision margin, poisoned false-accept ceiling, RQ3 margin | No default (plan's "e.g. 50%" is an example). Write them, dated, before the sweep |
 
 ## 2. Team: metric definitions (metrics.md §11)
 
 | # | Item | Recommended default |
 |---|---|---|
-| 13 | Q10 sign-off (score = number of passed checks; tier, then score, then agent confidence) | Sign off, conditional on items 26 and 27 |
+| 13 | Q10 sign-off (score = number of passed checks; tier, then score, then agent confidence) | Sign off; rows 26 and 27 are done in v1.1.0, verify |
 | 14 | Service-only as the primary AC match; strict variant as sensitivity | Yes |
 | 15 | Bootstrap seed and chance seed, and the config file | Seed = sign-off date as YYYYMMDD (as the split seed 20261104 was); chance seed = that + 1; file `configs/eval.toml` with a source comment |
 | 16 | Coverage-matching tolerance | ±5 coverage points (one sweep case is 1.7 points) |
 | 17 | Undefined-precision resample cut-off; minimum groups for a cluster CI | 5% of resamples; 10 groups (allows RE2 per system, 12 groups each; not RE3, 3–4) |
-| 18 | Re-run policy for `api_error`, `cost_limit`, ranker `error` | Re-run `api_error` and ranker `error` up to 3 tries, same for all models; do not re-run `cost_limit` (a protocol cap), report it |
+| 18 | Re-run policy for `api_error`, `cost_limit`, ranker `error` | Aligned with the runner. `cost_limit`: nothing to decide; it is not saved and the runner re-runs it on resume, and `missing ≠ 0` blocks Gate 1 only after the resume completes. `api_error`: its record is saved and a resume skips it, so default: Adhi re-runs up to 3 tries by deleting the record, same for all models, decided before results. Ranker `error`: same 3 tries |
 | 19 | Summary of repeated runs | Primary analysis uses the first run; report the AC@1 range across repeats per model, never pooled |
 | 20 | Judge ranked by verdict tier first, as the verifiers are | Yes (same rule for all three verdict arms); keep confidence-only as a sensitivity curve |
 | 21 | Keep the (tier, score)-only sensitivity curve | Keep |
@@ -109,8 +109,8 @@ cases (D4), so no pilot list is needed first.
 
 | # | Item | Recommended default |
 |---|---|---|
-| 26 | `schemas/verdict_record.v1.json` still has `score` as `number \| null`, provisional. R1 (integer, equals passed-check count, validator rule) not applied | Apply R1 with the Q10 sign-off, as a versioned schema change, Sonika told before merge |
-| 27 | `checks[]` "holds only the checks that ran", so scores are not comparable | `checks[]` always lists every configured check, `abstain` where it cannot run |
+| 26 | ~~`score` is `number \| null`, provisional~~ **Done in verdict_record v1.1.0, verify:** `score` is a required integer equal to the pass count, set on every record (R1; validator rule 7) | Verify against a v1.1.0 record: NaN, null, float, bool and a wrong count are all rejected (checked on Rohit's fixtures) |
+| 27 | ~~`checks[]` "holds only the checks that ran"~~ **Done in verdict_record v1.1.0, verify:** rule 9, `checks[]` equals the arm's list in `configs/verifier.toml [checks]`, `abstain` where a check cannot run | Verify; ask Rohit to also compare `versions.verifier_config_sha256` with the validating config |
 | 28 | Location of replay records | A separate directory the harness is never given |
 | 29 | Q7: BARO source and the agreement rule. Blocks tasks 1.6, 1.7 and G1a | Rohit proposes; needed before the pilot |
 | 30 | Strengthening-case log: open it before strengthening starts (IDs only) | Yes, dated, frozen when strengthening ends |
@@ -121,7 +121,7 @@ cases (D4), so no pilot list is needed first.
 
 | # | Item | Recommended default |
 |---|---|---|
-| 32 | ~~Does the cost log hold `cost_limit` spend that run records lack?~~ **Closed:** Adhi confirms it does (and that `costs` counts retries and non-submitted runs). Still open: are repeats' spend separable? | Sweep run once for the cost comparison |
+| 32 | ~~Does the cost log hold `cost_limit` spend that run records lack?~~ **Closed:** Adhi confirms it does (and that `costs` counts all submit attempts within a run and non-submitted runs). Repeats' spend is reported separately (main analysis `repeat = 1`), and log entries with no saved record are excluded from the comparison and reported separately | Harness computes cost per case itself; it does not use `CostLog.summary()["cost_per_case_usd"]` |
 | 46 | After the sweep, compare the logged total with each provider's billing dashboard and record the gap; what gap counts as material | Record the gap (USD and % of billed); flag above 5% of billed; the G1d/G1f figures stay the log's |
 | 33 | Which model's diagnoses the pilot uses; which judge for G1e | Pilot: top sweep model by AC@1; judge: same model family as the top agent |
 | 35 | Roster freeze (OpenAI flagship, open-weights, low-cost models are still `[NEEDS]`) | Freeze before the sweep |

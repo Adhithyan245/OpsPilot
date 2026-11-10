@@ -45,14 +45,19 @@ nothing about its contents. The harness never reads the sealed test labels befor
 - The case list comes from the split file, **not** from the run records: `splits/dev.csv` (144 cases)
   or `splits/dev_sweep60.csv` (60 cases). `N` is the number of cases in that list. A case that has
   no agent record is still in `N` (see §3).
-- Metrics are computed **per model**, where "model" is the model that wrote the diagnosis
-  (`agent_run.model_id`). Results from different models are never pooled.
+- Metrics are computed **per model**, where "model" is the roster entry that wrote the diagnosis,
+  identified by `agent_run.model_key`. `model_id` is **not** used for grouping: it names the underlying
+  model, not the roster entry (the key and its settings). Results from different models are never pooled.
 - Everything is computed from the harness's internal run table (§10): one row per
-  (case, model, arm, variant, run, attempt). Primary analysis uses **attempt 1** for every arm, because
+  (case, model_key, repeat, arm, variant, judge_model_key, run, attempt). Primary analysis uses **attempt 1
+  and repeat 1** for every arm, because
   the first diagnosis is shared across arms (task 2.6). Retry-loop results (final attempt) are a
   separate, labelled analysis.
-- Repeated runs (the `--repeats` subset) are not pooled into the primary analysis. How they are
-  summarised is `[TBD: team]`.
+- Repeated runs (the `--repeats` subset; the saved agent record carries `repeat`, 1 for the first run)
+  are not pooled into the primary analysis: **the main analysis selects `repeat == 1` in every adapter.**
+  How repeats are summarised is `[TBD: team]`.
+- The LLM judge is reported **per judge model** (`judge_model_key`), as one arm per judge, never pooled
+  across judges (§10, adapter B).
 - Arms: agent alone, LLM judge, BARO-agreement filter, OpsPilot (all four read the same shared
   first-pass diagnosis), plus BARO, multi-source BARO and chance (root-cause rankers, no verdict).
 - **Group.** Cases are grouped by `(label.dataset, label.system, label.root_cause_service, label.fault_type)`. This is
@@ -147,11 +152,15 @@ Rules:
    sweep re-runs them. Their spend is not lost: Adhi confirms the agent cost log includes `cost_limit` runs,
    so cost per case (gate1_rules.md, G1d) is unaffected by the missing run record. A split case with no `agent_run` record is counted as non-submitted, status
    `missing`, and listed in the report. For a frozen dev or held-out result, `missing` should be zero; a
-   non-zero count is a warning in the report, not a silent drop.
+   non-zero count is a warning in the report, not a silent drop. **`missing ≠ 0` blocks Gate 1 only after
+   the resume has completed**: until then a `cost_limit` case is `missing` by construction, because the
+   runner does not save it and re-runs it on resume.
    **This is different from a missing verifier record** for a diagnosis that *was* submitted, which is a
    harness error (§9, R5).
-5. **`api_error` and `cost_limit` are not model behaviour.** They count as above (your proposal), but
-   whether they are re-run before a result is frozen is `[TBD: team]`. Any re-run policy is decided
+5. **`api_error` and `cost_limit` are not model behaviour.** They count as above (your proposal). Re-runs
+   follow the runner: a `cost_limit` run is **not saved** and is re-run when the sweep is resumed, so
+   that needs no decision; an `api_error` run **is saved** and a resume skips it, so re-running it means
+   deleting its record first, and whether to do that is `[TBD: team]`. Any re-run policy is decided
    before the result is seen and applies to all models.
 6. **Judge runs.** `judge_run.status` uses the same list. If the agent did not submit, there is nothing
    to judge and the case is already non-submitted for every arm. If the agent submitted but the judge
@@ -342,7 +351,8 @@ are not used.
 - A count is comparable across records only if the same checks appear in each. VERDICT_RECORD.md says
   `checks[]` "holds only the checks that actually ran". If a check can be left out of one record and not
   another, scores are not comparable. Either `checks[]` always lists every configured check (with
-  `abstain` where it cannot run), or the score is normalised. **Open, owner Rohit (§11).**
+  `abstain` where it cannot run), or the score is normalised. **Done in verdict_record v1.1.0 (rule 9, the
+  validator enforces `checks[]` against `configs/verifier.toml [checks]`); verify.**
 - The score changes between Stage 1 (checks 1–3) and the full set. Curves are only compared within one
   verifier version (`verdict_record.versions.verifier_version`) **and** one config hash
   (`verdict_record.versions.verifier_config_sha256`; the hash of `configs/verifier.toml`, which also fixes
@@ -360,12 +370,20 @@ version is bumped as that file's "Changing this schema" section says. Sonika is 
 
 | # | Requirement | Fields | Harness behaviour |
 |---|---|---|---|
-| **R1** | **Score is set on every record**, an integer equal to the count of `checks[]` with `status = "pass"`, and `0 ≤ score ≤ len(checks)`. The schema type changes from `number \| null` to `integer`, minimum 0, no `null`. The validator gets a rule that `score` equals the count of passed checks. The description "orders accepted diagnoses" is replaced: the score is defined for reject and not_sure records too. | `verdict_record.score`, `verdict_record.checks[].status` | A null, missing, non-integer or inconsistent score stops the harness, listing the record. |
+| **R1** | **Status: done in verdict_record v1.1.0 (PR #3, on `dev`); verify.** **Score is set on every record**, an integer equal to the count of `checks[]` with `status = "pass"`, and `0 ≤ score ≤ len(checks)`. The schema type changes from `number \| null` to `integer`, minimum 0, no `null`. The validator gets a rule that `score` equals the count of passed checks. The description "orders accepted diagnoses" is replaced: the score is defined for reject and not_sure records too. | `verdict_record.score`, `verdict_record.checks[].status` | A null, missing, non-integer or inconsistent score stops the harness, listing the record. |
 | **R2** | **Ordering is not stored.** The harness builds the key (verdict tier, `score`, `agent_run.diagnosis.root_cause.confidence`). The verifier does not write the confidence into its record. | `verdict_record.verdict`, `.score`; `agent_run.diagnosis.root_cause.confidence` via the join | The harness fails if the joined agent run has no confidence. |
-| **R3** | **One record per attempt, chained by `previous_run_id`.** Every diagnosis attempt the verifier judges gets its own record (`diagnosis.attempt = k`), including attempts the router sends back. The attempts of one `(case_id, arm, variant, diagnosis.model_id)` form a chain, and **the harness checks the chain** (a single-record validator cannot): (a) the `attempt = 1` record has `diagnosis.previous_run_id = null`, and there is exactly one; (b) each later attempt k has `previous_run_id` equal to the `diagnosis.run_id` of the attempt k − 1 record of the same chain, with no gap and no fork (two records pointing at the same previous run); (c) a record with `router.action = "sent_back"` must be followed by a record for the next attempt whose `previous_run_id` is its `run_id`; (d) the last record of a chain has `router.action = "final"`. Owner: the harness (Sonika). It relies on verdict-record v1.1.0 (`previous_run_id`, `router`; Rohit's validator already enforces, per record, that `previous_run_id` is null exactly when `attempt` is 1 and that an accept or a `baro_filter` record is never sent back), which is not yet on this branch. | `verdict_record.diagnosis.attempt`, `.diagnosis.run_id`, `.diagnosis.previous_run_id`, `.router.action` | The primary analysis reads the `attempt = 1` record. A chain that breaks (a)–(d) is a harness error naming the records, never repaired or dropped. A `sent_back` record with no successor is an error, not an implicit final. |
+| **R3** | **One record per attempt, chained by `previous_run_id`.** Every diagnosis attempt the verifier judges gets its own record (`diagnosis.attempt = k`), including attempts the router sends back. The attempts of one `(case_id, arm, variant, model_key, repeat)` form a chain (`model_key` and `repeat` come from the joined agent run; the record carries neither), and **the harness checks the chain** (a single-record validator cannot): (a) the `attempt = 1` record has `diagnosis.previous_run_id = null`, and there is exactly one; (b) each later attempt k has `previous_run_id` equal to the `diagnosis.run_id` of the attempt k − 1 record of the same chain, with no gap and no fork (two records pointing at the same previous run); (c) a record with `router.action = "sent_back"` must be followed by a record for the next attempt whose `previous_run_id` is its `run_id`; (d) the last record of a chain has `router.action = "final"`. Owner: the harness (Sonika). It relies on verdict-record v1.1.0 (`previous_run_id`, `router`; Rohit's validator already enforces, per record, that `previous_run_id` is null exactly when `attempt` is 1 and that an accept or a `baro_filter` record is never sent back), now on `dev` (PR #3, not yet merged into this branch); verify against the merged files. | `verdict_record.diagnosis.attempt`, `.diagnosis.run_id`, `.diagnosis.previous_run_id`, `.router.action` | The primary analysis reads the `attempt = 1` record. A chain that breaks (a)–(d) is a harness error naming the records, never repaired or dropped. A `sent_back` record with no successor is an error, not an implicit final. |
 | **R4** | **Replays are stored separately** from original records (location `[TBD: Rohit]`, task 2.4). The replay comparison (all fields except `produced_at`) stays Rohit's. | `verdict_record.produced_at` | The harness is given explicit input directories and never the replay one. |
 | **R5** | **Uniqueness and completeness.** The key is `(case_id, arm, variant, diagnosis.run_id, diagnosis.attempt)`, with an absent `variant` treated as null. For every submitted agent diagnosis in the evaluation set there must be a record for each verifier arm (main variant). | `verdict_record.case_id`, `.arm`, `.variant`, `.diagnosis.run_id`, `.diagnosis.attempt` | **Duplicate key: error**, naming both files (never "keep first"). **Missing record for a submitted diagnosis: harness error**, never an abstain. A verifier crash is fixed and re-run. A variant record is required only for the variant analysis being run (e.g. `baro_onset`, task 3.3). |
-| **R6** | **Join consistency.** A record must agree with the agent run it points to. | `verdict_record.case_id` = `agent_run.case_id`; `.diagnosis.model_id` = `agent_run.model_id`; `.diagnosis.attempt` = `agent_run.attempt`; `.versions.diagnosis_schema_version` = `agent_run.diagnosis_schema_version` | A mismatch, a record whose `diagnosis.run_id` matches no agent run, or a record for an agent run whose `status ≠ "submitted"`, is an error. |
+| **R6** | **Join consistency.** A record must agree with the agent run it points to. | `verdict_record.case_id` = `agent_run.case_id`; `.diagnosis.model_id` = `agent_run.model_id` (a consistency check only: grouping uses `agent_run.model_key`, which the record does not carry); `.diagnosis.attempt` = `agent_run.attempt`; `.versions.diagnosis_schema_version` = `agent_run.diagnosis_schema_version` | A mismatch, a record whose `diagnosis.run_id` matches no agent run, or a record for an agent run whose `status ≠ "submitted"`, is an error. |
+
+**Re-check against verdict_record v1.1.0.** Its `diagnosis` holds `run_id`, `attempt`, `model_id` and
+`previous_run_id`. R3 uses `previous_run_id` and `router.action` as written. R5's key
+`(case_id, arm, variant, diagnosis.run_id, diagnosis.attempt)` is unchanged: `run_id` is unique per run,
+so `repeat` is implied and is not added to it. R6 compares `case_id`, `diagnosis.model_id`,
+`diagnosis.attempt` and `versions.diagnosis_schema_version`, all present in v1.1.0 and in the agent run;
+there is no `model_key` in the record, so it is taken from the joined agent run. To verify with the
+merged files, not yet done.
 
 Not required, and not asked of Rohit: the router mapping from check statuses to verdict (Q8), the retry
 cap (Q9), and the thresholds (task 2.9).
@@ -377,13 +395,15 @@ cap (Q9), and the thresholds (task 2.9).
 The harness turns every source into one table. It contains **no labels**, so adapters can run before the
 labels are opened. Correctness is joined afterwards (§2).
 
-Grain: one row per `(case_id, model_id, arm, variant, run_id, attempt)`. The primary analysis keeps
-`attempt = 1`. Columns requested are the first eight; the last three are additions I need.
+Grain: one row per `(case_id, model_key, repeat, arm, variant, judge_model_key, run_id, attempt)`. The
+primary analysis keeps `attempt = 1` and `repeat = 1`. Columns requested are the first eight; the last
+three are additions I need.
 
 | Column | Meaning |
 |---|---|
 | `case_id` | Case, from the split file |
-| `model_id` | The model that wrote the diagnosis (`agent_run.model_id`). `none` for model-independent arms (BARO rankers, chance), which are reported once and overlaid on each model's results |
+| `model_key` | The roster entry that wrote the diagnosis (`agent_run.model_key`; not `model_id`). `none` for model-independent arms (BARO rankers, chance), which are reported once and overlaid on each model's results |
+| `repeat` | `agent_run.repeat` of the diagnosis judged (1 for the first run); 1 for rankers and chance. For verifier and judge rows it comes from the join to the agent run (`run_id`, `judged_run_id`), since those records do not carry it |
 | `arm` | `agent_alone`, `llm_judge`, `opspilot`, `baro_filter`, `baro`, `baro_multisource`, `chance` |
 | `variant` | `null` for the main version; otherwise the ablation name (`verdict_record.variant`) |
 | `run_id` | `agent_run.run_id` of the diagnosis judged (for `agent_alone`, `llm_judge`, `opspilot`, `baro_filter`); the ranker's run ID for BARO rankers; a harness-generated ID for chance |
@@ -392,9 +412,9 @@ Grain: one row per `(case_id, model_id, arm, variant, run_id, attempt)`. The pri
 | `score` | The arm's native score (§5): confidence for agent alone and judge, the integer `score` for verifier arms, the top-ranked service's score for BARO rankers, the random number for chance. `null` when not ranked |
 | `attempt` *(addition)* | Attempt number of the diagnosis judged; 1 for rankers and chance. Needed for the de-duplication key |
 | `agent_confidence` *(addition)* | `agent_run.diagnosis.root_cause.confidence`; the third ordering key |
-| `judge_model_id` *(addition)* | `judge_run.judge_model_id` for `llm_judge` rows, else null. Judges are run with the same models as the agents, so the author model and the judge model can differ |
+| `judge_model_key` *(addition)* | `judge_run.judge_model_key` for `llm_judge` rows, else null; part of the key, so one judge arm per judge model. Judges are run with the same models as the agents, so the author model and the judge model can differ |
 
-Every `(case in split) × (model) × (arm)` has exactly one attempt-1 row. A diagnosis that was not
+Every `(case in split) × (model_key) × (arm)` (and, for `llm_judge`, × `judge_model_key`) has exactly one attempt-1, repeat-1 row. A diagnosis that was not
 submitted yields an `abstain` row with `score = null` for every arm, so all arms share `N`.
 
 ### Adapters (one per source)
@@ -404,11 +424,11 @@ Common rules: adapters are label-free; they read only the fields listed; a dupli
 
 | Adapter | Reads | Emits | Errors |
 |---|---|---|---|
-| **A. `agent_alone`** | `agent_run`: `case_id`, `run_id`, `attempt`, `model_id`, `status`, `diagnosis.root_cause.confidence` | One row per (case, model). `status = agent_run.status`; `decision = accept` if submitted else `abstain`; `score = agent_confidence = root_cause.confidence` if submitted else null. A split case with no record: `status = missing`, `abstain` (§3 rule 4) | Duplicate key |
-| **B. `llm_judge`** | `judge_run`: `judged_run_id`, `judge_model_id`, `status`, `verdict.verdict`, `verdict.confidence`; plus adapter A's rows | One row per submitted agent diagnosis. `status = judge_run.status`; `decision = verdict.verdict` if the judge submitted, else `abstain`; `score = verdict.confidence`. For a non-submitted diagnosis, an `abstain` row with the agent's status | A submitted diagnosis with no `judge_run` (an extension of R5 to the judge, not in your decision); `judged_run_id` matching no agent run |
-| **C. `opspilot`, `baro_filter`** | `verdict_record` (main variant `variant` null; non-null variants emit their own rows with `variant` set); `agent_run` for `status` and confidence, joined on `(verdict_record.diagnosis.run_id, verdict_record.diagnosis.attempt) = (agent_run.run_id, agent_run.attempt)` | One row per record. `decision = verdict`, `score = score`, `status = agent_run.status` (always `submitted` if a record exists), `attempt = diagnosis.attempt`, `agent_confidence = agent_run.diagnosis.root_cause.confidence` from the joined run. For a non-submitted diagnosis, an `abstain` row with the agent's status and no record expected | All of §9 R1, R3, R5, R6. **A record whose `(run_id, attempt)` matches no agent run is a harness error** (never dropped, never an abstain), as is a joined run with no `root_cause.confidence` (R2), a broken attempt chain (R3), and more than one `verifier_version` or `verifier_config_sha256` in one comparison (§8) |
-| **D. `baro`, `baro_multisource`** | Ranker output (`schemas/ranker_output.v1.json`; rules below): `case_id`, `run_id`, `ranker`, `variant`, `status`, `ranked[].service`, `ranked[].score` | One row per case, `model_id = none`, `decision = none`, `run_id` = the record's `run_id`. `status` = the record's `status`. If `ok`: `decision = none`, `score = ranked[0].score` (null for a rank-only ranking), AC@k from `ranked` (below, tie-aware), and the number of unscored services is recorded. If `no_anomaly` or `error`: `decision = abstain`, `score = null`, AC@1 and AC@3 are 0, and the case stays in `N` (same rule as non-submitted agent runs, §3; **decided, pending team sign-off**). Counts of `ok`, `no_anomaly` and `error` are reported separately per ranker and variant | A split case with no ranker output; a record that fails the schema or the rules below; a `ranked` that is not exactly `valid_services` or breaks the order rules below; a duplicate `(case_id, ranker, variant)` |
-| **E. `chance`** | `valid_services` per case (§2); the chance seed | One row per case, `model_id = none`, `decision = none`. A seeded draw of 3 distinct services from `valid_services` (fewer if the case has fewer) gives the ranked list; the first is the answer. `score` = a seeded uniform number | A case with no valid services |
+| **A. `agent_alone`** | `agent_run`: `case_id`, `run_id`, `attempt`, `repeat`, `model_key`, `status`, `diagnosis.root_cause.confidence` | One row per (case, model_key, repeat); the main analysis selects `repeat = 1`. `status = agent_run.status`; `decision = accept` if submitted else `abstain`; `score = agent_confidence = root_cause.confidence` if submitted else null. A split case with no `repeat = 1` record: `status = missing`, `abstain` (§3 rule 4) | Duplicate key |
+| **B. `llm_judge`** | `judge_run`: `judged_run_id`, `judge_model_key`, `status`, `verdict.verdict`, `verdict.confidence`; plus adapter A's rows (for `model_key` and `repeat`, via `judged_run_id`) | One row per submitted agent diagnosis and judge model, keeping only diagnoses with `repeat = 1`, **the same filter as adapter A** (the judge pass runs on every saved diagnosis, repeats included, and the `judge_run` record has no `repeat` of its own); judge runs on `repeat > 1` stay in the table but out of the main analysis. Reported per `judge_model_key`. `status = judge_run.status`; `decision = verdict.verdict` if the judge submitted, else `abstain`; `score = verdict.confidence`. For a non-submitted diagnosis, an `abstain` row with the agent's status | A submitted `repeat = 1` diagnosis with no `judge_run` for a judge model in the evaluation (an extension of R5 to the judge, not in your decision); `judged_run_id` matching no agent run |
+| **C. `opspilot`, `baro_filter`** | `verdict_record` (main variant `variant` null; non-null variants emit their own rows with `variant` set); `agent_run` for `status`, `model_key`, `repeat` and confidence, joined on `(verdict_record.diagnosis.run_id, verdict_record.diagnosis.attempt) = (agent_run.run_id, agent_run.attempt)` | One row per record (rows of `repeat > 1` stay in the table; the main analysis selects `repeat = 1`). `decision = verdict`, `score = score`, `status = agent_run.status` (always `submitted` if a record exists), `attempt = diagnosis.attempt`, `agent_confidence = agent_run.diagnosis.root_cause.confidence` from the joined run. For a non-submitted diagnosis, an `abstain` row with the agent's status and no record expected | All of §9 R1, R3, R5, R6. **A record whose `(run_id, attempt)` matches no agent run is a harness error** (never dropped, never an abstain), as is a joined run with no `root_cause.confidence` (R2), a broken attempt chain (R3), and more than one `verifier_version` or `verifier_config_sha256` in one comparison (§8) |
+| **D. `baro`, `baro_multisource`** | Ranker output (`schemas/ranker_output.v1.json`; rules below): `case_id`, `run_id`, `ranker`, `variant`, `status`, `ranked[].service`, `ranked[].score` | One row per case, `model_key = none`, `repeat = 1`, `decision = none`, `run_id` = the record's `run_id`. `status` = the record's `status`. If `ok`: `decision = none`, `score = ranked[0].score` (null for a rank-only ranking), AC@k from `ranked` (below, tie-aware), and the number of unscored services is recorded. If `no_anomaly` or `error`: `decision = abstain`, `score = null`, AC@1 and AC@3 are 0, and the case stays in `N` (same rule as non-submitted agent runs, §3; **decided, pending team sign-off**). Counts of `ok`, `no_anomaly` and `error` are reported separately per ranker and variant | A split case with no ranker output; a record that fails the schema or the rules below; a `ranked` that is not exactly `valid_services` or breaks the order rules below; a duplicate `(case_id, ranker, variant)` |
+| **E. `chance`** | `valid_services` per case (§2); the chance seed | One row per case, `model_key = none`, `repeat = 1`, `decision = none`. A seeded draw of 3 distinct services from `valid_services` (fewer if the case has fewer) gives the ranked list; the first is the answer. `score` = a seeded uniform number | A case with no valid services |
 
 Notes:
 
@@ -507,7 +527,7 @@ strict variants do not apply). For a record with `status = ok`, `s*` = `label.ro
 | Item | Used in |
 |---|---|
 | Team sign-off on the Q10 decision | §8 |
-| Fixed check set per record, or a normalised score (owner: Rohit) | §8, §9 |
+| ~~Fixed check set per record, or a normalised score~~ done in verdict_record v1.1.0 (rule 9); verify | §8, §9 |
 | Location of replay records (owner: Rohit) | §9 R4 |
 | Coverage target `c*` (plan §1) | §6 |
 | Coverage-matching tolerance | §6 |
