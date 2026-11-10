@@ -1,0 +1,435 @@
+"""Per-source adapters (docs/eval/metrics.md §10): agent runs, judge runs, verdict records, ranker output.
+
+Each adapter turns one source into run-table rows. Adapters are label-free, read only the fields
+listed in §10, and stop on any input problem (duplicate key, failed join, broken chain, mixed
+versions, missing record). Nothing is repaired, dropped or turned into an abstain.
+
+Inputs are `Record`s from `io.load_records` (a dict plus the file it came from) or, for the agent
+runs, the parsed `AgentRun`s of `parse_agent_runs`. The chance arm (adapter E) is not built here.
+"""
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Iterable, Mapping
+
+from . import ranker as ranker_rules
+from .errors import (ChainError, DuplicateKeyError, JoinError, MissingRecordError, MixedVersionError,
+                     RecordError)
+from .io import Record, schema_problems
+from .table import MISSING, NO_MODEL, RUN_STATUSES, RunRow
+
+VERIFIER_ARMS = ("opspilot", "baro_filter")
+
+
+def _is_int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _is_num(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _need(rec: Record, field: str, kind: str = "str"):
+    v = rec.data.get(field)
+    ok = {"str": isinstance(v, str) and v != "", "int": _is_int(v) and v >= 1}[kind]
+    if not ok:
+        raise RecordError(f"{rec.source}: missing or invalid {field!r} ({v!r}).")
+    return v
+
+
+def _check_record_type(rec: Record, expected: str) -> None:
+    rt = rec.data.get("record_type")
+    if rt is not None and rt != expected:
+        raise RecordError(f"{rec.source}: record_type is {rt!r}, expected {expected!r}.")
+
+
+def _check_cases(rows_cases: Iterable[tuple[str, str]], case_set: set[str]) -> None:
+    for source, case_id in rows_cases:
+        if case_id not in case_set:
+            raise JoinError(f"{source}: case {case_id!r} is not in the split being evaluated.")
+
+
+# ---------------------------------------------------------------------------------------------
+# A. agent runs
+# ---------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class AgentRun:
+    """The fields of an agent_run record the harness reads."""
+
+    source: str
+    case_id: str
+    run_id: str
+    attempt: int
+    repeat: int
+    model_key: str
+    model_id: str
+    status: str
+    agent_confidence: float | None      # root_cause.confidence; required when status is 'submitted'
+    diagnosis_schema_version: str | None
+
+
+def parse_agent_runs(records: Iterable[Record], *, assume_first_repeat: bool = False) -> list[AgentRun]:
+    """Validate and parse agent_run records.
+
+    `repeat` is written by the sweep only (src/opspilot/agent/sweep.py), so a record from a direct
+    `run_agent` call has none. By default that is an error; `assume_first_repeat=True` reads it as 1.
+    """
+    runs: list[AgentRun] = []
+    by_run_id: dict[str, AgentRun] = {}
+    by_slot: dict[tuple, AgentRun] = {}
+    for rec in records:
+        _check_record_type(rec, "agent_run")
+        d = rec.data
+        status = d.get("status")
+        if status not in RUN_STATUSES:
+            raise RecordError(f"{rec.source}: unknown agent run status {status!r}.")
+        if "repeat" in d:
+            repeat = _need(rec, "repeat", "int")
+        elif assume_first_repeat:
+            repeat = 1
+        else:
+            raise RecordError(f"{rec.source}: no 'repeat' (only the sweep writes it); "
+                              "pass assume_first_repeat=True to read it as 1.")
+        conf = None
+        if status == "submitted":
+            diag = d.get("diagnosis")
+            rc = diag.get("root_cause") if isinstance(diag, dict) else None
+            conf = rc.get("confidence") if isinstance(rc, dict) else None
+            if not _is_num(conf) or not 0 <= conf <= 1:
+                raise RecordError(f"{rec.source}: submitted run without a diagnosis.root_cause.confidence "
+                                  f"in [0, 1] (got {conf!r}).")
+        run = AgentRun(rec.source, _need(rec, "case_id"), _need(rec, "run_id"), _need(rec, "attempt", "int"),
+                       repeat, _need(rec, "model_key"), _need(rec, "model_id"), status,
+                       float(conf) if conf is not None else None, d.get("diagnosis_schema_version"))
+        if run.run_id in by_run_id:
+            raise DuplicateKeyError(f"duplicate agent run_id {run.run_id!r}: "
+                                    f"{by_run_id[run.run_id].source} and {run.source}.")
+        slot = (run.case_id, run.model_key, run.repeat, run.attempt)
+        if slot in by_slot:
+            raise DuplicateKeyError(f"two agent runs for case/model_key/repeat/attempt {slot}: "
+                                    f"{by_slot[slot].source} and {run.source}.")
+        by_run_id[run.run_id] = by_slot[slot] = run
+        runs.append(run)
+    for r in runs:
+        if r.attempt > 1 and (r.case_id, r.model_key, r.repeat, 1) not in by_slot:
+            raise JoinError(f"{r.source}: attempt {r.attempt} run with no attempt-1 run for the same "
+                            "case, model_key and repeat.")
+    return runs
+
+
+def _model_keys(runs: list[AgentRun], model_keys) -> list[str]:
+    seen = {r.model_key for r in runs}
+    if model_keys is None:
+        return sorted(seen)
+    extra = sorted(seen - set(model_keys))
+    if extra:
+        raise JoinError(f"agent runs for model_key(s) {extra} that are not in the evaluation.")
+    return sorted(set(model_keys))
+
+
+def _first_pass(runs: list[AgentRun], case_ids: list[str], model_keys: list[str]):
+    """(first-pass lookup by (case, model_key, repeat=1), missing (case, model_key) pairs)."""
+    by_slot = {(r.case_id, r.model_key, r.repeat, r.attempt): r for r in runs}
+    missing = [(c, m) for m in model_keys for c in case_ids if (c, m, 1, 1) not in by_slot]
+    return by_slot, missing
+
+
+def agent_alone_rows(runs: list[AgentRun], case_ids: Iterable[str], *, model_keys=None) -> list[RunRow]:
+    """Adapter A. One row per agent run; a split case with no attempt-1, repeat-1 run is a
+    `missing` abstain row (metrics.md §3 rule 4)."""
+    cases = list(case_ids)
+    _check_cases(((r.source, r.case_id) for r in runs), set(cases))
+    keys = _model_keys(runs, model_keys)
+    rows = []
+    for r in runs:
+        ok = r.status == "submitted"
+        rows.append(RunRow(r.case_id, r.model_key, r.repeat, "agent_alone", None, None, r.run_id, r.attempt,
+                           r.status, "accept" if ok else "abstain",
+                           r.agent_confidence if ok else None, r.agent_confidence if ok else None,
+                           source=r.source))
+    _, missing = _first_pass(runs, cases, keys)
+    rows += [RunRow(c, m, 1, "agent_alone", None, None, None, 1, MISSING, "abstain") for c, m in missing]
+    return rows
+
+
+# ---------------------------------------------------------------------------------------------
+# B. LLM judge
+# ---------------------------------------------------------------------------------------------
+
+def judge_rows(judge_records: Iterable[Record], runs: list[AgentRun], case_ids: Iterable[str], *,
+               model_keys=None, judge_model_keys=None) -> list[RunRow]:
+    """Adapter B. One row per judge run, plus an abstain row per judge model for every first-pass
+    diagnosis that was not submitted. A submitted attempt-1, repeat-1 diagnosis with no judge run
+    for a judge model in the evaluation is an error (call this once the judge pass is complete)."""
+    cases = list(case_ids)
+    case_set = set(cases)
+    by_run_id = {r.run_id: r for r in runs}
+    keys = _model_keys(runs, model_keys)
+    _check_cases(((r.source, r.case_id) for r in runs), case_set)
+
+    parsed: dict[tuple[str, str], RunRow] = {}
+    for rec in judge_records:
+        _check_record_type(rec, "judge_run")
+        d = rec.data
+        jid, jkey, jcase = _need(rec, "judged_run_id"), _need(rec, "judge_model_key"), _need(rec, "case_id")
+        status = d.get("status")
+        if status not in RUN_STATUSES:
+            raise RecordError(f"{rec.source}: unknown judge run status {status!r}.")
+        run = by_run_id.get(jid)
+        if run is None:
+            raise JoinError(f"{rec.source}: judged_run_id {jid!r} matches no agent run.")
+        if jcase != run.case_id:
+            raise JoinError(f"{rec.source}: case_id {jcase!r} differs from the judged run's {run.case_id!r} "
+                            f"({run.source}).")
+        if d.get("judged_model_id") not in (None, run.model_id):
+            raise JoinError(f"{rec.source}: judged_model_id {d.get('judged_model_id')!r} differs from the "
+                            f"agent run's model_id {run.model_id!r} ({run.source}).")
+        if run.status != "submitted":
+            raise JoinError(f"{rec.source}: judge run for an agent run that did not submit "
+                            f"(status {run.status!r}, {run.source}).")
+        if (jid, jkey) in parsed:
+            raise DuplicateKeyError(f"duplicate judge run for (judged_run_id, judge_model_key) "
+                                    f"({jid!r}, {jkey!r}): {parsed[(jid, jkey)].source} and {rec.source}.")
+        if status == "submitted":
+            problems = schema_problems("judge_verdict.v1.json", d.get("verdict"))
+            if problems:
+                raise RecordError(f"{rec.source}: verdict fails judge_verdict.v1.json: {problems}")
+            v = d["verdict"]
+            decision, score = v["verdict"], float(v["confidence"])
+        else:
+            decision, score = "abstain", None
+        parsed[(jid, jkey)] = RunRow(run.case_id, run.model_key, run.repeat, "llm_judge", None, jkey, run.run_id,
+                                     run.attempt, status, decision, score, run.agent_confidence,
+                                     source=rec.source)
+
+    judge_keys = sorted(set(judge_model_keys) if judge_model_keys is not None else {k for _, k in parsed})
+    extra = sorted({k for _, k in parsed} - set(judge_keys))
+    if extra:
+        raise JoinError(f"judge runs for judge_model_key(s) {extra} that are not in the evaluation.")
+
+    rows = list(parsed.values())
+    by_slot, missing = _first_pass(runs, cases, keys)
+    for jkey in judge_keys:
+        for r in runs:
+            if r.attempt == 1 and r.repeat == 1 and r.status == "submitted" and (r.run_id, jkey) not in parsed:
+                raise MissingRecordError(f"no judge run by {jkey!r} for submitted diagnosis {r.run_id!r} "
+                                         f"(case {r.case_id}, {r.source}).")
+            if r.attempt == 1 and r.repeat == 1 and r.status != "submitted":
+                rows.append(RunRow(r.case_id, r.model_key, 1, "llm_judge", None, jkey, r.run_id, 1, r.status,
+                                   "abstain", source=r.source))
+        rows += [RunRow(c, m, 1, "llm_judge", None, jkey, None, 1, MISSING, "abstain") for c, m in missing]
+    return rows
+
+
+# ---------------------------------------------------------------------------------------------
+# C. verdict records (opspilot, baro_filter)
+# ---------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class _Verdict:
+    source: str
+    case_id: str
+    arm: str
+    variant: str | None
+    run_id: str
+    attempt: int
+    previous_run_id: str | None
+    model_id: str
+    verdict: str
+    score: int
+    router_action: str
+    diagnosis_schema_version: str
+    verifier_version: str
+    config_sha256: str
+
+
+def _parse_verdict(rec: Record) -> _Verdict:
+    d = rec.data
+    checks = d.get("checks")
+    if isinstance(checks, list) and all(isinstance(c, dict) for c in checks):   # R1, before the schema,
+        passed = sum(c.get("status") == "pass" for c in checks)                 # for a precise message
+        s = d.get("score")
+        if not _is_int(s) or s < 0 or s != passed:
+            raise RecordError(f"{rec.source}: score must be an integer equal to the number of passed checks "
+                              f"({passed}); got {s!r} (R1).")
+    problems = schema_problems("verdict_record.v1.json", d)
+    if problems:
+        raise RecordError(f"{rec.source}: fails verdict_record.v1.json: {problems}")
+    diag, ver = d["diagnosis"], d["versions"]
+    if (diag["attempt"] == 1) != (diag["previous_run_id"] is None):
+        raise RecordError(f"{rec.source}: previous_run_id must be null exactly when attempt is 1.")
+    return _Verdict(rec.source, d["case_id"], d["arm"], d.get("variant"), diag["run_id"], diag["attempt"],
+                    diag["previous_run_id"], diag["model_id"], d["verdict"], d["score"], d["router"]["action"],
+                    ver["diagnosis_schema_version"], ver["verifier_version"], ver["verifier_config_sha256"])
+
+
+def _check_chains(verdicts: list[_Verdict], by_run_id: dict[str, AgentRun]) -> None:
+    """R3: one chain per (case_id, arm, variant, model_key, repeat); model_key and repeat come from
+    the joined agent run."""
+    chains: dict[tuple, list[_Verdict]] = defaultdict(list)
+    for v in verdicts:
+        run = by_run_id[v.run_id]
+        chains[(v.case_id, v.arm, v.variant, run.model_key, run.repeat)].append(v)
+    for ck, recs in chains.items():
+        label = f"chain {dict(zip(('case_id', 'arm', 'variant', 'model_key', 'repeat'), ck))}"
+        recs = sorted(recs, key=lambda v: v.attempt)
+        files = lambda rs: ", ".join(v.source for v in rs)   # noqa: E731
+        firsts = [v for v in recs if v.attempt == 1]
+        if len(firsts) != 1:                                                              # (a)
+            raise ChainError(f"{label}: expected exactly one attempt-1 record, found {len(firsts)} "
+                             f"({files(recs)}).")
+        attempts = [v.attempt for v in recs]
+        if len(set(attempts)) != len(attempts):                                           # fork
+            raise ChainError(f"{label}: two records for the same attempt, a fork ({files(recs)}).")
+        if attempts != list(range(1, len(recs) + 1)):                                     # gap
+            raise ChainError(f"{label}: attempts {attempts} have a gap ({files(recs)}).")
+        for prev, cur in zip(recs, recs[1:]):                                             # (b)
+            if cur.previous_run_id != prev.run_id:
+                raise ChainError(f"{label}: attempt {cur.attempt} has previous_run_id {cur.previous_run_id!r}, "
+                                 f"expected {prev.run_id!r} ({prev.source}, {cur.source}).")
+        for v in recs[:-1]:                                                               # (c)
+            if v.router_action != "sent_back":
+                raise ChainError(f"{label}: attempt {v.attempt} is {v.router_action!r} but a later attempt "
+                                 f"exists ({v.source}).")
+        last = recs[-1]
+        if last.router_action != "final":     # (c) and (d): the schema allows only final / sent_back
+            raise ChainError(f"{label}: attempt {last.attempt} was sent_back but has no successor "
+                             f"({last.source}); the last record of a chain must be 'final'.")
+
+
+def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_ids: Iterable[str], *,
+                 arms: Iterable[str] = VERIFIER_ARMS, model_keys=None) -> list[RunRow]:
+    """Adapter C: R1, R2, R3, R5, R6 and the single-version assertion of §8.
+
+    `arms` are the verifier arms required for the main variant: every submitted attempt-1 agent
+    diagnosis needs a record for each, else MissingRecordError. A non-submitted first pass, or a
+    case with no first-pass run at all, gets an `abstain` row per required arm."""
+    cases = list(case_ids)
+    case_set = set(cases)
+    arms = tuple(arms)
+    keys = _model_keys(runs, model_keys)
+    by_run_id = {r.run_id: r for r in runs}
+    _check_cases(((r.source, r.case_id) for r in runs), case_set)
+
+    verdicts = [_parse_verdict(rec) for rec in verdict_records]
+
+    seen: dict[tuple, _Verdict] = {}
+    for v in verdicts:                                                                    # R5
+        k = (v.case_id, v.arm, v.variant, v.run_id, v.attempt)
+        if k in seen:
+            raise DuplicateKeyError(f"duplicate verdict record {k}: {seen[k].source} and {v.source}.")
+        seen[k] = v
+
+    for v in verdicts:                                                                    # R6, R2
+        run = by_run_id.get(v.run_id)
+        if run is None:
+            raise JoinError(f"{v.source}: diagnosis.run_id {v.run_id!r} matches no agent run.")
+        if run.attempt != v.attempt:
+            raise JoinError(f"{v.source}: attempt {v.attempt} differs from agent run attempt {run.attempt} "
+                            f"({run.source}).")
+        if run.case_id != v.case_id:
+            raise JoinError(f"{v.source}: case_id {v.case_id!r} differs from the agent run's {run.case_id!r} "
+                            f"({run.source}).")
+        if run.model_id != v.model_id:
+            raise JoinError(f"{v.source}: diagnosis.model_id {v.model_id!r} differs from the agent run's "
+                            f"{run.model_id!r} ({run.source}).")
+        if run.diagnosis_schema_version != v.diagnosis_schema_version:
+            raise JoinError(f"{v.source}: diagnosis_schema_version {v.diagnosis_schema_version!r} differs from "
+                            f"the agent run's {run.diagnosis_schema_version!r} ({run.source}).")
+        if run.status != "submitted":
+            raise JoinError(f"{v.source}: verdict record for an agent run that did not submit "
+                            f"(status {run.status!r}, {run.source}).")
+        if run.agent_confidence is None:
+            raise JoinError(f"{v.source}: joined agent run has no root_cause.confidence (R2, {run.source}).")
+
+    for name, values in (("verifier_version", {v.verifier_version for v in verdicts}),
+                         ("verifier_config_sha256", {v.config_sha256 for v in verdicts})):
+        if len(values) > 1:                                                               # §8
+            raise MixedVersionError(f"more than one {name} among the verifier records: {sorted(values)}.")
+
+    _check_chains(verdicts, by_run_id)                                                    # R3
+
+    have = {(v.arm, v.run_id, v.attempt) for v in verdicts if v.variant is None}
+    for r in runs:                                                                        # R5 completeness
+        if r.attempt == 1 and r.status == "submitted":
+            for arm in arms:
+                if (arm, r.run_id, 1) not in have:
+                    raise MissingRecordError(f"no {arm!r} verdict record for submitted diagnosis {r.run_id!r} "
+                                             f"(case {r.case_id}, {r.source}); a verifier crash is fixed and "
+                                             "re-run, never an abstain.")
+
+    rows = []
+    for v in verdicts:
+        run = by_run_id[v.run_id]
+        rows.append(RunRow(v.case_id, run.model_key, run.repeat, v.arm, v.variant, None, v.run_id, v.attempt,
+                           run.status, v.verdict, float(v.score), run.agent_confidence, v.router_action,
+                           v.verifier_version, v.config_sha256, source=v.source))
+    by_slot, missing = _first_pass(runs, cases, keys)
+    for r in runs:
+        if r.attempt == 1 and r.status != "submitted":
+            rows += [RunRow(r.case_id, r.model_key, r.repeat, arm, None, None, r.run_id, 1, r.status, "abstain",
+                            source=r.source) for arm in arms]
+    for c, m in missing:
+        rows += [RunRow(c, m, 1, arm, None, None, None, 1, MISSING, "abstain") for arm in arms]
+    return rows
+
+
+# ---------------------------------------------------------------------------------------------
+# D. ranker output (baro, baro_multisource)
+# ---------------------------------------------------------------------------------------------
+
+def ranker_rows(ranker_records: Iterable[Record], case_ids: Iterable[str],
+                valid_services: Mapping[str, Iterable[str]], *, expected=None) -> list[RunRow]:
+    """Adapter D.
+
+    `valid_services[case_id]` is the case's valid-service set (ranker.valid_services applied to
+    `cases.services`). `expected` is an optional iterable of (ranker, variant) pairs that must be
+    present for every case; by default the pairs seen in the input."""
+    cases = list(case_ids)
+    case_set = set(cases)
+    seen: dict[tuple, Record] = {}
+    rows: list[RunRow] = []
+    for rec in ranker_records:
+        problems = schema_problems("ranker_output.v1.json", rec.data)
+        if problems:
+            raise RecordError(f"{rec.source}: fails ranker_output.v1.json: {problems}")
+        d = rec.data
+        case, ranker, variant = d["case_id"], d["ranker"], d.get("variant")
+        if case not in case_set:
+            raise JoinError(f"{rec.source}: case {case!r} is not in the split being evaluated.")
+        k = (case, ranker, variant)
+        if k in seen:
+            raise DuplicateKeyError(f"duplicate ranker output for (case_id, ranker, variant) {k}: "
+                                    f"{seen[k].source} and {rec.source}.")
+        seen[k] = rec
+        status, ranked = d["status"], d["ranked"]
+        if status == "ok":
+            if case not in valid_services:
+                raise JoinError(f"{rec.source}: no valid-service list for case {case!r}.")
+            want, got = set(valid_services[case]), [e["service"] for e in ranked]
+            if len(set(got)) != len(got) or set(got) != want:
+                raise RecordError(f"{rec.source}: ranked must list exactly the case's valid services; "
+                                  f"missing {sorted(want - set(got))}, extra {sorted(set(got) - want)}, "
+                                  f"repeated {sorted({s for s in got if got.count(s) > 1})}.")
+            order = ranker_rules.ranked_order_problems(d)
+            if order:
+                raise RecordError(f"{rec.source}: ranked order broken: {order}.")
+            if ranker != "baro_multisource" and ranked[0]["score"] is None:   # schema also enforces; kept explicit
+                raise RecordError(f"{rec.source}: a {ranker} ranking needs a scored entry.")
+            rows.append(RunRow(case, NO_MODEL, 1, ranker, variant, None, d["run_id"], 1, "ok", "none",
+                               ranked[0]["score"], None,
+                               ranked=tuple((e["service"], e["score"]) for e in ranked),
+                               n_unscored=ranker_rules.n_unscored(d), source=rec.source))
+        else:   # no_anomaly / error: abstain, never ranked, still in N (its `ranked` is ignored)
+            rows.append(RunRow(case, NO_MODEL, 1, ranker, variant, None, d["run_id"], 1, status, "abstain",
+                               source=rec.source))
+    series = set(expected) if expected is not None else {(r, v) for _, r, v in seen}
+    for ranker, variant in sorted(series, key=lambda s: (s[0], s[1] or "")):
+        absent = [c for c in cases if (c, ranker, variant) not in seen]
+        if absent:
+            raise MissingRecordError(f"{len(absent)} split case(s) have no {ranker!r} (variant {variant!r}) "
+                                     f"output (e.g. {absent[:3]}).")
+    return rows
