@@ -388,6 +388,7 @@ def make_factory_from(dev, start):
 
 
 def test_sweep_budget_stop_resume_and_diagnosis_sharing(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
     monkeypatch.setitem(config.MODELS, "fake", SPEC)
     dev = read_case_ids(config.SPLITS_DIR / "dev_sweep60.csv")[:3]
     out = tmp_path / "sweep"
@@ -444,6 +445,7 @@ def test_judge_sees_case_metadata_like_agent(tmp_path):
 
 
 def test_judge_keys_by_run_id_so_repeats_are_judged(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
     from opspilot.agent.sweep import run_judges
     monkeypatch.setitem(config.MODELS, "fake", SPEC)
     sweep = tmp_path / "sw"
@@ -473,3 +475,23 @@ def test_sweep_refuses_case_missing_from_store(tmp_path, monkeypatch):
                   allow_unfrozen=True, backend_factory=lambda rid: NoCase(),
                   session_factory=scripted([])[0], log=lambda m: None)
     assert CostLog(tmp_path / "cost_log.jsonl").entries() == []   # no model call was made
+
+
+def test_gate1_guard_allows_only_the_gate0_run(monkeypatch):
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", False)
+    dev = read_case_ids(config.SPLITS_DIR / "dev.csv")
+    check_guards(dev[:1], ["opus-5.5"], allow_unfrozen=True)                 # Gate 0: one run, allowed
+    with pytest.raises(GuardError, match="Gate 1"):
+        check_guards(dev[:2], ["opus-5.5"], allow_unfrozen=True)             # two cases
+    with pytest.raises(GuardError, match="Gate 1"):
+        check_guards(dev[:1], ["opus-5.5", "sonnet-5.5"], allow_unfrozen=True)   # two models
+    with pytest.raises(GuardError, match="Gate 1"):
+        check_guards(dev[:1], ["opus-5.5"], allow_unfrozen=True, n_runs=2)   # repeats
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
+    check_guards(dev[:2], ["opus-5.5"], allow_unfrozen=True)
+
+
+def test_gate1_not_signed_off_in_committed_config():
+    """Flipping this needs the sign-off PR; this test makes the flip a visible, reviewed change."""
+    from opspilot.agent.config import load
+    assert load()["gate1"]["signed_off"] is False

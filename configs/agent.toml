@@ -42,6 +42,15 @@ effort = "high"
 #   - One open-weights model             [NEEDS]
 #   - One low-cost model                 [NEEDS]
 
+[gate1]
+# CLAUDE.md rule 7.2: Gate 1 rules and success thresholds are written, dated and signed off BEFORE
+# Stage 1 runs. Until signed_off = true, the runner allows only a single run (the Gate 0 case);
+# any sweep or judge pass with more than one run is refused. There is no flag to override this.
+# Set it in the same PR that records the sign-off (Sonika's docs/eval/gate1_rules.md).
+signed_off = false
+signed_off_date = ""        # fill in with the sync date of the sign-off
+record = "docs/eval/gate1_rules.md"
+
 [decoding]
 # Plan section 8 asks for "fixed seeds and decoding". Claude Opus 5.5 rejects temperature/top_p/
 # top_k (HTTP 400); Claude Sonnet 5.5 rejects any non-default value. Decoding cannot be fixed. Nondeterminism is

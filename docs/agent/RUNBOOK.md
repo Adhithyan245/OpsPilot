@@ -55,6 +55,8 @@ The tool-call log for that run is `data/store/tool_calls/<run_id>.jsonl`.
 1. The roster is frozen: `frozen = true` in `configs/agent.toml` (task 1.3, Adhi).
 2. The budget is set (Adhi).
 3. The Gate 1 rules and success thresholds are written, dated and signed off (rule 7.2, Sonika).
+   The runner enforces this: until `configs/agent.toml [gate1] signed_off = true`, it refuses
+   anything bigger than one run. The Gate 0 case above is that one run.
 
 When they are, Adhi will post the exact command. It will look like:
 

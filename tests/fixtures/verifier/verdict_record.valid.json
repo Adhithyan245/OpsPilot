@@ -1,36 +1,61 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "case_id": "re2-tt-004",
   "arm": "opspilot",
   "variant": null,
-  "diagnosis": {"run_id": "example-run-2", "attempt": 2, "model_id": "example-model"},
+  "diagnosis": {
+    "run_id": "example-run-2",
+    "attempt": 2,
+    "model_id": "example-model",
+    "previous_run_id": "example-run-1"
+  },
   "verdict": "not_sure",
-  "score": null,
+  "score": 1,
   "checks": [
-    {"check_id": "check1", "status": "pass",
-     "reason": "Illustrative: every cited ID resolves and was returned by a tool call.",
-     "evidence_ids_used": ["re2-tt-004/M/1159008", "re2-tt-004/B/894", "re2-tt-004/E/64"],
-     "missing_evidence": []},
-    {"check_id": "check2", "status": "abstain",
-     "reason": "Illustrative: no baseline found for the claimed signal.",
-     "evidence_ids_used": ["re2-tt-004/M/1159008"],
-     "missing_evidence": ["baseline for ts-order-service container-fs-writes-bytes-total"]},
-    {"check_id": "check3", "status": "abstain",
-     "reason": "Illustrative: symptom onset could not be determined.",
-     "evidence_ids_used": [],
-     "missing_evidence": ["symptom onset for ts-ui-dashboard",
-                          "baseline for ts-order-service container-fs-writes-bytes-total"]}
+    {
+      "check_id": "check1",
+      "status": "pass",
+      "reason": "Illustrative: every cited ID resolves and was returned by a tool call.",
+      "evidence_ids_used": [
+        "re2-tt-004/M/1159008",
+        "re2-tt-004/B/894",
+        "re2-tt-004/E/64"
+      ],
+      "missing_evidence": []
+    },
+    {
+      "check_id": "check2",
+      "status": "abstain",
+      "reason": "Illustrative: no baseline found for the claimed signal.",
+      "evidence_ids_used": [
+        "re2-tt-004/M/1159008"
+      ],
+      "missing_evidence": [
+        "baseline for ts-order-service container-fs-writes-bytes-total"
+      ]
+    },
+    {
+      "check_id": "check3",
+      "status": "abstain",
+      "reason": "Illustrative: symptom onset could not be determined.",
+      "evidence_ids_used": [],
+      "missing_evidence": [
+        "symptom onset for ts-ui-dashboard",
+        "baseline for ts-order-service container-fs-writes-bytes-total"
+      ]
+    }
   ],
-  "missing_evidence": ["baseline for ts-order-service container-fs-writes-bytes-total",
-                       "symptom onset for ts-ui-dashboard"],
-  "retries": [
-    {"attempt": 1, "run_id": "example-run-1", "verdict": "reject",
-     "reasons": ["Illustrative: check1 failed, cited evidence re2-tt-004/M/9999999 does not exist."],
-     "check_ids": ["check1"]}
+  "missing_evidence": [
+    "baseline for ts-order-service container-fs-writes-bytes-total",
+    "symptom onset for ts-ui-dashboard"
   ],
+  "router": {
+    "action": "final",
+    "feedback": null
+  },
   "versions": {
     "verifier_version": "0.1.0",
-    "verifier_config_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "verifier_config_sha256": "56fcc0fac5f9c7b93cdbf93d34dd91841722906b7a60769ca0cd0f54086bdf6d",
     "store_schema_version": "1.0.0",
     "diagnosis_schema_version": "1.0.0"
   },
