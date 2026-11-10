@@ -24,7 +24,7 @@ CONFIG_FILE = Path(os.environ.get("OPSPILOT_INGEST_CONFIG", PROJECT_ROOT / "conf
 with open(CONFIG_FILE, "rb") as _fh:
     _CFG = tomllib.load(_fh)
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 
 # Opaque case IDs: ordering is a salted hash of the raw folder name, so a case ID
 # never reveals the root-cause service or fault type (raw folder names do).
@@ -57,13 +57,20 @@ SWEEP_N = int(_CFG["split"]["sweep_n"])
 POISON_DIR = Path(os.environ.get("OPSPILOT_POISON_DIR", PROJECT_ROOT / "data" / "poisoned"))
 POISON = {k: int(v) for k, v in _CFG["poison"].items()}
 
-# Files deliberately NOT ingested because they leak the answer or are derived:
+# Network-only pseudo-entities (store v1.1.0; see configs/ingest.toml [entities]).
+NETWORK_ONLY_PREFIX = str(_CFG["entities"]["network_only_metric_prefix"])
+
+# RCAEval's precomputed series, ingested as published since store v1.1.0 (multi-source BARO
+# reads them; docs/verifier/mmbaro_inputs.md). RE3 and RE2 Sock Shop traces have none.
+LOG_SERIES_FILE = "logts.csv"
+TRACE_SERIES_FILES = {"err": "tracets_err.csv", "lat": "tracets_lat.csv"}
+SERIES_SOURCE = "rcaeval_released"
+
+# Files deliberately NOT ingested because they leak the answer or aren't needed:
 #   root_cause.txt          -> ground truth hint (goes to sealed labels only)
 #   metrics_postprocess.log -> preprocessing warnings that name the faulty service
 #   metrics.png             -> plot
-#   tracets_*.csv, logts.csv, cluster_info.json -> precomputed aggregates; we
-#                              recompute equivalents from raw spans/logs.
+#   cluster_info.json       -> Drain template text for logts.csv columns; mmbaro doesn't read it
 EXCLUDED_FILES = {
-    "root_cause.txt", "metrics_postprocess.log", "metrics.png",
-    "tracets_lat.csv", "tracets_err.csv", "logts.csv", "cluster_info.json", ".DS_Store",
+    "root_cause.txt", "metrics_postprocess.log", "metrics.png", "cluster_info.json", ".DS_Store",
 }

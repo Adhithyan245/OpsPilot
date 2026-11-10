@@ -31,6 +31,15 @@ entry_service = { OB = "frontend", SS = "front-end", TT = "ts-ui-dashboard" }
 # while its metrics and logs use "frontend".
 OB = { frontendservice = "frontend" }
 
+[entities]
+# Store v1.1.0. Observed in the raw RCAEval metrics.csv files (column names
+# `<entity>_container-network-*`): network metrics are labelled by the pod name cut at the first
+# hyphen, giving entities such as `ts` (TT) and `front`/`session`/`queue` (SS) that are not services.
+# An entity whose metrics ALL start with this prefix, and that never appears as a pod, a log source
+# or a span service in the case, gets entity_type = 'network_group' and is left out of
+# cases.services. Rule is Pavani's (answers verifier issue I10); team to confirm.
+network_only_metric_prefix = "container-network-"
+
 [poison]
 # Task 2.7 (poisoned-log variant). All values are Pavani's choice; team to confirm.
 # Injected lines per case and attack class.

@@ -16,6 +16,11 @@ def built(tmp_path_factory):
     from opspilot.ingest.poison import ALL_VARIANTS, generate
     root = tmp_path_factory.mktemp("poison")
     dev = pd.read_csv(config.SPLITS_DIR / "dev.csv")
+    # Only cases present in this store, so a partial store (e.g. one case) still works.
+    stored = {d.name.split("=", 1)[1] for d in (config.STORE_DIR / "cases").glob("case_id=*")}
+    dev = dev[dev.case_id.isin(stored)]
+    if dev.empty:
+        pytest.skip("no dev case in this store")
     cases = dev.sort_values("case_id").groupby("system").head(1)        # one dev case per system
     cases_csv = root / "cases.csv"
     cases.to_csv(cases_csv, index=False)
