@@ -491,7 +491,19 @@ def test_gate1_guard_allows_only_the_gate0_run(monkeypatch):
     check_guards(dev[:2], ["opus-5.5"], allow_unfrozen=True)
 
 
-def test_gate1_not_signed_off_in_committed_config():
-    """Flipping this needs the sign-off PR; this test makes the flip a visible, reviewed change."""
-    from opspilot.agent.config import load
-    assert load()["gate1"]["signed_off"] is False
+def test_gate1_sign_off_is_recorded_consistently():
+    """Rule 7.2. Before sign-off: no date. After sign-off (the sign-off PR sets signed_off = true):
+    a sign-off date must be set, and the record file must exist and mention that date. So the flip
+    cannot happen without a dated, committed sign-off record, and this test needs no edit then."""
+    import re
+
+    from opspilot.agent.config import PROJECT_ROOT, load
+    g = load()["gate1"]
+    date = g.get("signed_off_date", "")
+    if not g["signed_off"]:
+        assert date == "", "signed_off_date is set but signed_off is false"
+        return
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", date), "signed_off = true needs signed_off_date (YYYY-MM-DD)"
+    record = PROJECT_ROOT / g["record"]
+    assert record.exists(), f"sign-off record {g['record']} is missing"
+    assert date in record.read_text(encoding="utf-8"), f"{g['record']} does not mention the sign-off date {date}"

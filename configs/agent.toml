@@ -46,9 +46,10 @@ effort = "high"
 # CLAUDE.md rule 7.2: Gate 1 rules and success thresholds are written, dated and signed off BEFORE
 # Stage 1 runs. Until signed_off = true, the runner allows only a single run (the Gate 0 case);
 # any sweep or judge pass with more than one run is refused. There is no flag to override this.
-# Set it in the same PR that records the sign-off (Sonika's docs/eval/gate1_rules.md).
+# Set it in the same PR that records the sign-off (Sonika's docs/eval/gate1_rules.md), together
+# with signed_off_date. A test checks that the record file exists and mentions that date.
 signed_off = false
-signed_off_date = ""        # fill in with the sync date of the sign-off
+signed_off_date = ""        # YYYY-MM-DD of the sign-off sync; must appear in the record file
 record = "docs/eval/gate1_rules.md"
 
 [decoding]
