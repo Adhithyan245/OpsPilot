@@ -1,6 +1,7 @@
 """Ingest one RCAEval case (read straight from its zip) into the Parquet evidence store."""
 from __future__ import annotations
 
+import csv
 import io
 import json
 import re
@@ -182,6 +183,93 @@ def _ingest_spans(raw: bytes, system: str) -> pd.DataFrame | None:
     return df
 
 
+def _wide_csv(data: bytes) -> tuple[pd.DataFrame, list[str]]:
+    """Read an RCAEval wide CSV (`time` + one column per series). Returns the frame indexed by
+    UTC time and the series columns in raw header order (every `time` column excluded)."""
+    tbl = _read_csv(data)
+    names = tbl.column_names
+    cols, seen = [], set()
+    for n in names:
+        if n != "time" and n not in seen:
+            cols.append(n)
+            seen.add(n)
+    df = tbl.to_pandas()
+    df = df.loc[:, ~df.columns.duplicated()]
+    t = pd.to_numeric(df.pop("time"), errors="coerce")
+    keep = t.notna().values
+    df = df[keep]
+    df.index = pd.DatetimeIndex(_to_ts(t[keep].astype("int64"), "s"), name="ts")
+    return df[cols], cols
+
+
+def _dense_long(df: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
+    """Every (bin, column) cell as a row, empty cells kept as NaN, ordered by (col_order, ts)."""
+    order = {c: i for i, c in enumerate(cols)}
+    long = df.melt(ignore_index=False, var_name="column_name", value_name="value").reset_index()
+    long["col_order"] = long["column_name"].map(order).astype("int32")
+    long["value"] = pd.to_numeric(long["value"], errors="coerce").astype("float64")
+    return long.sort_values(["col_order", "ts"], kind="stable").reset_index(drop=True)
+
+
+def _log_series(data: bytes) -> pd.DataFrame:
+    df, cols = _wide_csv(data)
+    long = _dense_long(df, cols)
+    split = long["column_name"].str.rsplit("_", n=1, expand=True)
+    long["service"], long["template_key"] = split[0], split[1]
+    v = long.pop("value")
+    if ((v.dropna() % 1) != 0).any():
+        raise ValueError("logts.csv has non-integer counts")
+    long["count"] = v.round().astype("Int64")
+    long["source"] = config.SERIES_SOURCE
+    long["seq"] = np.arange(len(long), dtype="int64")
+    return long
+
+
+def _trace_series(files: dict[str, bytes], system: str) -> pd.DataFrame:
+    parts = []
+    for series in sorted(files):
+        df, cols = _wide_csv(files[series])
+        parts.append(_dense_long(df, cols).assign(series=series))
+    long = pd.concat(parts, ignore_index=True)
+    split = long["column_name"].str.split("_", n=1, expand=True)
+    long["service"], long["operation"] = split[0], split[1]
+    aliases = config.SERVICE_ALIASES.get(system, {})
+    if aliases:
+        long["service"] = long["service"].replace(aliases)
+    long["source"] = config.SERIES_SOURCE
+    long = long.sort_values(["series", "col_order", "ts"], kind="stable").reset_index(drop=True)
+    long["seq"] = np.arange(len(long), dtype="int64")
+    return long
+
+
+def _simple_columns(data: bytes) -> pd.DataFrame:
+    header = next(csv.reader([data.split(b"\n", 1)[0].decode().rstrip("\r")]))
+    cols, seen = [], set()
+    for n in header:
+        if n != "time" and n not in seen:
+            cols.append(n)
+            seen.add(n)
+    split = [c.split("_", 1) for c in cols]
+    return pd.DataFrame({"column_name": cols, "col_order": np.arange(len(cols), dtype="int32"),
+                         "entity": [x[0] for x in split],
+                         "metric": [x[1] if len(x) > 1 else None for x in split]})
+
+
+def _mark_network_groups(metrics: pd.DataFrame | None, observed: set[str]) -> set[str]:
+    """Set entity_type='network_group' for entities with only network metrics that never appear
+    as a pod, a log source or a span service (configs/ingest.toml [entities]). seq is unchanged."""
+    if metrics is None or not len(metrics):
+        return set()
+    svc = metrics[metrics["entity_type"] == "service"]
+    net = svc["metric"].str.startswith(config.NETWORK_ONLY_PREFIX)
+    only_net = net.groupby(svc["entity"]).all()
+    groups = {e for e, ok in only_net.items() if ok and e not in observed}
+    if groups:
+        metrics.loc[metrics["entity"].isin(groups) & (metrics["entity_type"] == "service"),
+                    "entity_type"] = "network_group"
+    return groups
+
+
 def _hosts(zf, ref: CaseRef, logs: pd.DataFrame | None) -> pd.DataFrame:
     frames = []
     for name in ("pod-node-1.csv", "pod-node-2.csv"):
@@ -319,9 +407,11 @@ def ingest_case(ref: CaseRef, store: Path | None = None) -> dict:
 
         metrics = _ingest_metrics(_read_bytes(zf, ref, "metrics.csv")) if ref.has("metrics.csv") else None
         t = lap("metrics", t)
-        simple = None
+        simple = simple_cols = None
         if ref.has("simple_metrics.csv"):
-            simple = _metrics_long(_read_bytes(zf, ref, "simple_metrics.csv"))
+            raw_simple = _read_bytes(zf, ref, "simple_metrics.csv")
+            simple_cols = _simple_columns(raw_simple)
+            simple = _metrics_long(raw_simple)
             simple = simple.sort_values(["entity", "metric", "ts"], kind="stable").reset_index(drop=True)
             simple["seq"] = np.arange(len(simple), dtype="int64")
         t = lap("simple_metrics", t)
@@ -330,6 +420,13 @@ def ingest_case(ref: CaseRef, store: Path | None = None) -> dict:
         spans = _ingest_spans(_read_bytes(zf, ref, "traces.csv"), ref.system) if ref.has("traces.csv") else None
         t = lap("spans", t)
         hosts = _hosts(zf, ref, logs)
+        log_series = (_log_series(_read_bytes(zf, ref, config.LOG_SERIES_FILE))
+                      if ref.has(config.LOG_SERIES_FILE) else None)
+        tfiles = {k: _read_bytes(zf, ref, f) for k, f in config.TRACE_SERIES_FILES.items() if ref.has(f)}
+        if tfiles and len(tfiles) != len(config.TRACE_SERIES_FILES):
+            raise ValueError(f"{ref.case_id}: only some trace-series files present: {sorted(tfiles)}")
+        trace_series = _trace_series(tfiles, ref.system) if tfiles else None
+        t = lap("series", t)
 
     graph = _call_graph(ref.system, spans, hosts)
     t = lap("hosts+call_graph", t)
@@ -340,6 +437,13 @@ def ingest_case(ref: CaseRef, store: Path | None = None) -> dict:
     b_start, b_end = data_start, alert_ts - pd.Timedelta(seconds=config.BASELINE_GUARD_S)
     baselines = _baselines(metrics, logs, spans, b_start, b_end)
     t = lap("baselines", t)
+
+    observed = set(hosts["service"].dropna()) if len(hosts) else set()
+    if logs is not None:
+        observed |= set(logs["service"].dropna().unique())
+    if spans is not None:
+        observed |= set(spans["service"].dropna().unique())
+    _mark_network_groups(metrics, observed)
 
     services = set()
     if metrics is not None:
@@ -355,7 +459,9 @@ def ingest_case(ref: CaseRef, store: Path | None = None) -> dict:
         "data_start": data_start, "data_end": data_end, "alert_ts": alert_ts,
         "symptom_service": symptom, "baseline_start": b_start, "baseline_end": b_end,
         "has_metrics": metrics is not None, "has_logs": logs is not None,
-        "has_traces": spans is not None, "services": sorted(services),
+        "has_traces": spans is not None,
+        "has_log_series": log_series is not None, "has_trace_series": trace_series is not None,
+        "services": sorted(services),
         "schema_version": config.SCHEMA_VERSION,
     }])
     alerts = pd.DataFrame([{"seq": 0, "alert_ts": alert_ts, "symptom_service": symptom,
@@ -364,7 +470,9 @@ def ingest_case(ref: CaseRef, store: Path | None = None) -> dict:
     sizes, rows = {}, {}
     # `cases` is written LAST: a case counts as ingested only once every table is in place.
     for name, df in [("alerts", alerts), ("metrics", metrics),
-                     ("simple_metrics", simple), ("logs", logs), ("spans", spans),
+                     ("simple_metrics", simple), ("simple_metrics_columns", simple_cols),
+                     ("log_template_counts", log_series), ("trace_op_series", trace_series),
+                     ("logs", logs), ("spans", spans),
                      ("hosts", hosts), ("call_graph", graph), ("baselines", baselines),
                      ("cases", cases)]:
         if df is None or (len(df) == 0 and name not in ("cases",)):

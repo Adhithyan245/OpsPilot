@@ -189,6 +189,8 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
         "served_models": res.served_models, "effort": spec.effort,
         "agent_version": config.AGENT_VERSION, "interface_version": INTERFACE_VERSION,
         "diagnosis_schema_version": SCHEMA_VERSION, "roster_frozen": config.ROSTER_FROZEN,
+        # Store version of the case actually read (cases.schema_version), for replay (rule 7.6).
+        "store_schema_version": alert.get("case", {}).get("schema_version"),
         "status": res.status, "diagnosis": diagnosis,
         "rejected_submission": res.submission if res.status == "invalid_submission" else None,
         "validation_errors": res.validation_errors, "refusal_category": res.refusal_category,

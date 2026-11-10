@@ -42,6 +42,22 @@ Optional: run `python -m opspilot.ingest poison` (about 2 minutes) to build the 
 
 The store is written to `data/store/`. Set `OPSPILOT_RAW_DIR` or `OPSPILOT_STORE_DIR` to use other locations.
 
+### Upgrading from store v1.0.0 to v1.1.0
+
+v1.1.0 adds three tables (`log_template_counts`, `trace_op_series`, `simple_metrics_columns`) and two case
+flags, and takes network-only pseudo-entities such as `ts` out of `cases.services`
+(`STORE_SCHEMA.md`, "Known data quirks"). Existing tables and evidence IDs don't change.
+
+Rebuild every case. **Don't use `--skip-existing`**, because every case changes:
+
+```bash
+git pull
+python -m opspilot.ingest ingest --dataset RE2 --workers 3
+python -m opspilot.ingest ingest --dataset RE3 --workers 3
+python -m opspilot.ingest verify-store      # must print "OK: ..."
+pytest -q
+```
+
 ## 4. Use it
 
 **Work on dev cases only.** The case lists are in `splits/dev.csv`. Never run tools or experiments on `splits/test.csv` cases before M2 (CLAUDE.md rule 7.1).

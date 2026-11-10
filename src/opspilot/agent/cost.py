@@ -69,6 +69,17 @@ class CostLog:
         return sum(1 for e in self.entries() if e["price_missing"])
 
     def summary(self) -> dict:
+        """Totals per model_key/role for THIS log file (agent and judge logs are separate files).
+
+        Caveats for Gate 1 (G1d/G1f), so nobody reads more into these numbers than they hold:
+        - cost_per_case_usd = spend / number of distinct cases with at least one logged call in
+          this file. It equals spend / N only if every case was attempted.
+        - It counts ALL logged spend, including runs cut off by the spending limit (status
+          cost_limit). Those runs are not saved and a resumed sweep re-runs the case, so that
+          case's spend is counted twice. To exclude it, keep only log lines whose run_id has a
+          saved run record.
+        - Calls with no price count as $0 here; check unpriced_calls first.
+        """
         """Running total plus per-model and per-role breakdown (for the budget check, G1f)."""
         by: dict[str, dict] = {}
         for e in self.entries():
