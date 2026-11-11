@@ -260,6 +260,20 @@ def render_markdown() -> str:
         lines += ["", f"## `{tbl}`", "", spec["desc"], "",
                   "| Column | Type | Trust | Notes |", "|---|---|---|---|"]
         lines += [f"| `{c}` | {ty} | {tr} | {d} |" for c, ty, tr, d in spec["columns"]]
+    lines += ["", "## `valid_services` (view, since v1.3.0)", "",
+              "One row per case and valid service: `cases.services` restricted to entities that appear as a pod "
+              "(`hosts`), a log source (`logs.service`) or a span service (`spans.service`) in at least one case "
+              "of the same system. The per-system observed set is computed once from the full store "
+              "(`python -m opspilot.ingest valid-services`) and committed as `docs/data/observed_services.json`, so a "
+              "partial store gives the same answer. **The file is computed from all 360 cases (dev and test) using "
+              "telemetry presence only: pod placement, log sources and span services. It never reads labels, "
+              "root-cause files or raw folder names, so it carries no test-set information.** `verify-store` checks "
+              "that the file matches the data. Judgment exclusions (D-7, e.g. `loadgenerator` in RE2) are not "
+              "applied here; they live in `configs/eval.toml`.", "",
+              "| Column | Type | Trust | Notes |", "|---|---|---|---|",
+              "| `case_id` | VARCHAR | meta |  |", "| `dataset` | VARCHAR | meta | RE2 \\| RE3 |",
+              "| `system` | VARCHAR | meta | OB \\| SS \\| TT |",
+              "| `service` | VARCHAR | derived | A service of this case that passes the rule above |"]
     lines += ["", "## Source coverage", "",
               "| Dataset | System | Metrics | Logs | Traces | Hosts | Log series | Trace series |",
               "|---|---|---|---|---|---|---|---|",
@@ -298,10 +312,10 @@ KNOWN_QUIRKS = [
     "`loadgenerator` in RE3 OB and SS only. In RE2, `loadgenerator` appears in the pod-node file as a "
     "real pod, so it stays in `services` there. None of these is a root cause in `labels/dev_labels.csv`.", "",
     "### Other non-service entities still in `cases.services`", "",
-    "These are also observed only in `metrics.csv` (never as a pod, log source or span service). They stay "
-    "in `services` because a rule broad enough to drop them would also drop real RE3 services, which have "
-    "no pod-node file and don't all log. **The verifier should not treat every `services` entry as a valid "
-    "answer.**", "",
+    "These are also observed only in `metrics.csv`. They stay in `cases.services` (a per-case rule would "
+    "also drop real RE3 services, which have no pod-node file and don't all log), but since v1.3.0 the "
+    "`valid_services` view leaves them out: none of them appears as a pod, log source or span service in "
+    "any case of its system. **Use `valid_services`, not `cases.services`, as the list of valid answers.**", "",
     "| System | Entity | Cases |", "|---|---|---|",
     "| OB | `frontend-external`, `PassthroughCluster`, `InboundPassthroughClusterIpv4` (istio metric targets) | 118, 1, 1 |",
     "| OB, SS, TT | `istio-init` (sidecar init container) | 1, 2, 12 |",
