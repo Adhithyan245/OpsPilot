@@ -211,8 +211,8 @@ So a wrapper can build `mmbaro`'s `data` dict from the store alone, and doesn't 
      (`entry_service`), but I haven't seen SS trace files, so their column names aren't checked. Caveat: this holds for the committed
      `configs/ingest.toml`; `OPSPILOT_INGEST_CONFIG` can point ingestion at another file.
   2. **Versioning rule for the wrapper (not built yet):**
-     - `versions.ranker_version` in the ranker output (`schemas/ranker_output.v1.json`, on
-       `sonika/week1`) **must change whenever the alias rule changes**: the mapping itself, or how
+     - `versions.ranker_version` in the ranker output (`schemas/ranker_output.v1.json`, now in
+       Sonika's PR #14, `sonika/harness`) **must change whenever the alias rule changes**: the mapping itself, or how
        trace columns are matched to services.
      - **The alias mapping the wrapper uses goes in `configs/verifier.toml`**, so
        `versions.config_sha256` (the same hash as the verdict records' `verifier_config_sha256`)
@@ -249,7 +249,7 @@ it. The wrapper that runs `mmbaro` over many cases waits for Sonika's `load_rese
 
 ## 5. Mapping `mmbaro`'s output to `schemas/ranker_output.v1.json`
 
-The format is on `sonika/week1`, not on dev; this follows its §10 rules. `mmbaro` returns
+The format is in Sonika's PR #14 (`sonika/harness`; PR #4 on `sonika/week1` is closed), not on dev yet; this follows its §10 rules. `mmbaro` returns
 `{"ranks": [name, ...]}`: column names from all four sources, most anomalous first.
 
 Steps common to both options:
@@ -267,7 +267,8 @@ Steps common to both options:
    in `cases.services` removes them without a name list. Two caveats from STORE_SCHEMA.md "Known data
    quirks": `loadgenerator` **stays** in `services` for RE2 (it is a real pod there), and a few other
    non-service entities stay too (`frontend-external`, `istio-init`, ...). Both are a
-   `valid_services` question for Sonika (D-7). None of these appear in re2-tt-004's inputs.
+   `valid_services` question for Sonika (D-7, now settled provisionally: see the D-7 row in §6). None of
+   these appear in re2-tt-004's inputs.
    **Trace columns (decided, D-6):** step 1 does not apply to them. Match each trace name in `ranks`
    on `trace_op_series.column_name` (the raw name), then take the service from
    `trace_op_series.service`, which has the `configs/ingest.toml` alias applied (RE2-OB:
@@ -312,7 +313,7 @@ surviving column (every column dropped as constant, §2.1 step 7) are absent fro
 | D-4 | Poisoned variants: rebuild `logts` for them or not (§4) | Pavani and Sonika |
 | D-5 | ~~Accept, change or reject the tables in §4~~ **Done:** store v1.1.0 (kinds `G`, `O`) | Pavani |
 | D-6 | **Decided 2026-11-10** (Pavani confirmed Rohit's proposal): match trace names in `ranks` on `trace_op_series.column_name` (raw), then map to the service through `trace_op_series.service` (alias applied: `frontendservice` → `frontend`). This departs from RCAEval's own scoring, which would treat `frontendservice` as a separate, invalid service (§5 step 3). Follow-ups (§4, "D-6 follow-ups"): the alias never maps to `front` (from the ingest code); `ranker_version` changes with any alias-rule change; the wrapper's alias mapping goes in `configs/verifier.toml`. **Option (b), decided 2026-11-10 (Rohit):** D-6 unchanged, the `verifier.toml` copy only pins the alias into our config hash, and the wrapper refuses to run if it differs from `ingest.toml`'s | Rohit, Pavani |
-| D-7 | `valid_services` after store v1.1.0: is `loadgenerator` (still in RE2 `services`) a valid answer, and should `frontend-external`, `istio-init` and the cross-system containers be excluded too? Today metrics.md and `ranker_output.v1.json` exclude the five names only | Sonika |
+| D-7 | **Proposed by Sonika (PR #14, `sonika/harness`), pending Pavani and team sign-off:** valid services come from the store, `cases.services` (store v1.1.0 already leaves out `network_group` entities), minus the D-7 key in `configs/eval.toml` `[valid_services] exclude` (`RE2 = ["loadgenerator"]`, `RE3 = []`). The ranker schema's five-name deny list is **dropped**; the schema checks only for a non-empty name, and the harness checks `ranked` against `valid_services` exactly. Still open (her sync agenda item 50): `frontend-external`, `istio-init` and the cross-system containers | Sonika |
 
 ## 7. Not verified
 
