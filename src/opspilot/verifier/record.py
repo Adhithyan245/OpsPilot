@@ -195,12 +195,22 @@ def union_missing_evidence(checks: list[CheckResult] | list[dict]) -> list[str]:
     return out
 
 
-def config_hash(path: Path = CONFIG_PATH) -> str:
-    """SHA-256 of the parsed TOML as sorted, compact JSON. Comment-only edits keep the hash."""
+@lru_cache(maxsize=8)
+def _hash_cached(path: str, mtime_ns: int) -> str:
     with open(path, "rb") as fh:
         data = tomllib.load(fh)
     canon = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+
+
+def config_hash(path: Path = CONFIG_PATH) -> str:
+    """SHA-256 of the parsed TOML as sorted, compact JSON. Comment-only edits keep the hash.
+
+    Cached by resolved path and modification time (st_mtime_ns), like configured_checks(), so
+    validating many records parses the file once; an edit that changes the mtime is picked up.
+    """
+    p = Path(path).resolve()
+    return _hash_cached(str(p), p.stat().st_mtime_ns)
 
 
 def _load_checks_config(path: Path) -> dict[str, list[str]]:
