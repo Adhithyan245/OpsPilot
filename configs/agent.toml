@@ -35,9 +35,53 @@ cache_read_per_mtok = 0.20
 cache_write_per_mtok = 2.50
 effort = "high"
 
+[[roster.models]]
+# Google Gemini 4 Carbon. Source: aistudio.google.com/docs/models/gemini-4-carbon ("Stable:
+# gemini-4-carbon") and aistudio.google.com/docs/pricing#gemini-4-carbon, both read 2026-11-11.
+# Standard paid tier; there is NO free tier for this model. Output price includes thinking tokens.
+# PRICES CHANGE ON 2026-12-01 to input 4.00 / output 20.00 / cache read 0.20: update these (and
+# record it) if any run happens on or after that date. Implicit caching only (no explicit cache,
+# no cache-write charge), so cache_write_per_mtok = 0. Re-check everything on the freeze date.
+key = "gemini-4-carbon"
+provider = "google"
+model_id = "gemini-4-carbon"
+input_per_mtok = 2.00
+output_per_mtok = 10.00
+cache_read_per_mtok = 0.10
+cache_write_per_mtok = 0.0
+# effort unset: the model's default thinking. Setting it maps to Gemini's thinking_level
+# (minimal/low/medium/high). Adhi's proposal; decide at the freeze.
+
+[[roster.models]]
+# Google Gemini 3.8 Flash on the FREE tier: for the Gate 0 pipeline check only, not a roster
+# candidate. Source: aistudio.google.com/docs/models/gemini-3.8-flash ("Stable: gemini-3.8-flash",
+# function calling supported) and aistudio.google.com/docs/pricing ("Free of charge" input and
+# output; free tier "Used to improve our products": Yes), read 2026-11-11. Free-tier rate limits are
+# not published. Prices are 0 because the free tier charges nothing; a paid key would be billed at
+# paid rates that are NOT recorded here, so use a free-tier key only.
+key = "gemini-3.8-flash-free"
+provider = "google"
+model_id = "gemini-3.8-flash"
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+
+[[roster.models]]
+# Local open-weights model served by Ollama on the machine that runs the agent (Gate 0 pipeline
+# check, and a candidate for the roster's "one open-weights model" slot, which is [NEEDS]).
+# model_id is the Ollama model name, e.g. from `ollama list`; empty until someone picks and pulls
+# one, and the adapter refuses to run while it is empty. Local inference costs no API money.
+key = "ollama-local"
+provider = "ollama"
+model_id = ""
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+
 # The remaining candidates are [NEEDS] in the plan. Their adapters are not written yet;
 # the sweep refuses providers it has no adapter for. Fill these in at 1.3:
-#   - Google: Gemini 4 Carbon            (provider = "google",  model_id = [NEEDS], prices [NEEDS])
 #   - OpenAI: current flagship           [NEEDS]
 #   - One open-weights model             [NEEDS]
 #   - One low-cost model                 [NEEDS]
@@ -51,6 +95,17 @@ effort = "high"
 signed_off = false
 signed_off_date = ""        # YYYY-MM-DD of the sign-off sync; must appear in the record file
 record = "docs/eval/gate1_rules.md"
+
+[ollama]
+# Ollama server (Ollama docs use http://localhost:11434 in every example). Override with the
+# OPSPILOT_OLLAMA_URL environment variable.
+base_url = "http://localhost:11434"
+# Context window requested from Ollama (options.num_ctx). Ollama models default to a small window;
+# too small silently drops the start of a long investigation. Adhi's proposal; it must be at most
+# what the chosen model supports, and larger values need more RAM.
+num_ctx = 32768
+# Seconds to wait for one local response. CPU-only inference is slow. Adhi's proposal.
+timeout_s = 900
 
 [decoding]
 # Plan section 8 asks for "fixed seeds and decoding". Claude Opus 5.5 rejects temperature/top_p/

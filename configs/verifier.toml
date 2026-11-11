@@ -84,6 +84,61 @@ S = "service"
 B = "signal"
 K = "metric"
 M = "metric"
+# Onset detector (task 1.6), shared by check 2, check 3 and later check 4, so every onset is
+# measured the same way. Code: src/opspilot/verifier/onset.py. Doc: docs/verifier/CHECKS_2_3.md.
+# Every value is PROVISIONAL (Rohit, 2026-11-11): the plans mark thresholds [NEEDS]; they are
+# retuned on dev at task 2.9 and frozen at M2. Baselines are Pavani's B rows (window
+# [data_start, alert_ts - 30 s]). A point is anomalous by the first rule that applies:
+#   1. MAD > 0:              |x - median| / (mad_scale * MAD) > robust_z_k
+#   2. MAD = 0, p95 > p05:   x outside [p05 - band_margin * w, p95 + band_margin * w], w = p95 - p05
+#   3. MAD = 0, p95 = p05:   |x - median| > constant_min_abs_delta   (constant baseline)
+# A signal is never skipped. Onset = first point of the first run of persistence_points
+# consecutive anomalous points, searched in [onset_search_start, alert_ts + search_end_after_alert_s].
+[onset]
+# Scales MAD to a standard deviation for normal data (the usual robust-z constant).
+mad_scale = 1.4826
+robust_z_k = 3.5
+band_margin = 0.5
+# 0 = any change from a constant baseline counts (guarded by persistence).
+constant_min_abs_delta = 0.0
+persistence_points = 5
+# Where the search starts, as "alert_ts - <seconds> s" or "alert_ts + <seconds> s". alert_ts is the
+# RCAEval injection time, so an onset well before it can't be the fault; 15 s allows for clock skew
+# (Rohit, 2026-11-11, provisional; replaces the earlier start at baseline_end). Check 4 reads the
+# same key.
+onset_search_start = "alert_ts - 15 s"
+search_end_after_alert_s = 600
+
+# Check 4: propagation path, directed (task 2.1). Code: src/opspilot/verifier/check4.py.
+# PRE-GATE-1 PROTOTYPE: the plan puts task 2.1 after Gate 1 (Stage 2), and rule G1c may reorder or
+# change it. Built early at Rohit's request (2026-11-11). DRAFT definition
+# (check_definitions_draft.md "Check 4"); every value PROVISIONAL (Rohit, 2026-11-11).
+# Per-hop anomaly uses [onset] above through a stand-in detector (check4_onset_standin.py) until
+# the shared onset.py (checks 2-3, rohit/check2-3) is on dev; then the stand-in is deleted.
+[check4]
+# Edges that count. shared_host edges never count (plan: "using caller/callee direction from
+# spans"). entry_call is Train Ticket's untraced gateway call (Q4b, Rohit 2026-11-11: counts).
+edge_types = ["call", "entry_call"]
+# The claimed path runs root cause -> symptom, i.e. callee -> caller, so hop (a, b) needs an edge
+# src = b, dst = a (verifier_interfaces.md I1).
+direction = "dst_to_src"
+# path[0] must be root_cause.service and path[-1] must be cases.symptom_service (draft).
+require_endpoints = true
+# Which signals count for "the hop service shows an anomaly": its latency and error metrics only
+# (an onset on any one counts), the same idea as [check3] symptom_signals. Rohit, 2026-11-11,
+# chosen on principle (a propagating fault shows up as latency/errors along the call path), not
+# tuned on any case. Names as in [check3] symptom_signals (observed on Train Ticket RE2; other
+# systems not inspected). Only signals that also have a metric baseline (B) are used.
+hop_signals = ["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99",
+               "istio-error-total"]
+# The root-cause hop may also use the signals named in the diagnosis's anomaly claims about
+# root_cause.service (a resource fault such as disk or memory starts there). Rohit, 2026-11-11.
+root_cause_claimed_signals = true
+# Cases without traces (cases.has_traces = false, all Sock Shop): not applicable.
+no_traces = "abstain"
+# Root cause = symptom service: not applicable (no path to judge; the agent prompt, v0.3.0, says
+# to give no path claim then). Same as check 3. Adhi's PR #16 review, point 1; Rohit, 2026-11-11.
+same_service = "abstain"
 
 # BARO-agreement filter (task 1.6) and the single-source BARO ranking it reads.
 # Plan: docs/verifier/baro_filter_plan.md. Code: src/opspilot/verifier/baro.py, baro_filter.py.
