@@ -652,6 +652,14 @@ agent loop, so it needs no label. Non-submitted runs have no diagnosis and are n
   quantity the core question (plan §1: "wrong or unsupported") needs.
 - **Wrong-or-unsupported accepted rate** (per arm) = `|{i ∈ A : correct_i = 0 or u_i = 1}| / |A|`.
 - Sensitivity: unsupported only if an unseen ID is cited by a claim about the root-cause service.
+- **An accept with a non-empty top-level `missing_evidence` (proposal, `[TBD: team sign-off]`).** The
+  verdict record's top-level `missing_evidence` is the union of its checks' missing items. **Proposal:**
+  such a record **counts as accepted**: it is in `A`, in coverage and in accepted precision, and
+  `missing_evidence` changes neither the verdict nor `u_i` nor `correct_i`. It is **reported separately as
+  "accepted with missing evidence"**: `|{i ∈ A : missing_evidence ≠ []}| / |A|` per verifier arm (OpsPilot and
+  the BARO filter, the arms with a verdict record), undefined if `|A| = 0`, with the group-bootstrap CI (§7). So
+  the reader can see how much of the accepted set was accepted although a check named evidence it could not
+  find. The agent-alone and judge arms have no such field.
 
 ### 12.2 Claim consistency (proposal)
 
@@ -733,3 +741,15 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
 - **Intervals.** Cost and latency per case and per accepted diagnosis get bootstrap intervals from the same
   draws as the other metrics (§7).
 
+### 12.5 Failure-mode coding: reading `missing_evidence` (note)
+
+For the failure-mode coding of wrong sweep runs (task 1.8, rule G1c) and any count of what the verifier
+could not find:
+
+- A `missing_evidence` item that ends in **"(negative finding)"** means the data **was present** but
+  showed no onset (nothing unusual to find), **not a data gap**. Code it apart from the items that name
+  evidence that was absent.
+- **Count from the record level.** A check's own `missing_evidence` list can repeat an item that another
+  check also lists (for example check 2 and check 3), so adding the per-check counts **double-counts** it.
+  The record's top-level `missing_evidence` is the union of the checks' lists, in check order and without
+  duplicates (`docs/verifier/VERDICT_RECORD.md`); count items from that union, once each.
