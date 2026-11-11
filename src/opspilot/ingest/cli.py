@@ -101,12 +101,31 @@ def cmd_fingerprint(a):
     print(f"wrote {a.out}: {fp['n_cases']} cases, digest {fp['digest'][:16]}...")
 
 
+def cmd_valid_services(a):
+    from .store import connect
+    from .valid_services import write
+    data = write(connect())
+    print(f"wrote {config.OBSERVED_SERVICES}: " + ", ".join(f"{s} {len(v)}" for s, v in data["systems"].items()))
+
+
 def cmd_verify_store(a):
     from pathlib import Path
     from .fingerprint import verify
+    from .store import connect
+    from .valid_services import verify as verify_vs
     ok, problems = verify(Path(a.reference))
+    con = connect()
+    versions = sorted(v for (v,) in con.execute("SELECT DISTINCT schema_version FROM cases").fetchall())
+    if versions and versions != [config.SCHEMA_VERSION]:
+        print(f"MISMATCH: store was built with schema {versions}, but the code is {config.SCHEMA_VERSION}. "
+              "Rebuild every case (docs/data/DATA_SETUP.md, 'Upgrading').")
+        sys.exit(1)
+    vs_ok, vs_msg = verify_vs(con)
+    if not vs_ok:
+        print(f"MISMATCH: {vs_msg}")
+        sys.exit(1)
     if ok:
-        print("OK: store matches the reference fingerprint exactly.")
+        print(f"OK: store matches the reference fingerprint exactly. Valid services: {vs_msg}.")
         return
     print(f"MISMATCH: {len(problems)} problem(s). First 20:")
     for p in problems[:20]:
@@ -155,6 +174,8 @@ def main(argv=None):
     s.add_argument("--reference", default=str(config.FINGERPRINT))
     s.set_defaults(fn=cmd_verify_store)
     sub.add_parser("report", help="store validation / leakage report").set_defaults(fn=cmd_report)
+    sub.add_parser("valid-services", help="write docs/data/observed_services.json from the FULL store "
+                   "(store v1.3.0)").set_defaults(fn=cmd_valid_services)
     a = p.parse_args(argv)
     a.fn(a)
 
