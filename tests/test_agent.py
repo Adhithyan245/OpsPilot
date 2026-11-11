@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -510,7 +511,32 @@ def test_gate1_sign_off_is_recorded_consistently():
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", date), "signed_off = true needs signed_off_date (YYYY-MM-DD)"
     record = PROJECT_ROOT / g["record"]
     assert record.exists(), f"sign-off record {g['record']} is missing"
-    assert date in record.read_text(encoding="utf-8"), f"{g['record']} does not mention the sign-off date {date}"
+    # The date must be on the sign-off line itself, with all four names and no placeholders.
+    lines = [ln for ln in record.read_text(encoding="utf-8").splitlines() if "signed off by" in ln.lower()]
+    assert lines, f"{g['record']} has no 'signed off by' line"
+    line = lines[0]
+    assert date in line, f"the sign-off line does not carry the date {date}: {line!r}"
+    for name in ("Adhi", "Pavani", "Rohit", "Sonika"):
+        assert name in line, f"{name} is missing from the sign-off line"
+    assert "PENDING" not in line.upper() and "[TBD" not in line.upper(), f"the sign-off line still has a placeholder: {line!r}"
+
+
+def test_gate1_guard_ignores_a_placeholder_date(tmp_path, monkeypatch):
+    """signed_off = true with signed_off_date = "PENDING" must NOT open the guard (draft sign-off branches)."""
+    import importlib
+
+    from opspilot.agent import config as cfg
+    src = (cfg.PROJECT_ROOT / "configs" / "agent.toml").read_text(encoding="utf-8")
+    src = re.sub(r"(?m)^signed_off = .*$", "signed_off = true", src)
+    for date, expected in (('"PENDING"', False), ('""', False), ('"2026-11-12"', True)):
+        p = tmp_path / f"agent_{expected}.toml"
+        p.write_text(re.sub(r'(?m)^signed_off_date = .*$', f"signed_off_date = {date}", src), encoding="utf-8")
+        monkeypatch.setenv("OPSPILOT_AGENT_CONFIG", str(p))
+        try:
+            assert importlib.reload(cfg).GATE1_SIGNED_OFF is expected, date
+        finally:
+            monkeypatch.delenv("OPSPILOT_AGENT_CONFIG")
+            importlib.reload(cfg)
 
 
 def test_records_carry_store_schema_version(tmp_path):
