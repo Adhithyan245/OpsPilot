@@ -6,18 +6,28 @@ Every rule and threshold comes from configs/verifier.toml [check1] (PROVISIONAL)
 For one diagnosis, using only stored evidence (read-only, through EvidenceTools.get_evidence):
 
 fail     a cited ID is malformed, belongs to another case, or doesn't exist (fabricated citation);
-         or a claim's structured field contradicts a cited record:
-           - service: the record's service field differs from claim.service; for call-graph edges
-             (E), claim.service is an endpoint of none of the claim's cited edges;
-           - signal: a cited record's signal field differs from claim.signal;
+         or a claim's structured field is contradicted by its cited records:
+           - service (anomaly / fault_signature claims only, [check1] service_rule_claim_types):
+             none of the cited records names claim.service (service field, or an endpoint of a
+             cited edge of any type). Other cited records, e.g. the alert's entry service or
+             downstream hops, are context, not contradictions;
+           - signal: none of the cited records with a signal field carries claim.signal (B rate
+             baselines, signal 'all', are skipped);
            - onset_ts: outside [earliest - tol, latest + tol] of the claim's cited observation
              timestamps;
-         or (with a run record, rule [check1].unseen_evidence = "fail") a cited ID exists but was
-         never returned by the agent's tool calls.
-abstain  nothing contradicts, but a structured field can't be confirmed from trusted fields: a
-         claim has a signal and none of its cited records has a (trusted) signal field, or an
-         onset_ts and no cited observation record. Each abstain names the missing evidence.
-pass     every cited ID exists in this case and every structured field is confirmed.
+         or (with a run record, [check1].unseen_evidence = "fail") a cited ID exists but was never
+         returned by the agent's tool calls (shown evidence, e.g. the alert, counts as returned:
+         the agent's run record excludes it).
+abstain  nothing contradicts, but a field can't be confirmed from trusted fields (no cited record
+         names a service / carries a signal / has an observation time). Each item is named in
+         missing_evidence, which is also kept on fail.
+pass     every cited ID exists in this case and every checked field is confirmed.
+
+onset_tolerance_s and unseen_evidence fill values the draft leaves open ([NEEDS]); they stay
+provisional pending a team decision in docs/DECISIONS.md (Adhi's PR #13 review, point 5).
+
+With a run record, run_check1 requires the diagnosis to be the run record's own, unchanged: a copy
+whose `produced_by` was stripped (or otherwise edited) is refused as a different diagnosis.
 
 Untrusted fields (store trust tag 'untrusted', e.g. log message/template) are never read: the
 config may not map a service or signal to one, so they can't count as proof (draft, shared
@@ -50,6 +60,8 @@ class Check1ConfigError(ValueError):
 class Check1Config:
     onset_tolerance_s: float
     unseen_evidence: str
+    service_rule_claim_types: frozenset[str]
+    match_rule: str
     edge_service_rule: str
     time_field: dict[str, str]
     service_field: dict[str, str]
@@ -73,8 +85,8 @@ def load_check1_config(path: Path = CONFIG_PATH) -> Check1Config:
     c = doc.get("check1")
     if not isinstance(c, dict):
         raise Check1ConfigError(f"{path}: missing [check1] table")
-    need = {"onset_tolerance_s", "unseen_evidence", "edge_service_rule", "time_field",
-            "service_field", "signal_field"}
+    need = {"onset_tolerance_s", "unseen_evidence", "service_rule_claim_types", "match_rule",
+            "edge_service_rule", "time_field", "service_field", "signal_field"}
     if missing := sorted(need - set(c)):
         raise Check1ConfigError(f"{path}: [check1] is missing {missing}")
     if extra := sorted(set(c) - need):
@@ -85,6 +97,11 @@ def load_check1_config(path: Path = CONFIG_PATH) -> Check1Config:
         errs.append(f"onset_tolerance_s must be a number >= 0, got {tol!r}")
     if c["unseen_evidence"] not in _UNSEEN:
         errs.append(f"unseen_evidence must be one of {sorted(_UNSEEN)}, got {c['unseen_evidence']!r}")
+    ct = c["service_rule_claim_types"]
+    if not (isinstance(ct, list) and ct and all(isinstance(x, str) and x for x in ct)):
+        errs.append(f"service_rule_claim_types must be a non-empty list of claim types, got {ct!r}")
+    if c["match_rule"] != "at_least_one":
+        errs.append(f"match_rule {c['match_rule']!r} is not implemented (at_least_one)")
     if c["edge_service_rule"] not in _EDGE_RULES:
         errs.append(f"edge_service_rule {c['edge_service_rule']!r} is not implemented ({sorted(_EDGE_RULES)})")
     for name in ("time_field", "service_field", "signal_field"):
@@ -104,15 +121,29 @@ def load_check1_config(path: Path = CONFIG_PATH) -> Check1Config:
     if errs:
         raise Check1ConfigError(f"{path}: [check1]: " + "; ".join(errs))
     return Check1Config(onset_tolerance_s=float(tol), unseen_evidence=c["unseen_evidence"],
-                        edge_service_rule=c["edge_service_rule"], time_field=dict(c["time_field"]),
+                        service_rule_claim_types=frozenset(c["service_rule_claim_types"]),
+                        match_rule=c["match_rule"], edge_service_rule=c["edge_service_rule"], time_field=dict(c["time_field"]),
                         service_field=dict(c["service_field"]), signal_field=dict(c["signal_field"]),
                         config_sha256=config_hash(path))
 
 
 def _ts(v) -> datetime | None:
+    """A stored timestamp. Raises on one without a time zone instead of skipping it (Sonika's
+    PR #13 review, point 2): the store uses TIMESTAMPTZ, so a naive time is a data error."""
     if v is None:
         return None
     t = datetime.fromisoformat(str(v))
+    if t.utcoffset() is None:
+        raise ValueError(f"stored timestamp {v!r} has no time zone")
+    return t
+
+
+def _claim_ts(v) -> datetime | None:
+    """A claim's onset_ts (diagnosis input): None if it isn't a UTC time (reported as a fail)."""
+    try:
+        t = datetime.fromisoformat(str(v))
+    except ValueError:
+        return None
     return t if t.utcoffset() is not None else None
 
 
@@ -146,26 +177,33 @@ def check1(diagnosis: dict, records: dict[str, dict | None], cfg: Check1Config,
     for c in diagnosis.get("claims") or []:
         cid, svc = c["claim_id"], c["service"]
         recs = [(e, records[e]) for e in c["evidence_ids"] if e in resolved]
-        edges = [(e, r) for e, r in recs if _kind(e) == "E"]
-        for e, r in recs:
-            k = _kind(e)
-            f = cfg.service_field.get(k)
-            if f is not None and r.get(f) != svc:
-                fails.append(f"{cid}: service {svc!r} but {e} is {f}={r.get(f)!r}")
-        if edges and not any(svc in (r.get("src"), r.get("dst")) for _, r in edges):
-            fails.append(f"{cid}: service {svc!r} is an endpoint of none of its cited edges "
-                         f"({', '.join(e for e, _ in edges)})")
 
+        # Service rule (anomaly/fault_signature claims only): at least one cited record names the
+        # claimed service (a service field, or an endpoint of a cited edge). Others are context.
+        if c.get("type") in cfg.service_rule_claim_types:
+            named = [(e, r.get(cfg.service_field[_kind(e)])) for e, r in recs if _kind(e) in cfg.service_field]
+            named = [(e, v) for e, v in named if v not in (None, "")]      # a record without the field names nothing
+            edges = [(e, r) for e, r in recs if _kind(e) == "E"]
+            hit = any(v == svc for _, v in named) or any(svc in (r.get("src"), r.get("dst")) for _, r in edges)
+            if not hit and (named or edges):
+                seen_svcs = sorted({str(v) for _, v in named} | {f"{r.get('src')}->{r.get('dst')}" for _, r in edges})
+                fails.append(f"{cid}: service {svc!r} is named by none of its cited records ({', '.join(seen_svcs)})")
+            elif not hit:
+                missing.append(f"{cid}: a cited record naming service {svc!r}")
+
+        # Signal rule: at least one cited record carries the claimed signal. B rate baselines
+        # (signal 'all') are not signals and are skipped.
         if c.get("signal"):
-            with_sig = [(e, r, cfg.signal_field[_kind(e)]) for e, r in recs if _kind(e) in cfg.signal_field]
-            for e, r, f in with_sig:
-                if r.get(f) != c["signal"]:
-                    fails.append(f"{cid}: signal {c['signal']!r} but {e} is {f}={r.get(f)!r}")
-            if not with_sig:
+            with_sig = [(e, r.get(cfg.signal_field[_kind(e)])) for e, r in recs if _kind(e) in cfg.signal_field]
+            with_sig = [(e, v) for e, v in with_sig if not (_kind(e) == "B" and v == "all")]
+            if with_sig and not any(v == c["signal"] for _, v in with_sig):
+                fails.append(f"{cid}: signal {c['signal']!r} is carried by none of its cited records "
+                             f"({', '.join(sorted({str(v) for _, v in with_sig}))})")
+            elif not with_sig:
                 missing.append(f"{cid}: a cited record with a trusted signal field for signal {c['signal']!r}")
 
         if c.get("onset_ts"):
-            onset = _ts(c["onset_ts"])
+            onset = _claim_ts(c["onset_ts"])
             times = [t for e, r in recs if _kind(e) in cfg.time_field and (t := _ts(r.get(cfg.time_field[_kind(e)])))]
             if onset is None:
                 fails.append(f"{cid}: onset_ts {c['onset_ts']!r} is not a UTC time")
@@ -193,9 +231,10 @@ def check1(diagnosis: dict, records: dict[str, dict | None], cfg: Check1Config,
 
     used = [e for e in cited if e in resolved]
     n = len(cited)
+    # On fail, missing_evidence keeps whatever else couldn't be confirmed (Sonika's PR #13 review,
+    # point 3: it helps failure-mode coding of wrong runs).
     if fails:
         status, reason = "fail", f"{len(fails)} problem(s): " + "; ".join(fails)
-        missing = []
     elif missing:
         status, reason = "abstain", "nothing contradicts the stored records, but not every field could be confirmed"
     else:
