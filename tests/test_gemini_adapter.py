@@ -137,3 +137,29 @@ def test_full_agent_run_through_gemini_adapter(tmp_path):
     assert rec["diagnosis"]["produced_by"]["model_id"] == "gemini-4-carbon"
     assert rec["served_models"] == ["gemini-4-carbon"]
     assert len(log.entries()) == 2 and rec["cost_usd"] == pytest.approx(2 * (1000 * 2.0 + 70 * 10.0) / 1e6)
+
+
+def test_real_client_gets_timeout_and_retries(monkeypatch):
+    """No timeout made a free-tier request hang 17 minutes (issue #23)."""
+    from google import genai
+    seen = {}
+
+    def fake_client(**kw):
+        seen.update(kw)
+        return FakeClient([])
+    monkeypatch.setattr(genai, "Client", fake_client)
+    GeminiSession(SPEC, "s", TOOL_SPECS, 10)
+    ho = seen["http_options"]
+    assert ho.timeout == int(config.GEMINI["timeout_s"] * 1000)
+    assert ho.retry_options.attempts == config.GEMINI["retry_attempts"]
+
+
+def test_timeout_ends_the_run_with_api_error(tmp_path):
+    import httpx
+
+    class Hangs(FakeClient):
+        def generate_content(self, **kw):
+            raise httpx.ReadTimeout("timed out")
+    factory = lambda spec, system, tools, max_tokens: GeminiSession(spec, system, tools, max_tokens, client=Hangs([]))
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "api_error" and "ReadTimeout" in rec["error"] and rec["cost_usd"] == 0.0
