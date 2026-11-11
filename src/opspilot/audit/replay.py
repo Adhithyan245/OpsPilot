@@ -29,8 +29,8 @@ from opspilot.router import load_router_config, make_record
 from opspilot.verifier.record import CheckResult, utc_now
 
 from .config_archive import archived_config
-from .log import read_audit
-from .paths import records_dir, replays_dir
+from .log import parse_audit
+from .paths import records_dir, replays_dir, runs_dir
 from .records import assert_separate, index_records, record_key, write_records
 
 IGNORED_FIELDS = ("produced_at",)
@@ -82,11 +82,38 @@ def check_evidence(case_id: str, evidence_ids: list[str], store: Path | str | No
             "unresolved": unresolved}
 
 
+def check_store_version(case_id: str, run_versions: list[str | None], store: Path | str | None = None) -> dict:
+    """Compare the store_schema_version the runs read with the store's current
+    cases.schema_version for this case (rule 7.6, Adhi's PR #12 point 3). status: ok, failed, or
+    skipped (case not in the store, or no runs)."""
+    out = {"status": "skipped", "reason": None, "runs": sorted({str(v) for v in run_versions}), "store": None}
+    if not run_versions:
+        out["reason"] = "no run records in the log"
+        return out
+    from opspilot.tools.backend import EvidenceTools
+    try:
+        row = EvidenceTools(store=store, log_calls=False).con.execute(
+            "SELECT schema_version FROM cases WHERE case_id = ?", [case_id]).fetchone()
+    except Exception as e:  # noqa: BLE001  (no usable store at all)
+        out["reason"] = f"evidence store not readable: {e}"
+        return out
+    if row is None:
+        out["reason"] = f"case {case_id} is not in the evidence store"
+        return out
+    out["store"] = row[0]
+    bad = [v for v in run_versions if v != row[0]]
+    out["status"] = "failed" if bad else "ok"
+    if bad:
+        out["reason"] = f"runs read store schema {sorted({str(v) for v in bad})}, the store now has {row[0]!r}"
+    return out
+
+
 @dataclass
 class AttemptReplay:
     attempt: int
-    key: list
-    original_path: str | None
+    run_id: str | None
+    key: list | None = None                 # None for an attempt without a verdict record
+    original_path: str | None = None
     replay_path: str | None = None
     diffs: list[str] = field(default_factory=list)
 
@@ -103,15 +130,29 @@ class ReplayReport:
     out_dir: str
     originals_dir: str
     evidence: dict
+    store_version: dict
+    complete: bool
+    incomplete_reason: str | None
     attempts: list[AttemptReplay]
     produced_at: str
 
     @property
     def matches(self) -> bool:
-        return all(not a.diffs for a in self.attempts) and self.evidence["status"] != "failed"
+        """Everything present matches: no diffs, evidence and store version not failed. An
+        incomplete log can still match (scripts/replay.py exits 3 for that)."""
+        return (all(not a.diffs for a in self.attempts) and self.evidence["status"] != "failed"
+                and self.store_version["status"] != "failed")
+
+    @property
+    def exit_code(self) -> int:
+        """0 complete and matching; 1 a mismatch; 3 incomplete log, everything present matches.
+        (2 = the replay could not run, from scripts/replay.py.)"""
+        if not self.matches:
+            return 1
+        return 0 if self.complete else 3
 
     def to_dict(self) -> dict:
-        return {**asdict(self), "matches": self.matches}
+        return {**asdict(self), "matches": self.matches, "exit_code": self.exit_code}
 
 
 Verify = Callable[[dict], list[CheckResult] | list[dict]]
@@ -123,9 +164,11 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
                  replay_id: str | None = None) -> ReplayReport:
     """Rebuild the verdict records of one audit log; write them and replay_report.json to out_dir
     (default <root>/replays/<replay_id>/). Raises on a broken log, a missing or edited archived
-    config, a replay directory that isn't separate, or a duplicate key; mismatches and evidence
-    failures are reported (ReplayReport.matches is False)."""
-    events = read_audit(audit_path)
+    config, a replay directory that isn't separate, or a duplicate key. Mismatches (records, saved
+    run records, evidence, store version) are reported (ReplayReport.matches is False); a log from
+    a crashed loop is replayed as far as it goes and reported as incomplete."""
+    parsed = parse_audit(audit_path)
+    events = parsed.events
     start = events[0]
     case_id, loop_id = start["case_id"], start["loop_id"]
     sha = start["versions"]["verifier_config_sha256"]
@@ -145,19 +188,30 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
         if e["event"] in ("attempt", "checks", "verdict"):
             by_attempt.setdefault(e["attempt"], {})[e["event"]] = e
 
-    rebuilt, results, used_ids = [], [], []
+    rebuilt, with_record, results, used_ids, run_versions = [], [], [], [], []
     for attempt in sorted(by_attempt):
         ev = by_attempt[attempt]
-        if "verdict" not in ev:
-            continue  # attempt without a diagnosis: no record to replay
         run = ev["attempt"]["run_record"]
+        run_versions.append(run.get("store_schema_version"))
+        res = AttemptReplay(attempt=attempt, run_id=run.get("run_id"))
+        results.append(res)
+        # The run record saved by the loop must equal the log's copy (Adhi's PR #12 point 5).
+        saved = runs_dir(root) / case_id / f"{run.get('run_id')}.json"
+        if not saved.exists():
+            res.diffs.append(f"no saved run record {saved}")
+        else:
+            with open(saved, encoding="utf-8") as fh:
+                res.diffs += [f"saved run record differs from the audit log: {x}"
+                              for x in compare_records(json.load(fh), run, ignore=())]
+        if "verdict" not in ev:
+            continue  # no diagnosis, or the loop stopped before the verdict: no record to replay
         checks = verify(run) if verify is not None else ev["checks"]["checks"]
         rec = make_record(run, checks, previous_run_id=ev["attempt"]["previous_run_id"],
                           config_path=cfg_path)
         d = rec.model_dump()
         key = record_key(rec)
         orig_path = originals.get(key)
-        res = AttemptReplay(attempt=attempt, key=list(key), original_path=str(orig_path) if orig_path else None)
+        res.key, res.original_path = list(key), str(orig_path) if orig_path else None
         if orig_path is None:
             res.diffs.append(f"no original record with key {key} in {originals_dir}")
         else:
@@ -169,16 +223,19 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
         for c in d["checks"]:
             used_ids += [i for i in c["evidence_ids_used"] if i not in used_ids]
         rebuilt.append(rec)
-        results.append(res)
+        with_record.append(res)
 
-    for res, path in zip(results, write_records(rebuilt, out_dir), strict=True):
+    for res, path in zip(with_record, write_records(rebuilt, out_dir), strict=True):
         res.replay_path = str(path)
     report = ReplayReport(
         replay_id=replay_id, audit_path=str(audit_path), case_id=case_id, loop_id=loop_id,
         verifier_config_sha256=sha, archived_config=str(cfg_path),
         mode="rerun_checks" if verify is not None else "recorded_checks",
         out_dir=str(out_dir), originals_dir=str(originals_dir),
-        evidence=check_evidence(case_id, used_ids, store), attempts=results, produced_at=utc_now())
+        evidence=check_evidence(case_id, used_ids, store),
+        store_version=check_store_version(case_id, run_versions, store),
+        complete=parsed.complete, incomplete_reason=parsed.incomplete_reason,
+        attempts=results, produced_at=utc_now())
     with open(out_dir / "replay_report.json", "w", encoding="utf-8") as fh:
         json.dump(report.to_dict(), fh, indent=2)
         fh.write("\n")

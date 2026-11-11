@@ -25,6 +25,7 @@ module never calls a model itself. A multi-case driver must first call Sonika's
 """
 from __future__ import annotations
 
+import copy
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -287,7 +288,8 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
     seen_run_ids: list[str] = []
     model_key: str | None = None
     for attempt in range(1, cfg.max_attempts + 1):
-        run = diagnose(attempt, feedback, previous_diagnosis)
+        # Work on a copy: stamping repeat must not change the caller's dict (Adhi's PR #12 point 2).
+        run = copy.deepcopy(diagnose(attempt, feedback, previous_diagnosis))
         if run.get("case_id") != case_id or run.get("attempt") != attempt:
             raise ValueError(f"diagnose returned case {run.get('case_id')!r} attempt {run.get('attempt')!r}, "
                              f"expected {case_id!r} attempt {attempt}")
@@ -308,6 +310,8 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
         if run.get("repeat", repeat) != repeat:
             raise ValueError(f"attempt {attempt}: run record has repeat {run['repeat']!r}, the loop is repeat {repeat}")
         run["repeat"] = repeat
+        if audit is not None:
+            audit.check_run(run)  # rule 7.6, before anything is saved
         save_run_record(run, root)
         if audit is not None:
             audit.attempt(run, previous_run_id, feedback)

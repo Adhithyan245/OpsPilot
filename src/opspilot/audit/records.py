@@ -49,15 +49,16 @@ def index_records(directory: Path | str) -> dict[RecordKey, Path]:
 
 def write_records(records: list[VerdictRecord | dict], out_dir: Path | str) -> list[Path]:
     """Write each record to out_dir/<case_id>/<run_id>.a<attempt>.<arm>[.<variant>].json.
-    Raises before writing anything if a key repeats within the batch or is already in out_dir."""
+    Raises before writing anything if a key repeats within the batch or is already in out_dir.
+    The file name is built from the key, so a record with the same key always lands on the same
+    path: only the target files are checked, not the whole directory (Adhi's PR #12 point 6)."""
     out_dir = Path(out_dir)
-    existing = index_records(out_dir)
     planned: dict[RecordKey, Path] = {}
     for rec in records:
         k = record_key(rec)
         dest = out_dir / k[0] / record_filename(rec)
-        if k in existing:
-            raise ValueError(f"duplicate verdict record key {k}: {existing[k]} already exists; not writing {dest}")
+        if dest.exists():
+            raise ValueError(f"duplicate verdict record key {k}: {dest} already exists")
         if k in planned:
             raise ValueError(f"duplicate verdict record key {k} twice in one batch ({dest})")
         planned[k] = dest

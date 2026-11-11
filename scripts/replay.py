@@ -6,8 +6,13 @@ Rebuilds every verdict record in the log with the archived verifier config (by h
 recorded check results, re-resolves their evidence in the store (skipped, and said so, when the
 case isn't ingested), and compares each with its original, ignoring produced_at. Replays are
 written to a separate directory (default data/verifier/replays/<replay_id>/) with
-replay_report.json. Exit code 0 = every record matches; 1 = a mismatch or unresolved evidence;
-2 = the replay could not run. See docs/verifier/AUDIT_REPLAY.md.
+replay_report.json. Exit codes:
+  0  the log is complete and everything matches
+  1  a mismatch (record, saved run record, unresolved evidence, or store schema version)
+  2  the replay could not run (broken log, missing/edited archived config, replay dir not
+     separate, duplicate key)
+  3  the log is incomplete (the loop crashed), but everything present matches
+See docs/verifier/AUDIT_REPLAY.md.
 """
 from __future__ import annotations
 
@@ -32,11 +37,14 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, FileNotFoundError) as e:
         print(f"replay failed: {e}", file=sys.stderr)
         return 2
-    summary = {"matches": report.matches, "case_id": report.case_id, "mode": report.mode,
+    summary = {"matches": report.matches, "complete": report.complete,
+               "incomplete_reason": report.incomplete_reason, "exit_code": report.exit_code,
+               "case_id": report.case_id, "mode": report.mode,
                "out_dir": report.out_dir, "evidence": report.evidence["status"],
+               "store_version": report.store_version["status"],
                "attempts": [{"attempt": a.attempt, "diffs": a.diffs} for a in report.attempts]}
     print(json.dumps(summary, indent=2))
-    return 0 if report.matches else 1
+    return report.exit_code
 
 
 if __name__ == "__main__":

@@ -15,13 +15,20 @@ store_schema_version, verifier_config_sha256). Events, in order:
     loop_end     reason ('final' or 'no_diagnosis') and n_records
 
 An attempt whose run has no diagnosis has no checks or verdict event and is followed by loop_end.
+A loop that crashed leaves a log without loop_end (and maybe a cut-off last line); parse_audit()
+reads it and reports it as incomplete (Adhi's PR #12 review, point 4).
+
+store_schema_version (rule 7.6, Adhi's point 3): loop_start stamps the code's
+ingest_config.SCHEMA_VERSION (no run read yet). Every attempt must carry the run record's own
+store_schema_version (the version of the case actually read); a missing or different value is
+refused, and from then on the events stamp the run's value.
 The log holds everything a replay needs (scripts/replay.py); it never calls a model.
 """
 from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -51,6 +58,7 @@ class AuditLog:
         self.path = audit_dir(root) / case_id / f"{self.loop_id}.jsonl"
         self.records_dir = records_dir(root)
         self.config_sha256: str | None = None
+        self._store_version = _store_schema_version()
         self._seq = 0
 
     # ------------------------------------------------------------ writing
@@ -61,7 +69,7 @@ class AuditLog:
         line = {"seq": self._seq, "ts": utc_now(), "event": event, "case_id": self.case_id,
                 "loop_id": self.loop_id,
                 "versions": {"verifier_version": VERIFIER_VERSION,
-                             "store_schema_version": _store_schema_version(),
+                             "store_schema_version": self._store_version,
                              "verifier_config_sha256": self.config_sha256},
                 **fields}
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -74,9 +82,19 @@ class AuditLog:
         self.config_sha256 = archive_config(self.config_path, self.root)
         self._emit("loop_start", router_config=asdict(router_config))
 
-    def attempt(self, run_record: dict, previous_run_id: str | None, feedback_in: str | None) -> None:
+    def check_run(self, run_record: dict) -> str:
+        """Refuse a run for another case, or whose store_schema_version is missing or differs from
+        the code's (rule 7.6). Returns the run's store version."""
         if run_record.get("case_id") != self.case_id:
             raise ValueError(f"audit log for {self.case_id!r} got a run for {run_record.get('case_id')!r}")
+        got, code = run_record.get("store_schema_version"), _store_schema_version()
+        if got != code:
+            raise ValueError(f"run {run_record.get('run_id')!r} read store schema {got!r}, but the code is "
+                             f"store schema {code!r}; re-run against a store built by this code (rule 7.6)")
+        return got
+
+    def attempt(self, run_record: dict, previous_run_id: str | None, feedback_in: str | None) -> None:
+        self._store_version = self.check_run(run_record)
         self._emit("attempt", attempt=run_record.get("attempt"), run_record=run_record,
                    previous_run_id=previous_run_id, feedback_in=feedback_in)
 
@@ -103,11 +121,28 @@ class AuditLog:
 # ---------------------------------------------------------------- reading
 
 
-def read_audit(path: Path | str) -> list[dict]:
+@dataclass(frozen=True)
+class AuditRead:
+    events: list[dict]
+    complete: bool
+    incomplete_reason: str | None
+
+
+def parse_audit(path: Path | str) -> AuditRead:
     """Events of one audit log, checked: one case, one loop, one config hash, seq 0..n-1, and the
-    event order described in the module docstring. Raises ValueError on any problem."""
+    event order in the module docstring. A log that stops early (no loop_end; a cut-off last
+    line is dropped) is accepted and reported as incomplete. Raises ValueError on anything else."""
     with open(path, encoding="utf-8") as fh:
-        events = [json.loads(line) for line in fh if line.strip()]
+        lines = [line for line in fh if line.strip()]
+    events, notes = [], []
+    for n, line in enumerate(lines):
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError as e:
+            if n == len(lines) - 1:
+                notes.append("last line is cut off (dropped)")
+            else:
+                raise ValueError(f"{path}: line {n + 1} is not valid JSON: {e}") from e
     if not events:
         raise ValueError(f"{path}: empty audit log")
     errs: list[str] = []
@@ -123,26 +158,30 @@ def read_audit(path: Path | str) -> list[dict]:
     if errs:
         raise ValueError(f"{path}: " + "; ".join(errs))
 
-    names = [e["event"] for e in events]
-    if names[0] != "loop_start" or names[-1] != "loop_end" or names.count("loop_start") != 1 \
-            or names.count("loop_end") != 1:
-        raise ValueError(f"{path}: must start with loop_start and end with loop_end (exactly once each)")
-    i, expect_attempt = 1, 1
-    while names[i] != "loop_end":
-        if names[i] != "attempt" or events[i].get("attempt") != expect_attempt:
-            raise ValueError(f"{path}: event {i} should be 'attempt' {expect_attempt}, got {names[i]!r}")
-        if names[i + 1] == "loop_end":
-            i += 1
-            break
-        if names[i + 1: i + 3] != ["checks", "verdict"] or \
-                {events[i + 1].get("attempt"), events[i + 2].get("attempt")} != {expect_attempt}:
-            raise ValueError(f"{path}: attempt {expect_attempt} must be followed by its checks and verdict")
-        i += 3
-        if names[i] == "retry":
-            if events[i].get("next_attempt") != expect_attempt + 1:
-                raise ValueError(f"{path}: retry at event {i} must name attempt {expect_attempt + 1}")
-            i += 1
-        expect_attempt += 1
-    if i != len(events) - 1:
-        raise ValueError(f"{path}: events after loop_end")
-    return events
+    # Event order as a small state machine: (previous event) -> allowed next events.
+    nxt = {"loop_start": {"attempt"}, "attempt": {"checks", "loop_end"}, "checks": {"verdict"},
+           "verdict": {"retry", "loop_end"}, "retry": {"attempt"}, "loop_end": set()}
+    if events[0]["event"] != "loop_start":
+        raise ValueError(f"{path}: the first event must be loop_start")
+    attempt = 0
+    for i, e in enumerate(events[1:], start=1):
+        prev, name = events[i - 1]["event"], e["event"]
+        if name not in nxt[prev]:
+            raise ValueError(f"{path}: event {i} {name!r} can't follow {prev!r}")
+        if name == "attempt":
+            attempt += 1
+            if e.get("attempt") != attempt:
+                raise ValueError(f"{path}: event {i} should be attempt {attempt}, got {e.get('attempt')!r}")
+        elif name in ("checks", "verdict") and e.get("attempt") != attempt:
+            raise ValueError(f"{path}: event {i} {name!r} is for attempt {e.get('attempt')!r}, not {attempt}")
+        elif name == "retry" and e.get("next_attempt") != attempt + 1:
+            raise ValueError(f"{path}: retry at event {i} must name attempt {attempt + 1}")
+    complete = events[-1]["event"] == "loop_end"
+    if not complete:
+        notes.insert(0, f"no loop_end: the loop stopped after event {len(events) - 1} ({events[-1]['event']!r})")
+    return AuditRead(events, complete, "; ".join(notes) or None)
+
+
+def read_audit(path: Path | str) -> list[dict]:
+    """parse_audit(path).events: checked events, complete or not."""
+    return parse_audit(path).events
