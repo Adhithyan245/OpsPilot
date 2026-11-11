@@ -131,7 +131,7 @@ def run_check3(case_id: str, diagnosis: dict, *, tools=None, cfg: Check3Config |
     if times is None:
         return CheckResult(check_id="check3", status="abstain", reason=f"case {case_id} is not in the evidence store",
                            evidence_ids_used=[], missing_evidence=[f"case {case_id} in the evidence store"])
-    window = search_window(times["alert_ts"], times["baseline_end"], cfg.check2.onset)
+    window = search_window(times["alert_ts"], cfg.check2.onset)
     rc, signals = claimed_signals(diagnosis)
     sym = times["symptom_service"]
     st = cfg.check2.signal_type

@@ -26,7 +26,7 @@ from opspilot.verifier.record import CONFIG_PATH
 
 T0 = datetime(2030, 1, 1, tzinfo=UTC)
 CFG = OnsetConfig(mad_scale=1.4826, robust_z_k=3.5, band_margin=0.5, constant_min_abs_delta=0.0,
-                  persistence_points=5, search_end_after_alert_s=600)
+                  persistence_points=5, onset_search_start="alert_ts - 15 s", search_end_after_alert_s=600)
 WIN = Window(T0, T0 + timedelta(seconds=60))
 
 
@@ -50,6 +50,10 @@ def test_committed_onset_config():
     ("mad_scale = 1.4826", "mad_scale = true"),
     ("search_end_after_alert_s = 600", "search_end_after_alert_s = 600\nextra = 1"),
     ("constant_min_abs_delta = 0.0\n", ""),
+    ('onset_search_start = "alert_ts - 15 s"', 'onset_search_start = "baseline_end"'),
+    ('onset_search_start = "alert_ts - 15 s"', 'onset_search_start = "alert_ts - 15s"'),
+    ('onset_search_start = "alert_ts - 15 s"', 'onset_search_start = -15'),
+    ('onset_search_start = "alert_ts - 15 s"', 'onset_search_start = "alert_ts + 600 s"'),  # not before the end
 ])
 def test_bad_onset_config_refused(tmp_path: Path, edit, fragment):
     text = CONFIG_PATH.read_text()
@@ -113,10 +117,17 @@ def test_window_bounds_and_order():
     assert detect_onset(shuffled, base, WIN, CFG).ts == T0 + timedelta(seconds=56)
 
 
-def test_search_window():
+def test_search_window_starts_15_s_before_alert():
     alert = T0 + timedelta(seconds=30)
-    w = search_window(alert, T0, CFG)
-    assert w.start == T0 and w.end == alert + timedelta(seconds=600)
+    w = search_window(alert, CFG)
+    assert CFG.search_start_offset_s == -15
+    assert w.start == alert - timedelta(seconds=15) and w.end == alert + timedelta(seconds=600)
+
+
+@pytest.mark.parametrize("text, offset", [("alert_ts - 15 s", -15), ("alert_ts + 0 s", 0), ("alert_ts - 2.5 s", -2.5)])
+def test_search_start_forms(text, offset):
+    from dataclasses import replace
+    assert replace(CFG, onset_search_start=text).search_start_offset_s == offset
 
 
 def test_scan_never_skips_a_signal():

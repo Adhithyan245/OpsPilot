@@ -28,7 +28,7 @@ baro_filter = ["baro_agreement"]
 #   2. MAD = 0, p95 > p05:   x outside [p05 - band_margin * w, p95 + band_margin * w], w = p95 - p05
 #   3. MAD = 0, p95 = p05:   |x - median| > constant_min_abs_delta   (constant baseline)
 # A signal is never skipped. Onset = first point of the first run of persistence_points
-# consecutive anomalous points, searched in [baseline_end, alert_ts + search_end_after_alert_s].
+# consecutive anomalous points, searched in [onset_search_start, alert_ts + search_end_after_alert_s].
 [onset]
 # Scales MAD to a standard deviation for normal data (the usual robust-z constant).
 mad_scale = 1.4826
@@ -37,6 +37,11 @@ band_margin = 0.5
 # 0 = any change from a constant baseline counts (guarded by persistence).
 constant_min_abs_delta = 0.0
 persistence_points = 5
+# Where the search starts, as "alert_ts - <seconds> s" or "alert_ts + <seconds> s". alert_ts is the
+# RCAEval injection time, so an onset well before it can't be the fault; 15 s allows for clock skew
+# (Rohit, 2026-11-11, provisional; replaces the earlier start at baseline_end). Check 4 reads the
+# same key.
+onset_search_start = "alert_ts - 15 s"
 search_end_after_alert_s = 600
 
 # Check 2: the root-cause service shows an anomaly onset (task 1.6). Code: check2.py.

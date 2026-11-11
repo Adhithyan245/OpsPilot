@@ -128,7 +128,7 @@ def run_check2(case_id: str, diagnosis: dict, *, tools=None, cfg: Check2Config |
     if times is None:
         return CheckResult(check_id="check2", status="abstain", reason=f"case {case_id} is not in the evidence store",
                            evidence_ids_used=[], missing_evidence=[f"case {case_id} in the evidence store"])
-    window = search_window(times["alert_ts"], times["baseline_end"], cfg.onset)
+    window = search_window(times["alert_ts"], cfg.onset)
     rc, signals = claimed_signals(diagnosis)
     data = {s: load_signal(con, case_id, rc, s, window, cfg.signal_type) for s in signals}
     return check2(diagnosis, data, window, cfg)

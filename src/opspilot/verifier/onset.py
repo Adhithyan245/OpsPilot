@@ -12,12 +12,15 @@ A point x of one signal is compared with that signal's baseline row (Pavani's `b
 
 A signal is never skipped. The onset is the timestamp of the first point of the first run of
 `persistence_points` consecutive anomalous points (in time order, missing values break a run),
-searched in [baseline_end, alert_ts + search_end_after_alert_s]. Only trusted/derived store fields
+searched in [onset_search_start, alert_ts + search_end_after_alert_s]. onset_search_start is
+"alert_ts - 15 s" (provisional): alert_ts is the injection time, so onsets well before it can't be
+the fault. Only trusted/derived store fields
 are read (M ts/entity/metric/value, B statistics), so no untrusted text can count as proof.
 """
 from __future__ import annotations
 
 import math
+import re
 import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -26,7 +29,9 @@ from pathlib import Path
 from .record import CONFIG_PATH
 
 ONSET_KEYS = ("mad_scale", "robust_z_k", "band_margin", "constant_min_abs_delta",
-              "persistence_points", "search_end_after_alert_s")
+              "persistence_points", "onset_search_start", "search_end_after_alert_s")
+# "alert_ts - 15 s", "alert_ts + 0 s": the only form accepted (fail closed).
+_START = re.compile(r"^alert_ts ([+-]) ([0-9]+(?:\.[0-9]+)?) s$")
 
 
 class OnsetConfigError(ValueError):
@@ -40,7 +45,14 @@ class OnsetConfig:
     band_margin: float
     constant_min_abs_delta: float
     persistence_points: int
+    onset_search_start: str
     search_end_after_alert_s: float
+
+    @property
+    def search_start_offset_s(self) -> float:
+        """onset_search_start as seconds relative to alert_ts (negative = before)."""
+        sign, n = _START.match(self.onset_search_start).groups()
+        return -float(n) if sign == "-" else float(n)
 
 
 def _num(v) -> bool:
@@ -66,6 +78,13 @@ def parse_onset_config(section: object, path: Path | str = CONFIG_PATH) -> Onset
     pp = section["persistence_points"]
     if not (isinstance(pp, int) and not isinstance(pp, bool) and pp >= 1):
         errs.append("[onset].persistence_points must be an integer >= 1")
+    st = section["onset_search_start"]
+    if not (isinstance(st, str) and _START.match(st)):
+        errs.append(f'[onset].onset_search_start must look like "alert_ts - 15 s", got {st!r}')
+    elif _num(section["search_end_after_alert_s"]):
+        sign, n = _START.match(st).groups()
+        if (-float(n) if sign == "-" else float(n)) >= section["search_end_after_alert_s"]:
+            errs.append("[onset].onset_search_start must be before alert_ts + search_end_after_alert_s")
     if errs:
         raise OnsetConfigError(f"{path}: " + "; ".join(errs))
     return OnsetConfig(**{k: section[k] for k in ONSET_KEYS})
@@ -122,8 +141,10 @@ class Onset:
     evidence_ids: tuple[str, ...]  # baseline row, then the run's points
 
 
-def search_window(alert_ts: datetime, baseline_end: datetime, cfg: OnsetConfig) -> Window:
-    return Window(baseline_end, alert_ts + timedelta(seconds=cfg.search_end_after_alert_s))
+def search_window(alert_ts: datetime, cfg: OnsetConfig) -> Window:
+    """[alert_ts + search_start_offset_s, alert_ts + search_end_after_alert_s]."""
+    return Window(alert_ts + timedelta(seconds=cfg.search_start_offset_s),
+                  alert_ts + timedelta(seconds=cfg.search_end_after_alert_s))
 
 
 # ---------------------------------------------------------------- detection
