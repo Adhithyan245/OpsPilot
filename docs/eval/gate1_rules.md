@@ -1,0 +1,280 @@
+# Gate 1 rules (task 0.7)
+
+**Dated and signed off by: `[TBD: date]`, `[TBD: Adhi, Pavani, Rohit, Sonika]`.** This one sign-off covers the Gate 1 rules G1a–G1f **and the success thresholds in §5**.
+Draft written by Sonika on 2026-11-09. It is not in force until the line above is filled in. The values
+`τ = 0.8`, `δ = 5` points and the cost definition, and the §3 precedence, are **proposals**, not decisions.
+Once signed off, tunable values move to `configs/` with a comment saying where they came from
+(CLAUDE.md §0.3). Per
+CLAUDE.md §7.2 it must be dated and signed off **before Stage 1 runs**, and the team follows it even if
+it dislikes the outcome.
+
+**The sign-off PR also flips the runner's switch.** It must set `[gate1] signed_off = true` (and
+`signed_off_date`) in `configs/agent.toml`. Until then the runner refuses any sweep or judge pass of more
+than one run (`src/opspilot/agent/sweep.py`, enforced and tested; on `dev`, not yet on this branch). Adhi
+confirms no sweep has run. `test_gate1_not_signed_off_in_committed_config` asserts the value is `False`,
+so the same PR must change that test (Adhi's file); coordinate with Adhi.
+
+Status: **DRAFT for team sign-off.** Every `[TBD: team]` is undecided; none is filled in with a guess
+(CLAUDE.md §0.2). Nothing here is a result.
+
+## 0. Scope and sources
+
+Gate 1 decides three things (PROJECT_PLAN, Stage 1; CLAUDE.md §5):
+
+1. the **main-study models**,
+2. the **check build order**,
+3. the **lead research question**.
+
+Rules G1a–G1f are the ones in PROJECT_PLAN (Gate 1 table) and CLAUDE.md §5. The "if" and "then" columns
+below keep the plan's wording. What this file adds is a measurable condition for each, using metrics from
+[metrics.md](metrics.md), and the thresholds the plan left as `[NEEDS]`. Sonika writes the decision record
+after applying them.
+
+**Evaluation data.** All Gate 1 measurements use dev only: the 60-case sweep (`splits/dev_sweep60.csv`)
+for G1b, G1d, G1e and G1f's measured cost, and the 30-case BARO-agreement pilot (task 1.7) for G1a.
+See [split_spec.md](split_spec.md). The test split is not touched (CLAUDE.md §7.1).
+
+**Conventions used throughout** (metrics.md): metrics are per model, attempt 1, with `N` the number of
+cases in the list including non-submitted runs (§1, §3); `correct_i` is the primary service-level AC@1 hit
+(§2); coverage, accepted precision and matched coverage are as in §4 and §6; CIs are group-level
+bootstrap 95% (§7). Gate 1 runs on the **prototype** verifier (checks 1–3, task 1.6), not the final one.
+
+**Which number the rules compare.** Whether a rule compares point estimates or CI bounds is
+`[TBD: team]` (one choice for all rules). With 60 sweep cases in 41 groups the CIs will be wide, so
+this matters. Until decided, each rule is written against the point estimate and the CI is reported next
+to it.
+
+## 1. The rules
+
+**Plan wording, verbatim** (`docs/PROJECT_PLAN.md`, Gate 1 table). The plan wins where the rows below differ.
+
+| Rule | If… | Then… |
+|---|---|---|
+| G1a | The prototype and the BARO filter make the same accept decision on ≥ 90% of pilot cases | Strengthen checks 4, 5 and 7 first. If agreement persists, switch to Alternative A (the check-ablation study). |
+| G1b | The best frontier model's wrong-but-confident rate is below `[NEEDS]` | RQ3 (cost) and RQ2 (poisoning) lead. |
+| G1c | Always | Build checks in order of the most frequent observed failure modes. |
+| G1d | Always | Main-study models are the top frontier model plus the cheapest model within `[NEEDS]` points of it. |
+| G1e | An LLM judge matches the prototype | Continue; report the head-to-head as found. |
+| G1f | Projected cost exceeds budget | Drop to two models and reduce repeats. |
+
+**Measurable conditions** (Sonika's, using the metrics of metrics.md; each adds a measurement to the plan's "If" and keeps its "Then"):
+
+| Rule | Decides | Measurable condition | Outcome | Thresholds |
+|---|---|---|---|---|
+| **G1a** | Lead research question | **Agreement rate** on the 30-case pilot: the share of **submitted attempt-1 diagnoses** in the pilot on which the OpsPilot prototype and the BARO-agreement filter reach the same accept decision. A pilot case with no submitted diagnosis (any non-submitted agent status, or no agent record) has no verdict from either arm: it is **not in the rate** and is **reported separately as a count** (`agreement.g1a_agreement`), so the denominator can be below 30. "Same" means both `accept`, or both not `accept` (`reject` and `not_sure` are treated alike), on the attempt-1 `verdict_record` (`arm = opspilot` and `arm = baro_filter`, `variant` null; metrics.md §4). The condition holds if agreement ≥ 90%. | If it holds: strengthen checks 4, 5 and 7 first, then re-measure. If agreement **persists** (definition below): switch to Alternative A (the check-ablation study). | 90% is the plan's own figure. "Persists": **the re-measured agreement rate is still ≥ 90%** on the disjoint set (definition in §2), `[TBD: team sign-off]`. A separate, labelled proposal (P2, §2) adds a precision-difference CI with **proposed default `ε = 5` percentage points**, `[TBD: team sign-off]`. Which model's diagnoses the pilot uses: `[TBD: team]`. |
+| **G1b** | Lead research question | **Wrong-but-confident rate** of the best frontier model on the sweep: (number of runs with `status = submitted`, `correct_i = 0` and `root_cause.confidence ≥ τ`) / `N`. The best model is the one with the highest AC@1 (metrics.md §2) on the sweep (a proposal, see the note below). The condition holds if the rate is below the threshold. | If it holds: RQ3 (cost) and RQ2 (poisoning) lead. If not, this rule changes nothing; the plan names no other outcome. | Rate threshold: `[TBD: team]` (plan: `[NEEDS]`). Confidence cut-off: **proposed `τ = 0.8`** (the condition is `confidence ≥ 0.8`), `[TBD: team sign-off]`. Tie between models on AC@1: lower cost wins (§3, tier 3), `[TBD: team sign-off]`. |
+| **G1c** | Check build order | Always applies. From the failure-mode coding of wrong sweep runs (task 1.8), count the wrong runs per coded failure mode, and map each failure mode to the check that would catch it. Order the checks by descending count. | Build the checks in that order. | The failure-mode taxonomy and the mode → check mapping are not written yet (task 1.8, Sonika): `[TBD: team]`. Sample size of coded wrong runs: `[TBD: team]`. Tie-break between equal counts: `[TBD: team]`. |
+| **G1d** | Main-study models | Always applies. **Top model**: the highest AC@1 on the sweep (a proposal, see the "Best" and "top" note). **Second model**: among the roster models whose AC@1 is within `δ` points of the top model's, the one with the lowest cost per case on the sweep, where **cost per case = total spend / `N`** per `model_key`, from the agent cost log only, joined to saved records (definition in §2, G1d note). AC@1 over all `N`, non-submitted runs counted wrong. A tie on the top model's AC@1 goes to the lower cost per case (§3, tier 3). | Main-study models are the top model plus the second model. | `δ`: **proposed `δ = 5` AC@1 percentage points** (a model qualifies if its AC@1 ≥ the top model's AC@1 − 5 points, inclusive), `[TBD: team sign-off]` (plan: `[NEEDS]`). Behaviour if no other model is within `δ`: `[TBD: team]`. Only frozen-roster models are eligible (CLAUDE.md §5, task 1.3). |
+| **G1e** | Continue (no change of plan) | **Judge–prototype gap**: LLM-judge accepted precision minus OpsPilot-prototype accepted precision on the sweep, both at OpsPilot's accept coverage `c_ops` (metrics.md §6), with the group-bootstrap CI on the difference (§7). The judge "matches" the prototype if the gap is within the margin. | Continue either way; report the head-to-head as found. The outcome is the same whether or not the judge matches, so this rule changes no decision; it fixes what is measured and reported. | Margin for "matches": `[TBD: team]`. Realised-coverage tolerance for "matched": `[TBD: team]` (metrics.md §11). Which judge model: `[TBD: team]`. |
+| **G1f** | Main-study models and repeats | **Projected cost**: measured cost per case in the sweep (the G1d definition: total spend / `N`, agent cost log only; judge cost is not included) × the number of case runs planned for the rest of the study. The condition holds if the projection exceeds the budget. | If it holds: drop to two models and reduce repeats. Order of application against G1d: §3. | Budget: `[TBD: team]` (plan: `[NEEDS]`, Adhi). Planned number of runs and repeats, and so the projection formula: `[TBD: team]`. The reduced number of repeats: `[TBD: team]`. |
+
+## 2. Notes on the conditions
+
+- **G1a, "persists" (proposal, `[TBD: team sign-off]`).** The **main reading is the plan's own metric**:
+  after checks 4, 5 and 7 have been strengthened, the **agreement rate is re-measured on the disjoint
+  re-measurement set** (below), with the same definition as the pilot's (the G1a row: share of submitted
+  attempt-1 diagnoses on which the OpsPilot verdict record and the BARO-filter verdict record both `accept` or
+  both do not, `repeat` 1, `variant` null; non-submitted cases are counted separately). Agreement **persists** if the re-measured rate is **still ≥ 90%**, the plan's
+  threshold. The re-measurement set has about 30 cases, so the rate moves in steps of about 3.3 points.
+  - *Separate, labelled proposal P2 (not the plan's metric; `[TBD: team sign-off]`).* A precision-difference
+    criterion can be reported alongside, and the team may adopt it as extra evidence: agreement is read as
+    persisting if the **upper bound of the 95% cluster-bootstrap CI for the verifier-vs-BARO-filter
+    difference is still below `ε` points**, with a **proposed default `ε = 5` percentage points**. The
+    difference is accepted precision of OpsPilot minus accepted precision of the BARO-agreement filter, both
+    at OpsPilot's accept coverage `c_ops` (metrics.md §4, §6), in percentage points, on the re-measurement
+    set, attempt 1, `repeat` 1, `variant` null. The interval is the percentile interval of the per-resample
+    differences from group-level resampling with the shared resamples (metrics.md §7). P2 does not replace
+    the main reading unless the team decides so before the pilot runs. If no CI can be reported (precision
+    undefined in too many resamples, or fewer groups than the minimum in metrics.md §7, both
+    `[TBD: team]`), P2 is simply not reported; the main reading does not depend on it.
+  - *Which cases the re-measurement uses (proposal).* Dev cases **not used to strengthen** checks 4, 5
+    and 7: for example a fresh 30-case dev subset, disjoint from the pilot, drawn by whole groups
+    (group = `(dataset, system, root_cause_service, fault_type)`, split_spec.md §2) with a fixed seed
+    (value `[TBD: team]`, in `configs/`). Disjoint means no shared **group**, not only no shared case, so
+    near-duplicate repetitions of a fault cannot sit on both sides. The pilot cases are excluded because
+    G1a's first run was on them and they will have shaped the strengthening. The size `30` is an example;
+    the minimum adequate size is `[TBD: team]`.
+  - *Record of the strengthening cases (required).* Before strengthening starts, Rohit, who owns the
+    checks, opens a dated list of case IDs (IDs only, no labels) in the Gate 1 record. "Used" means any
+    case whose label, diagnosis, verdict or check output was looked at to change check 4, 5 or 7 logic or
+    parameters. The list is appended as the work goes and frozen when strengthening ends. The fresh subset
+    is drawn and fixed **before** strengthening starts, from groups outside the pilot, and is never in the
+    list. Sonika checks the lists are disjoint (by group) before the re-measurement is run, and records the
+    check. A case found in both is an error, not a warning.
+  - *If no adequate disjoint subset exists, this note says so and leaves it to the team.* Dev has 144 cases
+    in 47 groups of 3 or 4 (split_spec.md §4); the pilot takes 30 cases, a fresh subset another 30, which
+    leaves at most 84 for strengthening, and every group the pilot or strengthening touches is lost to the
+    fresh draw. Whether 30 clean cases remain depends on how much of dev strengthening uses, and the pilot
+    case list is not in the repo yet, so I cannot say it will. If the clean pool is smaller than the
+    minimum size, or (for P2 only) the groups left are too few for a cluster CI (metrics.md §7, `[TBD: team]`), the team
+    decides between a smaller subset, fewer cases used for strengthening, or not judging "persists" by
+    this rule. No substitute is used silently, and the re-measurement is not run on strengthening cases to
+    fill the gap. The held-out test split is not an option (CLAUDE.md §7.1).
+  - *If the agreement rate cannot be computed* (for example fewer submitted re-measurement diagnoses than the
+    minimum size), "persists" is **not** judged silently: the record says so and the team decides (§3,
+    Tier 1, point 1).
+  - *Not sure* and *abstain* are not accepts, as in the agreement rate above.
+  - **This definition, `ε`, the metric and the re-measurement protocol must be signed off before the
+    pilot (task 1.7) runs.** Fixing them afterwards would let the outcome shape the criterion.
+- **G1a.** A rate of exactly 90% counts as holding (both for the first run and for "persists"), as the plan says "≥ 90%". With 30 submitted diagnoses the rate moves
+  in steps of 3.3 points (in larger steps if some are not submitted). The prototype at Gate 1 has fewer checks than the final verifier, so agreement is
+  a statement about the prototype only (metrics.md §8: curves and scores are compared only within one
+  verifier version).
+- **"Best" and "top" model (proposal, `[TBD: team sign-off]`).** The plan says "best frontier model" (G1b)
+  and "top frontier model" (G1d) without a metric. **Highest AC@1** is Sonika's proposal: service-level AC@1
+  (metrics.md §2) over all `N`, non-submitted runs counted wrong, per `model_key`. Planned: the choice,
+  `τ`, `δ` and the other tunable values live in `configs/eval.toml` (the file exists; these keys are not set yet), each with a comment
+  saying where it came from (CLAUDE.md §0.3).
+- **G1b.** "Wrong-but-confident" is not defined in metrics.md or the plan. The definition here is a
+  proposal: the confidence is the agent's own `root_cause.confidence` and the denominator is `N`, as in
+  metrics.md §3. It needs sign-off together with the proposed `τ = 0.8`. Non-submitted runs are not counted as confident.
+- **G1c.** The rule is mechanical once the taxonomy exists, but the taxonomy is a judgement; it is
+  written down and signed off before the coded runs are counted.
+- **G1d.** **Proposed definition of "cheapest": cost per case = total spend / `N`**, `[TBD: team sign-off]`,
+  grouped by **`model_key`** (not `model_id`). The harness computes it itself:
+  - **Source: the agent cost log only**, `<sweep>/cost_log.jsonl` (CLAUDE.md §7.3), entries with
+    `role = agent`. **Judge cost (`role = judge`, in the separate judge log) is excluded** from G1d and
+    G1f and is reported separately, per judge model, for RQ3.
+  - **Join** each cost-log entry's `run_id` to the saved agent records of the sweep. Spend is the sum of
+    `cost_usd` over entries whose `run_id` has a saved record with `repeat = 1` (the main analysis, metrics.md
+    §1), per `model_key`. It covers **all submit attempts within a run**, and runs that did not submit
+    but were saved (any non-`submitted` status in metrics.md §3 except `cost_limit`).
+  - **Entries with no saved record are excluded from the comparison and reported separately**, per
+    `model_key` (count and USD). They are chiefly `cost_limit` runs, which the runner does not save and
+    re-runs on resume. Their spend is real spend: it is reported separately, next to the G1f budget check,
+    and **is not part of the G1d or G1f cost per case** (decided by Sonika, 2026-11-10; team sign-off
+    pending with the rest of G1d). Saved runs with `repeat > 1` are likewise reported separately.
+  - **Moot when nothing is cut off.** If the budget is large enough that no run hits `cost_limit`, every
+    log entry has a saved record and the separate cut-off figure is zero. The rule still applies as
+    written; it is not skipped.
+  - `N` is the number of cases in the list (60), not the number of submitted runs, so a model that fails
+    often is not made to look cheap or expensive by its denominator.
+  - **`CostLog.summary()["cost_per_case_usd"]` is never used as is, in G1d, G1f or anywhere else the
+    harness reports cost per case.** That figure divides all spend, saved or not, repeats included, by the
+    distinct cases in the log, so it differs from the definition above: **cost per case = spend from
+    agent-log lines whose `run_id` has a saved run record, divided by `N`.** `python -m opspilot.agent costs --log <sweep>/cost_log.jsonl` is still used for the log total
+    in the billing reconciliation (§3, Tier 0), and for `unpriced_calls`.
+  - **The harness stops if `unpriced_calls > 0`** (§3, Tier 1).
+  Price and model-version fields are those frozen at task 1.3.
+- **G1e.** This rule has no branch, so it cannot change a decision. It is kept because the plan lists
+  it and because the fairness rule (CLAUDE.md §7.7) needs the head-to-head measured the same way for every
+  judge and verifier.
+- **G1f.** Adhi tracks cost and budget; the formula is his to propose.
+
+## 3. Rule precedence — proposal, `[TBD: team sign-off]`
+
+The plan gives each rule its own outcome but no order. This section proposes one. Nothing in it is
+decided. Principle: **a constraint that makes a measurement or the study unusable beats a rule that picks
+a direction, and a direction beats a tie-break.** Rules are applied in tiers; within a tier the order is
+as listed. A later tier cannot undo an earlier one.
+
+**Tier 0: measure, decide nothing.** Compute every quantity in §1 on dev, once, from frozen inputs:
+AC@1 and the status counts per model, the cost per case, the agreement rate, the wrong-but-confident
+rate, the failure-mode counts, the judge gap. No rule is applied until all are in the record, so no rule
+sees a partial picture.
+
+**After the sweep, before any rule is applied: reconcile cost with billing.** Adhi compares the logged
+total (`python -m opspilot.agent costs --log <sweep>/cost_log.jsonl`, all roles, including entries with no saved record, since they are billed) with the provider billing
+dashboard for each provider used, over the same time window and API key or project, and records any
+gap (billed minus logged, in USD and as a share of billed) in the Gate 1 record. The gap does not change
+the figures G1d and G1f use, which come from the log. If it is material, the G1f projection is also shown
+with billed cost. What counts as material: `[TBD: team]`; default: record the gap and flag any gap above
+5% of billed (a proposal).
+
+**Tier 1: hard constraints.**
+
+1. *Measurement validity.* If a measurement cannot be trusted, the rules that depend on it are not
+   applied silently (CLAUDE.md §0.6); the record says so and the team decides. Examples: `missing`
+   sweep cases once the resume has completed (metrics.md §3 rule 4), fewer than 30 usable pilot cases, a failure-status rate (non-
+   submitted share, `c_max`) too high to compare models. Cut-offs: `[TBD: team]`.
+   **Cost validity (hard):** `unpriced_calls` must be **0 for every model** before G1d or G1f is applied;
+   the harness stops if it is not.
+   The cost log's priced total leaves out calls with no price in `configs/agent.toml`, so a non-zero count
+   means the cost per case is understated (`costs` reports it as `unpriced_calls`, and per model as
+   `price_missing_calls`). Both must be 0. If not, Adhi supplies the missing price and the cost table is
+   regenerated; G1d and G1f are not applied to a partial total.
+   **Sweep completeness (hard):** every sweep case has a saved `repeat = 1` agent record for every
+   `model_key` (`missing = 0`, metrics.md §3 rule 4). It is checked **only after the resume has
+   completed**: the runner re-runs `cost_limit` cases on resume, so `missing ≠ 0` while a sweep is stopped
+   is expected, and blocks Gate 1 only once the resume is done. If a model still has a missing case after
+   that, its sweep is incomplete and is re-run before G1d or G1f is applied; nothing is substituted or
+   averaged over. The harness divides by `N` itself, so this condition no longer depends on any
+   denominator in the `costs` command.
+
+   This resolves **G1d versus G1f: order G1d (select), then G1f (constrain repeats)**.
+
+**Tier 2: rules that pick the lead research question.**
+
+3. *G1a first.* If G1a holds, checks 4, 5 and 7 are strengthened and agreement is re-measured. If
+   agreement persists (G1a, §2), **Alternative A (the check-ablation study) leads, and G1b does not change the
+   lead.** Reason: G1b makes cost (RQ3) and poisoning (RQ2) the lead, and both presuppose a verifier that
+   adds something beyond the BARO filter. G1a is the test of exactly that, so if it fails, a G1b outcome
+   would lead the study with questions about a verifier whose value is in doubt.
+4. *G1b second.* If G1a does not hold, or holds but agreement does not persist after the strengthening,
+   G1b decides: RQ3 and RQ2 lead if the wrong-but-confident rate is below the threshold; otherwise this
+   rule changes nothing (§1).
+5. G1b's rate is still **recorded** when G1a overrides it, so the report can show it.
+
+   This resolves **G1a versus G1b: G1a wins when it persists; otherwise G1b decides.** Until the
+   re-measurement is done, the lead is "provisional" and G1b's outcome is held, not applied.
+
+**Tier 3: tie-breaks by cost.** Cost per case (total spend / `N`, §2) breaks ties and nothing else:
+
+6. *G1d top model.* Models tied on AC@1 for the top place: the lower cost per case is the top model.
+7. *G1b best model.* The "best model" for G1b is the G1d top model, so G1b and G1d never use different
+   models, and the same tie rule applies. (Under this rule G1b's "best model" is not chosen separately.)
+8. *G1d second model.* Already the lowest cost per case among the models within `δ`; if still tied,
+   the model with the higher AC@1; if still tied, `[TBD: team]`.
+
+**Independent of the order above.** G1c (check build order) and G1e (head-to-head, no branch) change no
+lead question or model, so they are applied in Tier 0's record and not ranked. G1c's own tie-break (equal
+failure-mode counts) is not a cost question and stays `[TBD: team]`.
+
+**Why this order, and what it costs.** Putting G1a ahead of G1b means a rule about the verifier
+outranks a rule about the agent: if the verifier only reproduces BARO, cost and poisoning results would
+describe an uninteresting system. The cost is that a promising G1b result can be set aside by a
+30-case agreement figure that moves in steps of 3.3 points. That is why the "persists" criterion in G1a
+(§2) must be signed off before the pilot runs. If the team prefers G1b first, Tier 2 swaps and the reason above is
+reversed; the rest holds.
+
+**Missing or tied evidence.** If a measurement cannot be made, a rule is not applied silently (Tier 1,
+point 1).
+
+## 4. Open items
+
+| Item | Used in |
+|---|---|
+| Team sign-off and the date on the first line | whole file |
+| Point estimates or CI bounds compared | §0 |
+| G1a: sign-off on the "persists" definition (re-measured agreement rate ≥ 90% on the disjoint set) **before the pilot runs**; whether to adopt the separate precision-difference proposal P2 (upper CI bound below `ε`, proposed `ε = 5` points); the disjoint-subset protocol (group-level draw, its seed, minimum size, Rohit's strengthening-case list, Sonika's disjointness check); what to do if no adequate subset exists; which model's diagnoses | G1a |
+| G1b: rate threshold; sign-off on the proposed `τ = 0.8` and on the "wrong-but-confident" definition | G1b |
+| G1c: failure-mode taxonomy, mode → check mapping, sample size, tie-break | G1c |
+| G1d: sign-off on the proposed `δ = 5` AC@1 points and on "cheapest" = total spend / `N`; no-model-within-`δ` behaviour. (Closed: spend of entries with no saved record is reported separately and is not in the cost per case; `cost_limit` spend is in the cost log; repeats' spend is reported separately, main analysis `repeat = 1`.) | G1d |
+| G1e: margin for "matches"; coverage tolerance; which judge | G1e |
+| G1f: budget, planned runs and repeats, reduced repeats | G1f |
+| Cost reconciliation: what gap counts as material | §3, Tier 0 |
+| Sign-off on the §3 precedence (G1a over G1b when agreement persists; G1d then G1f); Tier 1 cut-offs | §3 |
+| Success thresholds: coverage target, precision margin, poisoned false-accept ceiling, RQ3 margin; "highest AC@1" as best/top model | §5, §2 |
+
+## 5. Success thresholds
+
+Written here so the one dated sign-off at the top covers them (CLAUDE.md §7.2: the Gate 1 rules **and** the
+success thresholds are written and dated before Stage 1 runs). Plan §1 gives only the names. Verbatim:
+
+| Threshold | Value |
+|---|---|
+| Coverage target | `[NEEDS]` (e.g. 50%) |
+| Precision margin over both baselines | `[NEEDS]` percentage points |
+| Poisoned false-accept ceiling | `[NEEDS]` |
+| RQ3 cost-precision margin | `[NEEDS]` |
+
+| Threshold | Measured as (metrics.md) | Value |
+|---|---|---|
+| Coverage target | Coverage `c*` at which precision is matched (§6). The "(e.g. 50%)" is the plan's example, not a decision | `[TBD: team]` |
+| Precision margin over both baselines | OpsPilot accepted precision minus each baseline's (the LLM judge, per judge model, and the BARO-agreement filter), at matched coverage `c*`, in percentage points, with the group-bootstrap CI of the difference (§6, §7). "Both" means it must hold against each. Point estimate or CI bound: `[TBD: team]` (§0) | `[TBD: team]` |
+| Poisoned false-accept ceiling | The injection false-accept rate of OpsPilot (§12.3, a proposal). Which payload families, and pooled or per family: `[TBD: team]` | `[TBD: team]` |
+| RQ3 cost-precision margin | The plan names no formula. Proposed ingredients: accepted precision and cost per accepted diagnosis (§12.4) of the two main-study models. The form of the margin: `[TBD: team]` | `[TBD: team]` |
+
+These are not tuned after sign-off. If the plan's `[NEEDS]` is filled, this section and the plan change in
+the same PR (CLAUDE.md §10).
+

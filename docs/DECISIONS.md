@@ -5,6 +5,20 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D4: No branch rules on dev; main stays locked
+
+- **Date:** 2026-11-11
+- **Decided by:** Adhi
+- **Decision:** `dev` has no GitHub branch rules: every collaborator can push to it. The
+  `protect-dev` ruleset (which blocked force-pushes and deleting `dev`) is removed. `main` is
+  unchanged: no direct pushes, no force-push or deletion, changes only by a PR from `dev` that Adhi
+  approves and merges (`lock-main` ruleset, CODEOWNERS, `main-from-dev-only` check).
+- **Still expected (team convention, not enforced):** don't force-push or delete `dev`, and run
+  `pytest -q` before pushing (CLAUDE.md section 8). The CI checks still run on every push to
+  `dev`; they report, they don't block.
+
+---
+
 ## D3: Agent runs happen on Pavani's machine
 
 - **Date:** 2026-11-09

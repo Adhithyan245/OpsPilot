@@ -1,4 +1,4 @@
-# OpsPilot evidence store schema (v1.1.0)
+# OpsPilot evidence store schema (v1.2.0)
 
 Owner: Pavani. Consumers: Adhi (agent tools), Rohit (verifier). Do not change without telling everyone (team plan section 3).
 
@@ -220,15 +220,15 @@ Pod -> node placement.
 
 ## `baselines`
 
-Per-service pre-incident baseline statistics.
+Per-service pre-incident baseline statistics. Since v1.2.0 also simple_metrics (K) signals (signal_type='simple_metric'), appended after the other rows so earlier evidence IDs are unchanged.
 
 | Column | Type | Trust | Notes |
 |---|---|---|---|
 | `case_id` | VARCHAR | meta |  |
 | `seq` | BIGINT | meta |  |
 | `entity` | VARCHAR | trusted |  |
-| `signal_type` | VARCHAR | meta | metric | log_rate | log_error_rate | span_latency_us | span_error_rate |
-| `signal` | VARCHAR | meta | Metric name, or 'all' for rates |
+| `signal_type` | VARCHAR | meta | metric | log_rate | log_error_rate | span_latency_us | span_error_rate | simple_metric |
+| `signal` | VARCHAR | meta | Metric name (metrics or simple_metrics), or 'all' for rates |
 | `window_start` | TIMESTAMPTZ | derived |  |
 | `window_end` | TIMESTAMPTZ | derived |  |
 | `n` | BIGINT | derived |  |
