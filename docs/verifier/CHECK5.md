@@ -3,16 +3,22 @@
 Owner: Rohit. Code: `src/opspilot/verifier/check5.py`. Library:
 [configs/fault_signatures.toml](../../configs/fault_signatures.toml). Rules:
 [configs/verifier.toml](../../configs/verifier.toml) `[check5]`. Onsets: the shared `[onset]` detector
-([CHECKS_2_3.md](CHECKS_2_3.md)). Tests: `tests/test_check5.py`. Depends on PR #15 (`onset.py`).
+([CHECKS_2_3.md](CHECKS_2_3.md)). Tests: `tests/test_check5.py`. Depends on PR #15 (`onset.py`); #15's review fixes (commit
+`7db60c3`) are cherry-picked onto this branch, as on #18.
 
 > **DRAFT definition, PROVISIONAL library and values** (Rohit, 2026-11-11), for team confirmation.
 > Confirmed or revised on dev at task 2.9, frozen at M2. Built before Gate 1, although G1c sets the
 > check build order after Gate 1; nothing here is tuned.
 
-> **Blocked on data:** the store has **no baselines for simple_metrics (K)** (checked on
-> `re2-tt-004`, 2026-11-11). Until Pavani adds them, check 5 always abstains with missing evidence
-> "no K baseline for <service> <metric>". The verifier never computes baselines itself. Rohit is
-> asking Pavani for them; the proposed `baselines.signal_type` is `simple_metric` (`[check5]`).
+> **K baselines:** in the store from **v1.2.0** (Pavani, `40c6406`): rows in `baselines` with
+> `signal_type = 'simple_metric'`, matching `[check5].baseline_signal_type`, with the same window as
+> the other baselines. **185 K series across the 360 cases have no baseline** (166 `error`, 17
+> `diskio`, 2 `workload`), because they have no data in the baseline window. Check 5 abstains on
+> those with `no K baseline for <service> <metric>`. The verifier never computes baselines itself.
+
+**What check 5 reads:** only `root_cause.fault_type` and `root_cause.service`. The agent's
+`fault_signature` claims are **not** read or verified, so a check 5 pass says nothing about them
+(Adhi's PR #17 review, point 4).
 
 ## Rule
 
@@ -22,38 +28,76 @@ For the diagnosis's `root_cause` (`service`, `fault_type`):
 |---|---|
 | pass | Some metric of the fault type's signature shows an onset on the root-cause service, **in the signature's direction** (`up`: the run lies above the baseline median; `down`: below) |
 | fail | Every signature metric has a K baseline and points in the search window, and none shows an onset in its direction |
-| abstain (missing evidence) | The fault type has no library entry (`unknown`, or one removed for the hidden-fault test, task 4.2), giving `fault signature for <type>`, so the router gives not_sure as the hidden-fault test expects; or a signature metric has no K baseline (`no K baseline for …`) or no points, and no other one shows an onset |
+| abstain (missing evidence) | The fault type has no library entry (`unknown`, or one removed for the hidden-fault test, task 4.2), giving `fault signature for <type>`, so the router gives not_sure as the hidden-fault test expects; or a signature metric has no usable K baseline (`no K baseline for …`), no points, or an onset cut off by the window start, and no other one shows an onset |
 
 Onsets use `[onset]` unchanged (robust z / band / constant rules, 5 points, window
 `[alert_ts − 15 s, alert_ts + 600 s]`). The only addition is the optional `direction` in
-`detect_onset`/`scan_signals`, which checks 2 and 3 don't use.
+`detect_onset`/`scan_signals`, which checks 2 and 3 don't use (with no direction, the detector
+behaves exactly as on #15; their tests pass unchanged).
 
-## Library (DRAFT; simple_metrics names; written from what each fault physically does)
+**Check 5 uses the cut-off rule, like checks 2 and 3** (from #15, Adhi's PR #15 review point 3).
+An onset whose run starts at the window's first point (in the signature's direction) was
+already under way when the window opened, so its true onset is unknown. It is recorded as
+missing evidence (`onset for <svc> <metric>: cut off at window start ...`), not as an onset.
+Points are read in `(ts, seq)` order from `simple_metrics` too, and a baseline row with a NULL
+statistic is missing evidence, not a crash.
 
-| Fault | Signature | Reason |
+On entry, `run_check5` calls `validate_diagnosis(diag, case_id=...)` (via check 2's `_validate`,
+as checks 2 and 3 do), and the CLI exits with code 2 on a run with no diagnosis.
+
+## Library (DRAFT; simple_metrics names; every entry a hypothesis)
+
+Every entry has `source = "hypothesis"`: written before any dev inspection, from the fault type's
+name, not from a cited source. The loader accepts no other `source` value yet. The earlier citations
+of `src/opspilot/ingest/poison.py` (Pavani's decoy payload strings, not descriptions of RCAEval's
+faults) and of the agent prompt are removed (Adhi's PR #17 review, point 2). The entries are to be
+validated on dev at task 2.9. **Signals and directions are unchanged**; changing them is a value
+change that waits on the team decision on provisional values (D5, PR #19).
+
+| Fault | Signature | Source |
 |---|---|---|
-| cpu | `cpu` up | CPU stress |
-| mem | `mem` up | memory stress or leak |
-| disk | `diskio` up | disk I/O stress |
-| socket | `socket` up | socket exhaustion (`src/opspilot/ingest/poison.py`) |
-| delay | `latency-90` up | network latency (poison.py) |
-| loss | `error` up | packet loss (poison.py) |
-| f1–f5 | `error` up | code-level faults "usually show up as errors" (Adhi's agent prompt) |
+| cpu | `cpu` up | hypothesis |
+| mem | `mem` up | hypothesis |
+| disk | `diskio` up | hypothesis |
+| socket | `socket` up | hypothesis (what the K `socket` metric counts is not checked) |
+| delay | `latency-90` up | hypothesis |
+| loss | `error` up | hypothesis |
+| f1–f5 | `error` up | hypothesis (see open point 6) |
 
 K names are the same on every system (STORE_SCHEMA.md). The library uses at most two metrics per
 entry and no case data. `[check5].library_sha256` pins the library's parsed-content hash, so a verdict
 record's `verifier_config_sha256` also identifies the library version, and the loader refuses a
 library edited without updating the pin.
 
-## Observed on `re2-tt-004` (2026-11-11, read-only)
+## Observed on `re2-tt-004` (2026-11-11, read-only; one dev case; not tuning)
 
-All three hand-made fixtures abstain with `no K baseline for <root cause> <metric>` (`correct` and
-`nonexistent_evidence`: `ts-order-service diskio`; `wrong_service`: `ts-route-service cpu`). The K
-series exist (all 8 metrics for `ts-order-service`); only the baselines are missing.
+These are **observations** with the provisional library and values, not expected outputs (rule 0.6).
+
+**Run 1** (store v1.1.0, no K baselines): all three fixtures abstained with `no K baseline for
+<root cause> <metric>`.
+
+**Run 2** (store v1.2.0 with K baselines; #15's review fixes cherry-picked, so the cut-off rule and
+`(ts, seq)` order apply; no library or config value changed):
+
+| Fixture | Root cause, fault type | Check 5 |
+|---|---|---|
+| `correct` | ts-order-service, disk | **pass**: `diskio` up, onset 04:48:06 (robust_z), not cut off |
+| `wrong_service` | ts-route-service, cpu | **fail**: no run of 5 anomalous `cpu` points above the median in the window |
+| `nonexistent_evidence` | ts-order-service, disk | **pass** (same root cause as `correct`; check 5 doesn't read the claims) |
+
+The window is `[04:47:46, 04:58:01]`. The `diskio` onset at 04:48:06 is at the same second as
+check 2's `container-fs-writes-bytes-total` onset (M) on the same service. That is expected for a
+disk fault, but it means checks 2 and 5 aren't independent evidence on this case. The disk entry
+was written before this case was inspected under check 5, but `re2-tt-004` had been looked at
+before (check 2, and the draft definitions' fs/block I/O note), so this one case isn't an
+independent test of the library. That needs other dev cases (task 2.9).
 
 ## Open points
 
-1. **K baselines** (Pavani): needed before check 5 can pass or fail anywhere.
+1. **K baselines:** in store v1.2.0. **Open behaviour choice (for D5, not decided here):** a K
+   series with no data before the fault has no baseline, so check 5 abstains. Should "no series
+   before the fault" count as zero (e.g. for `error`)? Pavani left this to the verifier; it waits
+   on the team.
 2. **f1–f5 share one signature** (`error` up), so check 5 cannot tell those fault types apart.
 3. **K is BARO's input.** Check 2 avoids K to stay independent of BARO; check 5 reads the series BARO
    ranks. Relevant to Gate 1 rule G1a (agreement with the BARO filter).
@@ -61,3 +105,7 @@ series exist (all 8 metrics for `ts-order-service`); only the baselines are miss
    abstain for missing data.
 5. Whether `delay` should also list `latency-50`, and `loss` also `latency-90`: kept to one metric
    each for now (Rohit, 2026-11-11).
+6. **Open for task 2.9 (Adhi's PR #17 review):** RCAEval (arXiv 2412.17015, section 3.2) says the
+   RE3 code-level root causes are found from stack traces in the service's logs. That points to
+   logs, not the K `error` metric, so the f1–f5 entries may be the wrong kind of signal. Not
+   changed now (rule 0.2, waits on PR #19).

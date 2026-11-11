@@ -2,22 +2,31 @@
 pre-Gate-1 prototype; owner Rohit).
 
 Definition: DRAFT, docs/verifier/check_definitions_draft.md "Check 5", not confirmed by the team.
-Library: configs/fault_signatures.toml (DRAFT, provisional; simple_metrics (K) names, written from
-what each fault physically does). Rules: configs/verifier.toml [check5]; onsets from the shared
-[onset] detector, in each signature metric's direction. Doc: docs/verifier/CHECK5.md.
+Library: configs/fault_signatures.toml (DRAFT, provisional; simple_metrics (K) names). Every entry
+is a HYPOTHESIS (source = "hypothesis") written before any dev inspection, to be validated on dev
+at task 2.9 (Adhi's PR #17 review, point 2). Rules: configs/verifier.toml [check5]; onsets from the
+shared [onset] detector, in each signature metric's direction, with the same cut-off rule as
+checks 2 and 3 (an onset whose run starts at the window's first point is missing evidence).
+Doc: docs/verifier/CHECK5.md.
+
+Reads only root_cause.fault_type and root_cause.service. The agent's fault_signature claims are
+NOT read or verified (Adhi's point 4).
 
 pass     some metric of root_cause.fault_type's signature shows an onset on root_cause.service
          in its direction (up/down).
 fail     every signature metric has a K baseline and points in the window, and none shows an
          onset in its direction.
 abstain  (missing evidence) the fault type has no library entry ("unknown", or one removed for the
-         hidden-fault test); or a signature metric has no K baseline (none exist in the store yet,
-         2026-11-11; the verifier never computes them) or no points, and no other one shows an onset.
+         hidden-fault test); or a signature metric has no usable K baseline (store v1.2.0 has K
+         baselines, but not for series with no data in the baseline window; the verifier never
+         computes them), no points, or an onset cut off by the window start, and no other one
+         shows an onset.
 
 Single case per call; dev cases only; read-only. Returns a CheckResult, not a verdict record.
 """
 from __future__ import annotations
 
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,7 +46,10 @@ from .onset import (
 from .record import CONFIG_PATH, PROJECT_ROOT, CheckResult, config_hash
 
 _KEYS = ("library", "library_sha256", "baseline_signal_type", "no_signature")
-_ENTRY_KEYS = ("metrics", "reason")
+_ENTRY_KEYS = ("metrics", "reason", "source")
+# Where an entry comes from. Only "hypothesis" exists so far: written before any dev inspection,
+# not from a cited source (Adhi's PR #17 review, point 2). Anything else is refused (fail closed).
+SOURCES = ("hypothesis",)
 LIBRARY_SCHEMA = "fault_signatures/1"
 LIBRARY_TABLE = "simple_metrics"
 # simple_metrics (K) metric names, docs/data/STORE_SCHEMA.md / src/opspilot/ingest/schema.py.
@@ -54,6 +66,7 @@ class Signature:
     fault_type: str
     metrics: tuple[tuple[str, str], ...]  # (K metric, direction)
     reason: str
+    source: str
 
 
 @dataclass(frozen=True)
@@ -110,7 +123,10 @@ def parse_library(data: dict, path: Path | str) -> dict[str, Signature]:
             errs.append(f"signatures.{ft}: a metric is listed twice")
         if not (isinstance(entry["reason"], str) and entry["reason"]):
             errs.append(f"signatures.{ft}.reason must be a non-empty string")
-        out[ft] = Signature(ft, tuple(pairs), entry["reason"] if isinstance(entry["reason"], str) else "")
+        if entry["source"] not in SOURCES:
+            errs.append(f"signatures.{ft}.source must be one of {list(SOURCES)}, got {entry['source']!r}")
+        out[ft] = Signature(ft, tuple(pairs), entry["reason"] if isinstance(entry["reason"], str) else "",
+                            entry["source"])
     if errs:
         raise Check5ConfigError(f"{path}: " + "; ".join(errs))
     return out
@@ -165,7 +181,8 @@ def check5(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Ch
     if missing:
         return CheckResult(check_id="check5", status="abstain",
                            reason=f"{ft} signature ({expected}) on {rc} can't be judged: "
-                                  f"{len(missing)} signature metric(s) lack a K baseline or data",
+                                  f"{len(missing)} signature metric(s) lack a usable K baseline or data, or "
+                                  f"have an onset cut off by the window start",
                            evidence_ids_used=scan.baseline_ids, missing_evidence=missing)
     return CheckResult(check_id="check5", status="fail",
                        reason=f"{ft} signature ({expected}) on {rc}: no run of {cfg.onset.persistence_points} "
@@ -177,13 +194,12 @@ def run_check5(case_id: str, diagnosis: dict, *, tools=None, cfg: Check5Config |
     """Check 5 on ONE dev case, reading the store (read-only)."""
     from opspilot.agent.guards import assert_dev_cases
 
-    from .check2 import _con
+    from .check2 import _con, _validate
 
     if not isinstance(case_id, str):
         raise TypeError("run_check5 takes one case_id")
     assert_dev_cases([case_id])
-    if diagnosis.get("case_id") != case_id:
-        raise ValueError(f"diagnosis is for {diagnosis.get('case_id')!r}, not {case_id!r}")
+    _validate(diagnosis, case_id)  # as checks 2 and 3 (Adhi's PR #15 review, point 5)
     cfg = cfg or load_check5_config()
     con = _con(tools)
     times = load_case_times(con, case_id)
@@ -209,7 +225,12 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     with open(args.diagnosis, encoding="utf-8") as fh:
         doc = json.load(fh)
-    diag = doc["diagnosis"] if doc.get("record_type") == "agent_run" else doc
+    diag = doc.get("diagnosis") if doc.get("record_type") == "agent_run" else doc
+    if not isinstance(diag, dict):
+        # A run that didn't submit has diagnosis null (same as checks 2 and 3).
+        print(f"run {doc.get('run_id')!r} has status {doc.get('status')!r} and no diagnosis; nothing to check",
+              file=sys.stderr)
+        return 2
     print(json.dumps(run_check5(args.case, diag).model_dump(), indent=2))
     return 0
 

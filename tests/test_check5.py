@@ -1,7 +1,7 @@
 """Check 5 and the fault signature library (task 2.2). Pure-function tests use tiny HAND-WRITTEN
 series (not stand-ins for RCAEval data). The store-backed tests run on dev case re2-tt-004 with the
-hand-made diagnosis fixtures and skip unless it is ingested. The store has no simple_metrics (K)
-baselines yet, so today they abstain; that is observed, not tuned."""
+hand-made diagnosis fixtures and skip unless it is ingested. Their outcomes are observations
+recorded in docs/verifier/CHECK5.md, not expected outputs, so they assert invariants only."""
 from __future__ import annotations
 
 import json
@@ -32,7 +32,9 @@ def _diag(rc="svc-a", ft="cpu") -> dict:
 
 
 def _k(signal: str, values, start=10) -> SignalData:
-    return SignalData(b(signal=signal), tuple(pts(values, start=start)))
+    """Normal points (the baseline median, 10) from 0 to start - 1, then `values`, so the onset
+    isn't cut off by the window start (checks 2, 3 and 5 share the cut-off rule)."""
+    return SignalData(b(signal=signal), tuple(pts([10] * start) + pts(values, start=start)))
 
 
 # ---------------------------------------------------------------- library and config
@@ -45,6 +47,10 @@ def test_committed_library():
     assert {ft: s.metrics for ft, s in C5.signatures.items()} == {ft: ((m, "up"),) for ft, m in want.items()}
     assert "unknown" not in C5.signatures
     assert C5.library_sha256 == config_hash(LIB) and C5.baseline_signal_type == "simple_metric"
+    # every entry is a hypothesis, and no entry cites a code file (Adhi's PR #17 review, point 2)
+    assert {s.source for s in C5.signatures.values()} == {"hypothesis"}
+    assert not any(".py" in s.reason for s in C5.signatures.values())
+    assert ".py" not in "".join(l for l in LIB.read_text().splitlines(True) if not l.startswith("#"))
 
 
 def _copy(tmp_path: Path, lib_edit=None, cfg_edit=None):
@@ -54,7 +60,10 @@ def _copy(tmp_path: Path, lib_edit=None, cfg_edit=None):
     if lib_edit:
         lib.write_text(lib_edit(lib.read_text()))
     cfg = tmp_path / "verifier.toml"
-    text = CONFIG_PATH.read_text().replace('library = "configs/fault_signatures.toml"', f'library = "{lib}"')
+    # A TOML literal string with a POSIX path: a Windows path in a basic string would make "\U..."
+    # an invalid escape (Adhi's PR #17 review, point 1).
+    text = CONFIG_PATH.read_text().replace('library = "configs/fault_signatures.toml"',
+                                           f"library = '{lib.as_posix()}'")
     text = text.replace(C5.library_sha256, config_hash(lib))
     cfg.write_text(cfg_edit(text) if cfg_edit else text)
     return cfg
@@ -72,6 +81,8 @@ def test_library_copy_loads(tmp_path):
                          'metrics = [{ signal = "cpu", direction = "up" }, { signal = "mem", direction = "up" }, '
                          '{ signal = "socket", direction = "up" }]'), "1 to 2 metrics"),
     (lambda t: t.replace('table = "simple_metrics"', 'table = "metrics"'), "table must be"),
+    (lambda t: t.replace('\nsource = "hypothesis"', '\nsource = "rcaeval_paper"', 1), "source must be one of"),
+    (lambda t: t.replace('\nsource = "hypothesis"\n', '\n', 1), "must have exactly"),
 ])
 def test_bad_library_refused(tmp_path, lib_edit, fragment):
     with pytest.raises(Check5ConfigError, match=fragment):
@@ -106,6 +117,40 @@ def test_direction():
         on_side(1, base, "sideways")
 
 
+def test_direction_and_cut_off_together():
+    """Check 5's direction and the shared cut-off rule apply at once."""
+    from opspilot.verifier.onset import scan_signals
+    base = b(median=10.0, signal="cpu")
+    # up from the window's first point: an onset in the right direction, but cut off
+    o = detect_onset(pts([50] * 5), base, WIN, CFG, "up")
+    assert o is not None and o.cut_off
+    # down from the first point, then up later: the down run doesn't count for "up", so the up
+    # onset at 6 is a real one, not cut off
+    o = detect_onset(pts([-50] * 6 + [50] * 5), base, WIN, CFG, "up")
+    assert o is not None and not o.cut_off and o.ts == WIN.start + (pts([0] * 7)[6].ts - WIN.start)
+    # and in a scan, the cut-off one is missing evidence, not an onset
+    s = scan_signals("svc-a", {"cpu": SignalData(base, tuple(pts([50] * 5)))}, WIN, CFG, {"cpu": "up"})
+    assert s.onsets == [] and s.cut_off == ["cpu"] and "cut off at window start" in s.missing[0]
+
+
+def test_load_signal_simple_metrics_orders_ties_by_seq():
+    duckdb = pytest.importorskip("duckdb")
+    from datetime import timedelta
+
+    from opspilot.verifier.onset import load_signal
+    con = duckdb.connect()
+    con.execute("CREATE TABLE baselines (case_id VARCHAR, entity VARCHAR, signal_type VARCHAR, signal VARCHAR, "
+                "evidence_id VARCHAR, median DOUBLE, mad DOUBLE, p05 DOUBLE, p95 DOUBLE)")
+    con.execute("CREATE TABLE simple_metrics (case_id VARCHAR, entity VARCHAR, metric VARCHAR, "
+                "evidence_id VARCHAR, ts TIMESTAMPTZ, seq BIGINT, value DOUBLE)")
+    con.execute("INSERT INTO baselines VALUES ('x-001', 'svc', 'simple_metric', 'cpu', 'x-001/B/1', 10, 1, 8, 12)")
+    t = WIN.start + timedelta(seconds=5)
+    for eid, seq in (("x-001/K/9", 9), ("x-001/K/3", 3), ("x-001/K/5", 5)):
+        con.execute("INSERT INTO simple_metrics VALUES ('x-001', 'svc', 'cpu', ?, ?, ?, 1.0)", [eid, t, seq])
+    got = load_signal(con, "x-001", "svc", "cpu", WIN, "simple_metric", table="simple_metrics")
+    assert [p.evidence_id for p in got.points] == ["x-001/K/3", "x-001/K/5", "x-001/K/9"]
+
+
 # ---------------------------------------------------------------- check 5 (pure)
 
 
@@ -129,6 +174,11 @@ def test_check5_no_signature_abstains_with_missing_evidence(ft):
     assert r.status == "abstain" and r.missing_evidence == [f"fault signature for {ft}"]
 
 
+def test_check5_cut_off_onset_abstains():
+    r = check5(_diag(ft="cpu"), {"cpu": SignalData(b(signal="cpu"), tuple(pts([50] * 5)))}, WIN, C5)
+    assert r.status == "abstain" and "svc-a cpu: cut off at window start" in r.missing_evidence[0]
+
+
 def test_check5_no_k_baseline_abstains():
     r = check5(_diag(ft="disk"), {"diskio": SignalData(None, tuple(pts([50] * 5)))}, WIN, C5)
     assert r.status == "abstain" and r.missing_evidence == ["no K baseline for svc-a diskio"]
@@ -144,13 +194,38 @@ def test_check5_f1_to_f5_share_a_signature():
 
 @needs_store
 @pytest.mark.parametrize("fixture", ["correct", "wrong_service", "nonexistent_evidence"])
-def test_store_backed_abstains_without_k_baselines(fixture):
+def test_store_backed_invariants(fixture):
+    import copy
+
+    from opspilot.tools.backend import EvidenceTools
     diag = json.loads((FIX / f"{CASE}.{fixture}.json").read_text())
     r = run_check5(CASE, diag)
-    sig = C5.signatures[diag["root_cause"]["fault_type"]]
-    assert r.status == "abstain"
-    assert r.missing_evidence == [f"no K baseline for {diag['root_cause']['service']} {s}" for s, _ in sig.metrics]
-    assert run_check5(CASE, diag) == r
+    assert r.reason and all(e.startswith(f"{CASE}/") for e in r.evidence_ids_used)
+    if r.status == "abstain":
+        assert r.missing_evidence
+    assert run_check5(CASE, copy.deepcopy(diag)) == r  # deterministic
+    got = EvidenceTools(log_calls=False).get_evidence(r.evidence_ids_used)
+    assert all(v is not None for v in got.values())  # every ID it used resolves
+
+
+@pytest.mark.parametrize("bad", [None, "drop_root_cause"])
+def test_run_check5_refuses_invalid_diagnosis(bad):
+    diag = json.loads((FIX / f"{CASE}.correct.json").read_text())
+    if bad is None:
+        with pytest.raises(TypeError):
+            run_check5(CASE, None)  # type: ignore[arg-type]
+    else:
+        del diag["root_cause"]
+        with pytest.raises(ValueError, match="invalid diagnosis"):
+            run_check5(CASE, diag)
+
+
+def test_cli_run_without_diagnosis_exits_2(tmp_path, capsys):
+    from opspilot.verifier.check5 import main
+    p = tmp_path / "run.json"
+    p.write_text(json.dumps({"record_type": "agent_run", "run_id": "r1", "status": "max_steps", "diagnosis": None}))
+    assert main(["--case", CASE, "--diagnosis", str(p)]) == 2
+    assert "no diagnosis" in capsys.readouterr().err
 
 
 def test_run_check5_guards():

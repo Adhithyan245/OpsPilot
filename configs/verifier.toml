@@ -77,9 +77,10 @@ same_service = "abstain"
 # (opspilot.verifier.record.config_hash). Pinned here so verifier_config_sha256 also identifies
 # the library; the loader refuses a library whose hash differs. Update both together.
 library = "configs/fault_signatures.toml"
-library_sha256 = "dd03d7dc9cb946269191cbc643b4601c652d30bccb22a46d3c3ff4b290c51671"
-# The baselines.signal_type that K baselines will have. PROPOSED to Pavani (2026-11-11); no such
-# rows exist yet, so check 5 abstains with "no K baseline" until they do. Never computed here.
+library_sha256 = "3f720a5ed19209d3d8428593d51e950b9c4fb07a01270405616edca16584f86e"
+# The baselines.signal_type of K baselines: matches Pavani's rows in store v1.2.0 (40c6406). A K
+# series with no data in the baseline window has no row, and check 5 abstains with "no K baseline"
+# for it. Never computed here.
 baseline_signal_type = "simple_metric"
 # A fault type without a library entry (e.g. "unknown", or one removed for the hidden-fault test,
 # task 4.2): abstain with missing evidence, so the router gives not_sure.
