@@ -25,8 +25,8 @@ How to work:
   "unknown". A confident wrong answer is worse than an honest uncertain one.
 - Fault types you may use: {", ".join(config.FAULT_TYPES)}. f1-f5 are code-level faults
   (bugs in a service's source code): f1 incorrect parameter values, f2 missing parameters, f3
-  missing function call, f4 incorrect return values, f5 missing exception handlers. Code-level
-  faults usually show up as errors and stack traces in the faulty service's own logs.
+  missing function call, f4 incorrect return values, f5 missing exception handlers. The RCAEval
+  benchmark identifies their root causes from stack traces in the faulty service's logs.
 
 When you are done, call the submit_diagnosis tool exactly once with your diagnosis. Its first
 ranked candidate must be the same as root_cause. Give at most 3 ranked candidates.
