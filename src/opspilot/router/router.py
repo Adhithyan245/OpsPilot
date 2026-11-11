@@ -1,0 +1,246 @@
+"""Verdict router and reject-and-retry loop (task 2.3, owner Rohit).
+
+    from opspilot.router import decide_verdict, route, run_retry_loop
+
+The router turns one attempt's check results into a verdict (accept / reject / not_sure), decides
+whether the attempt goes back to the agent, and builds the verdict record for it (one record per
+attempt, verdict record v1.1.0). Every rule is read from configs/verifier.toml [router]; all of
+them are PROVISIONAL (Rohit's answers to Q8 and Q9, 2026-11-10, team to confirm). See
+docs/verifier/ROUTER.md.
+
+Rule order (first match wins):
+  1. any check 'fail'                                 -> on_fail
+  2. any check 'abstain' with missing_evidence        -> on_abstain_missing
+  3. checks 'abstain' without missing_evidence        -> on_abstain_not_applicable
+     ('neutral' = ignored, the remaining checks decide)
+  4. otherwise                                        -> on_all_pass, except that with
+     accept_requires_pass an accept needs at least one passing check (score 0 -> not_sure)
+
+Only the opspilot arm is routed. The BARO-agreement filter has no router and no retry loop
+(verdict record rule 8).
+
+`run_retry_loop` handles ONE case. The agent and the checks are injected as callables, so this
+module never calls a model itself. A multi-case driver must first call Sonika's
+`load_reserved_case_ids()` (rule V4) and is not written yet.
+"""
+from __future__ import annotations
+
+import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from opspilot.verifier.record import (
+    CONFIG_PATH,
+    CheckResult,
+    Router,
+    VerdictRecord,
+    current_versions,
+    pass_count,
+    union_missing_evidence,
+    utc_now,
+)
+
+VERDICTS: tuple[str, ...] = ("accept", "reject", "not_sure")
+NEUTRAL = "neutral"
+ROUTED_ARM = "opspilot"
+_KEYS = ("max_retries", "send_back", "on_fail", "on_abstain_missing", "on_abstain_not_applicable",
+         "on_all_pass", "accept_requires_pass")
+
+
+@dataclass(frozen=True)
+class RouterConfig:
+    """configs/verifier.toml [router]. All values provisional (docs/verifier/ROUTER.md)."""
+    max_retries: int
+    send_back: tuple[str, ...]
+    on_fail: str
+    on_abstain_missing: str
+    on_abstain_not_applicable: str
+    on_all_pass: str
+    accept_requires_pass: bool
+
+    @property
+    def max_attempts(self) -> int:
+        return self.max_retries + 1
+
+
+def _parse_router_config(section: object, path: Path) -> RouterConfig:
+    if not isinstance(section, dict):
+        raise ValueError(f"{path}: missing [router] table")  # noqa: TRY004  (config error, as in record.py)
+    errs: list[str] = []
+    if missing := [k for k in _KEYS if k not in section]:
+        errs.append(f"[router] is missing {missing}")
+    if extra := sorted(set(section) - set(_KEYS)):
+        errs.append(f"[router] has unknown keys {extra}")
+    if errs:
+        raise ValueError(f"{path}: " + "; ".join(errs))
+
+    mr = section["max_retries"]
+    if not isinstance(mr, int) or isinstance(mr, bool) or mr < 0:
+        errs.append(f"[router].max_retries must be an integer >= 0, got {mr!r}")
+    sb = section["send_back"]
+    if not (isinstance(sb, list) and all(isinstance(v, str) for v in sb)):
+        errs.append(f"[router].send_back must be a list of verdicts, got {sb!r}")
+    else:
+        if bad := [v for v in sb if v not in VERDICTS]:
+            errs.append(f"[router].send_back has unknown verdicts {bad}")
+        if "accept" in sb:
+            errs.append("[router].send_back must not hold 'accept' (an accept is always final, rule 8)")
+        if len(sb) != len(set(sb)):
+            errs.append("[router].send_back has duplicates")
+    for key in ("on_fail", "on_abstain_missing", "on_all_pass"):
+        if section[key] not in VERDICTS:
+            errs.append(f"[router].{key} must be one of {list(VERDICTS)}, got {section[key]!r}")
+    if section["on_abstain_not_applicable"] not in (*VERDICTS, NEUTRAL):
+        errs.append(f"[router].on_abstain_not_applicable must be one of {[*VERDICTS, NEUTRAL]}, "
+                    f"got {section['on_abstain_not_applicable']!r}")
+    if not isinstance(section["accept_requires_pass"], bool):
+        errs.append("[router].accept_requires_pass must be true or false")
+    if errs:
+        raise ValueError(f"{path}: " + "; ".join(errs))
+    return RouterConfig(max_retries=mr, send_back=tuple(sb), on_fail=section["on_fail"],
+                        on_abstain_missing=section["on_abstain_missing"],
+                        on_abstain_not_applicable=section["on_abstain_not_applicable"],
+                        on_all_pass=section["on_all_pass"],
+                        accept_requires_pass=section["accept_requires_pass"])
+
+
+@lru_cache(maxsize=8)
+def _router_cached(path: str, mtime_ns: int) -> RouterConfig:
+    with open(path, "rb") as fh:
+        return _parse_router_config(tomllib.load(fh).get("router"), Path(path))
+
+
+def load_router_config(config_path: Path = CONFIG_PATH) -> RouterConfig:
+    """The [router] rules from configs/verifier.toml (cached by file modification time)."""
+    p = Path(config_path).resolve()
+    return _router_cached(str(p), p.stat().st_mtime_ns)
+
+
+# ---------------------------------------------------------------- verdict
+
+
+def _as_results(checks: list[CheckResult] | list[dict]) -> list[CheckResult]:
+    return [c if isinstance(c, CheckResult) else CheckResult.model_validate(c) for c in checks]
+
+
+def decide_verdict(checks: list[CheckResult] | list[dict], cfg: RouterConfig) -> str:
+    """Verdict for one attempt from its check results (rule order in the module docstring)."""
+    results = _as_results(checks)
+    if not results:
+        raise ValueError("decide_verdict needs at least one check result")
+    if any(c.status == "fail" for c in results):
+        return cfg.on_fail
+    if any(c.status == "abstain" and c.missing_evidence for c in results):
+        return cfg.on_abstain_missing
+    if cfg.on_abstain_not_applicable != NEUTRAL and any(c.status == "abstain" for c in results):
+        return cfg.on_abstain_not_applicable
+    verdict = cfg.on_all_pass
+    if verdict == "accept" and cfg.accept_requires_pass and pass_count(results) == 0:
+        return "not_sure"
+    return verdict
+
+
+def build_feedback(verdict: str, checks: list[CheckResult] | list[dict]) -> str:
+    """Text sent to the agent with a retry (run_agent(feedback=...)). Deterministic: one line per
+    failed check (its reason) and per check that could not run for missing evidence."""
+    lines = [f"Verifier verdict on your previous diagnosis: {verdict}."]
+    for c in _as_results(checks):
+        if c.status == "fail":
+            lines.append(f"- {c.check_id} failed: {c.reason}")
+        elif c.status == "abstain" and c.missing_evidence:
+            lines.append(f"- {c.check_id} could not run; missing evidence: {'; '.join(c.missing_evidence)}")
+    return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class RouteDecision:
+    verdict: str
+    router: Router
+
+
+def route(checks: list[CheckResult] | list[dict], attempt: int, cfg: RouterConfig) -> RouteDecision:
+    """Verdict and router action for attempt `attempt` (1 = first pass). An attempt is sent back
+    only if its verdict is in send_back and a retry is left (attempt <= max_retries)."""
+    if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
+        raise ValueError(f"attempt must be an integer >= 1, got {attempt!r}")
+    if attempt > cfg.max_attempts:
+        raise ValueError(f"attempt {attempt} exceeds the cap of {cfg.max_attempts} attempts "
+                         f"(max_retries = {cfg.max_retries})")
+    verdict = decide_verdict(checks, cfg)
+    if verdict in cfg.send_back and attempt <= cfg.max_retries:
+        return RouteDecision(verdict, Router(action="sent_back", feedback=build_feedback(verdict, checks)))
+    return RouteDecision(verdict, Router(action="final", feedback=None))
+
+
+# ---------------------------------------------------------------- records
+
+
+def make_record(run_record: dict, checks: list[CheckResult] | list[dict], *,
+                previous_run_id: str | None, cfg: RouterConfig | None = None,
+                config_path: Path = CONFIG_PATH, arm: str = ROUTED_ARM,
+                produced_at: str | None = None) -> VerdictRecord:
+    """Verdict record (v1.1.0) for one attempt of the opspilot arm, from the agent's run record
+    and that attempt's check results. Validated against `config_path` (rules 1-10)."""
+    if arm != ROUTED_ARM:
+        raise ValueError(f"the router only handles arm {ROUTED_ARM!r}; arm {arm!r} has no router "
+                         f"(the BARO-agreement filter is always final)")
+    cfg = cfg or load_router_config(config_path)
+    results = _as_results(checks)
+    attempt = run_record["attempt"]
+    decision = route(results, attempt, cfg)
+    data = {
+        "case_id": run_record["case_id"],
+        "arm": arm,
+        "variant": None,
+        "diagnosis": {"run_id": run_record["run_id"], "attempt": attempt,
+                      "model_id": run_record["model_id"], "previous_run_id": previous_run_id},
+        "verdict": decision.verdict,
+        "score": pass_count(results),
+        "checks": [c.model_dump() for c in results],
+        "missing_evidence": union_missing_evidence(results),
+        "router": decision.router.model_dump(),
+        "versions": current_versions(run_record["diagnosis_schema_version"], config_path).model_dump(),
+        "produced_at": produced_at or utc_now(),
+    }
+    # Validated as plain data so every verdict-record rule runs against config_path.
+    return VerdictRecord.model_validate(data, context={"config_path": config_path})
+
+
+Diagnose = Callable[[int, str | None, dict | None], dict]
+Verify = Callable[[dict], list[CheckResult] | list[dict]]
+
+
+def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
+                   config_path: Path = CONFIG_PATH) -> list[VerdictRecord]:
+    """Reject-and-retry loop for ONE case. Returns one verdict record per verified attempt, in
+    order, linked by diagnosis.previous_run_id; the last one is 'final'.
+
+    diagnose(attempt, feedback, previous_diagnosis) -> agent run record (e.g. a wrapper around
+        opspilot.agent.loop.run_agent(..., attempt=, feedback=, previous_diagnosis=)).
+    verify(run_record) -> the attempt's check results, one per configured check.
+
+    An attempt whose run record has no diagnosis (status other than 'submitted') ends the loop
+    without a verdict record; its status stays in the agent run record."""
+    if not isinstance(case_id, str) or not case_id:
+        raise ValueError("run_retry_loop handles exactly one case_id (a non-empty string)")
+    cfg = load_router_config(config_path)
+    records: list[VerdictRecord] = []
+    feedback: str | None = None
+    previous_diagnosis: dict | None = None
+    previous_run_id: str | None = None
+    for attempt in range(1, cfg.max_attempts + 1):
+        run = diagnose(attempt, feedback, previous_diagnosis)
+        if run.get("case_id") != case_id or run.get("attempt") != attempt:
+            raise ValueError(f"diagnose returned case {run.get('case_id')!r} attempt {run.get('attempt')!r}, "
+                             f"expected {case_id!r} attempt {attempt}")
+        if run.get("status") != "submitted" or run.get("diagnosis") is None:
+            break
+        rec = make_record(run, verify(run), previous_run_id=previous_run_id, cfg=cfg,
+                          config_path=config_path)
+        records.append(rec)
+        if rec.router.action == "final":
+            break
+        feedback, previous_diagnosis, previous_run_id = rec.router.feedback, run["diagnosis"], run["run_id"]
+    return records

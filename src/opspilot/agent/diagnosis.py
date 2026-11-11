@@ -110,11 +110,19 @@ def semantic_errors(diag: dict, case_id: str | None = None,
 
 def validate_diagnosis(diag: dict, case_id: str | None = None,
                        known_services: list[str] | None = None) -> list[str]:
-    """All problems with a diagnosis, as readable strings. Empty list = valid."""
+    """All problems with a diagnosis, as readable strings. Empty list = valid.
+
+    Both layers always run, so the model gets the plain-language semantic message (e.g. "needs a
+    timezone") even when the schema layer also flags the same field. That matters once
+    `rfc3339-validator` is installed, because jsonschema then checks `format: date-time` too. If
+    the diagnosis is too malformed for the semantic rules to run, only schema errors are returned.
+    """
     errs = schema_errors(diag)
-    if not errs:
-        errs = semantic_errors(diag, case_id=case_id, known_services=known_services)
-    return errs
+    try:
+        sem = semantic_errors(diag, case_id=case_id, known_services=known_services)
+    except (AttributeError, TypeError, KeyError):
+        sem = []   # shape is broken; the schema errors already say why
+    return errs + [e for e in sem if e not in errs]
 
 
 def cited_evidence_ids(diag: dict) -> list[str]:

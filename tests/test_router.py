@@ -1,0 +1,287 @@
+"""Verdict router and retry loop (task 2.3). Uses only the hand-made fixtures in
+tests/fixtures/verifier/; no store, no model calls. The rules under test are PROVISIONAL
+(configs/verifier.toml [router], docs/verifier/ROUTER.md)."""
+from __future__ import annotations
+
+import copy
+import json
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from opspilot.router import (
+    build_feedback,
+    decide_verdict,
+    load_router_config,
+    make_record,
+    route,
+    run_retry_loop,
+)
+from opspilot.verifier.record import CONFIG_PATH, config_hash, validate_verdict_record
+
+FIX = Path(__file__).parent / "fixtures" / "verifier"
+JOIN = FIX / "joinable" / "re2-tt-004"
+
+
+def _read(path: Path) -> dict:
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _c(check_id: str, status: str, missing: list[str] | None = None) -> dict:
+    return {"check_id": check_id, "status": status, "reason": f"hand-made {status}",
+            "evidence_ids_used": [], "missing_evidence": missing or []}
+
+
+P, F = "pass", "fail"
+MISSING = ["symptom onset for ts-ui-dashboard"]
+
+
+@pytest.fixture
+def cfg():
+    return load_router_config()
+
+
+def _cfg_file(tmp_path: Path, **router) -> Path:
+    """A copy of the committed config with [router] keys overridden (None = delete the key)."""
+    with open(CONFIG_PATH, "rb") as fh:
+        data = tomllib.load(fh)
+    for k, v in router.items():
+        if v is None:
+            data["router"].pop(k, None)
+        else:
+            data["router"][k] = v
+
+    def val(v):
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        return json.dumps(v)
+
+    lines = []
+    for table, body in data.items():
+        lines.append(f"[{table}]")
+        lines += [f"{k} = {val(v)}" for k, v in body.items()]
+    p = tmp_path / "verifier.toml"
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return p
+
+
+# ---------------------------------------------------------------- config
+
+
+def test_committed_router_config(cfg):
+    assert cfg.max_retries == 2 and cfg.max_attempts == 3
+    assert cfg.send_back == ("reject",)
+    assert (cfg.on_fail, cfg.on_abstain_missing, cfg.on_abstain_not_applicable, cfg.on_all_pass) == \
+        ("reject", "not_sure", "neutral", "accept")
+    assert cfg.accept_requires_pass is True
+
+
+def test_config_copy_round_trips(tmp_path):
+    p = _cfg_file(tmp_path)
+    assert config_hash(p) == config_hash(CONFIG_PATH)
+    assert load_router_config(p) == load_router_config()
+
+
+@pytest.mark.parametrize("override, fragment", [
+    ({"on_fail": "rejected"}, "on_fail must be one of"),
+    ({"on_abstain_not_applicable": "ignore"}, "on_abstain_not_applicable must be one of"),
+    ({"send_back": ["reject", "accept"]}, "must not hold 'accept'"),
+    ({"send_back": ["maybe"]}, "unknown verdicts"),
+    ({"max_retries": -1}, "max_retries must be an integer >= 0"),
+    ({"max_retries": True}, "max_retries must be an integer >= 0"),
+    ({"accept_requires_pass": "yes"}, "accept_requires_pass must be true or false"),
+    ({"on_all_pass": None}, "missing ['on_all_pass']"),
+    ({"extra_key": 1}, "unknown keys ['extra_key']"),
+])
+def test_bad_router_config_is_refused(tmp_path, override, fragment):
+    with pytest.raises(ValueError, match=fragment.replace("[", r"\[").replace("]", r"\]")):
+        load_router_config(_cfg_file(tmp_path, **override))
+
+
+def test_missing_router_table_is_refused(tmp_path):
+    p = tmp_path / "verifier.toml"
+    p.write_text('[checks]\nopspilot = ["check1"]\nbaro_filter = ["baro_agreement"]\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="missing \\[router\\] table"):
+        load_router_config(p)
+
+
+# ---------------------------------------------------------------- verdict rules
+
+
+@pytest.mark.parametrize("checks, verdict", [
+    ([_c("check1", F), _c("check2", P), _c("check3", P)], "reject"),
+    ([_c("check1", F), _c("check2", P), _c("check3", "abstain", MISSING)], "reject"),  # fail first
+    ([_c("check1", P), _c("check2", P), _c("check3", "abstain", MISSING)], "not_sure"),
+    ([_c("check1", P), _c("check2", P), _c("check3", "abstain")], "accept"),  # N/A is neutral
+    ([_c("check1", P), _c("check2", P), _c("check3", P)], "accept"),
+    ([_c("check1", "abstain"), _c("check2", "abstain"), _c("check3", "abstain")], "not_sure"),  # score 0
+    ([_c("check1", "abstain"), _c("check2", "abstain", MISSING), _c("check3", "abstain")], "not_sure"),
+])
+def test_verdict_rules(cfg, checks, verdict):
+    assert decide_verdict(checks, cfg) == verdict
+
+
+def test_all_abstain_not_applicable_needs_accept_requires_pass(tmp_path):
+    """Every check abstains as not applicable (score 0): not_sure while accept_requires_pass is
+    true (committed, provisional); accept only when it is set false."""
+    checks = [_c("check1", "abstain"), _c("check2", "abstain"), _c("check3", "abstain")]
+    assert decide_verdict(checks, load_router_config()) == "not_sure"
+    off = load_router_config(_cfg_file(tmp_path, accept_requires_pass=False))
+    assert decide_verdict(checks, off) == "accept"
+
+
+def test_not_applicable_abstain_can_be_made_strict(tmp_path):
+    strict = load_router_config(_cfg_file(tmp_path, on_abstain_not_applicable="not_sure"))
+    assert decide_verdict([_c("check1", P), _c("check2", P), _c("check3", "abstain")], strict) == "not_sure"
+
+
+def test_empty_checks_refused(cfg):
+    with pytest.raises(ValueError, match="at least one check"):
+        decide_verdict([], cfg)
+
+
+# ---------------------------------------------------------------- routing and the retry cap
+
+
+def test_reject_is_sent_back_until_the_last_attempt(cfg):
+    checks = [_c("check1", F), _c("check2", P), _c("check3", P)]
+    for attempt in (1, 2):
+        d = route(checks, attempt, cfg)
+        assert d.verdict == "reject" and d.router.action == "sent_back"
+        assert "check1 failed: hand-made fail" in d.router.feedback
+    d = route(checks, 3, cfg)
+    assert d.verdict == "reject" and d.router.action == "final" and d.router.feedback is None
+
+
+@pytest.mark.parametrize("checks", [
+    [_c("check1", P), _c("check2", P), _c("check3", "abstain", MISSING)],  # not_sure
+    [_c("check1", P), _c("check2", P), _c("check3", P)],                    # accept
+])
+def test_not_sure_and_accept_are_final(cfg, checks):
+    d = route(checks, 1, cfg)
+    assert d.router.action == "final" and d.router.feedback is None
+
+
+@pytest.mark.parametrize("attempt", [0, 4, True])
+def test_attempt_outside_the_cap_raises(cfg, attempt):
+    with pytest.raises(ValueError, match="attempt"):
+        route([_c("check1", P)], attempt, cfg)
+
+
+def test_feedback_is_deterministic_and_names_missing_evidence():
+    checks = [_c("check1", F), _c("check2", P), _c("check3", "abstain", MISSING)]
+    fb = build_feedback("reject", checks)
+    assert fb == build_feedback("reject", copy.deepcopy(checks))
+    assert fb.splitlines() == [
+        "Verifier verdict on your previous diagnosis: reject.",
+        "- check1 failed: hand-made fail",
+        "- check3 could not run; missing evidence: symptom onset for ts-ui-dashboard",
+    ]
+
+
+# ---------------------------------------------------------------- joinable fixtures
+
+
+def test_router_reproduces_the_joinable_verdicts(cfg):
+    """The joinable records' check results are illustrative, but their verdict and router action
+    agree with the provisional rules: a1 reject + sent_back, a2 accept + final."""
+    for name, attempt, verdict, action in [("verdict_record.opspilot.a1.json", 1, "reject", "sent_back"),
+                                           ("verdict_record.opspilot.a2.json", 2, "accept", "final")]:
+        rec = _read(JOIN / name)
+        d = route(rec["checks"], attempt, cfg)
+        assert (d.verdict, d.router.action) == (verdict, action) == (rec["verdict"], rec["router"]["action"])
+
+
+def test_make_record_from_joinable_runs():
+    a1, a2 = _read(JOIN / "agent_run.a1.json"), _read(JOIN / "agent_run.a2.json")
+    v1, v2 = _read(JOIN / "verdict_record.opspilot.a1.json"), _read(JOIN / "verdict_record.opspilot.a2.json")
+    r1 = make_record(a1, v1["checks"], previous_run_id=None, produced_at=v1["produced_at"])
+    r2 = make_record(a2, v2["checks"], previous_run_id=a1["run_id"], produced_at=v2["produced_at"])
+    for made, fixture in [(r1, v1), (r2, v2)]:
+        d = made.model_dump()
+        assert validate_verdict_record(d) == []
+        # Same as the hand-made record except the router's own feedback text and the store
+        # version (current_versions() reads the store schema version in code).
+        for k in ("case_id", "arm", "diagnosis", "verdict", "score", "checks", "missing_evidence"):
+            assert d[k] == fixture[k], k
+        assert d["router"]["action"] == fixture["router"]["action"]
+        assert d["versions"]["verifier_config_sha256"] == config_hash()
+    assert r1.router.feedback.startswith("Verifier verdict on your previous diagnosis: reject.")
+
+
+def test_make_record_refuses_baro_filter():
+    a1, v = _read(JOIN / "agent_run.a1.json"), _read(JOIN / "verdict_record.baro_filter.a1.json")
+    with pytest.raises(ValueError, match="only handles arm 'opspilot'"):
+        make_record(a1, v["checks"], previous_run_id=None, arm="baro_filter")
+
+
+# ---------------------------------------------------------------- retry loop (fake agent)
+
+
+class FakeAgent:
+    """diagnose() stand-in: returns hand-made run records, one per attempt, and records the calls."""
+
+    def __init__(self, runs: list[dict]):
+        self.runs, self.calls = runs, []
+
+    def __call__(self, attempt, feedback, previous_diagnosis):
+        self.calls.append((attempt, feedback, previous_diagnosis))
+        run = copy.deepcopy(self.runs[min(attempt, len(self.runs)) - 1])
+        run["attempt"] = attempt
+        run["run_id"] = f"{run['run_id']}-try{attempt}" if attempt > len(self.runs) else run["run_id"]
+        return run
+
+
+def test_retry_loop_on_joinable_runs():
+    a1, a2 = _read(JOIN / "agent_run.a1.json"), _read(JOIN / "agent_run.a2.json")
+    checks = {a1["run_id"]: _read(JOIN / "verdict_record.opspilot.a1.json")["checks"],
+              a2["run_id"]: _read(JOIN / "verdict_record.opspilot.a2.json")["checks"]}
+    agent = FakeAgent([a1, a2])
+    recs = run_retry_loop("re2-tt-004", agent, lambda run: checks[run["run_id"]])
+    assert [(r.diagnosis.attempt, r.verdict, r.router.action) for r in recs] == \
+        [(1, "reject", "sent_back"), (2, "accept", "final")]
+    assert recs[0].diagnosis.previous_run_id is None
+    assert recs[1].diagnosis.previous_run_id == a1["run_id"]
+    assert all(validate_verdict_record(r.model_dump()) == [] for r in recs)
+    # Attempt 2 got attempt 1's feedback and diagnosis.
+    assert agent.calls[0] == (1, None, None)
+    assert agent.calls[1] == (2, recs[0].router.feedback, a1["diagnosis"])
+
+
+def test_retry_loop_always_reject_stops_after_three_attempts():
+    a1 = _read(JOIN / "agent_run.a1.json")
+    agent = FakeAgent([a1])
+    recs = run_retry_loop("re2-tt-004", agent, lambda run: [_c("check1", F), _c("check2", P), _c("check3", P)])
+    assert [(r.diagnosis.attempt, r.verdict, r.router.action) for r in recs] == \
+        [(1, "reject", "sent_back"), (2, "reject", "sent_back"), (3, "reject", "final")]
+    assert len(agent.calls) == 3
+    assert [r.diagnosis.previous_run_id for r in recs] == [None, recs[0].diagnosis.run_id,
+                                                           recs[1].diagnosis.run_id]
+
+
+def test_retry_loop_not_sure_is_not_retried():
+    agent = FakeAgent([_read(JOIN / "agent_run.a1.json")])
+    recs = run_retry_loop("re2-tt-004", agent,
+                          lambda run: [_c("check1", P), _c("check2", P), _c("check3", "abstain", MISSING)])
+    assert [(r.verdict, r.router.action) for r in recs] == [("not_sure", "final")]
+    assert len(agent.calls) == 1
+
+
+def test_retry_loop_stops_on_a_run_without_diagnosis():
+    a1 = _read(JOIN / "agent_run.a1.json")
+    failed = dict(a1, status="turn_limit", diagnosis=None)
+    agent = FakeAgent([failed])
+    assert run_retry_loop("re2-tt-004", agent, lambda run: pytest.fail("verify must not run")) == []
+
+
+def test_retry_loop_takes_one_case_only():
+    with pytest.raises(ValueError, match="exactly one case_id"):
+        run_retry_loop(["re2-tt-004"], FakeAgent([]), lambda run: [])  # type: ignore[arg-type]
+
+
+def test_retry_loop_refuses_a_run_for_another_case():
+    a1 = dict(_read(JOIN / "agent_run.a1.json"), case_id="re2-tt-005")
+    with pytest.raises(ValueError, match="expected 're2-tt-004' attempt 1"):
+        run_retry_loop("re2-tt-004", FakeAgent([a1]), lambda run: [])
