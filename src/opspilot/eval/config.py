@@ -83,6 +83,19 @@ class EvalConfig:
                               f"non-empty strings, got {names!r}.")
         return tuple(names)
 
+    def chance_seed(self) -> int:
+        v = self.require("chance.seed")
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ConfigError(f"{self.source}: chance.seed must be an integer, got {v!r}.")
+        return v
+
+    def coverage_target(self) -> float:
+        """c*, the coverage target for matched precision (plan section 1); unset until the team decides."""
+        v = self.require("coverage.target")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 1:
+            raise ConfigError(f"{self.source}: coverage.target must be a number in (0, 1], got {v!r}.")
+        return float(v)
+
     def judge_order(self) -> str:
         v = self.require("ranking.judge_order")
         if v not in JUDGE_ORDERS:

@@ -5,11 +5,14 @@ listed in §10, and stop on any input problem (duplicate key, failed join, broke
 versions, missing record). Nothing is repaired, dropped or turned into an abstain.
 
 Inputs are `Record`s from `io.load_records` (a dict plus the file it came from) or, for the agent
-runs, the parsed `AgentRun`s of `parse_agent_runs`. The chance arm (adapter E) is not built here.
+runs, the parsed `AgentRun`s of `parse_agent_runs`. The chance arm (adapter E) has no input file: it
+is generated from the valid services and a seed.
 """
 from __future__ import annotations
 
+import hashlib
 import math
+import random
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Iterable, Mapping
@@ -486,4 +489,33 @@ def ranker_rows(ranker_records: Iterable[Record], case_ids: Iterable[str],
         if absent:
             raise MissingRecordError(f"{len(absent)} split case(s) have no {ranker!r} (variant {variant!r}) "
                                      f"output (e.g. {absent[:3]}).")
+    return rows
+
+
+# ---------------------------------------------------------------------------------------------
+# E. chance
+# ---------------------------------------------------------------------------------------------
+
+CHANCE_LIST_LEN = 3     # metrics.md section 10, adapter E: a draw of 3 distinct services (AC@3)
+
+
+def chance_rows(case_ids: Iterable[str], valid_services: Mapping[str, Iterable[str]], *, seed: int) -> list[RunRow]:
+    """Adapter E. One row per case: a seeded draw of up to 3 distinct valid services (the first is
+    the answer) and a seeded uniform score in [0, 1). Each case has its own generator, seeded from
+    `seed` and the case ID, so a case's draw does not depend on the order or the set of cases.
+    A case with no valid services is an error."""
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise RecordError(f"chance seed must be an integer, got {seed!r}.")
+    rows = []
+    for case in case_ids:
+        if case not in valid_services:
+            raise JoinError(f"no valid-service set for case {case!r}.")
+        names = sorted(set(valid_services[case]))
+        if not names:
+            raise RecordError(f"case {case!r} has no valid services; chance cannot draw.")
+        digest = hashlib.sha256(f"{seed}|{case}".encode("utf-8")).digest()
+        rng = random.Random(int.from_bytes(digest[:8], "big"))
+        drawn = rng.sample(names, min(CHANCE_LIST_LEN, len(names)))
+        rows.append(RunRow(case, NO_MODEL, 1, "chance", None, None, f"chance-{case}", 1, "ok", "none",
+                           rng.random(), None, ranked=tuple((s, None) for s in drawn)))
     return rows

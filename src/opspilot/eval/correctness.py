@@ -57,6 +57,8 @@ def ranker_credit(row: RunRow, label: Label) -> Credit:
     if row.ranked is None:
         raise JoinError(f"{row.arm} row for case {row.case_id!r} has status ok but no ranking.")
     record = {"ranked": [{"service": s, "score": sc} for s, sc in row.ranked]}
+    if row.arm == "chance" and label.root_cause_service not in {s for s, _ in row.ranked}:
+        return RANKER_ZERO      # chance lists only its 3 draws; a label it did not draw is a miss, not an error
     try:
         return Credit(ac_credit(record, label.root_cause_service, 1), ac_credit(record, label.root_cause_service, 3),
                       None, None)
@@ -90,10 +92,9 @@ class Accuracy:
     non_service_answers: int            # agent arms: submitted answers outside valid_services
 
 
-def accuracy(table: RunTable, case_ids: Iterable[str], answers: Mapping[str, Answer],
-             labels: Mapping[str, Label], valid: Mapping[str, frozenset[str]]) -> list[Accuracy]:
-    """AC@1 and AC@3 per series, over all N cases (non-scored runs count 0)."""
-    cases = list(case_ids)
+def check_scoring_inputs(table: RunTable, cases: list[str], labels: Mapping[str, Label],
+                         valid: Mapping[str, frozenset[str]]) -> None:
+    """The checks every scoring function makes before it joins labels (metrics.md §2)."""
     table.check_primary_complete(cases)
     assert_labels_cover(cases, labels)
     absent = [c for c in cases if c not in valid]
@@ -101,23 +102,34 @@ def accuracy(table: RunTable, case_ids: Iterable[str], answers: Mapping[str, Ans
         raise JoinError(f"no valid-service set for {len(absent)} split case(s) (e.g. {absent[:3]}).")
     assert_labels_valid({c: labels[c] for c in cases}, valid)
 
+
+def row_credit(row: RunRow, answers: Mapping[str, Answer], labels: Mapping[str, Label],
+               valid: Mapping[str, frozenset[str]]) -> tuple[Credit, bool]:
+    """(credit, scored) of one primary row: the diagnosis it judges (any arm that carries a diagnosis)
+    or its own ranking (BARO, multi-source BARO, chance). `scored` is False for non-submitted runs
+    and for rankings that are not `ok`."""
+    label = labels[row.case_id]
+    if row.arm in ("baro", "baro_multisource", "chance"):
+        return ranker_credit(row, label), row.status == "ok"
+    if row.status != "submitted":
+        return AGENT_ZERO, False
+    ans = answers.get(row.run_id)
+    if ans is None:
+        raise JoinError(f"submitted run {row.run_id!r} (case {row.case_id!r}) has no parsed answer.")
+    return agent_credit(ans, label, valid[row.case_id]), True
+
+
+def accuracy(table: RunTable, case_ids: Iterable[str], answers: Mapping[str, Answer],
+             labels: Mapping[str, Label], valid: Mapping[str, frozenset[str]]) -> list[Accuracy]:
+    """AC@1 and AC@3 per series, over all N cases (non-scored runs count 0)."""
+    cases = list(case_ids)
+    check_scoring_inputs(table, cases, labels, valid)
+
     series: dict[tuple, list[tuple[RunRow, Credit, bool]]] = defaultdict(list)
     for row in table.primary():
         if row.arm not in SCORED_ARMS:
             continue
-        label = labels[row.case_id]
-        if row.arm == "agent_alone":
-            scored = row.status == "submitted"
-            if scored:
-                ans = answers.get(row.run_id)
-                if ans is None:
-                    raise JoinError(f"submitted run {row.run_id!r} (case {row.case_id!r}) has no parsed answer.")
-                credit = agent_credit(ans, label, valid[row.case_id])
-            else:
-                credit = AGENT_ZERO
-        else:
-            scored = row.status == "ok"
-            credit = ranker_credit(row, label)
+        credit, scored = row_credit(row, answers, labels, valid)
         series[(row.arm, row.model_key, row.variant)].append((row, credit, scored))
 
     out = []
