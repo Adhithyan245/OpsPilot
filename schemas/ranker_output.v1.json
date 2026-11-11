@@ -18,7 +18,7 @@
       "type": "string",
       "minLength": 1,
       "not": {"enum": ["ts", "front", "session", "queue", "loadgenerator"]},
-      "description": "A service name as in the store's cases.services. The five entities that are not services (ts, front, session, queue, loadgenerator; STORE_SCHEMA.md, Known data quirks) are never ranked. This exclusion list matches the store as of schema 1.0.0 (cases.services still lists these entities). When store v1.1.0 lands and cases.services no longer contains them, this list must be revisited and the schema version bumped, because it changes which records are valid."
+      "description": "A service name as in the store's cases.services. The five entities in the exclusion list (ts, front, session, queue, loadgenerator; STORE_SCHEMA.md, Known data quirks) are never ranked. Since store v1.1.0, cases.services already leaves out ts, front, session and queue in every case, and loadgenerator in RE3, so for those the list is a safety net. loadgenerator in RE2 is still in cases.services and is excluded by decision D-7 (Sonika's proposal, pending Pavani and team sign-off). Which services a ranker must list is set by the harness's valid_services (docs/eval/metrics.md section 2), not by this list. Changing the list changes which records are valid and needs a version bump."
     },
     "ranked_entry": {
       "type": "object",

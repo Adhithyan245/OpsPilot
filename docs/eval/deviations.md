@@ -1,0 +1,37 @@
+# Deviations from upstream methods and from the plan
+
+Owner: Sonika. Status: **DRAFT.** A deviation is a place where an arm, a metric or an input differs
+from what the upstream method (RCAEval, BARO) or the plan would do by default, and the difference could
+change a result. Each entry says what differs, why, where it is pinned, and who decided. Nothing here is
+a result.
+
+Entry IDs follow the team's existing numbering for the item. D-6 is the ID used in
+[docs/verifier/mmbaro_inputs.md](../verifier/mmbaro_inputs.md) §6. It is not the same series as
+`D1`–`D3` in [docs/DECISIONS.md](../DECISIONS.md).
+
+## D-6: multi-source BARO trace columns use Pavani's service alias
+
+| Field | Value |
+|---|---|
+| Arm affected | `baro_multisource` (verifier workstream, Rohit) |
+| Decided | 2026-11-10. Rohit proposed it; Pavani confirmed (mmbaro_inputs.md §6, HANDOFF_verifier.md) |
+| Upstream behaviour | RCAEval maps a column name to a service as the text before the first `_` (with `-db` removed). For the OB trace columns this gives `frontendservice`, which is not in `cases.services`, so the frontend's trace evidence would be dropped as an unknown service. |
+| Deviation | For **trace columns only**, a name in `mmbaro`'s `ranks` is matched on `trace_op_series.column_name` (raw) and mapped to a service through `trace_op_series.service`. That column has Pavani's alias applied: `frontendservice` → `frontend` (RE2-OB). Metric and log columns still use RCAEval's rule. |
+| How the alias is applied | A whole-name replacement: the service prefix is replaced only if it equals the alias key exactly (`pandas.Series.replace` with a dict, `src/opspilot/ingest/pipeline.py:175` and `:238`). Not a substring or regex replacement. `column_name` stays raw. |
+| Where the alias is configured | `configs/ingest.toml`, `[systems.service_aliases]`, `OB = { frontendservice = "frontend" }` |
+| Pinned in `configs/verifier.toml` | **Not yet.** At the time of writing `configs/verifier.toml` has only `[checks]` and no alias entry. The alias lives in `configs/ingest.toml`. `configs/verifier.toml` belongs to Rohit, so this file does not change it. Open item: Rohit to add the pin, or the team to confirm that `configs/ingest.toml` is the pin. |
+| Related, not part of D-6 | OB trace columns whose service is `health` or `traceservice` are never in `cases.services` (Pavani: 0 of 90 RE2-OB cases; Rohit has not inspected them), so the valid-services filter drops them. The valid-services question after store v1.1.0 is D-7 (open, Sonika). |
+| Why it matters to evaluation | Without the alias the frontend's trace evidence would not count towards the multi-source ranking, which could lower AC@k for cases where the frontend is the root cause. With it, the arm departs from RCAEval's published scoring on those columns. Report the arm as "multi-source BARO with D-6", never as unmodified RCAEval. |
+| Status | Not run. `mmbaro` has not been executed on any case (mmbaro_inputs.md §7). |
+
+## D-7: `loadgenerator` stays excluded from `valid_services` in RE2
+
+| Field | Value |
+|---|---|
+| Arms affected | All: agent answers, BARO and multi-source BARO rankings, chance, and the label check |
+| Decided | 2026-11-10, Sonika (owner of D-7 in mmbaro_inputs.md §6). Team sign-off pending. |
+| Default behaviour | From store v1.1.0, `cases.services` excludes `entity_type = 'network_group'` entities. `loadgenerator` is a `network_group` in RE3 OB and SS only. In RE2 it is a real pod and stays in `cases.services` (STORE_SCHEMA.md, Known data quirks). |
+| Deviation | `valid_services(case) = cases.services` minus an explicit exclusion list in `configs/eval.toml`. The list holds `loadgenerator`, so it is excluded in RE2 as well. |
+| Why | It is a load generator, not a service under diagnosis. The earlier rule (metrics.md §2) already excluded it, and no label in `labels/dev_labels.csv` names it. |
+| Pinned | `configs/eval.toml`, `[valid_services] exclude` (`RE2 = ["loadgenerator"]`, source comment "Sonika's proposal, pending Pavani and team sign-off (D-7)"). If the key is unset the harness fails and names D-7. `schemas/ranker_output.v1.json` keeps its deny list, which still names `loadgenerator`; the schema stays at 1.0.0 (PR #4, Sonika's, is unmerged) and only its description was reworded. Open question for Pavani on the other entities: sync_agenda.md item 50. Rohit's `mmbaro` wrapper must drop `loadgenerator` in RE2 too, because adapter D requires `ranked` to equal `valid_services` exactly (mmbaro_inputs.md §5 step 3 currently relies on `cases.services` membership alone). |
+| Not decided | Whether `frontend-external`, `PassthroughCluster`, `istio-init` and the cross-system containers are also excluded. Until decided they stay in `valid_services`. |

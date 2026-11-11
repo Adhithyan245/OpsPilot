@@ -39,5 +39,18 @@ class MixedVersionError(HarnessError):
     """More than one verifier_version or verifier_config_sha256 in one comparison (§8)."""
 
 
+class ConfigError(HarnessError):
+    """A value in configs/eval.toml that is present but malformed."""
+
+
+class ConfigUnsetError(ConfigError):
+    """A value the harness needs is not set in configs/eval.toml (still [TBD: team])."""
+
+
+class StoreVersionError(HarnessError):
+    """The evidence store is not the schema version the harness was written for, or it breaks a
+    rule the harness relies on (e.g. a network_group entity listed in cases.services)."""
+
+
 class IncompleteTableError(HarnessError):
     """The run table does not have exactly one primary row per case and arm (§10)."""

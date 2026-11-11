@@ -7,7 +7,6 @@ from opspilot.eval import adapters as ad
 from opspilot.eval import io
 from opspilot.eval.errors import (ChainError, DuplicateKeyError, IncompleteTableError, JoinError,
                                   MissingRecordError, MixedVersionError, RecordError)
-from opspilot.eval.ranker import valid_services
 from opspilot.eval.table import RunRow, RunTable
 
 from .eval_helpers import DEL, agent, clone, judge, load_joinable, ranker, verdict
@@ -336,7 +335,7 @@ def test_mixed_versions_stop_the_harness_listing_values():
 
 # ------------------------------------------------------------------ D. rankers
 
-VS = {"c1": valid_services(["a", "b", "c", "ts", "front"]), "c2": valid_services(["a", "b", "c"])}
+VS = {"c1": frozenset({"a", "b", "c"}), "c2": frozenset({"a", "b", "c"})}
 
 
 def test_ranker_rows_ok_tie_unscored_and_abstains():

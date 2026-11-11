@@ -1,17 +1,10 @@
 """Ranker-output rules (docs/eval/metrics.md §10): stored order and tie-aware AC@k credit.
 
 Moved unchanged from tests/test_ranker_output.py. Label-free except `ac_credit`, which takes the
-true service as an argument and is only called after the run table is built.
+true service as an argument and is only called after the run table is built. Valid services are
+derived from the store in `services.py`, not listed here.
 """
 from __future__ import annotations
-
-# Not services (STORE_SCHEMA.md "Known data quirks"); metrics.md §2 "Valid services".
-NON_SERVICE_ENTITIES = frozenset({"ts", "front", "session", "queue", "loadgenerator"})
-
-
-def valid_services(case_services) -> frozenset[str]:
-    """`valid_services = cases.services - {ts, front, session, queue, loadgenerator}` (§2)."""
-    return frozenset(case_services) - NON_SERVICE_ENTITIES
 
 
 def ranked_order_problems(record):

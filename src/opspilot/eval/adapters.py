@@ -385,8 +385,8 @@ def ranker_rows(ranker_records: Iterable[Record], case_ids: Iterable[str],
                 valid_services: Mapping[str, Iterable[str]], *, expected=None) -> list[RunRow]:
     """Adapter D.
 
-    `valid_services[case_id]` is the case's valid-service set (ranker.valid_services applied to
-    `cases.services`). `expected` is an optional iterable of (ranker, variant) pairs that must be
+    `valid_services[case_id]` is the case's valid-service set (`services.valid_services_by_case`,
+    read from the store). `expected` is an optional iterable of (ranker, variant) pairs that must be
     present for every case; by default the pairs seen in the input."""
     cases = list(case_ids)
     case_set = set(cases)
