@@ -17,3 +17,45 @@
 opspilot = ["check1", "check2", "check3"]
 # The BARO-agreement filter has one check (verdict record rule 6).
 baro_filter = ["baro_agreement"]
+
+# ---------------------------------------------------------------------------------------------
+# Onset detector (task 1.6), shared by check 2, check 3 and later check 4, so every onset is
+# measured the same way. Code: src/opspilot/verifier/onset.py. Doc: docs/verifier/CHECKS_2_3.md.
+# Every value is PROVISIONAL (Rohit, 2026-11-11): the plans mark thresholds [NEEDS]; they are
+# retuned on dev at task 2.9 and frozen at M2. Baselines are Pavani's B rows (window
+# [data_start, alert_ts - 30 s]). A point is anomalous by the first rule that applies:
+#   1. MAD > 0:              |x - median| / (mad_scale * MAD) > robust_z_k
+#   2. MAD = 0, p95 > p05:   x outside [p05 - band_margin * w, p95 + band_margin * w], w = p95 - p05
+#   3. MAD = 0, p95 = p05:   |x - median| > constant_min_abs_delta   (constant baseline)
+# A signal is never skipped. Onset = first point of the first run of persistence_points
+# consecutive anomalous points, searched in [baseline_end, alert_ts + search_end_after_alert_s].
+[onset]
+# Scales MAD to a standard deviation for normal data (the usual robust-z constant).
+mad_scale = 1.4826
+robust_z_k = 3.5
+band_margin = 0.5
+# 0 = any change from a constant baseline counts (guarded by persistence).
+constant_min_abs_delta = 0.0
+persistence_points = 5
+search_end_after_alert_s = 600
+
+# Check 4: propagation path, directed (task 2.1). Code: src/opspilot/verifier/check4.py.
+# PRE-GATE-1 PROTOTYPE: the plan puts task 2.1 after Gate 1 (Stage 2), and rule G1c may reorder or
+# change it. Built early at Rohit's request (2026-11-11). DRAFT definition
+# (check_definitions_draft.md "Check 4"); every value PROVISIONAL (Rohit, 2026-11-11).
+# Per-hop anomaly uses [onset] above through a stand-in detector (check4_onset_standin.py) until
+# the shared onset.py (checks 2-3, rohit/check2-3) is on dev; then the stand-in is deleted.
+[check4]
+# Edges that count. shared_host edges never count (plan: "using caller/callee direction from
+# spans"). entry_call is Train Ticket's untraced gateway call (Q4b, Rohit 2026-11-11: counts).
+edge_types = ["call", "entry_call"]
+# The claimed path runs root cause -> symptom, i.e. callee -> caller, so hop (a, b) needs an edge
+# src = b, dst = a (verifier_interfaces.md I1).
+direction = "dst_to_src"
+# path[0] must be root_cause.service and path[-1] must be cases.symptom_service (draft).
+require_endpoints = true
+# Which signals count for "the hop service shows an anomaly": every metric of the service that
+# has a metric baseline (B, signal_type 'metric'); an onset on any one counts (Rohit, 2026-11-11).
+hop_signals = "all_baselined_metrics"
+# Cases without traces (cases.has_traces = false, all Sock Shop): not applicable.
+no_traces = "abstain"
