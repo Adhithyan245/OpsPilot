@@ -101,9 +101,12 @@ changing values on this one case.
 ## Open points
 
 1. All definitions are DRAFT and all values provisional (team confirmation; task 2.9 tuning on dev).
-2. **Check 3 fails the correct `re2-tt-004` diagnosis** (above): left-censored symptom runs and
-   repeated samples, also after the `alert_ts - 15 s` start. Options for the team, not decided: skip
-   runs that start on the window's first point, or count distinct values or seconds for persistence.
+2. **Check 3 fails the correct `re2-tt-004` diagnosis**, because the symptom's `istio-latency-99` is
+   already elevated when the search window opens (see above; also after the `alert_ts - 15 s` start).
+   **Frozen for this case (Rohit, 2026-11-11):** no more changes to `[onset]` or check 3 based on
+   `re2-tt-004`. Candidate fixes, **to be evaluated on dev at task 2.9, not chosen now**:
+   (a) ignore runs that start on the window's first point; (b) distinct-value persistence (count
+   distinct values, not repeated samples).
 3. **Claimed signals only:** a correct diagnosis with no anomaly claim makes check 2 abstain.
 4. **Symptom signal names** come from one Train Ticket case. Online Boutique and Sock Shop names were
    not inspected, and Sock Shop has no istio metrics at all (no traces); there, check 3 would abstain.
