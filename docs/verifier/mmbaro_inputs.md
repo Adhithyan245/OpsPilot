@@ -193,7 +193,7 @@ So a wrapper can build `mmbaro`'s `data` dict from the store alone, and doesn't 
 - **`trace_op_series.service` applies the `configs/ingest.toml` service aliases** (RE2-OB:
   `frontendservice` → `frontend`); `column_name` stays raw. `mmbaro`'s `ranks` contain the raw names,
   so RCAEval's own rule (§5 step 1) would map them to `frontendservice`, which isn't in `services`.
-  See §5 step 3 and D-6.
+  **Decided (D-6):** the wrapper maps trace columns through `trace_op_series.service` (§5 step 3).
 - Template text (`cluster_info.json`) is not stored. `mmbaro` doesn't need it.
 
 **Poisoned variant (task 2.7) heads-up.** The released `logts.csv` was computed before any poisoning,
@@ -226,9 +226,15 @@ Steps common to both options:
    quirks": `loadgenerator` **stays** in `services` for RE2 (it is a real pod there), and a few other
    non-service entities stay too (`frontend-external`, `istio-init`, ...). Both are a
    `valid_services` question for Sonika (D-7). None of these appear in re2-tt-004's inputs.
-   **OB trace columns** (`frontendservice_...`): map them with `trace_op_series.service` (aliased to
-   `frontend`), not with RCAEval's rule, or the frontend's trace evidence is dropped as an unknown
-   service (D-6).
+   **Trace columns (decided, D-6):** step 1 does not apply to them. Match each trace name in `ranks`
+   on `trace_op_series.column_name` (the raw name), then take the service from
+   `trace_op_series.service`, which has the `configs/ingest.toml` alias applied (RE2-OB:
+   `frontendservice` → `frontend`). Otherwise the frontend's trace evidence would be dropped as an
+   unknown service. Metric and log columns still use step 1.
+   **OB health and `traceservice` columns:** the OB trace series also contain columns whose service
+   is `health` or `traceservice`. Per Pavani, neither is ever in `cases.services` (0 of 90 RE2-OB
+   cases), so this step drops them like any other non-service entity. (Her count; I've only
+   inspected re2-tt-004, so I haven't seen these columns myself.)
 4. `implementation = {package: "RCAEval", version: "1.12.0", function: "RCAEval.e2e.baro.mmbaro"}`,
    `ranker = "baro_multisource"`, `onset_ts = null`. `mmbaro` has no "no anomaly" outcome, so
    `status` is `ok` or `error` (an exception, or missing inputs).
@@ -254,7 +260,7 @@ surviving column (every column dropped as constant, §2.1 step 7) are absent fro
   the raw column order. Store v1.1.0 has it for all three sources (`col_order`,
   `simple_metrics_columns`).
 
-## 6. Decisions needed
+## 6. Decisions (open and decided)
 
 | ID | Question | Who |
 |---|---|---|
@@ -263,7 +269,7 @@ surviving column (every column dropped as constant, §2.1 step 7) are absent fro
 | D-3 | Fold `-db` containers into their service as RCAEval does, or not (SS); same question as Q7d | Rohit with Sonika (`valid_services`) |
 | D-4 | Poisoned variants: rebuild `logts` for them or not (§4) | Pavani and Sonika |
 | D-5 | ~~Accept, change or reject the tables in §4~~ **Done:** store v1.1.0 (kinds `G`, `O`) | Pavani |
-| D-6 | OB trace columns named `frontendservice_...`: map them to `frontend` with the store's alias (my proposal; it departs from RCAEval's own scoring, which would treat `frontendservice` as a separate, invalid service), or follow RCAEval | Rohit proposes the alias; Sonika to agree |
+| D-6 | **Decided 2026-11-10** (Pavani confirmed Rohit's proposal): match trace names in `ranks` on `trace_op_series.column_name` (raw), then map to the service through `trace_op_series.service` (alias applied: `frontendservice` → `frontend`). This departs from RCAEval's own scoring, which would treat `frontendservice` as a separate, invalid service (§5 step 3) | Rohit, Pavani |
 | D-7 | `valid_services` after store v1.1.0: is `loadgenerator` (still in RE2 `services`) a valid answer, and should `frontend-external`, `istio-init` and the cross-system containers be excluded too? Today metrics.md and `ranker_output.v1.json` exclude the five names only | Sonika |
 
 ## 7. Not verified
