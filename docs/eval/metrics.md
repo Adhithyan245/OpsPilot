@@ -411,6 +411,16 @@ are not used.
   ordering inside a tier therefore favours diagnoses to which every check applies. This is kept as decided
   (Q10) and is not changed in the code or the records; whether to keep it or to score passes over the
   applicable checks is an open team question (sync agenda item 52).
+  **Evidence from PR #16 (check 4, not yet in `[checks]`).** Once check 4 is added, a same-service diagnosis
+  (root cause = the symptom service) can reach at most `N − 2`: checks 3 and 4 both abstain as not
+  applicable. Every Sock Shop case has no traces, so check 4 always abstains there and **every Sock Shop
+  record has a ceiling of `N − 1`**. Pooled risk–coverage curves would then **mix systems with different
+  score ranges**: the same score means a different share of the checks that could have passed. This
+  strengthens the case for scoring **passes over the applicable checks** (option (b)); the team should
+  decide **before check 4 enters the `opspilot` arm**, because adding it changes `configs/verifier.toml`
+  and so the config hash (§8), and Stage 1 and later records are never mixed. *The Sock Shop no-traces
+  claim is taken from PR #16; it is not yet checked against the store (STORE_SCHEMA.md documents
+  `has_traces` as false for all Sock Shop cases, which is documentation, not a query of the data).*
 - A count is comparable across records only if the same checks appear in each. VERDICT_RECORD.md says
   `checks[]` "holds only the checks that actually ran". If a check can be left out of one record and not
   another, scores are not comparable. Either `checks[]` always lists every configured check (with
