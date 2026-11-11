@@ -168,10 +168,14 @@ class CaseTools:
             from opspilot.tools.backend import evidence_ids as evidence_ids_fn
         self._evidence_ids = evidence_ids_fn
         self.calls: list[ToolCallRecord] = []
+        self.shown_evidence_ids: set[str] = set()   # shown to the model outside tool calls (the alert)
 
     def alert(self) -> dict:
         """Incident alert + case metadata handed to the agent at the start (no labels)."""
-        return self.backend.get_alert(self.case_id)
+        result = self.backend.get_alert(self.case_id)
+        # The alert is shown to the model in its first message, so its evidence IDs count as seen.
+        self.shown_evidence_ids.update(self._evidence_ids(result))
+        return result
 
     def _dispatch(self, name: str, a: dict) -> dict:
         b, cid = self.backend, self.case_id
@@ -221,4 +225,4 @@ class CaseTools:
 
     def seen_evidence_ids(self) -> set[str]:
         """Every evidence ID any tool call returned in this run."""
-        return {e for c in self.calls for e in c.evidence_ids}
+        return {e for c in self.calls for e in c.evidence_ids} | self.shown_evidence_ids

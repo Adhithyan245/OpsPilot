@@ -284,7 +284,8 @@ Bootstrap 95% CIs on all of these:
   Feature branches off `dev` are fine.
 - **`main` is locked.** Nobody pushes to it directly. The only way in is a PR **from `dev`**,
   approved and merged by Adhi. A CI check fails any PR into `main` from another branch.
-- Never force-push or delete `dev` or `main`.
+- `dev` has no branch rules: anyone on the team can push to it (decision D4). Still, never
+  force-push or delete `dev`; others build on it. `main` is enforced by GitHub.
 - **No AI co-author lines.** Commits and PRs must not name an AI tool as co-author
   (no `Co-Authored-By: Claude …`, no "Generated with Claude Code"). See decision D2.
   After cloning, run `git config core.hooksPath .githooks` once; the hook strips those lines.
