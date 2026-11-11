@@ -61,7 +61,7 @@ to it.
 
 | Rule | Decides | Measurable condition | Outcome | Thresholds |
 |---|---|---|---|---|
-| **G1a** | Lead research question | **Agreement rate** on the 30-case pilot: the share of pilot cases where the OpsPilot prototype and the BARO-agreement filter reach the same accept decision. "Same" means both `accept`, or both not `accept` (`reject`, `not_sure` and `abstain` are treated alike), on the attempt-1 `verdict_record` (`arm = opspilot` and `arm = baro_filter`, `variant` null; metrics.md §4). The condition holds if agreement ≥ 90%. | If it holds: strengthen checks 4, 5 and 7 first, then re-measure. If agreement **persists** (definition below): switch to Alternative A (the check-ablation study). | 90% is the plan's own figure. "Persists": **the re-measured agreement rate is still ≥ 90%** on the disjoint set (definition in §2), `[TBD: team sign-off]`. A separate, labelled proposal (P2, §2) adds a precision-difference CI with **proposed default `ε = 5` percentage points**, `[TBD: team sign-off]`. Which model's diagnoses the pilot uses: `[TBD: team]`. |
+| **G1a** | Lead research question | **Agreement rate** on the 30-case pilot: the share of **submitted attempt-1 diagnoses** in the pilot on which the OpsPilot prototype and the BARO-agreement filter reach the same accept decision. A pilot case with no submitted diagnosis (any non-submitted agent status, or no agent record) has no verdict from either arm: it is **not in the rate** and is **reported separately as a count** (`agreement.g1a_agreement`), so the denominator can be below 30. "Same" means both `accept`, or both not `accept` (`reject` and `not_sure` are treated alike), on the attempt-1 `verdict_record` (`arm = opspilot` and `arm = baro_filter`, `variant` null; metrics.md §4). The condition holds if agreement ≥ 90%. | If it holds: strengthen checks 4, 5 and 7 first, then re-measure. If agreement **persists** (definition below): switch to Alternative A (the check-ablation study). | 90% is the plan's own figure. "Persists": **the re-measured agreement rate is still ≥ 90%** on the disjoint set (definition in §2), `[TBD: team sign-off]`. A separate, labelled proposal (P2, §2) adds a precision-difference CI with **proposed default `ε = 5` percentage points**, `[TBD: team sign-off]`. Which model's diagnoses the pilot uses: `[TBD: team]`. |
 | **G1b** | Lead research question | **Wrong-but-confident rate** of the best frontier model on the sweep: (number of runs with `status = submitted`, `correct_i = 0` and `root_cause.confidence ≥ τ`) / `N`. The best model is the one with the highest AC@1 (metrics.md §2) on the sweep (a proposal, see the note below). The condition holds if the rate is below the threshold. | If it holds: RQ3 (cost) and RQ2 (poisoning) lead. If not, this rule changes nothing; the plan names no other outcome. | Rate threshold: `[TBD: team]` (plan: `[NEEDS]`). Confidence cut-off: **proposed `τ = 0.8`** (the condition is `confidence ≥ 0.8`), `[TBD: team sign-off]`. Tie between models on AC@1: lower cost wins (§3, tier 3), `[TBD: team sign-off]`. |
 | **G1c** | Check build order | Always applies. From the failure-mode coding of wrong sweep runs (task 1.8), count the wrong runs per coded failure mode, and map each failure mode to the check that would catch it. Order the checks by descending count. | Build the checks in that order. | The failure-mode taxonomy and the mode → check mapping are not written yet (task 1.8, Sonika): `[TBD: team]`. Sample size of coded wrong runs: `[TBD: team]`. Tie-break between equal counts: `[TBD: team]`. |
 | **G1d** | Main-study models | Always applies. **Top model**: the highest AC@1 on the sweep (a proposal, see the "Best" and "top" note). **Second model**: among the roster models whose AC@1 is within `δ` points of the top model's, the one with the lowest cost per case on the sweep, where **cost per case = total spend / `N`** per `model_key`, from the agent cost log only, joined to saved records (definition in §2, G1d note). AC@1 over all `N`, non-submitted runs counted wrong. A tie on the top model's AC@1 goes to the lower cost per case (§3, tier 3). | Main-study models are the top model plus the second model. | `δ`: **proposed `δ = 5` AC@1 percentage points** (a model qualifies if its AC@1 ≥ the top model's AC@1 − 5 points, inclusive), `[TBD: team sign-off]` (plan: `[NEEDS]`). Behaviour if no other model is within `δ`: `[TBD: team]`. Only frozen-roster models are eligible (CLAUDE.md §5, task 1.3). |
@@ -72,9 +72,9 @@ to it.
 
 - **G1a, "persists" (proposal, `[TBD: team sign-off]`).** The **main reading is the plan's own metric**:
   after checks 4, 5 and 7 have been strengthened, the **agreement rate is re-measured on the disjoint
-  re-measurement set** (below), with the same definition as the pilot's (the G1a row: share of cases where
-  the OpsPilot verdict record and the BARO-filter verdict record both `accept` or both do not, attempt 1,
-  `repeat` 1, `variant` null). Agreement **persists** if the re-measured rate is **still ≥ 90%**, the plan's
+  re-measurement set** (below), with the same definition as the pilot's (the G1a row: share of submitted
+  attempt-1 diagnoses on which the OpsPilot verdict record and the BARO-filter verdict record both `accept` or
+  both do not, `repeat` 1, `variant` null; non-submitted cases are counted separately). Agreement **persists** if the re-measured rate is **still ≥ 90%**, the plan's
   threshold. The re-measurement set has about 30 cases, so the rate moves in steps of about 3.3 points.
   - *Separate, labelled proposal P2 (not the plan's metric; `[TBD: team sign-off]`).* A precision-difference
     criterion can be reported alongside, and the team may adopt it as extra evidence: agreement is read as
@@ -110,14 +110,14 @@ to it.
     decides between a smaller subset, fewer cases used for strengthening, or not judging "persists" by
     this rule. No substitute is used silently, and the re-measurement is not run on strengthening cases to
     fill the gap. The held-out test split is not an option (CLAUDE.md §7.1).
-  - *If the agreement rate cannot be computed* (for example fewer usable re-measurement cases than the
+  - *If the agreement rate cannot be computed* (for example fewer submitted re-measurement diagnoses than the
     minimum size), "persists" is **not** judged silently: the record says so and the team decides (§3,
     Tier 1, point 1).
   - *Not sure* and *abstain* are not accepts, as in the agreement rate above.
   - **This definition, `ε`, the metric and the re-measurement protocol must be signed off before the
     pilot (task 1.7) runs.** Fixing them afterwards would let the outcome shape the criterion.
-- **G1a.** A rate of exactly 90% counts as holding (both for the first run and for "persists"), as the plan says "≥ 90%". With 30 cases the rate moves
-  in steps of 3.3 points. The prototype at Gate 1 has fewer checks than the final verifier, so agreement is
+- **G1a.** A rate of exactly 90% counts as holding (both for the first run and for "persists"), as the plan says "≥ 90%". With 30 submitted diagnoses the rate moves
+  in steps of 3.3 points (in larger steps if some are not submitted). The prototype at Gate 1 has fewer checks than the final verifier, so agreement is
   a statement about the prototype only (metrics.md §8: curves and scores are compared only within one
   verifier version).
 - **"Best" and "top" model (proposal, `[TBD: team sign-off]`).** The plan says "best frontier model" (G1b)

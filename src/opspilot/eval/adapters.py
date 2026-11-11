@@ -454,7 +454,7 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
 
     have = {(v.arm, v.run_id, v.attempt) for v in verdicts if v.variant is None}
     for r in runs:                                                                        # R5 completeness
-        if r.attempt == 1 and r.status == "submitted":
+        if r.attempt == 1 and r.repeat == 1 and r.status == "submitted":    # the main analysis only
             for arm in arms:
                 if (arm, r.run_id, 1) not in have:
                     raise MissingRecordError(f"no {arm!r} verdict record for submitted diagnosis {r.run_id!r} "
@@ -491,6 +491,7 @@ def ranker_rows(ranker_records: Iterable[Record], case_ids: Iterable[str],
     cases = list(case_ids)
     case_set = set(cases)
     seen: dict[tuple, Record] = {}
+    run_ids: dict[str, Record] = {}
     rows: list[RunRow] = []
     for rec in ranker_records:
         problems = schema_problems("ranker_output.v1.json", rec.data)
@@ -505,6 +506,10 @@ def ranker_rows(ranker_records: Iterable[Record], case_ids: Iterable[str],
             raise DuplicateKeyError(f"duplicate ranker output for (case_id, ranker, variant) {k}: "
                                     f"{seen[k].source} and {rec.source}.")
         seen[k] = rec
+        rid = d["run_id"]
+        if rid in run_ids:                  # run_id is unique per (case_id, ranker, variant) in one input set
+            raise DuplicateKeyError(f"duplicate ranker run_id {rid!r}: {run_ids[rid].source} and {rec.source}.")
+        run_ids[rid] = rec
         status, ranked = d["status"], d["ranked"]
         if status == "ok":
             if case not in valid_services:

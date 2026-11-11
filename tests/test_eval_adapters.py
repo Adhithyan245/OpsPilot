@@ -362,6 +362,23 @@ def test_ranker_variant_is_its_own_series():
         ad.ranker_rows([ranker("c1"), ranker("c2"), ranker("c1", variant="baro_onset")], CASES, VS)
 
 
+@pytest.mark.parametrize("entity", ["ts", "front", "session", "queue", "loadgenerator"])
+def test_entities_outside_valid_services_are_refused_by_the_harness(entity):
+    # the schema accepts the name (tests/test_ranker_output.py); the exact-set rule refuses it
+    with pytest.raises(RecordError, match=rf"extra \['{entity}'\]"):
+        ad.ranker_rows([ranker("c1", services=(entity, "b", "c"), scores=(1, .5, .4)), ranker("c2")], CASES, VS)
+
+
+def test_ranker_run_id_is_unique_within_one_input_set():
+    a, b = ranker("c1", run_id="same", source="a.json"), ranker("c2", run_id="same", source="b.json")
+    with pytest.raises(DuplicateKeyError, match=r"duplicate ranker run_id 'same'.*a\.json.*b\.json"):
+        ad.ranker_rows([a, b], CASES, VS)
+    # the same run_id on a different ranker or variant is also a repeat: it must be unique in the whole set
+    c = ranker("c1", ranker_name="baro_multisource", run_id="same", source="c.json")
+    with pytest.raises(DuplicateKeyError, match="duplicate ranker run_id"):
+        ad.ranker_rows([a, c], CASES, VS, expected=[("baro", None)])
+
+
 def test_ranker_errors():
     good = [ranker("c1"), ranker("c2")]
     with pytest.raises(MissingRecordError, match="no 'baro'"):
@@ -386,7 +403,7 @@ def test_ranker_errors():
         ad.ranker_rows([ranker("c1", scores=(None, 0.9, 0.5)), good[1]], CASES, VS)
     with pytest.raises(JoinError, match="no valid-service list"):
         ad.ranker_rows(good, CASES, {"c1": VS["c1"]})
-    with pytest.raises(RecordError, match="fails ranker_output"):                # non-service entity in ranked
+    with pytest.raises(RecordError, match="exactly the case's valid services"):  # entity outside valid_services
         ad.ranker_rows([ranker("c1", services=("ts", "b", "c"), scores=(1, .5, .4)), good[1]], CASES, VS)
 
 
@@ -452,3 +469,34 @@ def test_joinable_breakages_are_caught(joinable):
         ad.verdict_rows([v1, clone(v2, versions__verifier_version="9.9"), vb], runs, case)
     with pytest.raises(JoinError):                               # judge points at a run that is not there
         ad.judge_rows([clone(j["judge_run.json"], judged_run_id="gone")], runs, case)
+
+
+# ---------------------------------------------------------------- completeness is checked for attempt 1 only
+
+def test_r5_and_judge_completeness_apply_to_attempt_1_only():
+    a1, a2 = agent("c1", attempt=1), agent("c1", attempt=2)
+    runs = ad.parse_agent_runs([a1, a2])
+    # records and judge runs for attempt 1 only: attempt 2 is not required to have any
+    rows = ad.verdict_rows([verdict(a1)], runs, ["c1"], arms=["opspilot"])
+    assert [r.attempt for r in rows] == [1]
+    assert [r.attempt for r in ad.judge_rows([judge(a1)], runs, ["c1"])] == [1]
+    # but a missing attempt-1 record or judge run is an error
+    with pytest.raises(MissingRecordError, match="no 'opspilot' verdict record"):
+        ad.verdict_rows([], runs, ["c1"], arms=["opspilot"])
+    with pytest.raises(MissingRecordError, match="no judge run"):
+        ad.judge_rows([], runs, ["c1"], judge_model_keys=["j1"])
+
+
+def test_completeness_is_for_repeat_1_only_for_verdict_records_and_judges():
+    # metrics.md R5: both checks are for attempt 1 and repeat 1 (the main analysis)
+    r1, r2 = agent("c1", repeat=1), agent("c1", repeat=2)
+    runs = ad.parse_agent_runs([r1, r2])
+    assert len(ad.judge_rows([judge(r1)], runs, ["c1"])) == 1                  # repeat 2 needs no judge run
+    rows = ad.verdict_rows([verdict(r1)], runs, ["c1"], arms=["opspilot"])     # nor a verdict record
+    assert [(r.repeat, r.attempt) for r in rows] == [(1, 1)]
+    # a record for the repeat, if there is one, is read and kept in the table (the main analysis skips it)
+    both = ad.verdict_rows([verdict(r1), verdict(r2)], runs, ["c1"], arms=["opspilot"])
+    assert sorted(r.repeat for r in both) == [1, 2]
+    # but a missing repeat-1 record is still an error
+    with pytest.raises(MissingRecordError, match="no 'opspilot' verdict record"):
+        ad.verdict_rows([verdict(r2)], runs, ["c1"], arms=["opspilot"])

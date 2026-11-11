@@ -44,11 +44,17 @@ def test_unsorted_ranking_is_caught():
     assert ranked_order_problems(bad)
 
 
-@pytest.mark.parametrize("entity", ["ts", "front", "session", "queue", "loadgenerator"])
-def test_non_service_entities_rejected(entity):
-    bad = copy.deepcopy(EXAMPLE)
-    bad["ranked"][0]["service"] = entity
-    assert errors(bad)
+def test_schema_has_no_service_name_list():
+    """Valid services come from the store plus the D-7 key in configs/eval.toml, not from the schema:
+    any non-empty name passes here, and the harness (adapter D) refuses the ones outside valid_services."""
+    assert "enum" not in SCHEMA["$defs"]["service"] and "not" not in SCHEMA["$defs"]["service"]
+    for name in ("ts", "front", "session", "queue", "loadgenerator", "any-name"):
+        rec = copy.deepcopy(EXAMPLE)
+        rec["ranked"][0]["service"] = name
+        assert errors(rec) == []
+    rec = copy.deepcopy(EXAMPLE)
+    rec["ranked"][0]["service"] = ""
+    assert errors(rec)                                  # still a non-empty string
 
 
 @pytest.mark.parametrize("ranker", ["baro", "baro_multisource"])

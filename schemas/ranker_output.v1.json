@@ -17,8 +17,7 @@
     "service": {
       "type": "string",
       "minLength": 1,
-      "not": {"enum": ["ts", "front", "session", "queue", "loadgenerator"]},
-      "description": "A service name as in the store's cases.services. The five entities in the exclusion list (ts, front, session, queue, loadgenerator; STORE_SCHEMA.md, Known data quirks) are never ranked. Since store v1.1.0, cases.services already leaves out ts, front, session and queue in every case, and loadgenerator in RE3, so for those the list is a safety net. loadgenerator in RE2 is still in cases.services and is excluded by decision D-7 (Sonika's proposal, pending Pavani and team sign-off). Which services a ranker must list is set by the harness's valid_services (docs/eval/metrics.md section 2), not by this list. Changing the list changes which records are valid and needs a version bump."
+      "description": "A service name as in the store's cases.services. The schema checks only that it is a non-empty string. Which names are valid comes from the store plus the D-7 exclusions (configs/eval.toml, [valid_services] exclude), not from this schema: the harness requires `ranked` to be exactly the case's valid services and stops on anything else, so an entity outside them (for example loadgenerator in RE2) is refused there. This file has no list of excluded names."
     },
     "ranked_entry": {
       "type": "object",
@@ -28,7 +27,7 @@
         "service": {"$ref": "#/$defs/service"},
         "score": {
           "type": ["number", "null"],
-          "description": "The service's score: its best column's score (the maximum over the service's metric columns). Higher means more likely to be the root cause. Scale is ranker-specific; only the order and equality are used. Null means unscored: allowed only for entries placed after every scored entry, in service-name order, and (for ranker baro_multisource) for all entries at once, which is a rank-only ranking (see `ranked`). The harness never counts a null-score entry as a hit in a ranking that has any scored entry."
+          "description": "The service's score: its best column's score (the maximum over the service's metric columns). Higher means more likely to be the root cause. Scale is ranker-specific; only the order and equality are used. The score is used as written by the producer: the harness does not round, rescale or re-rank it, and equal values are ties. Any rounding (for example to a fixed number of significant digits before sorting) is the producer's and is already reflected in the stored order. Null means unscored: allowed only for entries placed after every scored entry, in service-name order, and (for ranker baro_multisource) for all entries at once, which is a rank-only ranking (see `ranked`). The harness never counts a null-score entry as a hit in a ranking that has any scored entry."
         }
       }
     }
@@ -39,7 +38,7 @@
     "run_id": {
       "type": "string",
       "minLength": 1,
-      "description": "Identifier of this ranker run, produced by the ranker code (not by the harness). Unique per record."
+      "description": "Identifier of this ranker run, produced by the ranker code (not by the harness). Unique per (case_id, ranker, variant) within one input set: no two records share a run_id, and the harness stops on a repeated run_id or a repeated (case_id, ranker, variant)."
     },
     "ranker": {
       "type": "string",
@@ -65,7 +64,7 @@
     "ranked": {
       "type": "array",
       "items": {"$ref": "#/$defs/ranked_entry"},
-      "description": "Every candidate service of the case (cases.services minus the five non-service entities), each once. Scored entries come first, sorted by score descending, ties broken by service name ascending (byte order). Unscored entries (score null) come after all scored entries, in service-name order. If every entry is unscored (ranker baro_multisource only), the list is the ranker's own order and position is the rank. Position in the list is the rank (index 0 = rank 1). Must be empty when status is 'error' and non-empty when status is 'ok'."
+      "description": "Every candidate service of the case (the case's valid services: the store's cases.services minus the dataset's exclusions in configs/eval.toml, decision D-7), each once. Scored entries come first, sorted by score descending, ties broken by service name ascending (byte order). Unscored entries (score null) come after all scored entries, in service-name order. If every entry is unscored (ranker baro_multisource only), the list is the ranker's own order and position is the rank. Position in the list is the rank (index 0 = rank 1). Must be empty when status is 'error' and non-empty when status is 'ok'."
     },
     "onset_ts": {
       "oneOf": [{"$ref": "#/$defs/utc_timestamp"}, {"type": "null"}],
