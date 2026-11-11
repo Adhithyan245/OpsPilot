@@ -53,7 +53,7 @@ rename_substrings = { "_latency-90" = "_latency" }
 tie_break = "score_desc_name_asc"
 # Q7a: agreement = BARO's top-1 service equals the diagnosis's root_cause.service, exact string
 # match. top1_scope: the top-1 is the first service in BARO's service ranking that is a valid
-# service of the case ([baro.valid_services] below), i.e. rank 1 of the ranker output.
+# service of the case (see the valid_services table below), i.e. rank 1 of the ranker output.
 agreement_rule = "top1_exact"
 top1_scope = "valid_services"
 # Q7d: database containers (ts-order-mongo, ...) are not folded into their service.
@@ -66,16 +66,17 @@ top_tie = "abstain"
 verdict_map = { pass = "accept", fail = "reject", abstain = "not_sure" }
 
 [baro.valid_services]
-# Which entities count as services, for the ranker output's `ranked` list and the filter's top-1.
-# valid_services(case) = cases.services - exclude[dataset] - non_service_entities.
-# exclude: a copy of Sonika's proposed configs/eval.toml [valid_services] exclude (D-7, Sonika's
-# proposal on sonika/harness 663182e, pending Pavani and team sign-off; not on dev). Kept equal
-# to hers so her harness's check "ranked == valid_services" holds.
+# Which entities count as services: the ranker output's `ranked` must list exactly these, and the
+# filter's top-1 is the first BARO service among them.
+# valid_services(case) = cases.services (store v1.1.0, which already leaves out network_group
+# entities) minus exclude[dataset].
+# PINNED COPY of Sonika's rule in configs/eval.toml [valid_services] (decision D-7, Sonika's
+# proposal, pending Pavani and team sign-off; on sonika/harness, not on dev yet). Same pattern as
+# the D-6b alias pin: our config hash covers it, and the BARO wrapper refuses to run if `exclude`
+# differs from eval.toml's. Until eval.toml is on dev the wrapper reads it directly (or the copy
+# given with --eval-config); switch to Sonika's helper once it lands on dev.
+source = "cases.services"
 exclude = { RE2 = ["loadgenerator"], RE3 = [] }
-# The deny list in Sonika's schemas/ranker_output.v1.json v1.0.0 (sonika/week1, PR #4, not on
-# dev): these names may never appear in a ranker record. Since store v1.1.0 most are already out
-# of cases.services (docs/data/STORE_SCHEMA.md, I10); here they are a safety net.
-non_service_entities = ["ts", "front", "session", "queue", "loadgenerator"]
 
 # A copy of configs/ingest.toml [systems.service_aliases] (Pavani's), so our config hash covers
 # the alias (decision D-6b, docs/verifier/mmbaro_inputs.md §4). The BARO wrappers refuse to run if

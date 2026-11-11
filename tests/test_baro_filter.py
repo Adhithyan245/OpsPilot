@@ -37,11 +37,21 @@ except ImportError:
     HAVE_RCAEVAL = False
 needs_rcaeval = pytest.mark.skipif(not HAVE_RCAEVAL, reason="RCAEval not installed (pip install -e '.[baro]')")
 RANKER_SCHEMA = ROOT / "schemas" / "ranker_output.v1.json"   # Sonika's, on sonika/week1 (PR #4)
+# Sonika's configs/eval.toml [valid_services] exclude (D-7), copied from sonika/harness f032123.
+# Her file isn't on dev yet; once it is, the tests compare against the real file instead.
+SONIKA_EXCLUDE = {"RE2": ["loadgenerator"], "RE3": []}
+HAVE_EVAL_TOML = B.EVAL_CONFIG_PATH.is_file()
+
+
+def _load_cfg(**kw):
+    if HAVE_EVAL_TOML:
+        return B.load_baro_config(**kw)
+    return B.load_baro_config(eval_exclude=kw.pop("eval_exclude", SONIKA_EXCLUDE), **kw)
 
 
 @pytest.fixture(scope="module")
 def cfg():
-    return B.load_baro_config()
+    return _load_cfg()
 
 
 def _fixture(name):
@@ -81,7 +91,8 @@ def test_committed_config_loads(cfg):
     assert cfg.config_sha256 == config_hash(CONFIG_PATH)
     assert cfg.half_rows == 600            # 20 minutes, RCAEval STANDARD_LENGTH
     assert cfg.verdict_for("pass") == "accept" and cfg.verdict_for("fail") == "reject"
-    assert cfg.excluded_for("RE2") >= {"loadgenerator"}
+    assert cfg.excluded_for("RE2") == {"loadgenerator"} and cfg.excluded_for("RE3") == frozenset()
+    assert cfg.valid_services_source == "cases.services"
 
 
 @pytest.mark.parametrize("old, new, fragment", [
@@ -97,13 +108,58 @@ def test_unimplemented_config_values_are_refused(tmp_path, old, new, fragment):
     p = tmp_path / "verifier.toml"
     p.write_text(text.replace(old, new), encoding="utf-8")
     with pytest.raises(B.BaroConfigError, match=fragment):
-        B.load_baro_config(p)
+        B.load_baro_config(p, eval_exclude=SONIKA_EXCLUDE)
+
+
+@pytest.mark.parametrize("old, new, fragment", [
+    ('source = "cases.services"', 'source = "metrics.entity"', "source"),
+    ('exclude = { RE2 = ["loadgenerator"], RE3 = [] }',
+     'exclude = { RE2 = ["loadgenerator"], RE3 = [] }\nnon_service_entities = ["ts"]', "exactly `source` and `exclude`"),
+])
+def test_valid_services_section_is_checked(tmp_path, old, new, fragment):
+    text = CONFIG_PATH.read_text(encoding="utf-8")
+    assert old in text
+    p = tmp_path / "verifier.toml"
+    p.write_text(text.replace(old, new), encoding="utf-8")
+    with pytest.raises(B.BaroConfigError, match=fragment):
+        B.load_baro_config(p, eval_exclude=SONIKA_EXCLUDE)
+
+
+def _eval_toml(tmp_path, exclude_line):
+    p = tmp_path / "eval.toml"
+    p.write_text(f"[store]\nschema_version = \"1.1.0\"\n\n[valid_services]\n{exclude_line}\n", encoding="utf-8")
+    return p
+
+
+def test_valid_services_copy_matches_eval_toml(tmp_path):
+    same = _eval_toml(tmp_path, 'exclude = { RE3 = [], RE2 = ["loadgenerator"] }')
+    assert B.load_baro_config(eval_config_path=same).excluded_for("RE2") == {"loadgenerator"}
+
+
+@pytest.mark.parametrize("line", [
+    'exclude = { RE2 = [], RE3 = [] }',
+    'exclude = { RE2 = ["loadgenerator", "istio-init"], RE3 = [] }',
+    'exclude = { RE2 = ["loadgenerator"] }',
+])
+def test_valid_services_copy_differs_from_eval_toml(tmp_path, line):
+    with pytest.raises(B.BaroConfigError, match="differs from Sonika's configs/eval.toml"):
+        B.load_baro_config(eval_config_path=_eval_toml(tmp_path, line))
+
+
+def test_missing_eval_toml_is_refused(tmp_path):
+    with pytest.raises(B.BaroConfigError, match="not on dev yet; refusing to run"):
+        B.load_baro_config(eval_config_path=tmp_path / "no-such-eval.toml")
+
+
+@pytest.mark.skipif(not HAVE_EVAL_TOML, reason="Sonika's configs/eval.toml is not on this branch yet")
+def test_committed_copy_matches_committed_eval_toml():
+    B.load_baro_config()
 
 
 def test_alias_copy_must_match_ingest(cfg):
     with pytest.raises(B.BaroConfigError, match="differs from configs/ingest.toml"):
-        B.load_baro_config(ingest_aliases={"OB": {"frontendservice": "front"}})
-    B.load_baro_config(ingest_aliases=ingest_config.SERVICE_ALIASES)
+        _load_cfg(ingest_aliases={"OB": {"frontendservice": "front"}})
+    _load_cfg(ingest_aliases=ingest_config.SERVICE_ALIASES)
 
 
 def test_missing_dataset_in_exclude_is_refused(cfg):
@@ -163,7 +219,9 @@ def test_service_ranking_best_column_and_flag():
 
 
 def test_valid_services(cfg):
-    assert B.valid_services(["b", "a", "loadgenerator", "ts"], "RE2", cfg) == ["a", "b"]
+    # D-7: cases.services minus the dataset's exclusions only; no hard-coded deny list.
+    assert B.valid_services(["b", "a", "loadgenerator"], "RE2", cfg) == ["a", "b"]
+    assert B.valid_services(["b", "a", "loadgenerator"], "RE3", cfg) == ["a", "b", "loadgenerator"]
 
 
 def test_rank_frame_abstains_when_one_side_is_empty(cfg):
@@ -281,12 +339,12 @@ def test_agent_run_status_and_attempts(cfg):
         run = json.load(fh)
     r = _ranking(cfg, [("ts-order-service", "ts-order-service_diskio", 9.0)])
     with pytest.raises(BaroFilterError, match="previous_run_id"):
-        record_from_agent_run(run, r)
-    rec = record_from_agent_run(run, r, previous_run_id="example-agent-run-a1")
+        record_from_agent_run(run, r, cfg=cfg)
+    rec = record_from_agent_run(run, r, previous_run_id="example-agent-run-a1", cfg=cfg)
     assert rec["diagnosis"]["attempt"] == 2 and rec["verdict"] == "accept"
     run = dict(run, status="refused", diagnosis=None)
     with pytest.raises(BaroFilterError, match="no verdict record"):
-        record_from_agent_run(run, r, previous_run_id="example-agent-run-a1")
+        record_from_agent_run(run, r, previous_run_id="example-agent-run-a1", cfg=cfg)
 
 
 # ---------------------------------------------------------------- dev only, one case
@@ -315,6 +373,13 @@ def test_ranker_output_order_and_nulls(cfg):
     assert out["status"] == "ok" and out["onset_ts"] is None and out["ranker"] == "baro"
     assert out["versions"]["config_sha256"] == cfg.config_sha256
     assert out["run_id"] == f"baro-{CASE}-{cfg.config_sha256[:12]}"
+
+
+def test_ranker_output_must_equal_valid_services(cfg):
+    r = _ranking(cfg, [("a", "a_x", 1.0)], valid=["a", "b"])
+    r["valid_services"] = ["a", "b", "b"]          # a duplicated valid service can't be listed exactly
+    with pytest.raises(ValueError, match="exactly"):
+        B.to_ranker_output(r)
 
 
 def test_ranker_output_error_when_ranking_abstained(cfg):

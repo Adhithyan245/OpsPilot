@@ -117,7 +117,7 @@ def baro_filter_record(*, case_id: str, run_id: str, attempt: int, model_id: str
 
 
 def record_from_agent_run(run: dict, ranking: dict, *, previous_run_id: str | None = None,
-                          config_path: Path = CONFIG_PATH) -> dict:
+                          cfg: BaroConfig | None = None, config_path: Path = CONFIG_PATH) -> dict:
     """From Adhi's agent run record. Only status 'submitted' runs carry a diagnosis; how the harness
     counts other runs is open (for Sonika), so they are refused here rather than guessed."""
     if run.get("record_type") != "agent_run":
@@ -131,4 +131,4 @@ def record_from_agent_run(run: dict, ranking: dict, *, previous_run_id: str | No
         case_id=run["case_id"], run_id=run["run_id"], attempt=run["attempt"], model_id=run["model_id"],
         previous_run_id=previous_run_id if run["attempt"] > 1 else None,
         diagnosis_schema_version=run["diagnosis_schema_version"], diagnosis=run["diagnosis"],
-        ranking=ranking, config_path=config_path)
+        ranking=ranking, cfg=cfg, config_path=config_path)

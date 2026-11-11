@@ -14,7 +14,7 @@ change. See §0 for what was built and where it departs from the rest of this pa
 | Settings (all PROVISIONAL, each with its source) | `configs/verifier.toml [baro]`, `[baro.valid_services]`, `[service_aliases]` |
 | BARO ranking for one case (§3), saved ranking (§6), ranker output in Sonika's format | `src/opspilot/verifier/baro.py` |
 | `baro_agreement` check and the `baro_filter` verdict record (§5) | `src/opspilot/verifier/baro_filter.py` |
-| CLI, one case per call | `python -m opspilot.verifier baro --case <dev case> [--run <agent run> \| --diagnosis <file> --run-id .. --model-id ..]` |
+| CLI, one case per call | `python -m opspilot.verifier baro --case <dev case> [--run <agent run> \| --diagnosis <file> --run-id .. --model-id ..] [--eval-config <Sonika's eval.toml>]` |
 | Tests | `tests/test_baro_filter.py` |
 | Dependency | `pyproject.toml` extra `baro` (`RCAEval==1.12.0`, `scikit-learn`, `requests`, `tqdm`) |
 
@@ -29,14 +29,21 @@ identical output apart from `produced_at`. About 1.2 s end to end, including imp
 
 **Where the build departs from the rest of this page:**
 
-- **Valid services, not five hard-coded names.** §1 (a) and §5 say "remove `ts, front, session,
-  queue, loadgenerator`". The build uses `valid_services = cases.services − exclude[dataset] −
-  non_service_entities` (`[baro.valid_services]`). `exclude` copies Sonika's proposed
-  `configs/eval.toml [valid_services]` (D-7, on `sonika/harness` `663182e`, not on dev:
-  `RE2 = ["loadgenerator"]`, `RE3 = []`). `non_service_entities` is the deny list in her
-  `ranker_output.v1.json`. The filter's top-1 is the first BARO service in that set, which is rank 1
-  of the ranker output. Since store v1.1.0, `cases.services` already leaves out `network_group`
-  entities (I10).
+- **Valid services: Sonika's D-7 rule, pinned (not five hard-coded names).** §1 (a) and §5 say
+  "remove `ts, front, session, queue, loadgenerator`". The build uses D-7 (Sonika, provisional,
+  pending Pavani and team sign-off): **valid services = `cases.services` in store v1.1.0 (which
+  already leaves out `network_group` entities), minus `loadgenerator` for RE2 cases.** In
+  `configs/verifier.toml`: `[baro.valid_services]` with `source = "cases.services"` and
+  `exclude = { RE2 = ["loadgenerator"], RE3 = [] }`. It is a **pinned copy** of Sonika's
+  `configs/eval.toml [valid_services]` rule, using the same pattern as the D-6b alias check: our config
+  hash covers it, and the wrapper **refuses to run if the copy differs from her file**. Her helper
+  (`opspilot.eval.config` / `services.valid_services_by_case`) isn't on dev, so the wrapper **reads
+  `configs/eval.toml` directly** for now. Her file isn't on dev either, so until it lands the
+  wrapper refuses unless given `--eval-config <copy of hers>`. **Switch to her helper once it is on
+  dev.** No deny list: an earlier draft of this build also removed the five names. **`ranked` must
+  equal the valid services exactly**, and `to_ranker_output` raises otherwise. The filter's top-1
+  is the first BARO service among them (rank 1 of the ranker output). On `re2-tt-004` the 68 valid
+  services equal what her `valid_services_by_case()` returns (`sonika/harness` `f032123`).
 - **Ranker output in Sonika's format, unscored services as `score: null`.** Her
   `schemas/ranker_output.v1.json` (`sonika/week1` `1f5d2e3`, last changed `9aa4707`, PR #4, not on
   dev) requires every valid service in `ranked`, with unscored ones last in name order, and

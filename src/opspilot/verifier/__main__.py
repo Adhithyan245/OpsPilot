@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .baro import (
     DEFAULT_OUT_ROOT,
+    EVAL_CONFIG_PATH,
     load_baro_config,
     out_dir,
     run_baro,
@@ -39,7 +40,7 @@ def cmd_baro(a: argparse.Namespace) -> int:
         sys.exit("--diagnosis needs --run-id and --model-id (and they need --diagnosis)")
     if a.run and a.diagnosis:
         sys.exit("give --run or --diagnosis, not both")
-    cfg = load_baro_config()
+    cfg = load_baro_config(eval_config_path=Path(a.eval_config))
     ranking = run_baro(a.case, cfg=cfg)
     d = out_dir(cfg, Path(a.out_root))
     p_rank = save_json(ranking, d / f"{a.case}.json")
@@ -55,7 +56,7 @@ def cmd_baro(a: argparse.Namespace) -> int:
         run = _load(a.run)
         if run.get("case_id") != a.case:
             sys.exit(f"--run is for {run.get('case_id')!r}, not {a.case!r}")
-        rec = record_from_agent_run(run, ranking, previous_run_id=a.previous_run_id)
+        rec = record_from_agent_run(run, ranking, previous_run_id=a.previous_run_id, cfg=cfg)
     elif a.diagnosis:
         diag = _load(a.diagnosis)
         if a.attempt > 1 and not a.previous_run_id:
@@ -84,6 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--attempt", type=int, default=1)
     b.add_argument("--previous-run-id")
     b.add_argument("--out-root", default=str(DEFAULT_OUT_ROOT))
+    b.add_argument("--eval-config", default=str(EVAL_CONFIG_PATH),
+                   help="Sonika's configs/eval.toml, compared with [baro.valid_services] (D-7). Until it is "
+                        "on dev, point this at a copy of hers; switch to her helper once it lands")
     b.set_defaults(fn=cmd_baro)
     a = ap.parse_args(argv)
     return a.fn(a)

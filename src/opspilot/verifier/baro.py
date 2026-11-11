@@ -35,10 +35,13 @@ from .record import CONFIG_PATH, PROJECT_ROOT, config_hash, utc_now
 
 # Version of this wrapper (the code that prepares BARO's input and writes the ranking and the
 # ranker output). Not RCAEval's version, which is in the config. Bump on any behaviour change.
-RANKER_VERSION = "0.1.0"
+RANKER_VERSION = "0.2.0"   # 0.2.0: valid services = pinned D-7 rule (no deny list)
 RANKING_FORMAT_VERSION = "0.1.0"   # the format-neutral ranking file (plan §6)
 RANKER_OUTPUT_SCHEMA_VERSION = "1.0.0"   # Sonika's schemas/ranker_output.v1.json (sonika/week1)
 DEFAULT_OUT_ROOT = PROJECT_ROOT / "data" / "baro"
+# Sonika's evaluation config (D-7 valid-services rule). On sonika/harness, not on dev yet: read it
+# directly until her helper is on dev, then switch to it (opspilot.eval.config / services).
+EVAL_CONFIG_PATH = PROJECT_ROOT / "configs" / "eval.toml"
 
 # The values the code implements. Anything else in the config stops the run (fail closed).
 _IMPLEMENTED = {
@@ -52,12 +55,14 @@ _IMPLEMENTED = {
     "fold_db_containers": {False},
     "top_tie": {"abstain"},
 }
+_VALID_SERVICES_SOURCES = {"cases.services"}
 _VERDICTS = {"accept", "reject", "not_sure"}
 
 
 class BaroConfigError(ValueError):
-    """configs/verifier.toml [baro] is missing a key, has an unimplemented value, or its alias copy
-    differs from configs/ingest.toml."""
+    """configs/verifier.toml [baro] is missing a key, has an unimplemented value, or one of its
+    pinned copies differs from the original (alias: configs/ingest.toml, D-6b; valid services:
+    configs/eval.toml, D-7)."""
 
 
 class BaroEnvironmentError(RuntimeError):
@@ -80,8 +85,8 @@ class BaroConfig:
     fold_db_containers: bool
     top_tie: str
     verdict_map: tuple[tuple[str, str], ...]
+    valid_services_source: str
     exclude: tuple[tuple[str, tuple[str, ...]], ...]
-    non_service_entities: tuple[str, ...]
     service_aliases: tuple[tuple[str, tuple[tuple[str, str], ...]], ...]
     config_sha256: str
 
@@ -96,16 +101,50 @@ class BaroConfig:
         ex = dict(self.exclude)
         if dataset not in ex:
             raise BaroConfigError(f"[baro.valid_services] exclude has no entry for dataset {dataset!r}")
-        return frozenset(ex[dataset]) | frozenset(self.non_service_entities)
+        return frozenset(ex[dataset])
 
     @property
     def implementation_block(self) -> dict[str, str]:
         return {"package": self.package, "version": self.rcaeval_version, "function": self.implementation}
 
 
-def load_baro_config(path: Path = CONFIG_PATH, *, ingest_aliases: dict | None = None) -> BaroConfig:
-    """Read and check the BARO settings. `ingest_aliases` defaults to what ingestion loads
-    (opspilot.ingest.config.SERVICE_ALIASES); the copy in verifier.toml must equal it (D-6b)."""
+def _normalise_exclude(table) -> dict[str, list[str]] | None:
+    if not isinstance(table, dict):
+        return None
+    out = {}
+    for k, v in table.items():
+        if not (isinstance(v, list) and all(isinstance(n, str) and n for n in v)):
+            return None
+        out[k] = sorted(v)
+    return out
+
+
+def eval_valid_services_exclude(eval_config_path: Path = EVAL_CONFIG_PATH) -> dict[str, list[str]]:
+    """Sonika's `[valid_services] exclude` from configs/eval.toml, read directly.
+    TODO: switch to her helper (opspilot.eval.config.EvalConfig.valid_services_exclusions) once it
+    is on dev; reading the file is a stop-gap while it is only on sonika/harness."""
+    p = Path(eval_config_path)
+    if not p.is_file():
+        raise BaroConfigError(
+            f"{p} not found. The BARO wrapper checks its [baro.valid_services] copy against Sonika's "
+            "configs/eval.toml [valid_services] (D-7), which is not on dev yet; refusing to run. Pass "
+            "--eval-config <path to her eval.toml> (e.g. exported from sonika/harness) until it lands.")
+    with open(p, "rb") as fh:
+        doc = tomllib.load(fh)
+    ex = _normalise_exclude((doc.get("valid_services") or {}).get("exclude"))
+    if ex is None:
+        raise BaroConfigError(f"{p}: [valid_services] exclude is missing or not a table of name lists")
+    return ex
+
+
+def load_baro_config(path: Path = CONFIG_PATH, *, ingest_aliases: dict | None = None,
+                     eval_config_path: Path = EVAL_CONFIG_PATH,
+                     eval_exclude: dict | None = None) -> BaroConfig:
+    """Read and check the BARO settings. Two pinned copies are compared with their originals and
+    the load refuses if either differs: `[service_aliases]` with what ingestion loads
+    (opspilot.ingest.config.SERVICE_ALIASES; D-6b), and `[baro.valid_services] exclude` with
+    Sonika's configs/eval.toml `[valid_services] exclude` (D-7). `eval_exclude` overrides reading
+    eval.toml (tests only)."""
     with open(path, "rb") as fh:
         doc = tomllib.load(fh)
     b = doc.get("baro")
@@ -130,9 +169,13 @@ def load_baro_config(path: Path = CONFIG_PATH, *, ingest_aliases: dict | None = 
     elif vm["fail"] == "accept":
         errs.append("[baro].verdict_map: a failed agreement can never be accepted")
     vs = b["valid_services"]
-    if not (isinstance(vs, dict) and isinstance(vs.get("exclude"), dict)
-            and isinstance(vs.get("non_service_entities"), list)):
-        errs.append("[baro.valid_services] needs `exclude` (table) and `non_service_entities` (list)")
+    if not (isinstance(vs, dict) and _normalise_exclude(vs.get("exclude")) is not None):
+        errs.append("[baro.valid_services] needs `exclude` (a table of dataset -> list of names)")
+    elif set(vs) != {"source", "exclude"}:
+        errs.append(f"[baro.valid_services] must have exactly `source` and `exclude`, got {sorted(vs)}")
+    elif vs["source"] not in _VALID_SERVICES_SOURCES:
+        errs.append(f"[baro.valid_services] source = {vs['source']!r} is not implemented "
+                    f"(implemented: {sorted(_VALID_SERVICES_SOURCES)})")
     if not isinstance(b["drop_column_suffixes"], list) or not isinstance(b["rename_substrings"], dict):
         errs.append("[baro].drop_column_suffixes must be a list and rename_substrings a table")
     aliases = doc.get("service_aliases")
@@ -149,6 +192,12 @@ def load_baro_config(path: Path = CONFIG_PATH, *, ingest_aliases: dict | None = 
             f"{path}: [service_aliases] {aliases!r} differs from configs/ingest.toml "
             f"[systems.service_aliases] {ingest_aliases!r}. Update both files together and bump "
             f"RANKER_VERSION (decision D-6b); refusing to run.")
+    theirs = eval_exclude if eval_exclude is not None else eval_valid_services_exclude(eval_config_path)
+    if _normalise_exclude(vs["exclude"]) != _normalise_exclude(theirs):
+        raise BaroConfigError(
+            f"{path}: [baro.valid_services] exclude {vs['exclude']!r} differs from Sonika's configs/eval.toml "
+            f"[valid_services] exclude {theirs!r}. Update both together and bump RANKER_VERSION "
+            f"(decision D-7); refusing to run.")
 
     return BaroConfig(
         source_table=b["source_table"], package=b["package"], rcaeval_version=b["rcaeval_version"],
@@ -158,8 +207,8 @@ def load_baro_config(path: Path = CONFIG_PATH, *, ingest_aliases: dict | None = 
         tie_break=b["tie_break"], agreement_rule=b["agreement_rule"], top1_scope=b["top1_scope"],
         fold_db_containers=b["fold_db_containers"], top_tie=b["top_tie"],
         verdict_map=tuple(sorted(vm.items())),
+        valid_services_source=vs["source"],
         exclude=tuple(sorted((k, tuple(v)) for k, v in vs["exclude"].items())),
-        non_service_entities=tuple(vs["non_service_entities"]),
         service_aliases=tuple(sorted((k, tuple(sorted(v.items()))) for k, v in aliases.items())),
         config_sha256=config_hash(path),
     )
@@ -441,7 +490,8 @@ def load_ranking(path: Path) -> dict:
 def to_ranker_output(ranking: dict) -> dict:
     """Sonika's ranker_output v1.0.0 (schemas/ranker_output.v1.json on sonika/week1, PR #4).
 
-    `ranked` = every valid service of the case, each once: scored services first by (score
+    `ranked` = exactly the case's valid services (D-7: cases.services minus [baro.valid_services]
+    exclude), each once, checked before returning: scored services first by (score
     descending, name ascending); services BARO did not score after them, score null, by name.
     Her schema requires this (null scores in `ranked`); a separate `unscored` list was discussed
     and is an open point for her, not implemented. A ranking that abstained is status 'error'.
@@ -469,6 +519,11 @@ def to_ranker_output(ranking: dict) -> dict:
         rec.update(status="error", ranked=[], error_reason=ranking["reason"])
     elif not scored:
         rec.update(status="error", ranked=[], error_reason="BARO scored no valid service of the case")
+    if rec["status"] == "ok":
+        got = [e["service"] for e in rec["ranked"]]
+        if len(got) != len(set(got)) or set(got) != valid or len(got) != len(ranking["valid_services"]):
+            raise ValueError(f"ranked must equal the case's valid services exactly (D-7): ranked {sorted(got)}, "
+                             f"valid {sorted(ranking['valid_services'])}")
     return rec
 
 
