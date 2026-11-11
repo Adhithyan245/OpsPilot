@@ -140,14 +140,39 @@ def test_shared_host_never_counts(cfg):
     assert r.status == "fail"
 
 
-@pytest.mark.parametrize("path, root, fragment", [
-    (["other", "front"], "root", "not root_cause.service"),
-    (["root", "mid"], "root", "not the symptom service"),
-])
-def test_endpoints(cfg, path, root, fragment):
-    edges = _edges(("front", "other"), ("mid", "root"))
-    r = check4(_diag(path, root=root), CASE_OK, edges, _hop({}), cfg)
-    assert r.status == "fail" and fragment in r.reason
+@pytest.mark.parametrize("path, root", [(["other", "front"], "root"), (["root", "mid"], "root")])
+def test_partial_path_alone_is_context_and_abstains(cfg, path, root):
+    """Adhi's PR #16 point 5: only full paths (root cause -> symptom) are judged."""
+    r = check4(_diag(path, root=root), CASE_OK, _edges(("front", "other"), ("mid", "root")), _hop({}), cfg)
+    assert r.status == "abstain" and "partial path claim(s) c1 not judged" in r.reason
+    assert r.missing_evidence == ["a propagation_path claim from root to front"]
+
+
+def _path_claim(cid, path):
+    return {"claim_id": cid, "type": "propagation_path", "service": path[0], "path": list(path),
+            "statement": "s", "evidence_ids": [f"{CASE}/E/1"]}
+
+
+def test_bad_partial_path_does_not_fail_a_good_full_path(cfg):
+    d = _diag(["root", "front"], extra=[_path_claim("c2", ["root", "nowhere"])])
+    r = check4(d, CASE_OK, _edges(("front", "root")), _hop({}), cfg)
+    assert r.status == "pass" and "partial path claim(s) c2 not judged" in r.reason
+
+
+def test_every_full_path_is_judged(cfg):
+    d = _diag(["root", "front"], extra=[_path_claim("c2", ["root", "mid", "front"])])
+    r = check4(d, CASE_OK, _edges(("front", "root")), _hop({}), cfg)      # c2's hops have no edges
+    assert r.status == "fail" and "c2: hop root -> mid" in r.reason
+
+
+def test_root_cause_is_the_symptom_is_not_applicable(cfg):
+    """Adhi's point 1: no path to judge; abstain without missing evidence, with or without a path claim."""
+    def boom(s):
+        raise AssertionError("no hop should be evaluated")
+    with_path = check4(_diag(["front", "x"], root="front"), CASE_OK, [], boom, cfg)
+    no_path = check4(dict(_diag(["front", "x"], root="front"), claims=[]), CASE_OK, [], boom, cfg)
+    for r in (with_path, no_path):
+        assert r.status == "abstain" and "not applicable" in r.reason and r.missing_evidence == []
 
 
 def test_non_anomalous_hop_fails(cfg):
@@ -203,8 +228,8 @@ def test_standin_persistence_and_window(ocfg):
     hi = 100.0
     pts = [(T0 + timedelta(seconds=i), v, f"{CASE}/M/{i}") for i, v in
            enumerate([hi, hi, hi, hi, 10.0, hi, hi, hi, hi, hi, hi, hi, hi, hi])]
-    onset, eids = S.detect_onset(pts, _b(), T0, T0 + timedelta(seconds=60), ocfg)
-    assert onset == T0 + timedelta(seconds=5)              # the first run of 4 is too short
+    onset, eids, cut_off = S.detect_onset(pts, _b(), T0, T0 + timedelta(seconds=60), ocfg)
+    assert onset == T0 + timedelta(seconds=5) and not cut_off   # the first run of 4 is too short
     assert eids[0] == f"{CASE}/B/1" and len(eids) == 1 + ocfg.persistence_points
     assert S.detect_onset(pts, _b(), T0, T0 + timedelta(seconds=8), ocfg) is None   # run cut by the window
     gap = [(t, None if i == 7 else v, e) for i, (t, v, e) in enumerate(pts)]   # a missing value breaks the run
@@ -225,10 +250,13 @@ def _load(name):
 
 
 @needs_case
-def test_correct_fixture_passes(cfg):
+def test_correct_fixture_observed(cfg):
+    """OBSERVATION, not an expectation (Adhi's point 6): the result depends on the provisional [onset]
+    settings and will change when they are retuned at task 2.9. Only the edges are asserted."""
     r = run_check4(CASE, _load("correct"), cfg=cfg)
-    assert r.status == "pass", r.reason
-    assert f"{CASE}/E/64" in r.evidence_ids_used                # entry_call ts-ui-dashboard -> ts-order-service
+    assert r.status in {"pass", "abstain", "fail"}
+    assert f"{CASE}/E/64" in r.evidence_ids_used or r.status == "abstain"   # entry_call ts-ui-dashboard -> ts-order-service
+    assert "no call/entry_call edge" not in r.reason
 
 
 @needs_case
@@ -247,3 +275,104 @@ def test_standin_is_deterministic(cfg, ocfg):
     a = run_check4(CASE, _load("correct"), cfg=cfg, onset_cfg=ocfg)
     b = run_check4(CASE, _load("correct"), cfg=dataclasses.replace(cfg), onset_cfg=ocfg)
     assert a == b
+
+
+# ---------------------------------------------------------------- stand-in aligned with onset.py (PR #15)
+
+
+def test_cut_off_run_is_flagged(ocfg):
+    hi = 100.0
+    pts = [(T0 + timedelta(seconds=i), hi, f"{CASE}/M/{i}") for i in range(8)]
+    onset, _, cut_off = S.detect_onset(pts, _b(), T0, T0 + timedelta(seconds=60), ocfg)
+    assert onset == T0 and cut_off           # anomalous from the window's first point: true onset unknown
+
+
+@pytest.fixture
+def mem_con():
+    """In-memory DuckDB with only the columns the stand-in reads (logic test, not benchmark data)."""
+    import duckdb
+    con = duckdb.connect()
+    con.execute("SET TimeZone='UTC'")
+    con.execute("CREATE TABLE baselines (case_id VARCHAR, entity VARCHAR, signal_type VARCHAR, signal VARCHAR, "
+                "median DOUBLE, mad DOUBLE, p05 DOUBLE, p95 DOUBLE, evidence_id VARCHAR)")
+    con.execute("CREATE TABLE metrics (case_id VARCHAR, seq BIGINT, ts TIMESTAMPTZ, entity VARCHAR, "
+                "entity_type VARCHAR, metric VARCHAR, value DOUBLE, evidence_id VARCHAR)")
+    return con
+
+
+def _put(con, signal, values, *, mad=1.0, start=0, step=1, entity="svc"):
+    con.execute("INSERT INTO baselines VALUES (?, ?, 'metric', ?, 10, ?, 8, 12, ?)",
+                [CASE, entity, signal, mad, f"{CASE}/B/{signal}"])
+    for i, v in enumerate(values):
+        con.execute("INSERT INTO metrics VALUES (?, ?, ?, ?, 'service', ?, ?, ?)",
+                    [CASE, i, T0 + timedelta(seconds=start + i * step), entity, signal, v, f"{CASE}/M/{signal}-{i}"])
+
+
+ALERT = T0 + timedelta(seconds=15)           # window = [alert - 15 s, alert + 600 s] = [T0, ...]
+
+
+def test_standin_cut_off_is_missing_evidence(mem_con, ocfg):
+    _put(mem_con, "lat", [100.0] * 10)                      # anomalous from the window's first point
+    h = S.service_onset(mem_con, CASE, "svc", ALERT, ocfg, ["lat"])
+    assert h["status"] == "no_data" and "cut off at window start" in h["missing"][0]
+
+
+def test_standin_real_onset_beats_a_cut_off_one(mem_con, ocfg):
+    _put(mem_con, "lat", [100.0] * 10)
+    _put(mem_con, "err", [10.0, 10.0] + [100.0] * 8)
+    h = S.service_onset(mem_con, CASE, "svc", ALERT, ocfg, ["lat", "err"])
+    assert h["status"] == "anomalous" and h["signal"] == "err" and len(h["missing"]) == 1
+
+
+def test_standin_null_baseline_statistic_is_missing_evidence(mem_con, ocfg):
+    _put(mem_con, "lat", [100.0] * 10, mad=None)
+    h = S.service_onset(mem_con, CASE, "svc", ALERT, ocfg, ["lat"])
+    assert h["status"] == "no_data" and "NULL or non-finite ['mad']" in h["missing"][0]
+
+
+def test_standin_quiet_signals_are_normal(mem_con, ocfg):
+    _put(mem_con, "lat", [10.0] * 10)
+    h = S.service_onset(mem_con, CASE, "svc", ALERT, ocfg, ["lat"])
+    assert h["status"] == "normal" and h["missing"] == []
+
+
+def test_standin_points_at_one_timestamp_keep_seq_order(mem_con, ocfg):
+    # Five anomalous points share each timestamp; the run's evidence IDs follow seq order.
+    _put(mem_con, "lat", [10.0, 10.0] + [100.0] * 5, step=0, start=5)
+    pts = mem_con.execute("SELECT ts, value, evidence_id FROM metrics ORDER BY ts, seq").fetchall()
+    _, eids, _ = S.detect_onset(pts, _b(), T0, T0 + timedelta(seconds=60), ocfg)
+    assert eids[1:] == [f"{CASE}/M/lat-{i}" for i in range(2, 7)]
+
+
+def test_robust_z_k_must_be_positive(tmp_path):
+    text = CONFIG_PATH.read_text(encoding="utf-8")
+    p = tmp_path / "v.toml"
+    p.write_text(text.replace("robust_z_k = 3.5", "robust_z_k = 0"), encoding="utf-8")
+    with pytest.raises(S.OnsetConfigError, match="robust_z_k must be a number > 0"):
+        S.load_onset_config(p)
+
+
+# ---------------------------------------------------------------- bad runs (Adhi's point 4)
+
+
+def test_invalid_diagnosis_is_refused(cfg):
+    d = _load("correct")
+    for c in d["claims"]:
+        if c["type"] == "propagation_path":
+            del c["path"]
+    with pytest.raises(ValueError, match="invalid diagnosis"):
+        run_check4(CASE, d, cfg=cfg)
+
+
+def test_cli_refuses_a_run_without_diagnosis(tmp_path, capsys):
+    from opspilot.verifier.check4 import main
+    run = tmp_path / "run.json"
+    run.write_text(json.dumps({"record_type": "agent_run", "run_id": "r1", "status": "cost_limit", "diagnosis": None}))
+    assert main(["--case", CASE, "--diagnosis", str(run)]) == 2
+    assert "no diagnosis; nothing to check" in capsys.readouterr().err
+
+
+def test_case_missing_from_store_abstains(cfg, mem_con):
+    mem_con.execute("CREATE TABLE cases (case_id VARCHAR, has_traces BOOLEAN, symptom_service VARCHAR, alert_ts TIMESTAMPTZ)")
+    r = run_check4(CASE, _load("correct"), con=mem_con, cfg=cfg)
+    assert r.status == "abstain" and r.missing_evidence == [f"case {CASE} in the evidence store"]

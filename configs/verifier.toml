@@ -71,6 +71,9 @@ hop_signals = ["istio-latency-50", "istio-latency-90", "istio-latency-95", "isti
 root_cause_claimed_signals = true
 # Cases without traces (cases.has_traces = false, all Sock Shop): not applicable.
 no_traces = "abstain"
+# Root cause = symptom service: not applicable (no path to judge; the agent prompt, v0.3.0, says
+# to give no path claim then). Same as check 3. Adhi's PR #16 review, point 1; Rohit, 2026-11-11.
+same_service = "abstain"
 
 # BARO-agreement filter (task 1.6) and the single-source BARO ranking it reads.
 # Plan: docs/verifier/baro_filter_plan.md. Code: src/opspilot/verifier/baro.py, baro_filter.py.
