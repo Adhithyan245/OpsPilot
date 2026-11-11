@@ -17,3 +17,27 @@
 opspilot = ["check1", "check2", "check3"]
 # The BARO-agreement filter has one check (verdict record rule 6).
 baro_filter = ["baro_agreement"]
+
+# Verdict router (task 2.3, docs/PROJECT_PLAN.md §3: "Router (Accept / Reject / Not sure); retry
+# loop capped at 2"). PROVISIONAL: Rohit's answers to Q8 (mapping) and Q9 (retry cap),
+# 2026-11-10, for the team to confirm (docs/verifier/ROUTER.md). Tuned and frozen by M2 at the
+# latest. The rules are applied in a fixed order, first match wins:
+#   1. any check "fail"                                   -> on_fail
+#   2. any check "abstain" with missing_evidence          -> on_abstain_missing
+#   3. checks "abstain" with no missing_evidence          -> on_abstain_not_applicable
+#      ("neutral" = ignored, so the remaining checks decide)
+#   4. otherwise (every remaining check passes)           -> on_all_pass,
+#      unless accept_requires_pass and no check passed (score 0) -> "not_sure"
+[router]
+# Q9, provisional: "capped at 2" read as 2 retries = 3 attempts at most.
+max_retries = 2
+# Q8, provisional: only rejected attempts go back to the agent ("reject-and-retry loop",
+# PROJECT_PLAN §2 Should tier). not_sure and accept are always final.
+send_back = ["reject"]
+on_fail = "reject"
+on_abstain_missing = "not_sure"
+on_abstain_not_applicable = "neutral"
+on_all_pass = "accept"
+# Provisional (Rohit, 2026-11-10): an accept needs at least one passing check, so a record where
+# every check abstains as not applicable (score 0) is not_sure, not accept.
+accept_requires_pass = true
