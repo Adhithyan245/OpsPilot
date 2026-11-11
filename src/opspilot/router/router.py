@@ -30,6 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from opspilot.verifier.record import (
     CONFIG_PATH,
@@ -41,6 +42,9 @@ from opspilot.verifier.record import (
     union_missing_evidence,
     utc_now,
 )
+
+if TYPE_CHECKING:
+    from opspilot.audit.log import AuditLog
 
 VERDICTS: tuple[str, ...] = ("accept", "reject", "not_sure")
 NEUTRAL = "neutral"
@@ -213,34 +217,57 @@ Verify = Callable[[dict], list[CheckResult] | list[dict]]
 
 
 def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
-                   config_path: Path = CONFIG_PATH) -> list[VerdictRecord]:
+                   config_path: Path = CONFIG_PATH, audit: AuditLog | None = None) -> list[VerdictRecord]:
     """Reject-and-retry loop for ONE case. Returns one verdict record per verified attempt, in
     order, linked by diagnosis.previous_run_id; the last one is 'final'.
 
     diagnose(attempt, feedback, previous_diagnosis) -> agent run record (e.g. a wrapper around
         opspilot.agent.loop.run_agent(..., attempt=, feedback=, previous_diagnosis=)).
     verify(run_record) -> the attempt's check results, one per configured check.
+    audit: optional opspilot.audit.AuditLog for this case. With it, every attempt, check result,
+        verdict and retry is logged, each original record is written to <root>/records, and the
+        config is archived under its hash, so scripts/replay.py can rebuild the records.
 
     An attempt whose run record has no diagnosis (status other than 'submitted') ends the loop
     without a verdict record; its status stays in the agent run record."""
     if not isinstance(case_id, str) or not case_id:
         raise ValueError("run_retry_loop handles exactly one case_id (a non-empty string)")
+    if audit is not None:
+        if audit.case_id != case_id:
+            raise ValueError(f"audit log is for case {audit.case_id!r}, not {case_id!r}")
+        if Path(audit.config_path).resolve() != Path(config_path).resolve():
+            raise ValueError("audit log and loop must use the same verifier config file")
     cfg = load_router_config(config_path)
+    if audit is not None:
+        audit.loop_start(cfg)
     records: list[VerdictRecord] = []
     feedback: str | None = None
     previous_diagnosis: dict | None = None
     previous_run_id: str | None = None
+    end_reason = "final"
     for attempt in range(1, cfg.max_attempts + 1):
         run = diagnose(attempt, feedback, previous_diagnosis)
         if run.get("case_id") != case_id or run.get("attempt") != attempt:
             raise ValueError(f"diagnose returned case {run.get('case_id')!r} attempt {run.get('attempt')!r}, "
                              f"expected {case_id!r} attempt {attempt}")
+        if audit is not None:
+            audit.attempt(run, previous_run_id, feedback)
         if run.get("status") != "submitted" or run.get("diagnosis") is None:
+            end_reason = "no_diagnosis"
             break
-        rec = make_record(run, verify(run), previous_run_id=previous_run_id, cfg=cfg,
+        checks = verify(run)
+        if audit is not None:
+            audit.checks(attempt, checks)
+        rec = make_record(run, checks, previous_run_id=previous_run_id, cfg=cfg,
                           config_path=config_path)
         records.append(rec)
+        if audit is not None:
+            audit.write_record(rec)
         if rec.router.action == "final":
             break
         feedback, previous_diagnosis, previous_run_id = rec.router.feedback, run["diagnosis"], run["run_id"]
+        if audit is not None:
+            audit.retry(attempt + 1, feedback)
+    if audit is not None:
+        audit.loop_end(end_reason, len(records))
     return records

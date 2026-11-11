@@ -50,7 +50,7 @@ cfg = load_router_config()                       # configs/verifier.toml [router
 decide_verdict(checks, cfg)                      # -> "accept" | "reject" | "not_sure"
 route(checks, attempt, cfg)                      # -> RouteDecision(verdict, Router(action, feedback))
 make_record(run_record, checks, previous_run_id=None)   # -> VerdictRecord v1.1.0, validated
-run_retry_loop(case_id, diagnose, verify)        # -> [VerdictRecord, ...], one per attempt
+run_retry_loop(case_id, diagnose, verify, audit=None)  # -> [VerdictRecord, ...], one per attempt
 ```
 
 - `checks` are `CheckResult`s or plain dicts, one per configured check (rule 9 is checked when
@@ -62,6 +62,9 @@ run_retry_loop(case_id, diagnose, verify)        # -> [VerdictRecord, ...], one 
   injected, so the router never calls a model itself. Attempt *n*'s record links to attempt
   *n − 1* through `diagnosis.previous_run_id`. A run without a diagnosis (status other than
   `submitted`) ends the loop with no verdict record for that attempt.
+- `audit=opspilot.audit.AuditLog(case_id)` logs every attempt, check result, verdict and retry,
+  writes the original records and archives the config, so `scripts/replay.py` can rebuild them
+  ([AUDIT_REPLAY.md](AUDIT_REPLAY.md), task 2.4, on `rohit/audit-replay`).
 - There is **no CLI and no multi-case driver**. One that runs several cases must first call
   Sonika's `load_reserved_case_ids()` and raise on any reserved case (rule V4); it waits until
   her helper is on dev.
