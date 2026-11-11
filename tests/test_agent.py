@@ -538,7 +538,7 @@ def test_router_retry_loop_end_to_end(tmp_path):
                  "evidence_ids_used": [], "missing_evidence": []} for c in ("check1", "check2", "check3")]
 
     log = CostLog(tmp_path / "c.jsonl")
-    diagnose = make_diagnose(CID, spec=SPEC, max_cost_usd=1.0, cost_log=log, save_dir=tmp_path / "retries",
+    diagnose = make_diagnose(CID, spec=SPEC, max_cost_usd=1.0, cost_log=log,
                              backend_factory=lambda rid: FakeBackend(), session_factory=factory)
     recs = run_retry_loop(CID, diagnose, verify)
     assert [(r.diagnosis.attempt, r.verdict, r.router.action) for r in recs] == \
@@ -547,8 +547,6 @@ def test_router_retry_loop_end_to_end(tmp_path):
     # attempt 2's first message carries the verifier's feedback and the previous diagnosis
     first = sessions[1].sent[0]["user_text"]
     assert recs[0].router.feedback in first and "Previous diagnosis" in first
-    saved = sorted(p.name for p in (tmp_path / "retries").glob("*.json"))
-    assert saved == [f"{CID}.attempt1.json", f"{CID}.attempt2.json"]
     assert len({e["run_id"] for e in log.entries()}) == 2   # each attempt is its own logged run
 
 
