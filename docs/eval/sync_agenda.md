@@ -91,6 +91,7 @@ cases (D4), so no pilot list is needed first.
 | # | Item | Recommended default |
 |---|---|---|
 | 13 | Q10 sign-off (score = number of passed checks; tier, then score, then agent confidence) | Sign off; rows 26 and 27 are done in v1.1.0, verify |
+| 52 | **Scoring bias of the pass count (proposal: the team decides).** `score` = the number of passed checks (Q10), so a check that does not apply counts as not passed. Example: check 3 abstains with no missing item when the root cause is the symptom service. Such a diagnosis scores at most `N − 1` and ranks below the full-score accepts in the same tier (metrics.md §8). Options: (a) keep it, as decided; (b) score passes over the applicable checks, which needs the record to tell "does not apply" (an abstain with no missing item) from "could not run" (an abstain with missing evidence). The choice changes the order inside a tier only, not the verdicts | Keep (a) and disclose the bias, unless the team prefers (b); decide before the Gate 1 curves are read |
 | 14 | Service-only as the primary AC match; strict variant as sensitivity | Yes |
 | 15 | Bootstrap seed and chance seed, and the config file | Any fixed integers chosen at the meeting, recorded in `configs/eval.toml` (created; these keys are unset until decided) with a source comment; no convention claimed |
 | 16 | Coverage-matching tolerance | ±5 coverage points (one sweep case is 1.7 points) |

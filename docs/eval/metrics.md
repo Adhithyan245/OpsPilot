@@ -402,6 +402,13 @@ are not used.
   tier most of the ordering comes from the agent's confidence. That is why §6 adds the
   (tier, score)-only sensitivity curve.
 - The equal weighting of checks is a convention, not a measurement.
+- **Known scoring bias.** `score` counts passed checks, so a check that does not apply counts as not
+  passed. For example, check 3 abstains with no missing item when the root cause is the symptom service
+  (there is nothing for it to check). With `N` checks such a diagnosis can score at most `N − 1`, so within
+  the same verdict tier it ranks below the full-score accepts, although nothing was wrong or missing. The
+  ordering inside a tier therefore favours diagnoses to which every check applies. This is kept as decided
+  (Q10) and is not changed in the code or the records; whether to keep it or to score passes over the
+  applicable checks is an open team question (sync agenda item 52).
 - A count is comparable across records only if the same checks appear in each. VERDICT_RECORD.md says
   `checks[]` "holds only the checks that actually ran". If a check can be left out of one record and not
   another, scores are not comparable. Either `checks[]` always lists every configured check (with
