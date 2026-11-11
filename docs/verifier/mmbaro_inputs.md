@@ -217,13 +217,25 @@ So a wrapper can build `mmbaro`'s `data` dict from the store alone, and doesn't 
      - **The alias mapping the wrapper uses goes in `configs/verifier.toml`**, so
        `versions.config_sha256` (the same hash as the verdict records' `verifier_config_sha256`)
        covers it. Not added yet; it goes in with the wrapper.
-     - **Open, to settle when the wrapper is built:** D-6 as decided takes the service from
+     - **Decided 2026-11-10 (Rohit): option (b).** D-6 as decided takes the service from
        `trace_op_series.service`, where the store has already applied **`configs/ingest.toml`'s**
-       alias. A copy in `configs/verifier.toml` is then covered by our hash but isn't what produces
-       the mapping. Two options: (a) the wrapper applies the `verifier.toml` mapping to the raw
-       `column_name` itself (which changes how D-6 works, so it needs Pavani's OK), or (b) it keeps
-       using `trace_op_series.service` and refuses to run if the `verifier.toml` copy differs from
-       `ingest.toml`'s.
+       alias. The options were (a) the wrapper applies a `verifier.toml` mapping to the raw
+       `column_name` itself, which would change how D-6 works, or (b) D-6 stays as it is. We chose
+       (b):
+       - **D-6 is unchanged.** The wrapper still maps trace columns through
+         `trace_op_series.service`, so the store's alias is what produces the mapping.
+       - **The `configs/verifier.toml` copy pins the alias into our config hash.** It's a copy of
+         `ingest.toml`'s `[systems.service_aliases]` (today `OB = { frontendservice = "frontend" }`),
+         so the ranker output's `config_sha256` and the verdict records' `verifier_config_sha256`
+         change whenever it changes. The table name is chosen when the wrapper is built.
+       - **The wrapper refuses to run if the copy differs from `ingest.toml`'s** (what
+         `opspilot.ingest.config.SERVICE_ALIASES` loads), and doesn't write a ranker record. A changed
+         alias means updating both files, bumping `ranker_version`, and regenerating the fixture
+         hashes (`python -m opspilot.verifier.fixture_hashes`, PR #8).
+       - **Limit:** the check compares the two config files, not the store. A store built with an
+         older `ingest.toml` isn't caught by it: I found nothing in the store schema, the
+         pipeline or `store_fingerprint.json` that records which alias table ingestion used.
+       - Nothing is built yet: no `verifier.toml` table, no wrapper.
 - Template text (`cluster_info.json`) is not stored. `mmbaro` doesn't need it.
 
 **Poisoned variant (task 2.7) heads-up.** The released `logts.csv` was computed before any poisoning,
@@ -299,7 +311,7 @@ surviving column (every column dropped as constant, §2.1 step 7) are absent fro
 | D-3 | Fold `-db` containers into their service as RCAEval does, or not (SS); same question as Q7d | Rohit with Sonika (`valid_services`) |
 | D-4 | Poisoned variants: rebuild `logts` for them or not (§4) | Pavani and Sonika |
 | D-5 | ~~Accept, change or reject the tables in §4~~ **Done:** store v1.1.0 (kinds `G`, `O`) | Pavani |
-| D-6 | **Decided 2026-11-10** (Pavani confirmed Rohit's proposal): match trace names in `ranks` on `trace_op_series.column_name` (raw), then map to the service through `trace_op_series.service` (alias applied: `frontendservice` → `frontend`). This departs from RCAEval's own scoring, which would treat `frontendservice` as a separate, invalid service (§5 step 3). Follow-ups (§4, "D-6 follow-ups"): the alias never maps to `front` (from the ingest code); `ranker_version` changes with any alias-rule change; the wrapper's alias mapping goes in `configs/verifier.toml` (open: how it relates to the store's alias) | Rohit, Pavani |
+| D-6 | **Decided 2026-11-10** (Pavani confirmed Rohit's proposal): match trace names in `ranks` on `trace_op_series.column_name` (raw), then map to the service through `trace_op_series.service` (alias applied: `frontendservice` → `frontend`). This departs from RCAEval's own scoring, which would treat `frontendservice` as a separate, invalid service (§5 step 3). Follow-ups (§4, "D-6 follow-ups"): the alias never maps to `front` (from the ingest code); `ranker_version` changes with any alias-rule change; the wrapper's alias mapping goes in `configs/verifier.toml`. **Option (b), decided 2026-11-10 (Rohit):** D-6 unchanged, the `verifier.toml` copy only pins the alias into our config hash, and the wrapper refuses to run if it differs from `ingest.toml`'s | Rohit, Pavani |
 | D-7 | `valid_services` after store v1.1.0: is `loadgenerator` (still in RE2 `services`) a valid answer, and should `frontend-external`, `istio-init` and the cross-system containers be excluded too? Today metrics.md and `ranker_output.v1.json` exclude the five names only | Sonika |
 
 ## 7. Not verified
