@@ -65,4 +65,7 @@ JUDGE_VERSION: str = _CFG["judge"]["judge_version"]
 TOOL_LIMITS: dict[str, int] = {k: int(v) for k, v in _CFG["tools"].items()}
 
 FAULT_TYPES: tuple[str, ...] = tuple(_CFG["fault_types"]["allowed"])
+OLLAMA: dict = dict(_CFG.get("ollama", {}))
+if os.environ.get("OPSPILOT_OLLAMA_URL"):
+    OLLAMA["base_url"] = os.environ["OPSPILOT_OLLAMA_URL"]
 RUNS_DIR = PROJECT_ROOT / os.environ.get("OPSPILOT_RUNS_DIR", _CFG["paths"]["runs_dir"])

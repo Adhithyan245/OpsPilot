@@ -41,6 +41,25 @@ The Gemini adapter is unit-tested but has **not yet been run against the real AP
 call fails (`status: api_error`), send the `error` field from the run record to Adhi; nothing else
 needs changing. Gemini's prices double on 2026-12-01 (see `configs/agent.toml`).
 
+**Free options for the Gate 0 pipeline check** (no API money; not roster candidates yet):
+
+- **Gemini 3.8 Flash, free tier.** Use a key from a Google AI Studio project **without billing**,
+  so nothing can be charged. Google may use free-tier prompts to improve its products; our prompts
+  contain only public RCAEval data. Free-tier rate limits are not published.
+
+  ```bash
+  export GEMINI_API_KEY=...
+  python -m opspilot.agent sweep --models gemini-3.8-flash-free --case re2-tt-004 --max-cost-usd 1 --allow-unfrozen
+  ```
+
+- **A local model with Ollama.** Pull a model that supports tools (see ollama.com/search?c=tool),
+  put its name in `configs/agent.toml` under `key = "ollama-local"` as `model_id`, then run with
+  `--models ollama-local`. Nothing leaves the machine. Check that `[ollama] num_ctx` fits the
+  model and your RAM. On a CPU-only machine a case can take a long time (`[ollama] timeout_s` per
+  response). Small models often fail at multi-step tool use; report the status as it is.
+
+Both adapters are unit-tested but have **not yet been run against the real service**.
+
 **Check the result:**
 
 ```bash
