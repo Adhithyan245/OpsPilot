@@ -1,6 +1,7 @@
 # Handoff: verifier and router workstream (Rohit)
 
 **Last updated:** 2026-11-10 (BARO filter built). Branches:
+- `rohit/tuning-harness`: tuning harness prototype (task 2.9), from `origin/dev`; dev only, `[router]` keys in v1; calls Sonika's `load_reserved_case_ids()` first (fails closed until the D4 draw). Doc [TUNING.md](TUNING.md). PR into dev, reviewer Sonika.
 - `rohit/config-hash-followups`: Sonika's PR #5 follow-ups 1 and 3 (cached `config_hash()`, fixture-hash regeneration script): merged into dev as PR [Adhithyan245/OpsPilot#8](https://github.com/Adhithyan245/OpsPilot/pull/8) (`7a7a46e`). Done.
 - `rohit/audit-replay`: audit log, config archive and replay script (task 2.4), **stacked on `rohit/router`** (depends on PR #10); PR [Adhithyan245/OpsPilot#12](https://github.com/Adhithyan245/OpsPilot/pull/12) into dev, reviewer Sonika. Same worktree (`../OpsPilot-router`).
 - `rohit/router`: verdict router and retry loop (task 2.3), **provisional** rules in `configs/verifier.toml [router]`; PR [Adhithyan245/OpsPilot#10](https://github.com/Adhithyan245/OpsPilot/pull/10) into dev, reviewer Sonika. Built in its own worktree (`../OpsPilot-router`) while another session works on `rohit/baro-filter`.
