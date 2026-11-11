@@ -53,6 +53,32 @@ record's "missing evidence" field (TP §3).
 | **Open** | Q1. The proposal says "cited **value**", but diagnosis schema v1 has no structured value field: numbers appear only in the free-text `statement` (I5). Comparing numbers would mean parsing free text, or a schema v2 from Adhi. This draft checks IDs and structured fields only. |
 | **Fixture** | `re2-tt-004.nonexistent_evidence.json` cites `re2-tt-004/M/9999999`, which doesn't exist, so it would `fail` under this draft. |
 
+### Check 1 as built (2026-11-11, provisional)
+
+Built on `rohit/check1` (task 1.6 prototype): `src/opspilot/verifier/check1.py`, tests in
+`tests/test_check1.py`, rules in `configs/verifier.toml [check1]`. **The definition above is still
+a DRAFT**; the build makes these provisional choices (Rohit, 2026-11-11), all in the config:
+
+| Rule | As built | Config |
+|---|---|---|
+| Exists, same case | **fail** if a cited ID is malformed, from another case, or not in the store | — |
+| Service | only for `anomaly` and `fault_signature` claims (`service_rule_claim_types`): **at least one** cited record must name `claims[].service`, via its service field (per kind in `[check1.service_field]`: M/K/B `entity`, L/S/C/H/G/O `service`, A `symptom_service`) or as an endpoint of a cited edge. Other cited records (the alert's entry service, downstream hops) are context. None naming it → **fail**; no cited record with a service → **abstain**. Changed 2026-11-11 per Adhi's PR #13 review, point 3 | `service_rule_claim_types`, `match_rule = "at_least_one"` |
+| Edges (E) | inside a checked claim, a cited edge whose src or dst is the claim's service counts as naming it. **Any edge type counts, `shared_host` included**: whether the edges form a directed path is check 4's job (Adhi's point 6) | `edge_service_rule = "at_least_one"` |
+| Signal | **at least one** cited record must carry `claims[].signal` (exact name; the agent prompt asks for exact metric names). Only M/K `metric` and B `signal` carry one; **B rate baselines (`signal = 'all'`) are skipped**. Records carrying others are context, so a claim citing cpu and mem for a cpu claim passes. None carrying it → **fail**; none with a signal → **abstain**. Changed per Adhi's point 4 | `signal_field`, `match_rule` |
+| Onset | **fail** if `onset_ts` is outside [earliest − 15 s, latest + 15 s] of the claim's cited observation times. Observation time per kind in `[check1.time_field]` (A `alert_ts`, others `ts`); B windows, E first/last_seen and H aren't observations. No cited observation → **abstain**. A stored time without a time zone **raises** instead of being skipped (Sonika's PR #13 review, point 2) | `onset_tolerance_s = 15` (pending a team decision, Adhi's point 5), `time_field` |
+| Unseen | with a run record: a cited ID in `cited_but_unseen_evidence_ids` → **fail** (configurable `abstain`; the draft proposed abstain). Evidence shown to the agent (e.g. the alert in its first message, `shown_evidence_ids`) isn't unseen: the agent's run record excludes it (Adhi's fix `8c992ab`). Since that fix, a retry attempt must cite only evidence returned **in that attempt**, not the previous attempt's (Adhi's point 2). Bare diagnoses skip the rule and say so in `reason` | `unseen_evidence = "fail"` (pending a team decision, Adhi's point 5) |
+| Untrusted | the config is refused if it maps a service, signal or time to a field the store tags `untrusted`, so log message/template etc. never confirm anything | enforced at load |
+| Outcome | any fail → `fail`; else any unconfirmed field → `abstain`; else `pass`. Unconfirmed fields are named in `missing_evidence`, **kept on fail too** (Sonika's point 3: helps failure-mode coding) | — |
+| Run record vs bare diagnosis | the unseen rule only applies with a run record, and the verdict record doesn't say which input was used. **The PR that builds `opspilot` verdict records must always pass the run record** (Sonika's point 1; blocking there). With a run record, the diagnosis must be the run record's own, unchanged: one whose `produced_by` was stripped (or edited) is **refused** as a different diagnosis (Adhi's point 6) | — |
+
+Not checked: values quoted in `statement` (Q1; no diagnosis schema v2), `claims[].path` (check 4).
+On `re2-tt-004` (hand-made fixtures): `correct` → pass; `nonexistent_evidence` → fail
+(`M/9999999` doesn't exist); `wrong_service` → pass (its citations are real and consistent;
+whether the root cause is right is not check 1's job); joinable `agent_run.a1` → fail, `a2` → pass.
+These fixture results need a local store, so they're **not verified in CI** (store tests skip there;
+Sonika's point 4). CI does run check 1 on a run record built by `run_agent` (scripted session
+and `FakeBackend`, Adhi's point 1), once dev's agent change is merged in.
+
 ## Check 2: anomalous versus baseline
 
 | | |

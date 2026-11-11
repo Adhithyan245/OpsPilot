@@ -19,6 +19,71 @@ opspilot = ["check1", "check2", "check3"]
 baro_filter = ["baro_agreement"]
 
 # ---------------------------------------------------------------------------------------------
+# Check 1: evidence exists (task 1.6, Stage 1 prototype). Code: src/opspilot/verifier/check1.py.
+# Definition: DRAFT in docs/verifier/check_definitions_draft.md ("Check 1"), not confirmed by the
+# team. Every value below is PROVISIONAL (Rohit, 2026-11-11); thresholds are retuned on dev at
+# task 2.9 and frozen at M2. Only the values the code implements are accepted (fail closed).
+[check1]
+# A claim's onset_ts must lie within [earliest - tol, latest + tol] of the timestamps of its cited
+# observation records. 15 s: Rohit's provisional choice, 2026-11-11 (the draft says [NEEDS]).
+# Pending a team decision in docs/DECISIONS.md covering all provisional verifier values until
+# task 2.9 (Adhi's PR #13 review, point 5).
+onset_tolerance_s = 15
+# Cited IDs that exist but were never returned by the agent's tool calls (the run record's
+# cited_but_unseen_evidence_ids): "fail" or "abstain". Rohit, 2026-11-11 (the draft proposed
+# abstain and left it to the team). Applied only when a run record is given. Pending the same
+# team decision.
+unseen_evidence = "fail"
+# Which claims the service rule applies to. Only anomaly and fault_signature claims are about one
+# service's own records; propagation_path claims cite downstream hops (check 4's job) and any
+# claim may cite the alert, whose symptom_service is the entry service (Adhi's PR #13 review,
+# point 3). Rohit, 2026-11-11, provisional.
+service_rule_claim_types = ["anomaly", "fault_signature"]
+# Service and signal rules: "at_least_one" cited record must carry the claimed service (or, for an
+# edge, have it as an endpoint) / the claimed signal; the others are context, not contradictions.
+# A claim citing records with a service/signal field but none matching fails; one citing none
+# abstains. B rate baselines (signal = 'all') are not signals. Adhi's points 3-4; provisional.
+match_rule = "at_least_one"
+# For call-graph edges (E) inside a checked claim: the service counts as matched if it is an
+# endpoint (src or dst) of a cited edge. Any edge_type counts, shared_host included (whether the
+# edges form a directed path is check 4's job). Rohit, 2026-11-11.
+edge_service_rule = "at_least_one"
+
+# The observation time of a record, per kind, for the onset rule (docs/data/STORE_SCHEMA.md).
+# Baseline windows (B), edge first/last_seen (E) and hosts (H) are not observations, so they are
+# not listed and never count for the onset.
+[check1.time_field]
+A = "alert_ts"
+C = "ts"
+G = "ts"
+K = "ts"
+L = "ts"
+M = "ts"
+O = "ts"
+S = "ts"
+
+# The field that holds a record's service, per evidence kind (docs/data/STORE_SCHEMA.md). The code
+# refuses any field the store tags untrusted: "untrusted fields never count as proof"
+# (check_definitions_draft.md, shared conventions). E (src/dst) is handled by edge_service_rule.
+[check1.service_field]
+A = "symptom_service"
+B = "entity"
+C = "service"
+G = "service"
+H = "service"
+K = "entity"
+L = "service"
+M = "entity"
+O = "service"
+S = "service"
+
+# The field that holds a record's signal, per kind; claim.signal must equal it exactly. Kinds not
+# listed have no trusted signal field (e.g. log templates are untrusted), so they can't confirm a
+# signal. A claim with a signal but no cited record that has one -> abstain.
+[check1.signal_field]
+B = "signal"
+K = "metric"
+M = "metric"
 # Onset detector (task 1.6), shared by check 2, check 3 and later check 4, so every onset is
 # measured the same way. Code: src/opspilot/verifier/onset.py. Doc: docs/verifier/CHECKS_2_3.md.
 # Every value is PROVISIONAL (Rohit, 2026-11-11): the plans mark thresholds [NEEDS]; they are
