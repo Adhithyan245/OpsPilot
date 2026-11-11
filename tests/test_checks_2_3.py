@@ -45,7 +45,13 @@ def _hand(rc="svc-a", signals=("sig1",)) -> dict:
 
 C2 = load_check2_config()
 C3 = load_check3_config()
-HOT = SignalData(b(signal="sig1"), tuple(pts([50] * 5, start=10)))
+def _rise(start: int, normal=10, high=50) -> tuple:
+    """Normal points from 0 to start - 1, then 5 high ones, so the onset isn't cut off by the window."""
+    return tuple(pts([normal] * start) + pts([high] * 5, start=start))
+
+
+HOT = SignalData(b(signal="sig1"), _rise(10))
+CUT = SignalData(b(signal="sig1"), tuple(pts([50] * 5)))  # anomalous from the window's first point
 QUIET = SignalData(b(signal="sig1"), tuple(pts([10] * 10)))
 
 
@@ -85,6 +91,28 @@ def test_check2_pass():
     assert r.evidence_ids_used[0] == "x-001/B/1" and len(r.evidence_ids_used) == 6
 
 
+def test_check2_fail_names_no_quiet_signal_as_missing():
+    # quiet = data present, no onset: a negative finding, named in reason only (Sonika's point 1)
+    r = check2(_hand(), {"sig1": QUIET}, WIN, C2)
+    assert r.status == "fail" and r.missing_evidence == [] and "sig1" in r.reason
+
+
+def test_check2_abstains_on_a_cut_off_onset():
+    r = check2(_hand(), {"sig1": CUT}, WIN, C2)
+    assert r.status == "abstain" and len(r.missing_evidence) == 1
+    assert "cut off at window start" in r.missing_evidence[0]
+
+
+def test_check2_pass_keeps_missing_signals_and_cut_off_onsets():
+    # Sonika's point 4: a pass still lists what couldn't be checked
+    d = _hand(signals=("sig1", "sig2", "sig3"))
+    cut3 = SignalData(b(signal="sig3"), tuple(pts([50] * 5)))
+    r = check2(d, {"sig1": HOT, "sig3": cut3}, WIN, C2)
+    assert r.status == "pass"
+    assert r.missing_evidence[0] == "metric baseline for svc-a sig2"
+    assert "svc-a sig3: cut off at window start" in r.missing_evidence[1]
+
+
 def test_check2_fail_when_every_claimed_signal_is_quiet():
     r = check2(_hand(), {"sig1": QUIET}, WIN, C2)
     assert r.status == "fail" and r.evidence_ids_used == ["x-001/B/1"]
@@ -104,7 +132,7 @@ def test_check2_abstain_when_a_claimed_signal_has_no_data_and_others_are_quiet()
 
 def test_check2_pass_even_if_another_claimed_signal_is_missing():
     r = check2(_hand(signals=("sig2", "sig1")), {"sig1": HOT}, WIN, C2)
-    assert r.status == "pass"
+    assert r.status == "pass" and r.missing_evidence == ["metric baseline for svc-a sig2"]
 
 
 def test_check2_ignores_claims_about_other_services():
@@ -118,11 +146,11 @@ def test_check2_ignores_claims_about_other_services():
 
 
 def _sym(start: int) -> dict[str, SignalData]:
-    return {"istio-latency-99": SignalData(b(signal="istio-latency-99"), tuple(pts([50] * 5, start=start)))}
+    return {"istio-latency-99": SignalData(b(signal="istio-latency-99"), _rise(start))}
 
 
 def _rc(start: int) -> dict[str, SignalData]:
-    return {"sig1": SignalData(b(signal="sig1"), tuple(pts([50] * 5, start=start)))}
+    return {"sig1": SignalData(b(signal="sig1"), _rise(start))}
 
 
 @pytest.mark.parametrize("rc_start, sym_start, status", [
@@ -134,7 +162,9 @@ def _rc(start: int) -> dict[str, SignalData]:
 def test_check3_margin(rc_start, sym_start, status):
     r = check3(_hand(), _rc(rc_start), "svc-front", _sym(sym_start), WIN, C3)
     assert r.status == status, r.reason
-    assert r.missing_evidence == []
+    # the other symptom signals have no baseline here; kept on pass and fail too (Sonika's point 1)
+    assert r.missing_evidence == [f"metric baseline for svc-front {s}" for s in C3.symptom_signals
+                                  if s != "istio-latency-99"]
 
 
 def test_check3_same_service_is_not_applicable():
@@ -145,6 +175,8 @@ def test_check3_same_service_is_not_applicable():
 def test_check3_abstains_when_an_onset_is_missing():
     no_rc = check3(_hand(), {"sig1": QUIET}, "svc-front", _sym(20), WIN, C3)
     assert no_rc.status == "abstain" and no_rc.missing_evidence[0].startswith("root-cause onset for svc-a")
+    # a quiet root cause is a negative finding and says so (Sonika's point 3)
+    assert no_rc.missing_evidence[0].endswith("data present, no onset (negative finding) for ['sig1']")
     no_sym = check3(_hand(), _rc(5), "svc-front", {}, WIN, C3)
     assert no_sym.status == "abstain" and no_sym.missing_evidence[0].startswith("symptom onset for svc-front")
     # each missing symptom signal is named too
@@ -153,9 +185,42 @@ def test_check3_abstains_when_an_onset_is_missing():
 
 def test_check3_uses_earliest_symptom_onset():
     sym = {**_sym(30), "istio-error-total": SignalData(b(signal="istio-error-total", mad=0.0, p05=0, p95=0, median=0),
-                                                       tuple(pts([1] * 5, start=10)))}
+                                                       _rise(10, normal=0, high=1))}
     r = check3(_hand(), _rc(40), "svc-front", sym, WIN, C3)
     assert r.status == "fail" and "istio-error-total onset" in r.reason
+
+
+def test_check3_abstains_when_any_onset_on_a_side_is_cut_off():
+    # symptom: latency-99 has a clean onset at 30, but error-total is anomalous from the window's
+    # first point, so the symptom's earliest onset is unknown (Adhi's point 3)
+    sym = {**_sym(30), "istio-error-total": SignalData(b(signal="istio-error-total"), tuple(pts([50] * 5)))}
+    r = check3(_hand(), _rc(40), "svc-front", sym, WIN, C3)
+    assert r.status == "abstain" and "cut off at window start" in r.reason
+    assert any("svc-front istio-error-total: cut off at window start" in m for m in r.missing_evidence)
+    rc_cut = check3(_hand(), {"sig1": CUT}, "svc-front", _sym(30), WIN, C3)
+    assert rc_cut.status == "abstain" and "svc-a sig1: cut off" in rc_cut.missing_evidence[0]
+
+
+# ---------------------------------------------------------------- entry checks and CLI (Adhi's point 5)
+
+
+@pytest.mark.parametrize("run", [run_check2, run_check3])
+def test_invalid_diagnosis_is_refused(run):
+    d = _diag("correct")
+    del d["root_cause"]
+    with pytest.raises(ValueError, match="invalid diagnosis"):
+        run(CASE, d)
+    with pytest.raises(TypeError):
+        run(CASE, None)
+
+
+@pytest.mark.parametrize("mod", ["check2", "check3"])
+def test_cli_run_without_diagnosis_exits_2(tmp_path, capsys, mod):
+    import importlib
+    p = tmp_path / "run.json"
+    p.write_text(json.dumps({"record_type": "agent_run", "run_id": "r1", "status": "max_steps", "diagnosis": None}))
+    assert importlib.import_module(f"opspilot.verifier.{mod}").main(["--case", CASE, "--diagnosis", str(p)]) == 2
+    assert "no diagnosis" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------- store-backed: re2-tt-004 (observations)
@@ -181,8 +246,6 @@ def test_store_backed_invariants(fixture, run):
     r = run(CASE, diag)
     assert isinstance(r, CheckResult) and r.reason
     assert all(e.startswith(f"{CASE}/") for e in r.evidence_ids_used)
-    if r.status != "abstain":
-        assert r.missing_evidence == []  # only an abstain names missing evidence
     assert run(CASE, copy.deepcopy(diag)) == r  # deterministic
     from opspilot.tools.backend import EvidenceTools
     got = EvidenceTools(log_calls=False).get_evidence(r.evidence_ids_used)

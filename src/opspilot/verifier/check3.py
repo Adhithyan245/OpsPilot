@@ -11,18 +11,26 @@ onsets come from the shared detector (configs/verifier.toml [onset]); rules in [
 pass     root-cause onset <= symptom onset + clock_skew_margin_s.
 fail     root-cause onset is later than symptom onset + clock_skew_margin_s.
 abstain  not applicable (no missing evidence) when the root cause is the symptom service;
-         missing evidence when either onset can't be found.
+         missing evidence when either onset can't be found, or when any signal on either side
+         has an onset cut off by the window start (its true onset may be earlier than every
+         onset found, so the earliest onset on that side is unknown; Adhi's PR #15 point 3).
+
+A root cause whose signals all have data but no onset is a negative finding, not a data gap;
+its missing_evidence item says so ("data present, no onset", Sonika's point 3). It stays in
+missing_evidence so the router still gives not_sure. missing_evidence is kept on every status
+(Sonika's point 1). The agent's onset_ts is not read (Adhi's point 2).
 
 Single case per call; dev cases only; read-only. Returns a CheckResult, not a verdict record.
 """
 from __future__ import annotations
 
 import math
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .check2 import Check2Config, _con, claimed_signals, parse_check2_config
+from .check2 import Check2Config, _con, _validate, claimed_signals, parse_check2_config
 from .onset import (
     SignalData,
     Window,
@@ -92,18 +100,22 @@ def check3(diagnosis: dict, rc_data: dict[str, SignalData], symptom_service: str
     sym = scan_signals(symptom_service, {s: symptom_data.get(s, SignalData(None)) for s in cfg.symptom_signals},
                        window, onset_cfg)
     missing, used = [], rcs.baseline_ids + [i for i in sym.baseline_ids if i not in rcs.baseline_ids]
-    if rcs.earliest is None:
-        missing += [f"root-cause onset for {rc} (signals {signals}) in {window}", *rcs.missing]
-    if sym.earliest is None:
-        missing += [f"symptom onset for {symptom_service} (signals {list(cfg.symptom_signals)}) in {window}",
-                    *sym.missing]
+    def side_gap(side: str, ent: str, sigs: list[str], s) -> list[str]:
+        if s.cut_off:   # the true earliest onset on this side may be before the window
+            return [*s.missing]
+        if s.earliest is not None:
+            return []
+        what = (f"data present, no onset (negative finding) for {s.quiet}" if s.quiet and not s.missing
+                else "not found")
+        return [f"{side} onset for {ent} (signals {sigs}) in {window}: {what}", *s.missing]
+
+    missing += side_gap("root-cause", rc, signals, rcs)
+    missing += side_gap("symptom", symptom_service, list(cfg.symptom_signals), sym)
     if missing:
         return CheckResult(check_id="check3", status="abstain",
                            reason="cannot compare onsets: "
                                   + "; ".join(x for x in [
-                                      f"root cause: {describe(rcs.earliest)}" if rcs.earliest else f"no onset for {rc}",
-                                      f"symptom: {describe(sym.earliest)}" if sym.earliest else
-                                      f"no onset for {symptom_service}"]),
+                                      _side("root cause", rc, rcs), _side("symptom", symptom_service, sym)]),
                            evidence_ids_used=used, missing_evidence=list(dict.fromkeys(missing)))
     a, b = rcs.earliest, sym.earliest
     gap = (a.ts - b.ts).total_seconds()
@@ -113,7 +125,13 @@ def check3(diagnosis: dict, rc_data: dict[str, SignalData], symptom_service: str
               f"({'within' if ok else 'beyond'} the {cfg.clock_skew_margin_s:g} s margin)")
     return CheckResult(check_id="check3", status="pass" if ok else "fail", reason=reason,
                        evidence_ids_used=list(dict.fromkeys([*a.evidence_ids, *b.evidence_ids])),
-                       missing_evidence=[])
+                       missing_evidence=list(dict.fromkeys([*rcs.missing, *sym.missing])))
+
+
+def _side(label: str, ent: str, s) -> str:
+    if s.cut_off:
+        return f"{label}: onset of {s.cut_off} on {ent} cut off at window start"
+    return f"{label}: {describe(s.earliest)}" if s.earliest else f"no onset for {ent}"
 
 
 def run_check3(case_id: str, diagnosis: dict, *, tools=None, cfg: Check3Config | None = None) -> CheckResult:
@@ -123,8 +141,7 @@ def run_check3(case_id: str, diagnosis: dict, *, tools=None, cfg: Check3Config |
     if not isinstance(case_id, str):
         raise TypeError("run_check3 takes one case_id")
     assert_dev_cases([case_id])
-    if diagnosis.get("case_id") != case_id:
-        raise ValueError(f"diagnosis is for {diagnosis.get('case_id')!r}, not {case_id!r}")
+    _validate(diagnosis, case_id)
     cfg = cfg or load_check3_config()
     con = _con(tools)
     times = load_case_times(con, case_id)
@@ -151,7 +168,12 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     with open(args.diagnosis, encoding="utf-8") as fh:
         doc = json.load(fh)
-    diag = doc["diagnosis"] if doc.get("record_type") == "agent_run" else doc
+    diag = doc.get("diagnosis") if doc.get("record_type") == "agent_run" else doc
+    if not isinstance(diag, dict):
+        # A run that didn't submit has diagnosis null (Adhi's PR #15 review, point 5).
+        print(f"run {doc.get('run_id')!r} has status {doc.get('status')!r} and no diagnosis; nothing to check",
+              file=sys.stderr)
+        return 2
     print(json.dumps(run_check3(args.case, diag).model_dump(), indent=2))
     return 0
 

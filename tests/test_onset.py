@@ -132,7 +132,7 @@ def test_search_start_forms(text, offset):
 
 def test_scan_never_skips_a_signal():
     data = {
-        "hot": SignalData(b(signal="hot"), tuple(pts([50] * 5))),
+        "hot": SignalData(b(signal="hot"), tuple(pts([10] + [50] * 5))),
         "quiet": SignalData(b(signal="quiet"), tuple(pts([10] * 5))),
         "no_baseline": SignalData(None, tuple(pts([50] * 5))),
         "no_points": SignalData(b(signal="no_points"), ()),
@@ -141,3 +141,66 @@ def test_scan_never_skips_a_signal():
     assert [o.signal for o in s.onsets] == ["hot"] and s.quiet == ["quiet"]
     assert s.missing == ["metric baseline for svc no_baseline", f"metric series for svc no_points in {WIN}"]
     assert s.earliest.signal == "hot"
+
+
+# ---------------------------------------------------------------- cut-off onsets (Adhi's PR #15 point 3)
+
+
+def test_onset_at_the_windows_first_point_is_cut_off():
+    base = b()
+    cut = detect_onset(pts([50] * 5), base, WIN, CFG)           # anomalous from the first point
+    assert cut is not None and cut.cut_off
+    ok = detect_onset(pts([10] + [50] * 5), base, WIN, CFG)     # one normal point first
+    assert ok is not None and not ok.cut_off and ok.ts == T0 + timedelta(seconds=1)
+    # points before the window don't count: the window's first point is what matters
+    assert detect_onset(pts([10] * 3, start=-3) + pts([50] * 5), base, WIN, CFG).cut_off
+
+
+def test_scan_records_a_cut_off_onset_as_missing_not_as_an_onset():
+    data = {"cut": SignalData(b(signal="cut"), tuple(pts([50] * 5))),
+            "hot": SignalData(b(signal="hot"), tuple(pts([10] * 3 + [50] * 5)))}
+    s = scan_signals("svc", data, WIN, CFG)
+    assert [o.signal for o in s.onsets] == ["hot"] and s.cut_off == ["cut"]
+    assert s.missing == [f"onset for svc cut: cut off at window start (anomalous from the first point in "
+                         f"{WIN}; the true onset may be earlier)"]
+
+
+def test_unusable_baseline_is_named_in_missing():
+    s = scan_signals("svc", {"x": SignalData(None, tuple(pts([50] * 5)), "baseline row r has NULL or "
+                                             "non-finite ['mad']")}, WIN, CFG)
+    assert s.missing == ["metric baseline for svc x (baseline row r has NULL or non-finite ['mad'])"]
+
+
+# ---------------------------------------------------------------- load_signal on a tiny in-memory store
+
+
+def _mini_store(baseline_row, metric_rows):
+    duckdb = pytest.importorskip("duckdb")
+    con = duckdb.connect()
+    con.execute("CREATE TABLE baselines (case_id VARCHAR, entity VARCHAR, signal_type VARCHAR, signal VARCHAR, "
+                "evidence_id VARCHAR, median DOUBLE, mad DOUBLE, p05 DOUBLE, p95 DOUBLE)")
+    con.execute("CREATE TABLE metrics (case_id VARCHAR, entity VARCHAR, entity_type VARCHAR, metric VARCHAR, "
+                "evidence_id VARCHAR, ts TIMESTAMPTZ, seq BIGINT, value DOUBLE)")
+    if baseline_row:
+        con.execute("INSERT INTO baselines VALUES ('x-001', 'svc', 'metric', 's', ?, ?, ?, ?, ?)", baseline_row)
+    for r in metric_rows:
+        con.execute("INSERT INTO metrics VALUES ('x-001', 'svc', 'service', 's', ?, ?, ?, ?)", r)
+    return con
+
+
+def test_load_signal_orders_ties_by_seq():
+    from opspilot.verifier.onset import load_signal
+    t = T0 + timedelta(seconds=5)
+    # inserted out of seq order, same ts: the read must come back in seq order (rule 7.6)
+    con = _mini_store(("x-001/B/1", 10, 1, 8, 12), [("x-001/M/9", t, 9, 1.0), ("x-001/M/3", t, 3, 2.0),
+                                                    ("x-001/M/5", t, 5, 3.0)])
+    got = load_signal(con, "x-001", "svc", "s", WIN)
+    assert [p.evidence_id for p in got.points] == ["x-001/M/3", "x-001/M/5", "x-001/M/9"]
+
+
+def test_load_signal_null_baseline_statistic_is_missing_not_a_crash():
+    from opspilot.verifier.onset import load_signal
+    con = _mini_store(("x-001/B/1", 10, None, 8, 12), [("x-001/M/1", T0, 1, 50.0)])
+    got = load_signal(con, "x-001", "svc", "s", WIN)
+    assert got.baseline is None and got.baseline_problem == "baseline row x-001/B/1 has NULL or non-finite ['mad']"
+    assert len(got.points) == 1
