@@ -4,6 +4,7 @@ CLAUDE.md rule 0.3: every tunable value lives in the TOML file with its source."
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,7 +53,10 @@ MODELS: dict[str, ModelSpec] = {
     for m in _CFG["roster"].get("models", [])
 }
 
-GATE1_SIGNED_OFF: bool = bool(_CFG["gate1"]["signed_off"])
+# Rule 7.2. Signed off only if signed_off = true AND signed_off_date is a real YYYY-MM-DD date:
+# a placeholder such as "PENDING" keeps the Gate 1 guard closed, even on a draft branch.
+GATE1_SIGNED_OFF: bool = bool(_CFG["gate1"]["signed_off"]) and bool(
+    re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(_CFG["gate1"].get("signed_off_date", ""))))
 GATE1_RECORD: str = _CFG["gate1"]["record"]
 
 AGENT_CAPS = Caps(**{k: int(_CFG["agent"][k]) for k in ("max_tool_calls", "max_turns", "max_tokens")})

@@ -62,14 +62,16 @@ Both adapters are unit-tested but have **not yet been run against the real servi
 
 ### Ollama run on Adhi's machine (D3, amended)
 
-1. **Case data from Pavani.** She zips these folders from her store (v1.2.0) and sends them:
+1. **Case data from Pavani.** She zips these folders from her store **at the current store version** (the value of
+   `SCHEMA_VERSION` in `src/opspilot/ingest/config.py` on dev) and sends them:
    `data/store/<table>/case_id=re2-tt-004/` for every table: `alerts`, `baselines`,
    `call_graph`, `cases`, `changes`, `hosts`, `log_template_counts`, `logs`, `metrics`,
    `simple_metrics`, `simple_metrics_columns`, `spans`, `trace_op_series`. Some may not exist for
    this case; skip those. Unzip into the same paths under `D:/OpsPilot/data/store/`. Dev case
    only, no labels (rule 7.1).
 2. **Check it loads:** `python -c "from opspilot.tools.backend import EvidenceTools; print(EvidenceTools(log_calls=False).get_alert('re2-tt-004')['case']['schema_version'])"`
-   should print `1.2.0`.
+   should print the same version as `python -c "from opspilot.ingest import config; print(config.SCHEMA_VERSION)"`.
+   If they differ, the runner refuses the case before any model call: get a fresh copy.
 3. **Pick and pull a model** that supports tools (ollama.com/search?c=tool). This machine has
    14 GB RAM and no NVIDIA GPU, so choose a small one. Ollama's own tool-calling examples use
    `llama3.2` and `qwen3`. Then `ollama pull <name>`.

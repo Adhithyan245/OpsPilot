@@ -302,7 +302,7 @@ class OllamaSession:
         self.spec = spec
         self.base_url = (base_url or o.get("base_url", "http://localhost:11434")).rstrip("/")
         if client is None:
-            import httpx   # only for a real server; tests pass their own client
+            import httpx  # only for a real server; tests pass their own client
             client = httpx.Client(timeout=timeout_s or o.get("timeout_s", 900))
         self.client = client
         self.tools = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
