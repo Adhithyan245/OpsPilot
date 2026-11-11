@@ -618,3 +618,34 @@ def test_prompt_states_output_format_rules_checks_rely_on():
     assert "exact metric name" in AGENT_SYSTEM                 # checks 2/3 match signal exactly
     assert "caller first" in AGENT_SYSTEM                      # check 4 path direction
     assert "don't add a propagation_path claim" in AGENT_SYSTEM
+
+
+def test_stale_store_copy_is_refused_before_any_model_call(tmp_path):
+    from opspilot.agent.guards import StoreVersionError
+
+    class OldStore(FakeBackend):
+        def get_alert(self, case_id):
+            a = super().get_alert(case_id)
+            a["case"]["schema_version"] = "0.9.0"
+            return a
+    log = CostLog(tmp_path / "c")
+    factory, h = scripted([turn([("submit_diagnosis", good_diag())])])
+    with pytest.raises(StoreVersionError, match="No model call was made"):
+        run_agent(CID, backend=OldStore(), spec=SPEC, cost_log=log, session_factory=factory)
+    with pytest.raises(StoreVersionError):
+        run_judge(good_diag(), backend=OldStore(), spec=SPEC, cost_log=log, session_factory=factory)
+    assert log.entries() == [] and "s" not in h   # no session was even opened
+
+
+def test_sweep_turns_stale_store_into_a_refusal(tmp_path, monkeypatch):
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+
+    class OldStore(FakeBackend):
+        def get_alert(self, case_id):
+            a = super().get_alert(case_id)
+            a["case"]["schema_version"] = "0.9.0"
+            return a
+    with pytest.raises(GuardError, match="store version"):
+        run_sweep(case_ids=[CID], model_keys=["fake"], out_dir=tmp_path, max_cost_usd=1.0,
+                  allow_unfrozen=True, backend_factory=lambda rid: OldStore(),
+                  session_factory=scripted([])[0], log=lambda m: None)
