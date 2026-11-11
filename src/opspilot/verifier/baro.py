@@ -35,7 +35,7 @@ from .record import CONFIG_PATH, PROJECT_ROOT, config_hash, utc_now
 
 # Version of this wrapper (the code that prepares BARO's input and writes the ranking and the
 # ranker output). Not RCAEval's version, which is in the config. Bump on any behaviour change.
-RANKER_VERSION = "0.2.0"   # 0.2.0: valid services = pinned D-7 rule (no deny list)
+RANKER_VERSION = "0.3.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort
 RANKING_FORMAT_VERSION = "0.1.0"   # the format-neutral ranking file (plan §6)
 RANKER_OUTPUT_SCHEMA_VERSION = "1.0.0"   # Sonika's schemas/ranker_output.v1.json (sonika/week1)
 DEFAULT_OUT_ROOT = PROJECT_ROOT / "data" / "baro"
@@ -80,6 +80,7 @@ class BaroConfig:
     drop_column_suffixes: tuple[str, ...]
     rename_substrings: tuple[tuple[str, str], ...]
     tie_break: str
+    score_significant_digits: int
     agreement_rule: str
     top1_scope: str
     fold_db_containers: bool
@@ -153,6 +154,7 @@ def load_baro_config(path: Path = CONFIG_PATH, *, ingest_aliases: dict | None = 
     errs: list[str] = []
     need = ["source_table", "package", "rcaeval_version", "implementation", "window_minutes",
             "inject_time_source", "drop_column_suffixes", "rename_substrings", "tie_break",
+            "score_significant_digits",
             "agreement_rule", "top1_scope", "fold_db_containers", "top_tie", "verdict_map",
             "valid_services"]
     if missing := [k for k in need if k not in b]:
@@ -163,6 +165,9 @@ def load_baro_config(path: Path = CONFIG_PATH, *, ingest_aliases: dict | None = 
     wm = b["window_minutes"]
     if not (isinstance(wm, int) and not isinstance(wm, bool) and wm > 0 and wm % 2 == 0):
         errs.append(f"[baro].window_minutes must be a positive even integer, got {wm!r}")
+    sd = b["score_significant_digits"]
+    if not (isinstance(sd, int) and not isinstance(sd, bool) and 1 <= sd <= 17):
+        errs.append(f"[baro].score_significant_digits must be an integer from 1 to 17, got {sd!r}")
     vm = b["verdict_map"]
     if not (isinstance(vm, dict) and set(vm) == {"pass", "fail", "abstain"} and set(vm.values()) <= _VERDICTS):
         errs.append(f"[baro].verdict_map must map pass/fail/abstain to {sorted(_VERDICTS)}, got {vm!r}")
@@ -204,7 +209,7 @@ def load_baro_config(path: Path = CONFIG_PATH, *, ingest_aliases: dict | None = 
         implementation=b["implementation"], window_minutes=wm, inject_time_source=b["inject_time_source"],
         drop_column_suffixes=tuple(b["drop_column_suffixes"]),
         rename_substrings=tuple(sorted(b["rename_substrings"].items())),
-        tie_break=b["tie_break"], agreement_rule=b["agreement_rule"], top1_scope=b["top1_scope"],
+        tie_break=b["tie_break"], score_significant_digits=sd, agreement_rule=b["agreement_rule"], top1_scope=b["top1_scope"],
         fold_db_containers=b["fold_db_containers"], top_tie=b["top_tie"],
         verdict_map=tuple(sorted(vm.items())),
         valid_services_source=vs["source"],
@@ -265,16 +270,23 @@ def _finite(x: Any) -> float | None:
     return float(x) if x is not None and math.isfinite(float(x)) else None
 
 
-def sort_columns(scores: dict[str, float]) -> list[dict]:
-    """Tie-break 'score_desc_name_asc'. Non-finite scores sort last, by name, stored as null."""
-    finite = sorted(((c, float(s)) for c, s in scores.items() if _finite(s) is not None),
-                    key=lambda cs: (-cs[1], cs[0]))
+def round_sig(x: float, digits: int) -> float:
+    """`x` rounded to `digits` significant digits (decimal, via repr formatting)."""
+    return float(f"{x:.{digits}g}")
+
+
+def sort_columns(scores: dict[str, float], digits: int) -> list[dict]:
+    """Tie-break 'score_desc_name_asc' on scores rounded to `digits` significant digits, so scores
+    that differ only by float rounding tie and sort by name. `score` is the rounded score;
+    `score_raw` is BARO's own. Non-finite scores sort last, by name, stored as null."""
+    finite = sorted(((c, round_sig(float(s), digits), float(s)) for c, s in scores.items()
+                     if _finite(s) is not None), key=lambda t: (-t[1], t[0]))
     other = sorted(c for c, s in scores.items() if _finite(s) is None)
     out = []
-    for i, (c, s) in enumerate([*finite, *((c, None) for c in other)], start=1):
+    for i, (c, s, raw) in enumerate([*finite, *((c, None, None) for c in other)], start=1):
         entity, metric = split_column(c)
         out.append({"rank": i, "column": c, "entity": entity, "metric": metric, "score": s,
-                    "nonfinite": s is None})
+                    "score_raw": raw, "nonfinite": s is None})
     return out
 
 
@@ -325,7 +337,7 @@ def rank_frame(wide: pd.DataFrame, inject_unix: int, baro_dataset: str, cfg: Bar
     scores = out["scores"]
     if "time" in scores:
         raise BaroEnvironmentError("baro() ranked the `time` column; `dataset` must not be None")
-    ranking = sort_columns(scores)
+    ranking = sort_columns(scores, cfg.score_significant_digits)
     anom = win[win["time"] >= inject_unix]
     for r in ranking:   # the max robust z-score is at the max value (RobustScaler is increasing)
         col = anom[r["column"]]

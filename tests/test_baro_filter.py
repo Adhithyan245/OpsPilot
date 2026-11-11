@@ -199,7 +199,7 @@ def test_window_keeps_half_rows_each_side(cfg):
 
 
 def test_sort_columns_tie_break_and_nonfinite_last():
-    rows = B.sort_columns({"b_x": 2.0, "a_x": 2.0, "c_x": 5.0, "d_x": float("nan"), "e_x": float("inf")})
+    rows = B.sort_columns({"b_x": 2.0, "a_x": 2.0, "c_x": 5.0, "d_x": float("nan"), "e_x": float("inf")}, 10)
     assert [r["column"] for r in rows] == ["c_x", "a_x", "b_x", "d_x", "e_x"]
     assert [r["rank"] for r in rows] == [1, 2, 3, 4, 5]
     assert rows[3]["score"] is None and rows[3]["nonfinite"]
@@ -208,11 +208,37 @@ def test_sort_columns_tie_break_and_nonfinite_last():
 
 def test_sort_is_independent_of_input_order():
     s = {"b_x": 1.0, "a_x": 1.0, "c_y": 3.0}
-    assert B.sort_columns(s) == B.sort_columns(dict(reversed(list(s.items()))))
+    assert B.sort_columns(s, 10) == B.sort_columns(dict(reversed(list(s.items()))), 10)
+
+
+def test_scores_differing_only_in_float_rounding_tie_and_sort_by_name(cfg):
+    # Real pair from re2-tt-004 (ts-preserve-mongo vs ts-ticket-office-mongo): equal to 10 digits.
+    hi, lo = 5.000000000001261, 4.999999999999685
+    assert hi != lo
+    rows = B.sort_columns({"z-svc_mem": hi, "a-svc_mem": lo}, cfg.score_significant_digits)
+    assert [r["column"] for r in rows] == ["a-svc_mem", "z-svc_mem"]          # by name, not raw score
+    assert rows[0]["score"] == rows[1]["score"] == 5.0
+    assert (rows[0]["score_raw"], rows[1]["score_raw"]) == (lo, hi)
+    assert B.tie_groups(rows) == [{"score": 5.0, "columns": ["a-svc_mem", "z-svc_mem"]}]
+    # Last-bit difference (one ulp) ties as well, in either input order.
+    a, b = 1.4, 1.4000000000000001
+    x = B.sort_columns({"b_y": a, "a_y": b}, cfg.score_significant_digits)
+    assert [r["column"] for r in x] == ["a_y", "b_y"] and x[0]["score"] == x[1]["score"]
+    # A real difference is kept.
+    y = B.sort_columns({"a_z": 1.0, "b_z": 1.001}, cfg.score_significant_digits)
+    assert [r["column"] for r in y] == ["b_z", "a_z"]
+
+
+def test_significant_digits_config_is_checked(tmp_path):
+    text = CONFIG_PATH.read_text(encoding="utf-8")
+    p = tmp_path / "verifier.toml"
+    p.write_text(text.replace("score_significant_digits = 10", "score_significant_digits = 0"), encoding="utf-8")
+    with pytest.raises(B.BaroConfigError, match="score_significant_digits"):
+        B.load_baro_config(p, eval_exclude=SONIKA_EXCLUDE)
 
 
 def test_service_ranking_best_column_and_flag():
-    rows = B.sort_columns({"svc-a_cpu": 3.0, "svc-a_mem": 9.0, "ts_net": 5.0})
+    rows = B.sort_columns({"svc-a_cpu": 3.0, "svc-a_mem": 9.0, "ts_net": 5.0}, 10)
     sr = B.service_ranking(rows, frozenset({"ts"}))
     assert [(s["service"], s["best_column"], s["not_a_service"]) for s in sr] == \
         [("svc-a", "svc-a_mem", False), ("ts", "ts_net", True)]

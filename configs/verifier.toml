@@ -51,6 +51,12 @@ rename_substrings = { "_latency-90" = "_latency" }
 # Plan §3 step 6: re-sort BARO's output by (score descending, column name ascending), so the
 # ranking doesn't depend on column order (Python's sort is stable). Needed for replay.
 tie_break = "score_desc_name_asc"
+# Scores are rounded to this many significant digits before the tie-break sort, so scores that
+# differ only by float rounding (e.g. 5.000000000001261 vs 4.999999999999685 on re2-tt-004) tie
+# and sort by name, instead of swapping order across numpy/sklearn builds. The rounded score is
+# the one used everywhere (ranking, ties, top-1, ranker output); the raw score is kept as
+# `score_raw` in the saved column ranking. PROVISIONAL: Rohit, 2026-11-10, not a team decision.
+score_significant_digits = 10
 # Q7a: agreement = BARO's top-1 service equals the diagnosis's root_cause.service, exact string
 # match. top1_scope: the top-1 is the first service in BARO's service ranking that is a valid
 # service of the case (see the valid_services table below), i.e. rank 1 of the ranker output.

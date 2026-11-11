@@ -56,12 +56,16 @@ identical output apart from `produced_at`. About 1.2 s end to end, including imp
   `ingest.catalog.load_catalog()`, which parses every folder name in the zip, test cases included,
   and folder names encode the root cause (CLAUDE.md rule 7.1). The equality was checked once on
   2026-11-09 (§3); the store-backed test checks the same numbers instead.
-- **Tie groups.** `ties` lists groups of columns with exactly equal scores: **7** on `re2-tt-004`
-  (largest: 24 columns at 1.0). §3 below says 10; I can't reproduce 10 with exact equality and
-  haven't found what the 2026-11-09 count used. Separately, 12 pairs of scores differ only in
-  float rounding (e.g. `5.000000000001261` vs `4.999999999999685`). They are ordered by score,
-  not name, so a different numpy or sklearn build could swap them. That's a replay risk to keep in
-  mind: pin versions, compare replays.
+- **Scores rounded before the tie-break; tie groups.** BARO's scores are rounded to
+  `[baro].score_significant_digits` (**10, provisional**, Rohit 2026-11-10) before the sort. Scores
+  that differ only by float rounding (12 such pairs on `re2-tt-004`, e.g. `5.000000000001261` vs
+  `4.999999999999685`) then tie and sort by name, so their order doesn't depend on the
+  numpy/sklearn build. The rounded score is used everywhere (ranking, ties, top-1, ranker output);
+  the raw score is kept as `score_raw` in the saved column ranking. With rounding, `re2-tt-004` has
+  **13** tie groups (largest: 24 columns at 1.0); without it, 7 exact-equal groups. §3 below says
+  10, which matches neither count; I haven't found what the 2026-11-09 count used. Limit: two scores
+  on either side of a rounding boundary can still round apart. The top-1 is unaffected
+  (`ts-order-service`, ≈ 535,238.7391).
 - **Non-submitted runs** get no record (`record_from_agent_run` refuses them). How the harness
   counts them is still open for Sonika.
 - **Evidence IDs** are looked up when the ranking is made, not by the check: each service's peak
@@ -159,7 +163,7 @@ difference 0.0)**.
 
 **Tie order.** The column order differed from rank 135 onward. Cause: Python's `sorted` is
 stable, so tied scores keep the input column order, which differs between the raw CSV and our pivot.
-`re2-tt-004` has 10 tied-score groups (the build finds 7 groups with exactly equal scores; see §0) (the largest has 24 columns at score 1.0). After step 6's
+`re2-tt-004` has 10 tied-score groups (the build finds 13 after rounding to 10 significant digits; see §0) (the largest has 24 columns at score 1.0). After step 6's
 tie-break, the two rankings are identical. Step 6 makes the ranking independent of column order,
 which replay (PP §8) needs.
 
