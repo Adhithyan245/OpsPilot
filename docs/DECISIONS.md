@@ -7,12 +7,12 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ## D5: Provisional verifier values until M2
 
-- **Date:** 2026-11-11 (drafted)
-- **Status:** **PROPOSED, not decided.** Needs sign-off from the team (Adhi, Pavani, Sonika, Rohit).
-  Until then, every value below stays PROVISIONAL as marked in the config files.
+- **Date:** 2026-11-11
+- **Status:** **Decided 2026-11-11 by Adhi, Pavani, Sonika and Rohit** (approvals on PR #19).
+  Every value below stays PROVISIONAL, as marked in the config files, until M2 (condition 2).
 - **Proposed by:** Rohit, with the three conditions set by Adhi (his PR #13 review, point 5). The
-  same question was raised on PR #15 (Adhi's point 6) and waits on this entry.
-- **Decision (proposed):** The verifier, router and BARO-filter values listed in the table below
+  same question was raised on PR #15 (Adhi's point 6) and is answered by this entry.
+- **Decision:** The verifier, router and BARO-filter values listed in the table below
   may be used, marked `PROVISIONAL`, for dev work until M2. They come from `configs/verifier.toml`
   and `configs/fault_signatures.toml` (owner Rohit, CLAUDE.md rule 0.3), under these conditions:
   1. **Only values the plans don't mark `[NEEDS]`.** This decision never sets a `[NEEDS]` value.
@@ -40,10 +40,16 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   it is on dev.
 - **Keeping this complete:** any PR that adds or changes a provisional value (a new key, a new
   value, a new signature entry, or a key removed) must update this table **in the same PR**, and
-  re-run the two-way check: every row matches its config, and every key in a covered section is
-  in the table or in the exclusions below. A reviewer should refuse a PR that changes a
-  provisional value without updating the table.
-- **Not covered** (not provisional verifier choices, or owned elsewhere):
+  run `python scripts/check_provisional_values.py` (with `--ref <PR>=<branch>` for values on
+  branches that aren't merged). The script checks both ways: every row matches its config, and
+  every key in the two files is a row or excluded by the scope table below. A key in a section the
+  scope table doesn't name (e.g. a brand-new `[check8]`) fails the check, so a new section must be
+  added to the scope table, as covered (with rows) or excluded (with a reason), in the same PR. A
+  reviewer should refuse a PR that changes a provisional value without updating the tables.
+- **What counts as covered:** exactly the files and sections in the `provisional-scope` table
+  below: `configs/verifier.toml` and `configs/fault_signatures.toml`, every section listed there
+  as `covered`, minus the keys and sections listed as `excluded`. Excluded (not provisional
+  verifier choices, or owned elsewhere):
   - `[checks]` arm lists, which follow the plan (task 1.6; checks 4, 5, 7 are added after Gate 1);
   - `[baro.valid_services]`, a pinned copy of Sonika's rule in `configs/eval.toml` (D-7, hers);
   - `[service_aliases]`, a pinned copy of Pavani's `configs/ingest.toml`;
@@ -63,9 +69,41 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   verifier). This needs a team decision before it can become a value.
 - **Format for the harness:** the table between the `provisional-values` markers is one row per
   value, with a fixed header. `value` is the TOML literal in backticks, `kind` is `number` or
-  `behaviour`, and `pr` is `dev` or the PR number. `file` + `section` + `key` is unique.
-- **Next:** team sign-off (or changes) at the sync. Then Rohit removes the "pending a team
-  decision" wording from the config comments in each PR, pointing them at D5.
+  `behaviour` (a string rule such as `"alert_ts - 15 s"` is `behaviour`), and `pr` is `dev` or
+  the PR number. `file` + `section` + `key` is unique; `(top)` is a file's top level and
+  `(table)` a row whose value is the whole section. The `provisional-scope` table is one row per
+  covered or excluded section or key (`section` may be a glob such as `signatures.*`; `key` `*`
+  is the whole section; the most specific row wins).
+- **Next:** Rohit removes the "pending a team decision" wording from the config comments in each
+  PR, pointing them at D5.
+
+<!-- provisional-scope:begin -->
+| file | section | key | scope | why |
+|---|---|---|---|---|
+| verifier.toml | checks | * | excluded | arm lists follow the plan (task 1.6) |
+| verifier.toml | router | * | covered | router rules (Q8, Q9) |
+| verifier.toml | baro | * | covered | BARO-filter choices (Q7) |
+| verifier.toml | baro.valid_services | * | excluded | pinned copy of Sonika's D-7 rule in configs/eval.toml |
+| verifier.toml | service_aliases | * | excluded | pinned copy of Pavani's configs/ingest.toml |
+| verifier.toml | check1 | * | covered | check 1 rules |
+| verifier.toml | check1.time_field | * | covered | one (table) row |
+| verifier.toml | check1.service_field | * | covered | one (table) row |
+| verifier.toml | check1.signal_field | * | covered | one (table) row |
+| verifier.toml | onset | * | covered | shared onset detector |
+| verifier.toml | check2 | * | covered | check 2 rules |
+| verifier.toml | check3 | * | covered | check 3 rules |
+| verifier.toml | check4 | * | covered | check 4 rules |
+| verifier.toml | check5 | * | covered | check 5 rules |
+| verifier.toml | check5 | library | excluded | a file path |
+| verifier.toml | check5 | library_sha256 | excluded | the library's integrity pin |
+| verifier.toml | check7 | * | covered | check 7 rules |
+| fault_signatures.toml | (top) | * | covered | library-wide settings |
+| fault_signatures.toml | (top) | schema | excluded | file format version |
+| fault_signatures.toml | signatures | * | covered | holds one section per fault type |
+| fault_signatures.toml | signatures.* | * | covered | one signature per fault type |
+| fault_signatures.toml | signatures.* | reason | excluded | free text |
+| fault_signatures.toml | signatures.* | source | excluded | provenance label (every entry "hypothesis") |
+<!-- provisional-scope:end -->
 
 <!-- provisional-values:begin -->
 | file | section | key | value | kind | pr | what it does |
@@ -105,7 +143,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | onset | band_margin | `0.5` | number | 15 | MAD = 0: anomalous outside p05–p95 widened by this fraction of its width |
 | verifier.toml | onset | constant_min_abs_delta | `0.0` | number | 15 | Constant baseline: any change larger than this counts (0 = any change) |
 | verifier.toml | onset | persistence_points | `5` | number | 15 | Consecutive anomalous points needed for an onset |
-| verifier.toml | onset | onset_search_start | `"alert_ts - 15 s"` | number | 15 | Where the onset search starts, relative to the injection time |
+| verifier.toml | onset | onset_search_start | `"alert_ts - 15 s"` | behaviour | 15 | Where the onset search starts, relative to the injection time |
 | verifier.toml | onset | search_end_after_alert_s | `600` | number | 15 | Where the onset search ends, seconds after alert_ts |
 | verifier.toml | check2 | signals | `"claimed"` | behaviour | 15 | Check 2 scans only the signals named in anomaly claims about the root cause |
 | verifier.toml | check2 | signal_type | `"metric"` | behaviour | 15 | Metric baselines and series only, never simple_metrics (BARO's input) |
