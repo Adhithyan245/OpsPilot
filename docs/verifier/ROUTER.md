@@ -49,12 +49,16 @@ from opspilot.router import load_router_config, decide_verdict, route, make_reco
 cfg = load_router_config()                       # configs/verifier.toml [router], cached by mtime
 decide_verdict(checks, cfg)                      # -> "accept" | "reject" | "not_sure"
 route(checks, attempt, cfg)                      # -> RouteDecision(verdict, Router(action, feedback))
-make_record(run_record, checks, previous_run_id=None)   # -> VerdictRecord v1.1.0, validated
-run_retry_loop(case_id, diagnose, verify, audit=None)  # -> [VerdictRecord, ...], one per attempt
+make_record(run_record, checks, previous_run_id=None, config_path=CONFIG_PATH)  # -> VerdictRecord v1.1.0
+run_retry_loop(case_id, diagnose, verify, audit=None, root=None, repeat=1)    # -> [VerdictRecord, ...]
 ```
 
 - `checks` are `CheckResult`s or plain dicts, one per configured check (rule 9 is checked when
   the record is built).
+- `make_record` reads the router config **only from `config_path`**, the same file whose hash it
+  stamps in `versions.verifier_config_sha256`, so the routing rules and the stamped hash can't
+  differ (Sonika's PR #10 review, point 4; there is no separate `cfg` argument). `variant` is
+  always `None` until task 3.3 (BARO-onset ablation; her point 5).
 - `make_record` builds the `opspilot` arm only; `arm="baro_filter"` raises. The BARO-agreement
   filter has no router (its records are always `final`).
 - `run_retry_loop` handles **one case**. `diagnose(attempt, feedback, previous_diagnosis)` returns
@@ -62,6 +66,19 @@ run_retry_loop(case_id, diagnose, verify, audit=None)  # -> [VerdictRecord, ...]
   injected, so the router never calls a model itself. Attempt *n*'s record links to attempt
   *n − 1* through `diagnosis.previous_run_id`. A run without a diagnosis (status other than
   `submitted`) ends the loop with no verdict record for that attempt.
+- **Every attempt's agent run record is saved** (Sonika's PR #10 review), whatever its status:
+  `submitted`, `cost_limit`, `turn_limit`, `invalid_submission`, ... It is written to
+  `<root>/runs/<case_id>/<run_id>.json` right after `diagnose` returns, before any check runs.
+  The harness needs it: after a `sent_back` attempt *k*, a non-submitted attempt *k + 1* ends the
+  chain as abstain (her amended R3(c)), and a missing run record stays a harness error.
+- **Written as they are made:** each verdict record goes to `<root>/records` as soon as it is
+  built (through the audit log when there is one), so a crash on attempt 2 keeps attempt 1's
+  run and verdict records (her point 3). `root` defaults to `data/verifier`
+  (`$OPSPILOT_VERIFIER_DIR`); with `audit` it must be the audit log's root.
+- **Guards** (her points 1-2): an attempt that reuses an earlier attempt's `run_id` raises
+  (it would make `previous_run_id == run_id`); `model_key` must be the same on every attempt;
+  `repeat` (the sweep repeat, loop argument) is stamped on every run record, since `run_agent`
+  doesn't write it, and a run that already carries a different `repeat` raises.
 - `audit=opspilot.audit.AuditLog(case_id)` logs every attempt, check result, verdict and retry,
   writes the original records and archives the config, so `scripts/replay.py` can rebuild them
   ([AUDIT_REPLAY.md](AUDIT_REPLAY.md), task 2.4, on `rohit/audit-replay`).
@@ -76,7 +93,9 @@ run_retry_loop(case_id, diagnose, verify, audit=None)  # -> [VerdictRecord, ...]
    verdict is `not_sure`, not `accept`. Provisional (Rohit, 2026-11-10).
 3. **Neutral not-applicable abstains:** an attempt can be accepted with fewer passing checks than
    configured (e.g. 2 of 3). The pass count (`score`) still orders it below a 3-of-3 accept.
-4. **Runs without a diagnosis** (`invalid_submission`, `turn_limit`, ...) get no verdict record and
-   are not retried. Whether the harness needs a record for them is for Sonika.
+4. **Runs without a diagnosis** (`invalid_submission`, `turn_limit`, `cost_limit`, ...) get no
+   verdict record and are not retried. **Answered by Sonika (PR #10 review):** no record is needed;
+   their run record is, and the loop now always saves it. Her harness amends R3(c) on her side.
+5. **`variant` is always `None`** until task 3.3 (BARO-onset ablation). Sonika noted it as fine.
 5. **Real checks don't exist yet** (checks 1–3, task 1.6). The router has only been run on
    hand-made check results.

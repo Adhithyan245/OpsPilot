@@ -1,6 +1,7 @@
 """Where the verifier keeps its local outputs (task 2.4). Everything is under data/, which is
 never committed (CLAUDE.md §8). Set OPSPILOT_VERIFIER_DIR to use another root (tests do).
 
+    <root>/runs/<case_id>/<run_id>.json  every attempt's agent run record (any status)
     <root>/records/<case_id>/...json     original verdict records
     <root>/audit/<case_id>/<loop_id>.jsonl audit logs, one per retry loop
     <root>/configs/<sha256>.toml          a copy of every verifier config used, keyed by its hash
@@ -34,3 +35,7 @@ def configs_dir(root: Path | str | None = None) -> Path:
 
 def replays_dir(root: Path | str | None = None) -> Path:
     return verifier_dir(root) / "replays"
+
+
+def runs_dir(root: Path | str | None = None) -> Path:
+    return verifier_dir(root) / "runs"

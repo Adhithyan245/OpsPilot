@@ -182,15 +182,17 @@ def route(checks: list[CheckResult] | list[dict], attempt: int, cfg: RouterConfi
 
 
 def make_record(run_record: dict, checks: list[CheckResult] | list[dict], *,
-                previous_run_id: str | None, cfg: RouterConfig | None = None,
-                config_path: Path = CONFIG_PATH, arm: str = ROUTED_ARM,
+                previous_run_id: str | None, config_path: Path = CONFIG_PATH, arm: str = ROUTED_ARM,
                 produced_at: str | None = None) -> VerdictRecord:
     """Verdict record (v1.1.0) for one attempt of the opspilot arm, from the agent's run record
-    and that attempt's check results. Validated against `config_path` (rules 1-10)."""
+    and that attempt's check results. The router config is read from `config_path` only, the same
+    file whose hash is stamped in versions.verifier_config_sha256, so the routing rules and the
+    stamped hash can't differ (Sonika's PR #10 review, point 4). Validated against it (rules 1-10).
+    `variant` is always None until task 3.3 (BARO-onset ablation; Sonika's point 5)."""
     if arm != ROUTED_ARM:
         raise ValueError(f"the router only handles arm {ROUTED_ARM!r}; arm {arm!r} has no router "
                          f"(the BARO-agreement filter is always final)")
-    cfg = cfg or load_router_config(config_path)
+    cfg = load_router_config(config_path)
     results = _as_results(checks)
     attempt = run_record["attempt"]
     decision = route(results, attempt, cfg)
@@ -216,8 +218,22 @@ Diagnose = Callable[[int, str | None, dict | None], dict]
 Verify = Callable[[dict], list[CheckResult] | list[dict]]
 
 
+def save_run_record(run: dict, root: Path | str | None = None) -> Path:
+    """Write one agent run record to <root>/runs/<case_id>/<run_id>.json, whatever its status.
+    Refuses to overwrite: a run_id is written once."""
+    from opspilot.agent.loop import save_record
+    from opspilot.audit.paths import runs_dir
+
+    path = runs_dir(root) / run["case_id"] / f"{run['run_id']}.json"
+    if path.exists():
+        raise FileExistsError(f"run record {path} already exists (run_id reused?)")
+    save_record(run, path)
+    return path
+
+
 def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
-                   config_path: Path = CONFIG_PATH, audit: AuditLog | None = None) -> list[VerdictRecord]:
+                   config_path: Path = CONFIG_PATH, audit: AuditLog | None = None,
+                   root: Path | str | None = None, repeat: int = 1) -> list[VerdictRecord]:
     """Reject-and-retry loop for ONE case. Returns one verdict record per verified attempt, in
     order, linked by diagnosis.previous_run_id; the last one is 'final'.
 
@@ -228,8 +244,24 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
         verdict and retry is logged, each original record is written to <root>/records, and the
         config is archived under its hash, so scripts/replay.py can rebuild the records.
 
+    root: verifier output root (default data/verifier, or OPSPILOT_VERIFIER_DIR; with `audit`, it
+        must be the audit log's root). Outputs are written as they are made, so a crash on a later
+        attempt loses nothing already done (Sonika's PR #10 review, point 3):
+          - EVERY attempt's agent run record, whatever its status (submitted, cost_limit,
+            turn_limit, invalid_submission, ...), right after diagnose returns, to
+            <root>/runs/<case_id>/<run_id>.json. The harness needs the run record of every
+            attempt, including a non-submitted attempt k+1 after a sent_back attempt k (R3(c)).
+          - each verdict record right after it is made, to <root>/records (through the audit log
+            when there is one).
+    repeat: the sweep repeat this loop belongs to. It is stamped on every attempt's run record
+        (run_agent doesn't write it); a run that already carries another repeat is refused.
+
+    Guards (Sonika's PR #10 review, points 1-2): an attempt may not reuse an earlier attempt's
+    run_id, and model_key and repeat must be the same on every attempt.
+
     An attempt whose run record has no diagnosis (status other than 'submitted') ends the loop
-    without a verdict record; its status stays in the agent run record."""
+    without a verdict record; its run record is still saved."""
+    from opspilot.audit.records import write_records
     if not isinstance(case_id, str) or not case_id:
         raise ValueError("run_retry_loop handles exactly one case_id (a non-empty string)")
     if audit is not None:
@@ -237,6 +269,13 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
             raise ValueError(f"audit log is for case {audit.case_id!r}, not {case_id!r}")
         if Path(audit.config_path).resolve() != Path(config_path).resolve():
             raise ValueError("audit log and loop must use the same verifier config file")
+        from opspilot.audit.paths import verifier_dir
+        if root is not None and verifier_dir(root).resolve() != verifier_dir(audit.root).resolve():
+            raise ValueError("root must be the audit log's root")
+        root = audit.root if root is None else root
+    if not isinstance(repeat, int) or isinstance(repeat, bool) or repeat < 1:
+        raise ValueError(f"repeat must be an integer >= 1, got {repeat!r}")
+    from opspilot.audit.paths import records_dir
     cfg = load_router_config(config_path)
     if audit is not None:
         audit.loop_start(cfg)
@@ -245,11 +284,31 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
     previous_diagnosis: dict | None = None
     previous_run_id: str | None = None
     end_reason = "final"
+    seen_run_ids: list[str] = []
+    model_key: str | None = None
     for attempt in range(1, cfg.max_attempts + 1):
         run = diagnose(attempt, feedback, previous_diagnosis)
         if run.get("case_id") != case_id or run.get("attempt") != attempt:
             raise ValueError(f"diagnose returned case {run.get('case_id')!r} attempt {run.get('attempt')!r}, "
                              f"expected {case_id!r} attempt {attempt}")
+        rid = run.get("run_id")
+        if not isinstance(rid, str) or not rid:
+            raise ValueError(f"attempt {attempt}: run record has no run_id")
+        if rid in seen_run_ids:
+            raise ValueError(f"attempt {attempt} reuses run_id {rid!r} from an earlier attempt "
+                             f"(previous_run_id would equal run_id)")
+        seen_run_ids.append(rid)
+        if not isinstance(run.get("model_key"), str) or not run["model_key"]:
+            raise ValueError(f"attempt {attempt}: run record has no model_key")
+        if model_key is None:
+            model_key = run["model_key"]
+        elif run["model_key"] != model_key:
+            raise ValueError(f"attempt {attempt}: model_key {run['model_key']!r} differs from attempt 1's "
+                             f"{model_key!r}; every attempt of a loop uses the same model")
+        if run.get("repeat", repeat) != repeat:
+            raise ValueError(f"attempt {attempt}: run record has repeat {run['repeat']!r}, the loop is repeat {repeat}")
+        run["repeat"] = repeat
+        save_run_record(run, root)
         if audit is not None:
             audit.attempt(run, previous_run_id, feedback)
         if run.get("status") != "submitted" or run.get("diagnosis") is None:
@@ -258,11 +317,12 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
         checks = verify(run)
         if audit is not None:
             audit.checks(attempt, checks)
-        rec = make_record(run, checks, previous_run_id=previous_run_id, cfg=cfg,
-                          config_path=config_path)
+        rec = make_record(run, checks, previous_run_id=previous_run_id, config_path=config_path)
         records.append(rec)
         if audit is not None:
             audit.write_record(rec)
+        else:
+            write_records([rec], records_dir(root))
         if rec.router.action == "final":
             break
         feedback, previous_diagnosis, previous_run_id = rec.router.feedback, run["diagnosis"], run["run_id"]

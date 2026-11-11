@@ -152,7 +152,7 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
             continue  # attempt without a diagnosis: no record to replay
         run = ev["attempt"]["run_record"]
         checks = verify(run) if verify is not None else ev["checks"]["checks"]
-        rec = make_record(run, checks, previous_run_id=ev["attempt"]["previous_run_id"], cfg=cfg,
+        rec = make_record(run, checks, previous_run_id=ev["attempt"]["previous_run_id"],
                           config_path=cfg_path)
         d = rec.model_dump()
         key = record_key(rec)

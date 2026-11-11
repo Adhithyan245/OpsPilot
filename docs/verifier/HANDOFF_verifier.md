@@ -155,6 +155,8 @@ Messages to send now:
 
 ## Open issues
 
+- **Sonika's PR #10 review follow-ups (2026-11-11): done on `rohit/audit-replay` (PR #12).** Every retry attempt's agent run record is saved to `data/verifier/runs/<case_id>/<run_id>.json`, including non-submitted and `cost_limit` runs (documented in ROUTER.md and AUDIT_REPLAY.md). Attempts reusing a `run_id`, or changing `model_key` or `repeat`, are refused; `repeat` is stamped on every attempt. Verdict and run records are written as they are made. `make_record` takes its config only from `config_path`. **Point 5, noted, no change: `variant` is always `None` until task 3.3 (BARO-onset ablation).**
+
 - **For Pavani: record the alias table in the store (Sonika's PR #9 review, point 3, 2026-11-11).** D-6b's check compares `configs/verifier.toml` with `configs/ingest.toml`, not with the store, so a store built with an older alias isn't caught. A cheap fix: record the alias table (or its hash) in `docs/data/store_fingerprint.json` at ingest time, so the mmbaro wrapper can check the store too. That's Pavani's area (ingest and fingerprint); not done here. Until then, the harness's exact-set check of `ranked` against `valid_services` is a backstop for a wrong service name.
 
 The questions for Rohit (Q1–Q11) and the plan-vs-code findings (I1–I12) are in

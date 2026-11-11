@@ -11,6 +11,7 @@ PROJECT_PLAN §8: every verdict is "replayable from stored evidence". This page 
 
 ```
 data/verifier/                                  ($OPSPILOT_VERIFIER_DIR overrides the root)
+  runs/<case_id>/<run_id>.json                           EVERY attempt's agent run record, any status
   records/<case_id>/<run_id>.a<attempt>.opspilot.json   original verdict records
   audit/<case_id>/<loop_id>.jsonl                        one audit log per retry loop (one case)
   configs/<sha256>.toml                                  every verifier config used, by its hash
@@ -19,6 +20,9 @@ data/verifier/                                  ($OPSPILOT_VERIFIER_DIR override
 ```
 
 **For the harness (R4):** read `data/verifier/records/` only. Never point it at `replays/`.
+`runs/` holds the agent run record of every retry attempt, written by `run_retry_loop` as soon as
+the attempt returns, including non-submitted and `cost_limit` attempts (Sonika's PR #10 review).
+Records in `runs/` and `records/` are written as they are made, never only at loop end.
 
 ## Audit log
 
