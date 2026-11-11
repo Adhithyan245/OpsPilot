@@ -8,11 +8,13 @@ LLM-judge arm, model roster and cost log.
 | 0.4 | Diagnosis JSON schema v1 | `schemas/diagnosis.v1.json`, [DIAGNOSIS_SCHEMA.md](DIAGNOSIS_SCHEMA.md) | Done. Rohit and Sonika to review |
 | 0.5 | Tool interface (4 read-only tools) over Pavani's backend | `src/opspilot/tools/interface.py` | Done |
 | 0.6 | Agent loop on one model | `src/opspilot/agent/loop.py` | Code done and unit-tested. **Not yet run on a real case** |
+| 1.3 (prep) | Gemini 4 Carbon adapter | `GeminiSession` in `src/opspilot/agent/models.py`, roster entry in `configs/agent.toml` | Unit-tested with the real SDK types and a fake client; **not yet run against the API** |
 | 1.3 | Freeze model roster | `configs/agent.toml [roster]` | **Blocked**: 4 of 6 candidates and the freeze date are `[NEEDS]` |
 | 1.4 | Frontier sweep on ~60 dev cases | `python -m opspilot.agent sweep` | Runner done. **Not run**: needs roster, budget, Gate 1 sign-off |
 | 1.5 | Same models as LLM judges | `python -m opspilot.agent judge`, `src/opspilot/agent/judge.py` | Runner done. **Not run** (needs 1.4) |
 | 2.5 | LLM-judge arm finalised (tuned prompt) | `src/opspilot/agent/prompts.py` | First version only. Tuning on dev happens after Gate 1 |
 | 2.6 | First-pass diagnosis sharing; second model | `sweep.load_diagnoses`, roster | Sharing done. Second model is chosen at Gate 1 (G1d) |
+| 2.3 (integration) | Agent plugged into Rohit's retry loop (`run_retry_loop`) | `src/opspilot/agent/integration.py` (`make_diagnose`) | Done and tested against the real router with scripted model turns |
 | — | Cost log and running total (rule 7.3) | `src/opspilot/agent/cost.py`, `python -m opspilot.agent costs` | Done |
 | — | DiagGuard-prompt and sanitization arms (Should) | — | **Not started**: their definitions are in the Revised Proposal, which is not in the repo |
 | — | RQ3 cost and latency analysis | — | Stage 3. Cost per case already logged; cost per *accepted* diagnosis needs Sonika's harness and Rohit's verdicts |

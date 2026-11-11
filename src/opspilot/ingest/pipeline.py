@@ -354,7 +354,7 @@ def _rate_series(df: pd.DataFrame, key: str, mask: pd.Series | None, start, end)
     return counts.reindex(idx, fill_value=0).rename("count").reset_index()
 
 
-def _baselines(metrics, logs, spans, b_start, b_end) -> pd.DataFrame:
+def _baselines(metrics, logs, spans, b_start, b_end, simple=None) -> pd.DataFrame:
     out = []
     if metrics is not None and len(metrics):
         w = metrics[(metrics["ts"] >= b_start) & (metrics["ts"] <= b_end)]
@@ -380,12 +380,22 @@ def _baselines(metrics, logs, spans, b_start, b_end) -> pd.DataFrame:
         if len(r):
             out.append(_stats(r, ["service"], "count").rename(columns={"service": "entity"})
                        .assign(signal_type="span_error_rate", signal="all"))
-    if not out:
+    parts = []
+    if out:
+        b = pd.concat(out, ignore_index=True)
+        parts.append(b.sort_values(["signal_type", "entity", "signal"], kind="stable"))
+    # Store v1.2.0: simple_metrics (K) baselines, same window. Appended AFTER the v1.1.0 rows so
+    # every existing baselines evidence ID keeps its seq.
+    if simple is not None and len(simple):
+        w = simple[(simple["ts"] >= b_start) & (simple["ts"] <= b_end)]
+        if len(w):
+            k = _stats(w, ["entity", "metric"], "value").rename(columns={"metric": "signal"})
+            parts.append(k.assign(signal_type="simple_metric").sort_values(["entity", "signal"], kind="stable"))
+    if not parts:
         return pd.DataFrame()
-    b = pd.concat(out, ignore_index=True)
+    b = pd.concat(parts, ignore_index=True)
     b["window_start"], b["window_end"] = b_start, b_end
     b["n"] = b["n"].astype("int64")
-    b = b.sort_values(["signal_type", "entity", "signal"], kind="stable").reset_index(drop=True)
     b["seq"] = np.arange(len(b), dtype="int64")
     return b
 
@@ -435,7 +445,7 @@ def ingest_case(ref: CaseRef, store: Path | None = None) -> dict:
     ends = [x["ts"].max() for x in (metrics, logs, spans) if x is not None and len(x)]
     data_start, data_end = min(starts), max(ends)
     b_start, b_end = data_start, alert_ts - pd.Timedelta(seconds=config.BASELINE_GUARD_S)
-    baselines = _baselines(metrics, logs, spans, b_start, b_end)
+    baselines = _baselines(metrics, logs, spans, b_start, b_end, simple)
     t = lap("baselines", t)
 
     observed = set(hosts["service"].dropna()) if len(hosts) else set()

@@ -24,7 +24,7 @@ CONFIG_FILE = Path(os.environ.get("OPSPILOT_INGEST_CONFIG", PROJECT_ROOT / "conf
 with open(CONFIG_FILE, "rb") as _fh:
     _CFG = tomllib.load(_fh)
 
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"
 
 # Opaque case IDs: ordering is a salted hash of the raw folder name, so a case ID
 # never reveals the root-cause service or fault type (raw folder names do).

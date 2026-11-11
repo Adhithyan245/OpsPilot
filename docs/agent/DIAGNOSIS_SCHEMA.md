@@ -59,9 +59,9 @@ The evidence IDs above are illustrative, not taken from the store.
 | `service` | yes | The service the claim is about. |
 | `statement` | yes | The claim in one sentence. |
 | `evidence_ids` | yes | `<case_id>/<KIND>/<seq>` IDs from this case (KIND table in [docs/data/STORE_SCHEMA.md](../data/STORE_SCHEMA.md)). |
-| `signal` | no | Metric or signal name (anomaly and fault_signature claims). |
+| `signal` | no | Metric or signal name (anomaly and fault_signature claims). The agent is told to use the **exact** metric name from a `query_metrics` result, not a pattern; Rohit's checks 2 and 3 match it exactly. |
 | `onset_ts` | no | UTC time the agent says the anomaly started (anomaly claims). |
-| `path` | for `propagation_path` | Services in order, from the root cause to the symptom service. |
+| `path` | for `propagation_path` | Services in order, from the root cause to the symptom service (the reverse of `get_trace_path`'s caller-first order). No path claim when the root cause is the symptom service. |
 
 ## What the harness checks, and what it does not
 
