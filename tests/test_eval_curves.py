@@ -220,6 +220,30 @@ def test_chance_draws_three_distinct_valid_services_deterministically():
     assert [r.ranked for r in ad.chance_rows(["c1", "c2", "c3"], valid, seed=8)] != [r.ranked for r in rows]
 
 
+def test_chance_follows_the_sha256_rule():
+    """Re-implements the rule independently: rank services by SHA-256 of (seed, case_id, service),
+    take the first 3; score = top 53 bits of SHA-256 of (seed, case_id) / 2**53."""
+    import hashlib
+    import json
+
+    def h(*parts):
+        return int.from_bytes(hashlib.sha256(json.dumps(list(parts)).encode()).digest(), "big")
+
+    services = ["a", "b", "c", "d", "e", "f"]
+    (row,) = ad.chance_rows(["c1"], {"c1": frozenset(services)}, seed=7)
+    want = sorted(services, key=lambda svc: h(7, "c1", svc))[:3]
+    assert [s for s, _ in row.ranked] == want
+    assert row.score == (h(7, "c1") >> 203) / 2 ** 53 and 0 <= row.score < 1
+
+
+def test_chance_golden_values_do_not_depend_on_the_python_version():
+    # Pinned from one run of the rule above (SHA-256 and JSON are fixed by their specs, unlike
+    # random.Random.sample). If this fails, the draw changed and every chance result changes with it.
+    (row,) = ad.chance_rows(["c1"], {"c1": frozenset("abcdef")}, seed=7)
+    assert [s for s, _ in row.ranked] == ["d", "a", "e"]
+    assert row.score == 0.045162323937173565
+
+
 def test_chance_errors():
     with pytest.raises(RecordError, match="no valid services"):
         ad.chance_rows(["c1"], {"c1": frozenset()}, seed=1)

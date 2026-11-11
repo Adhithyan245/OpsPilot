@@ -24,7 +24,7 @@ KEY_SOURCES = {
     "bootstrap.n_resamples": "docs/eval/metrics.md section 7",
     "bootstrap.seed": "docs/eval/metrics.md section 7 [TBD: team]",
     "bootstrap.percentile_interpolation": "docs/eval/metrics.md section 7",
-    "bootstrap.max_undefined_resamples": "docs/eval/metrics.md section 7 [TBD: team]",
+    "bootstrap.max_undefined_fraction": "docs/eval/metrics.md section 7 [TBD: team]; sync_agenda.md item 17",
     "bootstrap.min_groups_for_cluster_ci": "docs/eval/metrics.md section 7 [TBD: team]",
     "chance.seed": "docs/eval/metrics.md section 7 [TBD: team]",
     "coverage.target": "docs/eval/metrics.md section 6 [TBD: team] (plan section 1, [NEEDS])",
@@ -32,6 +32,19 @@ KEY_SOURCES = {
 }
 
 JUDGE_ORDERS = ("confidence_only", "tier_first")
+# numpy.percentile(method=...) names; the interpolation of the bootstrap percentile interval (metrics.md section 7)
+PERCENTILE_METHODS = ("inverted_cdf", "averaged_inverted_cdf", "closest_observation",
+                      "interpolated_inverted_cdf", "hazen", "weibull", "linear", "median_unbiased",
+                      "normal_unbiased", "lower", "higher", "midpoint", "nearest")
+
+
+@dataclass(frozen=True)
+class BootstrapSettings:
+    n_resamples: int                # B
+    seed: int
+    interpolation: str              # numpy.percentile method
+    max_undefined_fraction: float   # share of resamples that may be undefined before no CI is reported
+    min_groups: int                 # fewer groups than this: no cluster CI, only the point estimate
 
 
 @dataclass(frozen=True)
@@ -82,6 +95,32 @@ class EvalConfig:
             raise ConfigError(f"{self.source}: valid_services.exclude.{dataset} must be a list of "
                               f"non-empty strings, got {names!r}.")
         return tuple(names)
+
+    def bootstrap_settings(self) -> BootstrapSettings:
+        """B, seed, interpolation, undefined-resample cut-off and minimum group count (metrics.md
+        section 7). Any that is unset raises ConfigUnsetError naming it."""
+        def is_int(v):
+            return isinstance(v, int) and not isinstance(v, bool)
+
+        b = self.require("bootstrap.n_resamples")
+        seed = self.require("bootstrap.seed")
+        interp = self.require("bootstrap.percentile_interpolation")
+        frac = self.require("bootstrap.max_undefined_fraction")
+        ming = self.require("bootstrap.min_groups_for_cluster_ci")
+        problems = []
+        if not is_int(b) or b < 1:
+            problems.append(f"n_resamples must be an integer >= 1, got {b!r}")
+        if not is_int(seed) or seed < 0:
+            problems.append(f"seed must be a non-negative integer, got {seed!r}")
+        if interp not in PERCENTILE_METHODS:
+            problems.append(f"percentile_interpolation must be one of {PERCENTILE_METHODS}, got {interp!r}")
+        if isinstance(frac, bool) or not isinstance(frac, (int, float)) or not 0 <= frac <= 1:
+            problems.append(f"max_undefined_fraction must be a number in [0, 1], got {frac!r}")
+        if not is_int(ming) or ming < 1:
+            problems.append(f"min_groups_for_cluster_ci must be an integer >= 1, got {ming!r}")
+        if problems:
+            raise ConfigError(f"{self.source}: [bootstrap] " + "; ".join(problems) + ".")
+        return BootstrapSettings(b, seed, interp, float(frac), ming)
 
     def chance_seed(self) -> int:
         v = self.require("chance.seed")

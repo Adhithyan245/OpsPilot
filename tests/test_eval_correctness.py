@@ -98,6 +98,22 @@ def test_ranker_credit_is_tie_aware_and_no_anomaly_scores_zero():
     assert acc.ac3 >= acc.ac1
 
 
+@pytest.mark.parametrize("arm", ["baro", "baro_multisource"])
+def test_baro_label_missing_from_the_ranking_raises_but_chance_scores_zero(arm):
+    from opspilot.eval.table import RunRow
+    valid = {"c1": frozenset("abc")}
+    labels = {"c1": Label("c1", "RE2", "OB", "c", "cpu")}      # a valid service that this ranking omits
+    ranked = (("a", 0.9), ("b", 0.1))
+    baro = RunRow("c1", "none", 1, arm, None, None, "rk-1", 1, "ok", "none", 0.9, ranked=ranked)
+    with pytest.raises(JoinError, match=f"not in the {arm} ranking"):
+        accuracy(RunTable([baro]), ["c1"], {}, labels, valid)
+    # chance lists only its draws, so a label it did not draw is an ordinary miss
+    chance = RunRow("c1", "none", 1, "chance", None, None, "chance-c1", 1, "ok", "none", 0.5,
+                    ranked=(("a", None), ("b", None)))
+    (acc,) = accuracy(RunTable([chance]), ["c1"], {}, labels, valid)
+    assert (acc.arm, acc.ac1, acc.ac3) == ("chance", 0.0, 0.0)
+
+
 def test_label_outside_valid_services_stops():
     table, answers = build(m1_records())
     bad = dict(LABELS, c1=Label("c1", "RE2", "OB", "loadgenerator", "cpu"))

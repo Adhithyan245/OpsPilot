@@ -39,7 +39,7 @@ exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 # n_resamples = ...                # metrics.md section 7 proposes 10,000, sign-off pending
 # seed = ...                       # [TBD: team]
 # percentile_interpolation = ...   # metrics.md section 7 proposes numpy's default (linear), sign-off pending
-# max_undefined_resamples = ...    # [TBD: team]
+# max_undefined_fraction = ...    # [TBD: team]; a fraction of the B resamples (sync_agenda.md item 17 proposes 5%)
 # min_groups_for_cluster_ci = ...  # [TBD: team]
 #
 # [chance]

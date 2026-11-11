@@ -134,6 +134,11 @@ class RunTable:
         """Rows whose fields equal the given values, e.g. rows(arm='opspilot', variant=None)."""
         return [r for r in self if all(getattr(r, k) == v for k, v in where.items())]
 
+    def restricted_to(self, case_ids: Iterable[str]) -> "RunTable":
+        """The rows of the given cases only (a subset analysis, e.g. one system; metrics.md section 7)."""
+        keep = set(case_ids)
+        return RunTable(r for r in self if r.case_id in keep)
+
     def primary(self) -> list[RunRow]:
         """The primary-analysis selection: attempt 1 and repeat 1 (§1). A selection, not a metric."""
         return [r for r in self if r.attempt == 1 and r.repeat == 1]

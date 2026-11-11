@@ -11,8 +11,8 @@ is generated from the valid services and a seed.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
-import random
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Iterable, Mapping
@@ -499,10 +499,19 @@ def ranker_rows(ranker_records: Iterable[Record], case_ids: Iterable[str],
 CHANCE_LIST_LEN = 3     # metrics.md section 10, adapter E: a draw of 3 distinct services (AC@3)
 
 
+def _sha256_int(*parts) -> int:
+    """SHA-256 of the JSON encoding of `parts` as an integer. SHA-256 and JSON are fixed by their
+    specifications, so the result does not depend on the Python or numpy version."""
+    return int.from_bytes(hashlib.sha256(json.dumps(list(parts), ensure_ascii=True).encode("ascii")).digest(), "big")
+
+
 def chance_rows(case_ids: Iterable[str], valid_services: Mapping[str, Iterable[str]], *, seed: int) -> list[RunRow]:
-    """Adapter E. One row per case: a seeded draw of up to 3 distinct valid services (the first is
-    the answer) and a seeded uniform score in [0, 1). Each case has its own generator, seeded from
-    `seed` and the case ID, so a case's draw does not depend on the order or the set of cases.
+    """Adapter E. One row per case.
+
+    The draw: rank the case's valid services by SHA-256 of (seed, case_id, service), smallest first
+    (ties, which would need a hash collision, by service name), and take the first up to 3. The first
+    is the answer. The score is SHA-256 of (seed, case_id) mapped to [0, 1) using its top 53 bits.
+    Nothing depends on the Python version, the order of the cases or the other cases drawn.
     A case with no valid services is an error."""
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise RecordError(f"chance seed must be an integer, got {seed!r}.")
@@ -513,9 +522,8 @@ def chance_rows(case_ids: Iterable[str], valid_services: Mapping[str, Iterable[s
         names = sorted(set(valid_services[case]))
         if not names:
             raise RecordError(f"case {case!r} has no valid services; chance cannot draw.")
-        digest = hashlib.sha256(f"{seed}|{case}".encode("utf-8")).digest()
-        rng = random.Random(int.from_bytes(digest[:8], "big"))
-        drawn = rng.sample(names, min(CHANCE_LIST_LEN, len(names)))
+        drawn = sorted(names, key=lambda svc: (_sha256_int(seed, case, svc), svc))[:CHANCE_LIST_LEN]
+        score = (_sha256_int(seed, case) >> (256 - 53)) / 2.0 ** 53
         rows.append(RunRow(case, NO_MODEL, 1, "chance", None, None, f"chance-{case}", 1, "ok", "none",
-                           rng.random(), None, ranked=tuple((s, None) for s in drawn)))
+                           score, None, ranked=tuple((s, None) for s in drawn)))
     return rows
