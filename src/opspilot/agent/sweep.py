@@ -28,7 +28,7 @@ from pathlib import Path
 
 from . import config
 from .cost import CostLog
-from .guards import SplitGuardError, assert_dev_cases
+from .guards import SplitGuardError, StoreVersionError, assert_dev_cases
 from .loop import new_run_id, run_agent, save_record
 
 DEFAULT_CASES = config.SPLITS_DIR / "dev_sweep60.csv"
@@ -110,6 +110,8 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
                 try:
                     rec = run_agent(cid, backend=backend_factory(rid), spec=spec, run_id=rid,
                                     cost_log=cost_log, max_cost_usd=round(max_cost_usd - spent, 6), **kw)
+                except StoreVersionError as e:   # before any model call
+                    raise GuardError(str(e)) from e
                 except KeyError as e:   # raised by the backend before any model call
                     raise GuardError(f"{e.args[0] if e.args else e}. Build the store first "
                                      "(docs/data/DATA_SETUP.md) or set OPSPILOT_STORE_DIR.") from e
