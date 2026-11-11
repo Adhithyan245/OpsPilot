@@ -127,6 +127,16 @@ def record_from_agent_run(run: dict, ranking: dict, *, previous_run_id: str | No
                               "no verdict record is written (open question for Sonika)")
     if run["attempt"] > 1 and not previous_run_id:
         raise BaroFilterError("attempt > 1 needs previous_run_id (the run record doesn't carry it)")
+    # Adhi's PR #11 review, point 2: the agent and BARO must have read the same store version.
+    # Agent run records carry store_schema_version (cases.schema_version of the case read); a
+    # record without it can't be compared, so it is refused too (fail closed).
+    run_store, rank_store = run.get("store_schema_version"), ranking["versions"]["store_schema_version"]
+    if not run_store:
+        raise BaroFilterError(f"run {run.get('run_id')} has no store_schema_version, so it can't be matched with "
+                              f"the ranking's store {rank_store!r}")
+    if run_store != rank_store:
+        raise BaroFilterError(f"run {run.get('run_id')} read store {run_store!r}, but the ranking was made on store "
+                              f"{rank_store!r}; re-run one of them on the same store")
     return baro_filter_record(
         case_id=run["case_id"], run_id=run["run_id"], attempt=run["attempt"], model_id=run["model_id"],
         previous_run_id=previous_run_id if run["attempt"] > 1 else None,

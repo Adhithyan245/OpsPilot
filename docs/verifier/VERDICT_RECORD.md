@@ -18,8 +18,9 @@ review). The LLM-judge arm has its own format (Adhi's
 [schemas/judge_verdict.v1.json](../../schemas/judge_verdict.v1.json)). Both use the same verdict
 values: `accept / reject / not_sure`.
 
-> **Still provisional.** No check or router mapping is defined yet (open questions Q1–Q9 in
-> [verifier_interfaces.md](verifier_interfaces.md) §6A). The schema fixes the *shape*. The check
+> **Still provisional.** No check is defined yet (open questions Q1–Q7 in
+> [verifier_interfaces.md](verifier_interfaces.md) §6A). The router mapping and retry cap (Q8, Q9)
+> have provisional answers in [ROUTER.md](ROUTER.md). The schema fixes the *shape*. The check
 > results in the examples are made up and are **not** expected outputs. Q10 (`score`) is answered
 > by decision V3 (below).
 
@@ -54,7 +55,7 @@ No v1.0.0 records were produced, so nothing needs migrating.
   ],
   "missing_evidence": [],
   "router": {"action": "final", "feedback": null},
-  "versions": {"verifier_version": "0.1.0", "verifier_config_sha256": "801b5f15...",
+  "versions": {"verifier_version": "0.1.0", "verifier_config_sha256": "b45e8259...",
                "store_schema_version": "1.0.0", "diagnosis_schema_version": "1.0.0"},
   "produced_at": "2026-11-09T12:11:00+00:00"
 }
@@ -106,9 +107,9 @@ apart. Compare scores only between records with the same config hash.
 | `feedback` | The text sent to the agent for the next attempt (what `run_agent(feedback=...)` receives). A non-empty string exactly when `action` is `sent_back`; otherwise `null`. |
 
 An `accept` is never sent back, and a `baro_filter` record is always `final` (the filter has no
-retry loop). Until the retry loop exists (Should tier, task 2.3), every record is `final` at attempt 1.
-The schema sets **no cap** on attempts: "retry loop capped at 2" is still ambiguous (Q9), and the
-router enforces the cap. Which verdicts get sent back is Q8.
+retry loop). The schema sets **no cap** on attempts: the router (`opspilot.router`, task 2.3)
+enforces it from `configs/verifier.toml [router]`, and decides which verdicts are sent back.
+Provisional values (Q8, Q9): 2 retries = 3 attempts, only `reject` is sent back. See [ROUTER.md](ROUTER.md).
 
 **For the harness:** first-pass results are the records with `diagnosis.attempt == 1`; the final
 outcome per (case, arm, variant, model) is the record with `router.action == "final"`. The attempt
@@ -169,11 +170,12 @@ Adding the package makes one of Adhi's diagnosis-schema tests fail (a missing ti
 `onset_ts` is then caught by the schema layer with a different message). Rohit has asked Adhi for a
 fix. **The `rfc3339-validator` dependency is added to `pyproject.toml` once Adhi's fix is on dev.**
 
-## Deliberately not enforced (undecided)
+## Deliberately not enforced by the validator
 
 - **How check statuses map to the verdict** (Q8). For example, the schema doesn't require a
-  `fail` to give `reject`. The router decides, once the team agrees the mapping.
-- **The retry cap** (Q9).
+  `fail` to give `reject`. The router applies the mapping from `configs/verifier.toml [router]`
+  (provisional, [ROUTER.md](ROUTER.md)); the validator doesn't re-check it.
+- **The retry cap** (Q9). Enforced by the router, not the schema.
 - **Whether every `abstain` must name missing evidence.** A check that doesn't apply (e.g. check 3
   when the root cause is the symptom service) has nothing missing.
 

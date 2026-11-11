@@ -364,6 +364,7 @@ def test_agent_run_status_and_attempts(cfg):
     with open(FIX / "joinable" / CASE / "agent_run.a2.json", encoding="utf-8") as fh:
         run = json.load(fh)
     r = _ranking(cfg, [("ts-order-service", "ts-order-service_diskio", 9.0)])
+    run["store_schema_version"] = r["versions"]["store_schema_version"]   # hand-made fixture predates the field
     with pytest.raises(BaroFilterError, match="previous_run_id"):
         record_from_agent_run(run, r, cfg=cfg)
     rec = record_from_agent_run(run, r, previous_run_id="example-agent-run-a1", cfg=cfg)
@@ -456,6 +457,14 @@ def test_ranker_output_matches_sonikas_schema(cfg):
 def real(cfg):
     if not (HAVE_CASE and HAVE_RCAEVAL):
         pytest.skip(f"needs {CASE} in the local store and RCAEval")
+    from opspilot.ingest.store import connect
+    con = connect()
+    try:
+        have = con.execute("SELECT schema_version FROM cases WHERE case_id = ?", [CASE]).fetchone()[0]
+    finally:
+        con.close()
+    if have != ingest_config.SCHEMA_VERSION:
+        pytest.skip(f"local {CASE} is store {have}, the code expects {ingest_config.SCHEMA_VERSION}: re-ingest it")
     return B.run_baro(CASE, cfg=cfg)
 
 
@@ -488,3 +497,22 @@ def test_real_case_fixtures(cfg, real, diag, status):
     assert validate_verdict_record(rec) == [] and rec["checks"][0]["status"] == status
     out = B.to_ranker_output(real)
     assert B.ranked_order_problems(out) == [] and {e["service"] for e in out["ranked"]} == set(real["valid_services"])
+
+
+def _run_a1(store_schema_version):
+    with open(FIX / "joinable" / CASE / "agent_run.a1.json", encoding="utf-8") as fh:
+        run = json.load(fh)
+    if store_schema_version is not None:
+        run["store_schema_version"] = store_schema_version
+    return run
+
+
+def test_agent_run_store_version_must_match_the_ranking(cfg):
+    """Adhi's PR #11 review, point 2."""
+    r = _ranking(cfg, [("ts-order-service", "ts-order-service_diskio", 9.0)])
+    same = r["versions"]["store_schema_version"]
+    assert record_from_agent_run(_run_a1(same), r, cfg=cfg)["verdict"] == "accept"
+    with pytest.raises(BaroFilterError, match="read store '0.9.0', but the ranking was made on store"):
+        record_from_agent_run(_run_a1("0.9.0"), r, cfg=cfg)
+    with pytest.raises(BaroFilterError, match="has no store_schema_version"):
+        record_from_agent_run(_run_a1(None), r, cfg=cfg)
