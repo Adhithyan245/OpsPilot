@@ -190,6 +190,10 @@ Replays are written to a **separate directory** from the original records. The h
 de-duplicates on `(case_id, arm, variant, diagnosis.run_id, diagnosis.attempt)` and errors on
 duplicates (Sonika, PR #2 review item 3), so a replay in the same directory would break it.
 
+Built in task 2.4 ([AUDIT_REPLAY.md](AUDIT_REPLAY.md)): originals in `data/verifier/records/`, replays in
+`data/verifier/replays/<replay_id>/`, every config kept as `data/verifier/configs/<sha256>.toml`, and
+`scripts/replay.py` to rebuild and compare one case's records from its audit log.
+
 ## Changing this schema
 
 Bump `schema_version` (and the file name for a major change), update this page, the JSON Schema and

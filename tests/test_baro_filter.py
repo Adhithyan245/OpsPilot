@@ -364,7 +364,7 @@ def test_agent_run_status_and_attempts(cfg):
     with open(FIX / "joinable" / CASE / "agent_run.a2.json", encoding="utf-8") as fh:
         run = json.load(fh)
     r = _ranking(cfg, [("ts-order-service", "ts-order-service_diskio", 9.0)])
-    run["store_schema_version"] = r["versions"]["store_schema_version"]   # hand-made fixture predates the field
+    run["store_schema_version"] = r["versions"]["store_schema_version"]   # match the ranking's store version
     with pytest.raises(BaroFilterError, match="previous_run_id"):
         record_from_agent_run(run, r, cfg=cfg)
     rec = record_from_agent_run(run, r, previous_run_id="example-agent-run-a1", cfg=cfg)
@@ -502,7 +502,9 @@ def test_real_case_fixtures(cfg, real, diag, status):
 def _run_a1(store_schema_version):
     with open(FIX / "joinable" / CASE / "agent_run.a1.json", encoding="utf-8") as fh:
         run = json.load(fh)
-    if store_schema_version is not None:
+    if store_schema_version is None:
+        run.pop("store_schema_version", None)  # the fixture now carries it (Sonika, PR #14 / #12)
+    else:
         run["store_schema_version"] = store_schema_version
     return run
 

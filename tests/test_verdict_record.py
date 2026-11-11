@@ -206,13 +206,15 @@ def test_utc_now_is_accepted(valid):
 # (src/opspilot/agent/judge.py). If Adhi changes them, update the fixtures and these sets.
 AGENT_RUN_KEYS = {
     "record_type", "run_id", "case_id", "attempt", "model_key", "model_id", "provider", "served_models",
-    "effort", "agent_version", "interface_version", "diagnosis_schema_version", "roster_frozen", "status",
+    "effort", "agent_version", "interface_version", "diagnosis_schema_version", "roster_frozen",
+    "store_schema_version", "status",
     "diagnosis", "rejected_submission", "validation_errors", "refusal_category", "error", "turns",
     "tool_calls_used", "submit_attempts", "caps", "usage", "cost_usd", "latency_s", "tool_calls",
     "cited_but_unseen_evidence_ids", "finished_at"}
 JUDGE_RUN_KEYS = {
     "record_type", "run_id", "case_id", "judged_run_id", "judged_model_id", "judge_model_key",
-    "judge_model_id", "provider", "served_models", "effort", "judge_version", "interface_version", "status",
+    "judge_model_id", "provider", "served_models", "effort", "judge_version", "interface_version",
+    "store_schema_version", "status",
     "verdict", "validation_errors", "refusal_category", "error", "turns", "tool_calls_used",
     "prompt_effort_budget", "usage", "cost_usd", "latency_s", "tool_calls", "finished_at"}
 TOOL_CALL_KEYS = {"tool", "args", "ok", "evidence_ids", "error"}  # ToolCallRecord

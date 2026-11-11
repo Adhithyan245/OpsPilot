@@ -13,6 +13,7 @@
   "effort": null,
   "judge_version": "0.1.0",
   "interface_version": "1.0.0",
+  "store_schema_version": "1.2.0",
   "status": "submitted",
   "verdict": {
     "verdict": "accept",
