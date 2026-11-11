@@ -30,6 +30,17 @@ python -m opspilot.agent sweep --models opus-5.5 --case re2-tt-004 --max-cost-us
 - Spend is checked after every model request, so the run can overshoot $1 by at most one request.
 - The last lines printed are a JSON summary. Note the output folder: `data/runs/sweep-<timestamp>-<id>/`.
 
+**Same run on Gemini 4 Carbon** (paid tier only, no free tier; key from Google AI Studio):
+
+```bash
+export GEMINI_API_KEY=...        # PowerShell: $env:GEMINI_API_KEY = "..."
+python -m opspilot.agent sweep --models gemini-4-carbon --case re2-tt-004 --max-cost-usd 1 --allow-unfrozen
+```
+
+The Gemini adapter is unit-tested but has **not yet been run against the real API**. If the first
+call fails (`status: api_error`), send the `error` field from the run record to Adhi; nothing else
+needs changing. Gemini's prices double on 2026-12-01 (see `configs/agent.toml`).
+
 **Check the result:**
 
 ```bash
