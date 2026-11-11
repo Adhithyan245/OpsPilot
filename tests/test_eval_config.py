@@ -67,12 +67,9 @@ def test_committed_config_has_the_stage_a_keys_and_leaves_tbd_values_unset():
     assert c.valid_services_exclusions("RE2") == ("loadgenerator",)
     assert c.valid_services_exclusions("RE3") == ()
     assert c.judge_order() == "tier_first"
-    # no proposal exists for these, so they stay unset until the team chooses them
-    for key in ("bootstrap.seed", "chance.seed", "reserved.sha256"):
-        with pytest.raises(ConfigUnsetError):
-            c.require(key)
-    with pytest.raises(ConfigUnsetError, match=r"bootstrap\.seed"):      # so the full bootstrap cannot run yet
-        c.bootstrap_settings()
+    # the reserved file does not exist until D4 is signed off, so its hash stays unset
+    with pytest.raises(ConfigUnsetError, match=r"reserved\.sha256"):
+        c.require("reserved.sha256")
 
 
 def test_committed_config_holds_the_signoff_proposals():
@@ -85,8 +82,14 @@ def test_committed_config_holds_the_signoff_proposals():
     assert (c.require("gate1.tau"), c.require("gate1.delta_ac1_points"), c.require("gate1.epsilon_points"),
             c.require("gate1.g1a_agreement_threshold")) == (0.8, 5, 5, 0.9)
     assert (c.require("success.precision_margin_vs_judge_points"), c.require("success.poisoning_rise_points")) == (5, 5)
-    # no proposal for these: the BARO-filter margin, the RQ3 margin, the G1b rate threshold
-    for key in ("success.precision_margin_vs_filter_points", "success.rq3_margin", "gate1.g1b_rate_threshold"):
+    assert (c.require("success.precision_margin_vs_filter_points"), c.require("gate1.g1e_margin_points"),
+            c.require("gate1.g1b_rate_threshold")) == (5, 5, 0.10)
+    b = c.bootstrap_settings()                                            # now complete, with the proposed seed
+    assert (b.n_resamples, b.seed, b.interpolation, b.max_undefined_fraction, b.min_groups) == (
+        10000, 20261112, "linear", 0.05, 10)
+    assert c.chance_seed() == 20261113 and c.bootstrap_settings().seed != c.chance_seed()
+    # no proposal for these: the RQ3 margin and the G1f budget
+    for key in ("success.rq3_margin", "gate1.g1f_budget"):
         with pytest.raises(ConfigUnsetError):
             c.require(key)
 
