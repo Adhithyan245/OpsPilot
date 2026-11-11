@@ -73,6 +73,8 @@ class AgentRun:
     agent_confidence: float | None      # root_cause.confidence; required when status is 'submitted'
     diagnosis_schema_version: str | None
     refusal_category: str | None = None   # only meaningful when status is 'refusal' (status counts, §3 rule 2)
+    cost_usd: float | None = None         # priced cost of the whole run; None if absent or any call was unpriced
+    latency_s: float | None = None        # wall-clock seconds of the whole run
 
 
 def _refusal_category(rec: Record) -> str | None:
@@ -80,6 +82,15 @@ def _refusal_category(rec: Record) -> str | None:
     if v is not None and not (isinstance(v, str) and v):
         raise RecordError(f"{rec.source}: refusal_category must be null or a non-empty string ({v!r}).")
     return v
+
+
+def _opt_number(rec: Record, field: str) -> float | None:
+    v = rec.data.get(field)
+    if v is None:
+        return None
+    if not _is_num(v) or v < 0:
+        raise RecordError(f"{rec.source}: {field} must be null or a non-negative number ({v!r}).")
+    return float(v)
 
 
 def parse_agent_runs(records: Iterable[Record], *, assume_first_repeat: bool = False) -> list[AgentRun]:
@@ -115,7 +126,7 @@ def parse_agent_runs(records: Iterable[Record], *, assume_first_repeat: bool = F
         run = AgentRun(rec.source, _need(rec, "case_id"), _need(rec, "run_id"), _need(rec, "attempt", "int"),
                        repeat, _need(rec, "model_key"), _need(rec, "model_id"), status,
                        float(conf) if conf is not None else None, d.get("diagnosis_schema_version"),
-                       _refusal_category(rec))
+                       _refusal_category(rec), _opt_number(rec, "cost_usd"), _opt_number(rec, "latency_s"))
         if run.run_id in by_run_id:
             raise DuplicateKeyError(f"duplicate agent run_id {run.run_id!r}: "
                                     f"{by_run_id[run.run_id].source} and {run.source}.")
@@ -174,6 +185,38 @@ def parse_agent_answers(records: Iterable[Record]) -> dict[str, Answer]:
         if run_id in out:
             raise DuplicateKeyError(f"duplicate agent run_id {run_id!r}: {out[run_id].source} and {rec.source}.")
         out[run_id] = Answer(rec.source, root[0], root[1], cands)
+    return out
+
+
+@dataclass(frozen=True)
+class JudgeCost:
+    """What a judge run cost, for cost and latency per arm (metrics.md §12.4). Kept apart from the run table."""
+
+    source: str
+    run_id: str                         # the judge run's own ID (the judge cost log's run_id)
+    judged_run_id: str
+    judge_model_key: str
+    status: str
+    cost_usd: float | None              # None: unpriced; the cost functions stop on it
+    latency_s: float | None
+
+
+def parse_judge_costs(records: Iterable[Record]) -> dict[tuple[str, str], JudgeCost]:
+    """JudgeCost by (judged_run_id, judge_model_key). A duplicate key is an error."""
+    out: dict[tuple[str, str], JudgeCost] = {}
+    for rec in records:
+        _check_record_type(rec, "judge_run")
+        d = rec.data
+        status = d.get("status")
+        if status not in RUN_STATUSES:
+            raise RecordError(f"{rec.source}: unknown judge run status {status!r}.")
+        jc = JudgeCost(rec.source, _need(rec, "run_id"), _need(rec, "judged_run_id"), _need(rec, "judge_model_key"),
+                       status, _opt_number(rec, "cost_usd"), _opt_number(rec, "latency_s"))
+        k = (jc.judged_run_id, jc.judge_model_key)
+        if k in out:
+            raise DuplicateKeyError(f"duplicate judge run for (judged_run_id, judge_model_key) {k}: "
+                                    f"{out[k].source} and {rec.source}.")
+        out[k] = jc
     return out
 
 

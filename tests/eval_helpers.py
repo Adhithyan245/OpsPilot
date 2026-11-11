@@ -15,7 +15,7 @@ HASH = "a" * 64
 
 def agent(case="c1", run_id=None, attempt=1, repeat=1, model_key="m1", status="submitted", conf=0.8,
           model_id="model-x", schema="1.0.0", source=None, with_repeat=True, service="svc", fault="cpu",
-          candidates=None, refusal_category=None):
+          candidates=None, refusal_category=None, cost=None, latency=None):
     run_id = run_id or f"ar-{case}-{model_key}-r{repeat}-a{attempt}"
     d = {"record_type": "agent_run", "run_id": run_id, "case_id": case, "attempt": attempt,
          "model_key": model_key, "model_id": model_id, "status": status,
@@ -28,14 +28,23 @@ def agent(case="c1", run_id=None, attempt=1, repeat=1, model_key="m1", status="s
         d["refusal_category"] = refusal_category
     if with_repeat:
         d["repeat"] = repeat
+    if cost is not None:
+        d["cost_usd"] = cost
+    if latency is not None:
+        d["latency_s"] = latency
     return Record(source or f"{run_id}.json", d)
 
 
-def judge(run: Record, judge_key="j1", status="submitted", verdict="accept", conf=0.7, source=None):
+def judge(run: Record, judge_key="j1", status="submitted", verdict="accept", conf=0.7, source=None,
+          cost=None, latency=None):
     d = {"record_type": "judge_run", "run_id": f"jr-{run.data['run_id']}-{judge_key}", "case_id": run.data["case_id"],
          "judged_run_id": run.data["run_id"], "judged_model_id": run.data["model_id"],
          "judge_model_key": judge_key, "status": status,
          "verdict": ({"verdict": verdict, "confidence": conf, "reasons": ["r"]} if status == "submitted" else None)}
+    if cost is not None:
+        d["cost_usd"] = cost
+    if latency is not None:
+        d["latency_s"] = latency
     return Record(source or f"{d['run_id']}.json", d)
 
 

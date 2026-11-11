@@ -39,6 +39,11 @@ class MixedVersionError(HarnessError):
     """More than one verifier_version or verifier_config_sha256 in one comparison (§8)."""
 
 
+class CostError(HarnessError):
+    """Cost data that cannot be used: an unpriced call, a missing run cost, or a run whose recorded
+    cost disagrees with the cost log (metrics.md §12.4; gate1_rules.md G1d, Tier 1)."""
+
+
 class ConfigError(HarnessError):
     """A value in configs/eval.toml that is present but malformed."""
 
