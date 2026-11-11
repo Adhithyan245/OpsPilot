@@ -565,3 +565,29 @@ def test_make_diagnose_shares_one_spend_limit(tmp_path):
     with pytest.raises(CaseBudgetExhausted):
         diagnose(2, "check1 failed", good_diag())
     assert len(CostLog(tmp_path / "c").entries()) == n_before   # refused before any model call
+
+
+def test_citing_the_alert_is_not_unseen(tmp_path):
+    """The alert is shown in the first message, so citing its evidence ID is not 'unseen' (check 1)."""
+    d = good_diag()
+    d["claims"][0]["evidence_ids"] = [f"{CID}/A/0", f"{CID}/M/1"]
+    factory, _ = scripted([turn([("query_metrics", {"service": "cartservice", "metric": "%cpu%"})]),
+                           turn([("submit_diagnosis", d)])])
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted"
+    assert rec["shown_evidence_ids"] == [f"{CID}/A/0"]
+    assert f"{CID}/A/0" not in rec["cited_but_unseen_evidence_ids"]
+    assert rec["cited_but_unseen_evidence_ids"] == [f"{CID}/E/4"]   # cited but no tool call returned it
+
+
+def test_retry_prompt_asks_to_refetch_cited_evidence():
+    from opspilot.agent.prompts import agent_first_message
+    msg = agent_first_message(FakeBackend().get_alert(CID), feedback="check1 failed", previous_diagnosis=good_diag())
+    assert "cite only evidence IDs that your tool calls return in THIS investigation" in msg
+
+
+def test_prompt_states_output_format_rules_checks_rely_on():
+    from opspilot.agent.prompts import AGENT_SYSTEM
+    assert "exact metric name" in AGENT_SYSTEM                 # checks 2/3 match signal exactly
+    assert "caller first" in AGENT_SYSTEM                      # check 4 path direction
+    assert "don't add a propagation_path claim" in AGENT_SYSTEM
