@@ -409,7 +409,7 @@ are not used.
   verifier version (`verdict_record.versions.verifier_version`) **and** one config hash
   (`verdict_record.versions.verifier_config_sha256`; the hash of `configs/verifier.toml`, which also fixes
   the checks each arm lists). The harness **validates every verdict record with `validate_verdict_record` against the config its own
-  `verifier_config_sha256` names** (the archived copy `<hash>.toml` in the directory named by the environment variable `OPSPILOT_VERIFIER_DIR`, default `data/verifier/configs`, if it exists; otherwise
+  `verifier_config_sha256` names** (the archived copy `configs/<hash>.toml` under the verifier data root, which is the directory named by the environment variable `OPSPILOT_VERIFIER_DIR` (the same variable and layout as the verifier's audit code, PR #12), default `data/verifier`, if it exists; otherwise
   `configs/verifier.toml`, only if its `config_hash()` equals that hash; otherwise an error naming the hash),
   **and asserts a single `verifier_version` and a single
   `verifier_config_sha256` among the verifier records of any one comparison**, and stops, listing the

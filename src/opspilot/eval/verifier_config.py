@@ -4,8 +4,8 @@ A record names its config by hash (`versions.verifier_config_sha256`). Records a
 that config (rules 9 and 10 of `opspilot.verifier.record.validate_verdict_record`), so the harness
 needs the file whose parsed content has that hash:
 
-1. the archived config `<archive>/<hash>.toml` (the layout of PR #12), if it exists; the archive is
-   `$OPSPILOT_VERIFIER_DIR` if set, else `data/verifier/configs`;
+1. the archived config `<root>/configs/<hash>.toml` (the layout of PR #12, `opspilot.audit.paths`), if it
+   exists; `<root>` is `$OPSPILOT_VERIFIER_DIR` if set, else `data/verifier`;
 2. otherwise `configs/verifier.toml`, but only if its `config_hash()` equals the record's hash;
 3. otherwise an error naming the hash. Nothing is guessed and no other config is tried.
 """
@@ -20,17 +20,19 @@ from opspilot.verifier.record import CONFIG_PATH, config_hash
 from .errors import RecordError, VerifierConfigError
 from .guards import PROJECT_ROOT, assert_not_sealed
 
-DEFAULT_ARCHIVE_DIR = PROJECT_ROOT / "data" / "verifier" / "configs"
-ARCHIVE_ENV = "OPSPILOT_VERIFIER_DIR"
+DEFAULT_ROOT = PROJECT_ROOT / "data" / "verifier"
+DEFAULT_ARCHIVE_DIR = DEFAULT_ROOT / "configs"
+ARCHIVE_ENV = "OPSPILOT_VERIFIER_DIR"       # the verifier data root (PR #12): configs/ is inside it
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def archive_dir() -> Path:
-    """Where archived verifier configs are kept: the directory named by the environment variable
-    OPSPILOT_VERIFIER_DIR (the archive itself, holding `<hash>.toml` files), else `data/verifier/configs`.
+    """Where archived verifier configs are kept: `configs/` inside the verifier data root. The root is
+    the directory named by the environment variable OPSPILOT_VERIFIER_DIR (the same variable and layout as
+    the verifier's own code, PR #12: `<root>/configs/<hash>.toml`), else `data/verifier`.
     Read at each call, so a test or a run can set it without re-importing."""
     env = os.environ.get(ARCHIVE_ENV)
-    return Path(env) if env else DEFAULT_ARCHIVE_DIR
+    return (Path(env) if env else DEFAULT_ROOT) / "configs"
 
 
 def resolve_verifier_config(sha256: str, *, archive: Path | None = None, current: Path = CONFIG_PATH) -> Path:

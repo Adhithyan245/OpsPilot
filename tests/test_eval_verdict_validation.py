@@ -81,9 +81,10 @@ def test_the_archive_directory_comes_from_opspilot_verifier_dir(tmp_path, monkey
     from opspilot.eval.verifier_config import DEFAULT_ARCHIVE_DIR, archive_dir
     monkeypatch.delenv("OPSPILOT_VERIFIER_DIR", raising=False)
     assert archive_dir() == DEFAULT_ARCHIVE_DIR and DEFAULT_ARCHIVE_DIR.parts[-3:] == ("data", "verifier", "configs")
-    archive = tmp_path / "elsewhere"
+    root = tmp_path / "verifier"                                     # the verifier data root, as in PR #12
+    archive = root / "configs"
     old = archive_config(archive, OLD_CONFIG)
-    monkeypatch.setenv("OPSPILOT_VERIFIER_DIR", str(archive))
+    monkeypatch.setenv("OPSPILOT_VERIFIER_DIR", str(root))
     assert archive_dir() == archive
     a, runs = setup()
     rec = verdict(a, checks=("pass", "pass"), sha=old)
@@ -99,6 +100,13 @@ def test_the_archive_directory_comes_from_opspilot_verifier_dir(tmp_path, monkey
         ad.verdict_rows([rec], runs, CASES, arms=["opspilot"])
     monkeypatch.setenv("OPSPILOT_VERIFIER_DIR", "")                 # empty counts as unset
     assert archive_dir() == DEFAULT_ARCHIVE_DIR
+    # the variable names the root, not the archive: configs placed directly in it are not found
+    flat = tmp_path / "flat"
+    old2 = archive_config(flat, OLD_CONFIG.replace("check2", "check2b").replace("check1", "check1b"))
+    monkeypatch.setenv("OPSPILOT_VERIFIER_DIR", str(flat))
+    assert archive_dir() == flat / "configs"
+    with pytest.raises(VerifierConfigError, match=old2):
+        resolve_verifier_config(old2)
 
 
 def test_a_malformed_hash_is_refused_before_any_path_is_built(tmp_path):
