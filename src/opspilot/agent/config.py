@@ -65,4 +65,13 @@ JUDGE_VERSION: str = _CFG["judge"]["judge_version"]
 TOOL_LIMITS: dict[str, int] = {k: int(v) for k, v in _CFG["tools"].items()}
 
 FAULT_TYPES: tuple[str, ...] = tuple(_CFG["fault_types"]["allowed"])
+# The local Ollama model can be chosen per machine without editing the shared config:
+# OPSPILOT_OLLAMA_MODEL=<name from `ollama list`>. The run record stores the name used.
+if os.environ.get("OPSPILOT_OLLAMA_MODEL") and "ollama-local" in MODELS:
+    from dataclasses import replace as _replace
+    MODELS["ollama-local"] = _replace(MODELS["ollama-local"], model_id=os.environ["OPSPILOT_OLLAMA_MODEL"])
+
+OLLAMA: dict = dict(_CFG.get("ollama", {}))
+if os.environ.get("OPSPILOT_OLLAMA_URL"):
+    OLLAMA["base_url"] = os.environ["OPSPILOT_OLLAMA_URL"]
 RUNS_DIR = PROJECT_ROOT / os.environ.get("OPSPILOT_RUNS_DIR", _CFG["paths"]["runs_dir"])

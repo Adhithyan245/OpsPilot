@@ -7,6 +7,7 @@ normalised `Turn` objects.
 Adapters:
 - AnthropicSession: Claude via the official `anthropic` SDK (Messages API, manual tool loop).
 - GeminiSession: Gemini via the official `google-genai` SDK (manual function-calling loop).
+- OllamaSession: a local open-weights model via Ollama's native /api/chat (no API cost).
 - ScriptedSession: replays fixed turns. For tests and dry runs; never calls an API.
 The remaining providers in the candidate roster (OpenAI, open-weights, low-cost) are [NEEDS]
 in the plan. Their adapters are written once the roster is frozen (task 1.3), against each
@@ -282,11 +283,79 @@ class GeminiSession:
                     refusal_category=reason if stop == "refusal" else None)
 
 
+# --------------------------------------------------------------------------- Ollama (local)
+# Checked against Ollama's API docs (github.com/ollama/ollama docs/api.md, docs.ollama.com/api/chat,
+# docs.ollama.com/capabilities/tool-calling, read 2026-11-11): native POST /api/chat with `tools`;
+# tool calls carry no id (results are matched by `tool_name`); `function.arguments` is a JSON object;
+# usage is `prompt_eval_count` / `eval_count`. The docs list only "stop" (and "unload") as
+# done_reason values; "length" for a hit token cap is an assumption, so any other reason with no
+# tool call is treated as a normal end of turn and the loop nudges once.
+class OllamaSession:
+    def __init__(self, spec: ModelSpec, system: str, tools: list[dict], max_tokens: int,
+                 client: Any = None, base_url: str | None = None, num_ctx: int | None = None,
+                 timeout_s: float | None = None):
+        from . import config as _cfg
+        if not spec.model_id:
+            raise ValueError(f"Roster entry {spec.key!r} has no model_id: set it to a local Ollama "
+                             "model name (see `ollama list`) in configs/agent.toml.")
+        o = _cfg.OLLAMA
+        self.spec = spec
+        self.base_url = (base_url or o.get("base_url", "http://localhost:11434")).rstrip("/")
+        if client is None:
+            import httpx   # only for a real server; tests pass their own client
+            client = httpx.Client(timeout=timeout_s or o.get("timeout_s", 900))
+        self.client = client
+        self.tools = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
+                                                        "parameters": _inline_refs(t["input_schema"])}}
+                      for t in tools]
+        self.options = {"num_predict": max_tokens, "num_ctx": num_ctx or o.get("num_ctx", 32768)}
+        self.messages: list[dict] = [{"role": "system", "content": system}]
+        self._calls: dict[str, str] = {}   # our id -> tool name
+        self._n = 0
+
+    def send(self, user_text: str | None = None,
+             tool_results: list[ToolResult] | None = None) -> Turn:
+        if not user_text and not tool_results:
+            raise ValueError("send() needs user_text or tool_results")
+        for r in tool_results or []:   # one tool message per call, in call order
+            content = ("ERROR: " + r.content) if r.is_error else r.content
+            self.messages.append({"role": "tool", "tool_name": self._calls[r.tool_call_id], "content": content})
+        if user_text:
+            self.messages.append({"role": "user", "content": user_text})
+
+        t0 = time.perf_counter()
+        r = self.client.post(f"{self.base_url}/api/chat", json={
+            "model": self.spec.model_id, "messages": self.messages, "tools": self.tools,
+            "stream": False, "options": self.options})
+        latency = time.perf_counter() - t0
+        r.raise_for_status()
+        data = r.json()
+
+        msg = data.get("message") or {}
+        self.messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls", "thinking")}
+                             | {"role": "assistant"})
+        calls = []
+        for c in msg.get("tool_calls") or []:
+            fn = c.get("function") or {}
+            self._n += 1
+            our_id = f"o{self._n}"
+            self._calls[our_id] = fn.get("name", "")
+            args = fn.get("arguments")
+            calls.append(ToolCall(our_id, fn.get("name", ""), args))
+        reason = data.get("done_reason")
+        stop = "tool_use" if calls else ("max_tokens" if reason == "length" else "end_turn")
+        usage = Usage(input_tokens=data.get("prompt_eval_count", 0) or 0, output_tokens=data.get("eval_count", 0) or 0)
+        return Turn(text=msg.get("content") or "", tool_calls=calls, stop_reason=stop, usage=usage,
+                    model=data.get("model") or self.spec.model_id, request_id=None, latency_s=round(latency, 3))
+
+
 def open_session(spec: ModelSpec, system: str, tools: list[dict], max_tokens: int) -> ModelSession:
     if spec.provider == "anthropic":
         return AnthropicSession(spec, system, tools, max_tokens)
     if spec.provider == "google":
         return GeminiSession(spec, system, tools, max_tokens)
+    if spec.provider == "ollama":
+        return OllamaSession(spec, system, tools, max_tokens)
     raise NotImplementedError(
         f"No adapter for provider {spec.provider!r} yet. Adapters for the remaining roster "
         f"models are written at task 1.3, once the roster is frozen.")
