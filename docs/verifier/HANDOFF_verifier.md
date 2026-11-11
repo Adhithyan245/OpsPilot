@@ -150,7 +150,7 @@ Messages to send now:
 
 ## Open issues
 
-- **Check 7 (2026-11-11), open points:** (1) pre-Gate-1 (task 2.2, Stage 2). (2) Stacked on PR #15; rebase on dev after #15 merges. (3) K has no baselines: metrics family = M only (Rohit asking Pavani). (4) `metric_signals` are Train Ticket names. (5) Both fixtures pass on re2-tt-004: second-source confirmation isn't specific to the true root cause here (same pattern as check 4's vacuous-path finding). (6) Q6 answers are provisional: one family → abstain, none → fail.
+- **Check 7 (2026-11-11), open points (after Adhi's PR #18 review, approved with comments):** (1) pre-Gate-1 (task 2.2, Stage 2). (2) **Stacked on PR #15**; #15's `onset.py` fixes were picked up by **cherry-picking `7db60c3` only** (no dev merge: #15's branch also merges dev). Once #15 merges, merge dev into #18. (3) **Claimed signals count toward the metrics family** (`root_cause_claimed_signals = true`, Adhi's point 2): kept and documented; it's a behaviour choice in **D5 (PR #19)**, and task 2.9 can test both settings on dev. (4) K has no K-signal use yet in check 7 (M only). (5) `metric_signals` are Train Ticket names. (6) Both fixtures pass on re2-tt-004: second-source confirmation isn't specific to the true root cause here (vacuous-path pattern, task 3.4). (7) Q6 answers provisional: one family → abstain; none → fail only if every judged family is quiet.
 
 The questions for Rohit (Q1–Q11) and the plan-vs-code findings (I1–I12) are in
 [verifier_interfaces.md §6](verifier_interfaces.md#6-missing-unclear-or-inconsistent). The ones that block the next tasks:

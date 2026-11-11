@@ -49,11 +49,20 @@ def _diag(root="svc", claims=()):
             "root_cause": {"service": root, "fault_type": "cpu", "confidence": 0.5}, "claims": list(claims)}
 
 
-def _series(family, anomalous, signal=None, baseline=True, n=20):
-    b = Baseline(f"{CASE}/B/1", "svc", signal or family, 10.0, 1.0, 8.0, 12.0) if baseline else None
-    v = 100.0 if anomalous else 10.0
-    pts = tuple(Point(f"{CASE}/M/{i}", T0 + timedelta(seconds=10 * i), v) for i in range(n))
-    return Series(family, signal or family, b, pts)
+FAMILY_NO = {"metrics": 1, "spans": 2, "logs": 3}     # numeric evidence IDs per family (test only)
+
+
+def _series(family, anomalous, signal=None, baseline=True, n=20, cut_off=False, problem=None):
+    """anomalous: normal for the first 3 points, then anomalous (a real onset); cut_off: anomalous from
+    the window's first point (onset.py's cut-off rule: missing evidence, not an onset)."""
+    fam_no = FAMILY_NO[family]
+    b = Baseline(f"{CASE}/B/{fam_no}", "svc", signal or family, 10.0, 1.0, 8.0, 12.0) if baseline else None
+    def v(i):
+        if cut_off:
+            return 100.0
+        return 100.0 if anomalous and i >= 3 else 10.0
+    pts = tuple(Point(f"{CASE}/M/{fam_no * 1000 + i}", T0 + timedelta(seconds=10 * i), v(i)) for i in range(n))
+    return Series(family, signal or family, b, pts, problem)
 
 
 # ---------------------------------------------------------------- config
@@ -104,7 +113,10 @@ def test_one_family_supports_abstains(cfg, ocfg):
 
 def test_none_supporting_fails(cfg, ocfg):
     r = check7(_diag(), [_series("metrics", False), _series("spans", False)], ALL, WIN, ocfg, cfg)
-    assert r.status == "fail" and r.missing_evidence == []
+    assert r.status == "fail"
+    # Adhi's PR #18 point 3: the judged baselines are cited even on fail; missing evidence is kept.
+    assert r.evidence_ids_used == [f"{CASE}/B/1", f"{CASE}/B/2"]
+    assert r.missing_evidence == ["an onset in metrics for svc", "an onset in spans for svc"]
 
 
 def test_only_one_family_exists_is_not_applicable(cfg, ocfg):
@@ -170,3 +182,61 @@ def test_wrong_service_fixture_observed(cfg):
     on many services during the fault, as found for check 4. Reported, not asserted; nothing tuned."""
     r = run_check7(CASE, _load("wrong_service"), cfg=cfg)
     assert r.status in {"pass", "abstain", "fail"} and "ts-route-service" in r.reason
+
+
+# ---------------------------------------------------------------- onset.py's PR #15 rules, Adhi's PR #18 points
+
+
+def test_cut_off_onset_is_not_support(cfg, ocfg):
+    r = check7(_diag(), [_series("metrics", True), _series("spans", False, cut_off=True)], ALL, WIN, ocfg, cfg)
+    assert r.status == "abstain" and "can't be judged (cut-off onset" in r.reason
+    assert any("cut off at window start" in m for m in r.missing_evidence)
+
+
+def test_cut_off_only_families_abstain_instead_of_failing(cfg, ocfg):
+    r = check7(_diag(), [_series("metrics", False), _series("spans", False, cut_off=True)], ALL, WIN, ocfg, cfg)
+    assert r.status == "abstain" and "no family shows a real onset" in r.reason
+
+
+def test_null_baseline_statistic_is_missing_evidence(cfg, ocfg):
+    bad = _series("spans", True, baseline=False, problem="baseline row re2-tt-004/B/9 has NULL or non-finite ['mad']")
+    r = check7(_diag(), [_series("metrics", True), bad], ALL, WIN, ocfg, cfg)
+    assert r.status == "abstain"
+    assert "usable baseline for svc spans spans (baseline row re2-tt-004/B/9 has NULL or non-finite ['mad'])" in r.missing_evidence
+
+
+def test_pass_cites_every_judged_baseline(cfg, ocfg):
+    r = check7(_diag(), [_series("metrics", True), _series("spans", True), _series("logs", False)], ALL, WIN, ocfg, cfg)
+    assert r.status == "pass"
+    assert {f"{CASE}/B/1", f"{CASE}/B/2", f"{CASE}/B/3"} <= set(r.evidence_ids_used)
+
+
+def test_fault_signature_signals_count(cfg):
+    """Adhi's point 1: fault_signature claims carry `signal` too."""
+    d = _diag("svc", [{"claim_id": "c1", "type": "fault_signature", "service": "svc", "signal": "disk", "statement": "s",
+                       "evidence_ids": [f"{CASE}/M/1"]}])
+    assert metric_signals_for(d, cfg)[-1] == "disk"
+
+
+def test_case_missing_from_store_abstains(cfg):
+    import duckdb
+    con = duckdb.connect()
+    con.execute("CREATE TABLE cases (case_id VARCHAR, alert_ts TIMESTAMPTZ, has_metrics BOOLEAN, has_traces BOOLEAN, "
+                "has_logs BOOLEAN)")
+    r = run_check7(CASE, _load("correct"), con=con, cfg=cfg)
+    assert r.status == "abstain" and r.missing_evidence == [f"case {CASE} in the evidence store"]
+
+
+def test_invalid_diagnosis_is_refused(cfg):
+    d = _load("correct")
+    del d["root_cause"]
+    with pytest.raises(ValueError, match="invalid diagnosis"):
+        run_check7(CASE, d, cfg=cfg)
+
+
+def test_cli_refuses_a_run_without_diagnosis(tmp_path, capsys):
+    from opspilot.verifier.check7 import main
+    run = tmp_path / "run.json"
+    run.write_text(json.dumps({"record_type": "agent_run", "run_id": "r1", "status": "cost_limit", "diagnosis": None}))
+    assert main(["--case", CASE, "--diagnosis", str(run)]) == 2
+    assert "no diagnosis; nothing to check" in capsys.readouterr().err

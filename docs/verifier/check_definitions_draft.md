@@ -135,10 +135,10 @@ and G1c may reorder or change it.** Q6 answered provisionally (Rohit, 2026-11-11
 | Sources | three signal **families**: metrics (M; simple_metrics K has **no baselines** in the store, so K isn't used until Pavani provides them; nothing is added to the store), spans (S), logs (L) |
 | Baselines | not a separate source: the reference each family is compared with |
 | Logs | only via trusted fields: `log_rate` (lines per 10 s bin from `ts`/`service`). `log_error_rate` is refused, since `level` is untrusted unless `level_source = 'structured'` |
-| Which signals | metrics: the root cause's latency/error metrics (`metric_signals`, same idea as check 4's `hop_signals`) plus its claimed signals; spans: `span_latency_us` (each span vs the per-span baseline) and `span_error_rate` (error spans per bin); logs: `log_rate` |
+| Which signals | metrics: the root cause's latency/error metrics (`metric_signals`) **plus its claimed signals** from `anomaly` **and `fault_signature`** claims (Adhi's PR #18 review, point 1); spans: `span_latency_us`, `span_error_rate`; logs: `log_rate`. **Claimed signals count toward the metrics family** (`root_cause_claimed_signals = true`, Adhi's point 2): kept for now, because the claimed signal is still observed data (the check verifies it moved, not that the claim is true), and on re2-tt-004 the generic latency/error signals don't separate right from wrong while the claimed signal did (check 4). It's a behaviour choice listed in **D5 (PR #19)** for the team, and task 2.9 can test both settings on dev |
 | Who finds the second source | the verifier, in the store; the agent needn't have cited it |
-| Support | a family supports the root cause when one of its signals shows an `[onset]` onset (shared detector, search `alert_ts − 15 s` to `+600 s`). Rate bins use ingest's `RATE_BIN_S` (10 s), only bins fully inside the window |
-| Outcome | ≥ 2 families support → **pass**. Fewer than 2 families exist for the case/service (e.g. Sock Shop has no spans) → **abstain**, not applicable. Exactly one supports → **abstain** (`one_supporting`; no second confirmation, not a contradiction). Families exist but none supports → **fail** (`none_supporting`) |
+| Support | a family supports the root cause with a **real** `[onset]` onset (shared detector `onset.py`, with PR #15's fixes picked up by cherry-picking `7db60c3`). An onset **cut off** at the window's first point, or a series whose baseline has a NULL or non-finite statistic, is **missing evidence**: that family is *unknown*, not quiet. Rate bins use ingest's `RATE_BIN_S` (10 s), only bins fully inside the window |
+| Outcome | ≥ 2 families support → **pass**. Fewer than 2 families exist for the case/service (e.g. Sock Shop has no spans) → **abstain**, not applicable. Exactly one supports → **abstain** (`one_supporting`). None supports and every judged family is quiet → **fail** (`none_supporting`); none supports but a family is unknown (cut off / unusable baseline) → **abstain**. A case missing from the store → **abstain** (Adhi's point 4). `missing_evidence` is kept on every status, and `evidence_ids_used` cites **every judged baseline row** plus each supporting onset's run, so fails can be audited and replayed (Adhi's point 3) |
 
 **Results on `re2-tt-004` (hand-made fixtures; nothing tuned):** `correct` → pass (metrics:
 `istio-latency-99` at 04:47:46 and the claimed `container-fs-writes-bytes-total` at 04:48:06;
@@ -146,7 +146,7 @@ spans: `span_latency_us` at 04:49:31; logs quiet). `wrong_service` → **pass** 
 `istio-latency-50` at 04:48:52, while its claimed CPU signal stays quiet; spans: `span_latency_us`
 at 04:49:05; logs quiet). As for check 4, latency rises on many services during the fault, so a
 second source confirms the wrong root cause's latency too. Recorded with the vacuous-path finding
-for task 3.4; not tuned.
+for task 3.4 (see "Check 4 as built"; Adhi's PR #18 point 5); not tuned.
 
 ## Not covered here
 

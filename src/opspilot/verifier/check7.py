@@ -28,6 +28,8 @@ The verifier finds the second source in the store itself; the agent needn't have
 """
 from __future__ import annotations
 
+import math
+import sys
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -106,7 +108,9 @@ def metric_signals_for(diagnosis: dict, cfg: Check7Config) -> list[str]:
     root = diagnosis["root_cause"]["service"]
     if cfg.root_cause_claimed_signals:
         for c in diagnosis.get("claims") or []:
-            if c.get("type") == "anomaly" and c.get("service") == root and c.get("signal") and c["signal"] not in out:
+            # anomaly and fault_signature claims both carry `signal` (diagnosis schema; Adhi's PR #18 point 1)
+            if (c.get("type") in ("anomaly", "fault_signature") and c.get("service") == root and c.get("signal")
+                    and c["signal"] not in out):
                 out.append(c["signal"])
     return out
 
@@ -121,23 +125,43 @@ class Series:
     signal: str
     baseline: Baseline | None
     points: tuple[Point, ...]
+    baseline_problem: str | None = None    # why baseline is None although a row exists (NULL / non-finite stat)
 
 
 def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], window: Window,
            onset_cfg: OnsetConfig, cfg: Check7Config) -> CheckResult:
-    """Pure core. `sources[family]` says whether the case has that source at all (cases.has_*)."""
+    """Pure core. `sources[family]` says whether the case has that source at all (cases.has_*).
+
+    Per family: a series is *judged* when it has a usable baseline and points in the window. A family
+    *supports* the root cause with a real onset; an onset cut off at the window's first point
+    (onset.py, PR #15) or an unusable baseline (NULL / non-finite statistic) is missing evidence, so
+    that family is *unknown* rather than quiet. missing_evidence is kept on every status, and
+    evidence_ids_used cites every judged baseline row plus each supporting onset's run (Adhi's PR #18
+    review, point 3: an audit trail on every status)."""
     root = diagnosis["root_cause"]["service"]
-    exists, support, used = {}, {}, []
+    exists, support, unknown, used, missing = {}, {}, set(), [], []
     for fam in FAMILIES:
         fam_series = [s for s in series if s.family == fam]
+        for s in fam_series:
+            if s.baseline is None and s.baseline_problem:
+                missing.append(f"usable baseline for {root} {fam} {s.signal} ({s.baseline_problem})")
+                if sources.get(fam, False):
+                    unknown.add(fam)
         judged = [s for s in fam_series if s.baseline is not None and any(window.start <= p.ts <= window.end
                                                                          for p in s.points)]
         exists[fam] = sources.get(fam, False) and bool(judged)
         if not exists[fam]:
             continue
+        used.extend(s.baseline.evidence_id for s in judged)          # every baseline judged (audit trail)
         onsets = [o for s in judged if (o := detect_onset(s.points, s.baseline, window, onset_cfg))]
-        if onsets:
-            first = min(onsets, key=lambda o: (o.ts, o.signal))
+        for o in onsets:
+            if o.cut_off:
+                missing.append(f"onset for {root} {o.signal}: cut off at window start (anomalous from the "
+                               f"window's first point, {window.start.isoformat()})")
+                unknown.add(fam)
+        real = [o for o in onsets if not o.cut_off]
+        if real:
+            first = min(real, key=lambda o: (o.ts, o.signal))
             support[fam] = f"{fam}: {first.signal} onset {first.ts.isoformat()} ({first.rule})"
             used.extend(e for e in first.evidence_ids if e)
 
@@ -146,9 +170,10 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
     no_data = [f for f in FAMILIES if sources.get(f, False) and not exists[f]]
     note = (f"; no {', '.join(lacking_source)} in this case" if lacking_source else "")
 
-    def res(status, reason, missing=()):
+    def res(status, reason, extra=()):
         return CheckResult(check_id="check7", status=status, reason=reason,
-                           evidence_ids_used=list(dict.fromkeys(used)), missing_evidence=list(missing))
+                           evidence_ids_used=list(dict.fromkeys(used)),
+                           missing_evidence=list(dict.fromkeys([*missing, *extra])))
 
     if len(have) < cfg.min_families:
         return res("abstain", f"only {len(have)} signal family/families can be judged for {root} "
@@ -156,30 +181,40 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
                    [f"a baselined {f} series for {root} in {window}" for f in no_data])
     if len(support) >= cfg.min_families:
         return res("pass", f"{len(support)} families support {root}: " + "; ".join(support.values()))
-    quiet = [f for f in have if f not in support]
+    quiet = [f for f in have if f not in support and f not in unknown]
+    unsure = [f for f in have if f not in support and f in unknown]
+    tail = (f"; {', '.join(unsure)} can't be judged (cut-off onset or unusable baseline)" if unsure else "") + note
     if support:
         reason = (f"only one family supports {root} ({next(iter(support.values()))}); "
-                  f"{', '.join(quiet)} judged and quiet{note}")
-        return res(cfg.one_supporting, reason,
-                   [f"an onset in {f} for {root}" for f in quiet] if cfg.one_supporting == "abstain" else [])
-    reason = f"none of the {len(have)} judged families ({', '.join(have)}) shows an onset for {root}{note}"
-    return res(cfg.none_supporting, reason,
-               [f"an onset in {f} for {root}" for f in have] if cfg.none_supporting == "abstain" else [])
+                  f"{', '.join(quiet) or 'no other family'} judged and quiet{tail}")
+        return res(cfg.one_supporting, reason, [f"an onset in {f} for {root}" for f in quiet + unsure])
+    if unsure:
+        # Nothing supports, but a family is unknown, not quiet: no contradiction can be stated.
+        return res("abstain", f"no family shows a real onset for {root}{tail}",
+                   [f"an onset in {f} for {root}" for f in have])
+    return res(cfg.none_supporting, f"none of the {len(have)} judged families ({', '.join(have)}) shows an onset "
+                                    f"for {root}{note}", [f"an onset in {f} for {root}" for f in have])
 
 
 # ---------------------------------------------------------------- store (read-only)
 
 
-def _baseline(con, case_id, entity, signal_type, signal) -> Baseline | None:
+def _baseline(con, case_id, entity, signal_type, signal) -> tuple[Baseline | None, str | None]:
+    """(baseline, problem). A row with a NULL or non-finite statistic is unusable: (None, why), as in
+    onset.load_signal (PR #15). No row: (None, None)."""
     rows = con.execute("SELECT evidence_id, median, mad, p05, p95 FROM baselines WHERE case_id = ? AND entity = ? "
                        "AND signal_type = ? AND signal = ?", [case_id, entity, signal_type, signal]).fetchall()
     if len(rows) > 1:
         raise ValueError(f"{case_id}: {len(rows)} baseline rows for {entity} {signal_type} {signal}")
-    if not rows or None in rows[0][1:]:
-        return None
-    eid, median, mad, p05, p95 = rows[0]
+    if not rows:
+        return None, None
+    eid, *stats = rows[0]
+    bad = [n for n, v in zip(("median", "mad", "p05", "p95"), stats, strict=True)
+           if v is None or not math.isfinite(float(v))]
+    if bad:
+        return None, f"baseline row {eid} has NULL or non-finite {bad}"
     label = signal_type if signal == "all" else signal      # e.g. span_latency_us, not 'all'
-    return Baseline(eid, entity, label, float(median), float(mad), float(p05), float(p95))
+    return Baseline(eid, entity, label, *(float(v) for v in stats)), None
 
 
 def rate_points(rows: list[tuple[datetime, str]], window: Window, bin_s: int) -> tuple[Point, ...]:
@@ -208,10 +243,10 @@ def load_series(con, case_id: str, diagnosis: dict, window: Window, cfg: Check7C
         pts = con.execute("SELECT evidence_id, ts, value FROM metrics WHERE case_id = ? AND entity = ? "
                           "AND entity_type = 'service' AND metric = ? AND ts BETWEEN ? AND ? ORDER BY ts, seq",
                           [case_id, root, sig, window.start, window.end]).fetchall()
-        out.append(Series("metrics", sig, _baseline(con, case_id, root, "metric", sig),
-                          tuple(Point(e, t, None if v is None else float(v)) for e, t, v in pts)))
+        b, prob = _baseline(con, case_id, root, "metric", sig)
+        out.append(Series("metrics", sig, b, tuple(Point(e, t, None if v is None else float(v)) for e, t, v in pts), prob))
     for sig in cfg.span_signals:
-        b = _baseline(con, case_id, root, sig, "all")
+        b, prob = _baseline(con, case_id, root, sig, "all")
         if sig == "span_latency_us":
             rows = con.execute("SELECT evidence_id, ts, duration_us FROM spans WHERE case_id = ? AND service = ? "
                                "AND ts BETWEEN ? AND ? ORDER BY ts, seq", [case_id, root, window.start, window.end]).fetchall()
@@ -220,12 +255,26 @@ def load_series(con, case_id: str, diagnosis: dict, window: Window, cfg: Check7C
             rows = con.execute("SELECT ts, evidence_id FROM spans WHERE case_id = ? AND service = ? AND is_error "
                                "AND ts BETWEEN ? AND ? ORDER BY ts, seq", [case_id, root, window.start, window.end]).fetchall()
             pts = rate_points(rows, window, bin_s)
-        out.append(Series("spans", sig, b, pts))
+        out.append(Series("spans", sig, b, pts, prob))
     for sig in cfg.log_signals:
         rows = con.execute("SELECT ts, evidence_id FROM logs WHERE case_id = ? AND service = ? "
                            "AND ts BETWEEN ? AND ? ORDER BY ts, seq", [case_id, root, window.start, window.end]).fetchall()
-        out.append(Series("logs", sig, _baseline(con, case_id, root, sig, "all"), rate_points(rows, window, bin_s)))
+        b, prob = _baseline(con, case_id, root, sig, "all")
+        out.append(Series("logs", sig, b, rate_points(rows, window, bin_s), prob))
     return out
+
+
+def _validate(diagnosis: dict, case_id: str) -> None:
+    """Refuse an invalid diagnosis, one for another case, or a run without a diagnosis (same as
+    checks 2-4)."""
+    from opspilot.agent.diagnosis import validate_diagnosis
+
+    if not isinstance(diagnosis, dict):
+        raise TypeError("a check takes one diagnosis (a dict); a run without a diagnosis can't be checked")
+    if diagnosis.get("case_id") != case_id:
+        raise ValueError(f"diagnosis is for {diagnosis.get('case_id')!r}, not {case_id!r}")
+    if errs := validate_diagnosis(diagnosis, case_id=case_id):
+        raise ValueError(f"invalid diagnosis for {case_id}: " + "; ".join(errs))
 
 
 def run_check7(case_id: str, diagnosis: dict, *, con=None, cfg: Check7Config | None = None,
@@ -237,8 +286,7 @@ def run_check7(case_id: str, diagnosis: dict, *, con=None, cfg: Check7Config | N
     if not isinstance(case_id, str):
         raise TypeError("run_check7 takes one case_id")
     assert_dev_cases([case_id])
-    if diagnosis.get("case_id") != case_id:
-        raise ValueError(f"diagnosis is for {diagnosis.get('case_id')!r}, not {case_id!r}")
+    _validate(diagnosis, case_id)
     cfg = cfg or load_check7_config()
     onset_cfg = onset_cfg or load_onset_config()
     own = con is None
@@ -248,8 +296,9 @@ def run_check7(case_id: str, diagnosis: dict, *, con=None, cfg: Check7Config | N
     try:
         row = con.execute("SELECT alert_ts, has_metrics, has_traces, has_logs FROM cases WHERE case_id = ?",
                           [case_id]).fetchone()
-        if row is None:
-            raise LookupError(f"case {case_id!r} is not in the evidence store")
+        if row is None:       # abstain, as checks 2-5 do (Adhi's PR #18 review, point 4)
+            return CheckResult(check_id="check7", status="abstain", reason=f"case {case_id} is not in the evidence store",
+                               evidence_ids_used=[], missing_evidence=[f"case {case_id} in the evidence store"])
         window = search_window(row[0], onset_cfg)
         sources = {"metrics": bool(row[1]), "spans": bool(row[2]), "logs": bool(row[3])}
         series = load_series(con, case_id, diagnosis, window, cfg, int(ingest_config.RATE_BIN_S))
@@ -270,9 +319,12 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     with open(a.diagnosis, encoding="utf-8") as fh:
         doc = json.load(fh)
-    if doc.get("record_type") == "agent_run":
-        doc = doc["diagnosis"]
-    print(json.dumps(run_check7(a.case, doc).model_dump(), indent=2))
+    diag = doc.get("diagnosis") if doc.get("record_type") == "agent_run" else doc
+    if not isinstance(diag, dict):
+        print(f"run {doc.get('run_id')!r} has status {doc.get('status')!r} and no diagnosis; nothing to check",
+              file=sys.stderr)
+        return 2
+    print(json.dumps(run_check7(a.case, diag).model_dump(), indent=2))
     return 0
 
 
