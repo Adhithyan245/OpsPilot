@@ -32,24 +32,35 @@ Newest first. Each entry says who decided, what, why, and what happens next.
      a given situation (e.g. `unseen_evidence = "fail"`, abstain vs fail), which signals or edges
      count, or how the router maps statuses to verdicts.
 - **Scope of the list:** every PROVISIONAL key in those two files on `dev` and on the open PR
-  branches, read with `git show` on 2026-11-11 at these heads: #13 `rohit/check1` `70cb0a5`,
-  #15 `rohit/check2-3` `f234866`, #16 `rohit/check4` `b267e32`, #17 `rohit/check5` `3a09ce8`,
-  #18 `rohit/check7` `e56ad62`. `[onset]`, `[check2]` and `[check3]` have the same values on #15,
-  #16, #17 and #18; the table names #15, which introduces them. A value whose PR isn't merged
-  is covered only once it is on dev. Any later change to a listed value, or a new
-  PROVISIONAL key, must update this table in the same PR.
+  branches, read with `git show` on 2026-11-11 and re-checked the same day at these heads: #13
+  `rohit/check1` `70cb0a5`, #15 `rohit/check2-3` `f234866`, #16 `rohit/check4` `b267e32`, #17
+  `rohit/check5` `48444cd` (library hash pin `3f720a5e…`), #18 `rohit/check7` `991668b`.
+  `[onset]`, `[check2]` and `[check3]` have the same values on #15, #16, #17 and #18 (checked);
+  the table names #15, which introduces them. A value whose PR isn't merged is covered only once
+  it is on dev.
+- **Keeping this complete:** any PR that adds or changes a provisional value (a new key, a new
+  value, a new signature entry, or a key removed) must update this table **in the same PR**, and
+  re-run the two-way check: every row matches its config, and every key in a covered section is
+  in the table or in the exclusions below. A reviewer should refuse a PR that changes a
+  provisional value without updating the table.
 - **Not covered** (not provisional verifier choices, or owned elsewhere):
   - `[checks]` arm lists, which follow the plan (task 1.6; checks 4, 5, 7 are added after Gate 1);
   - `[baro.valid_services]`, a pinned copy of Sonika's rule in `configs/eval.toml` (D-7, hers);
   - `[service_aliases]`, a pinned copy of Pavani's `configs/ingest.toml`;
   - `[check5].library` and `library_sha256` (a file path and its integrity pin);
   - `fault_signatures.toml` `schema` (the file format version);
-  - each signature entry's `reason` text.
-- **Behaviour rules in code, not in a config key:** check 2 and 3's cut-off rule (#15: an onset
-  whose run starts at the window's first point is missing evidence, so the check abstains;
-  check 4's stand-in detector on #16 is to get the same rule). It is covered by this decision the
+  - each signature entry's `reason` text and `source` label (`source = "hypothesis"` on every
+    entry, a provenance label, not a value; #17).
+- **Behaviour rules in code, not in a config key:** the cut-off rule (from #15: an onset whose run
+  starts at the window's first point is missing evidence, so the check abstains). It applies to
+  checks 2 and 3 (#15) and, through #15's `onset.py` fixes, to check 5 (#17) and check 7 (#18);
+  check 4's stand-in detector on #16 is to get the same rule. It is covered by this decision the
   same way. Other code-level rules are not listed here; they are documented per check in
   `docs/verifier/`.
+- **Open behaviour choices, not decided by this entry:** whether a K series with no data before
+  the fault (so no K baseline; 185 series across the 360 cases, mostly `error`) should count as
+  zero. Today check 5 abstains with missing evidence on it (Pavani's PR #17 comment left it to the
+  verifier). This needs a team decision before it can become a value.
 - **Format for the harness:** the table between the `provisional-values` markers is one row per
   value, with a fixed header. `value` is the TOML literal in backticks, `kind` is `number` or
   `behaviour`, and `pr` is `dev` or the PR number. `file` + `section` + `key` is unique.
@@ -108,7 +119,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | 16 | The root-cause hop may also use the signals in its anomaly claims |
 | verifier.toml | check4 | no_traces | `"abstain"` | behaviour | 16 | Cases without traces (Sock Shop): not applicable |
 | verifier.toml | check4 | same_service | `"abstain"` | behaviour | 16 | Root cause = symptom service: not applicable, as check 3 |
-| verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | 17 | The baselines.signal_type K baselines are to have; proposed to Pavani, not in the store yet |
+| verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | 17 | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
 | verifier.toml | check5 | no_signature | `"abstain"` | behaviour | 17 | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
 | fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | 17 | Signatures are read from simple_metrics (K), the same series BARO ranks |
 | fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | 17 | cpu fault: CPU usage up on the root cause |
