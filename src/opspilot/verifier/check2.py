@@ -7,15 +7,24 @@ BARO (metric baselines B and series M; never simple_metrics K, BARO's input). Ru
 
 Signals: the `signal` of every `anomaly` claim whose `service` is root_cause.service.
 
-pass     some claimed signal shows an onset in the search window.
+pass     some claimed signal shows an onset in the search window (missing_evidence still lists
+         any other claimed signal that lacked data or whose onset was cut off).
 fail     every claimed signal has a baseline and points in the window, and none shows an onset.
 abstain  (missing evidence) no anomaly claim with a signal on the root-cause service; or a
-         claimed signal has no baseline or no points in the window and no other one shows an onset.
+         claimed signal has no usable baseline, no points in the window, or an onset cut off by
+         the window start, and no other one shows an onset.
+
+missing_evidence is kept on every status (Sonika's PR #15 review, points 1 and 4; as check 1).
+Signals with data but no onset ("quiet") are a negative finding, not missing data, so they are
+named only in reason. The agent's claims[].onset_ts is NOT read or verified: the onset is always
+recomputed by the detector (Adhi's point 2). claims[].signal must be an exact metric name
+(agent >= v0.3.0 asks for that; Adhi's point 1).
 
 Single case per call; dev cases only; read-only. Returns a CheckResult, not a verdict record.
 """
 from __future__ import annotations
 
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +77,18 @@ def load_check2_config(path: Path | str = CONFIG_PATH) -> Check2Config:
         return parse_check2_config(tomllib.load(fh), path)
 
 
+def _validate(diagnosis: dict, case_id: str) -> None:
+    """Refuse an invalid diagnosis or one for another case (Adhi's PR #15 review, point 5)."""
+    from opspilot.agent.diagnosis import validate_diagnosis
+
+    if not isinstance(diagnosis, dict):
+        raise TypeError("a check takes one diagnosis (a dict); a run without a diagnosis can't be checked")
+    if diagnosis.get("case_id") != case_id:
+        raise ValueError(f"diagnosis is for {diagnosis.get('case_id')!r}, not {case_id!r}")
+    if errs := validate_diagnosis(diagnosis, case_id=case_id):
+        raise ValueError(f"invalid diagnosis for {case_id}: " + "; ".join(errs))
+
+
 def claimed_signals(diagnosis: dict) -> tuple[str, list[str]]:
     """(root-cause service, signals of its anomaly claims, in claim order, without duplicates)."""
     rc = diagnosis["root_cause"]["service"]
@@ -96,16 +117,17 @@ def check2(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Ch
                   + (f"; missing {scan.missing}" if scan.missing else ""))
         ids = [i for o in [first, *[o for o in scan.onsets if o is not first]] for i in o.evidence_ids]
         return CheckResult(check_id="check2", status="pass", reason=reason,
-                           evidence_ids_used=list(dict.fromkeys(ids)), missing_evidence=[])
+                           evidence_ids_used=list(dict.fromkeys(ids)), missing_evidence=scan.missing)
     if scan.missing:
         return CheckResult(check_id="check2", status="abstain",
                            reason=f"{rc}: no onset in {scan.quiet or 'any signal with data'}, and "
-                                  f"{len(scan.missing)} claimed signal(s) lack a baseline or data in {window}",
+                                  f"{len(scan.missing)} claimed signal(s) lack a usable baseline or data, or "
+                                  f"have an onset cut off by the window start, in {window}",
                            evidence_ids_used=scan.baseline_ids, missing_evidence=scan.missing)
     return CheckResult(check_id="check2", status="fail",
                        reason=f"{rc}: no run of {cfg.onset.persistence_points} anomalous points in {window} "
                               f"for claimed signal(s) {scan.quiet}",
-                       evidence_ids_used=scan.baseline_ids, missing_evidence=[])
+                       evidence_ids_used=scan.baseline_ids, missing_evidence=scan.missing)
 
 
 def _con(tools):
@@ -120,8 +142,7 @@ def run_check2(case_id: str, diagnosis: dict, *, tools=None, cfg: Check2Config |
     if not isinstance(case_id, str):
         raise TypeError("run_check2 takes one case_id")
     assert_dev_cases([case_id])
-    if diagnosis.get("case_id") != case_id:
-        raise ValueError(f"diagnosis is for {diagnosis.get('case_id')!r}, not {case_id!r}")
+    _validate(diagnosis, case_id)
     cfg = cfg or load_check2_config()
     con = _con(tools)
     times = load_case_times(con, case_id)
@@ -145,7 +166,12 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     with open(args.diagnosis, encoding="utf-8") as fh:
         doc = json.load(fh)
-    diag = doc["diagnosis"] if doc.get("record_type") == "agent_run" else doc
+    diag = doc.get("diagnosis") if doc.get("record_type") == "agent_run" else doc
+    if not isinstance(diag, dict):
+        # A run that didn't submit has diagnosis null (Adhi's PR #15 review, point 5).
+        print(f"run {doc.get('run_id')!r} has status {doc.get('status')!r} and no diagnosis; nothing to check",
+              file=sys.stderr)
+        return 2
     print(json.dumps(run_check2(args.case, diag).model_dump(), indent=2))
     return 0
 
