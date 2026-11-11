@@ -14,11 +14,12 @@ schema_version = "1.1.0"
 
 [ranking]
 # docs/eval/metrics.md section 5 ("Asymmetry to confirm") and docs/eval/sync_agenda.md item 20.
-# Sonika's proposal, pending team sign-off.
+# Sonika's proposal, pending team sign-off; matches OpsPilot's ordering so the two verifier arms
+# are compared under the same rule.
 # How the LLM-judge arm's risk-coverage curve is ordered:
 #   "confidence_only": by judge confidence alone
 #   "tier_first":      by verdict tier (accept > not_sure > reject), then judge confidence
-judge_order = "confidence_only"
+judge_order = "tier_first"
 
 [valid_services]
 # docs/eval/deviations.md D-7; docs/eval/metrics.md section 2.

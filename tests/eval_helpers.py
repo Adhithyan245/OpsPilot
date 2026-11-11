@@ -14,13 +14,18 @@ HASH = "a" * 64
 
 
 def agent(case="c1", run_id=None, attempt=1, repeat=1, model_key="m1", status="submitted", conf=0.8,
-          model_id="model-x", schema="1.0.0", source=None, with_repeat=True):
+          model_id="model-x", schema="1.0.0", source=None, with_repeat=True, service="svc", fault="cpu",
+          candidates=None, refusal_category=None):
     run_id = run_id or f"ar-{case}-{model_key}-r{repeat}-a{attempt}"
     d = {"record_type": "agent_run", "run_id": run_id, "case_id": case, "attempt": attempt,
          "model_key": model_key, "model_id": model_id, "status": status,
          "diagnosis_schema_version": schema,
-         "diagnosis": ({"root_cause": {"service": "svc", "fault_type": "cpu", "confidence": conf}}
+         "diagnosis": ({"root_cause": {"service": service, "fault_type": fault, "confidence": conf},
+                        "ranked_candidates": [{"service": s_, "fault_type": f_, "confidence": conf}
+                                              for s_, f_ in (candidates or [(service, fault)])]}
                        if status == "submitted" else None)}
+    if status == "refusal":
+        d["refusal_category"] = refusal_category
     if with_repeat:
         d["repeat"] = repeat
     return Record(source or f"{run_id}.json", d)

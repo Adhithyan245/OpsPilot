@@ -69,6 +69,14 @@ class AgentRun:
     status: str
     agent_confidence: float | None      # root_cause.confidence; required when status is 'submitted'
     diagnosis_schema_version: str | None
+    refusal_category: str | None = None   # only meaningful when status is 'refusal' (status counts, §3 rule 2)
+
+
+def _refusal_category(rec: Record) -> str | None:
+    v = rec.data.get("refusal_category")
+    if v is not None and not (isinstance(v, str) and v):
+        raise RecordError(f"{rec.source}: refusal_category must be null or a non-empty string ({v!r}).")
+    return v
 
 
 def parse_agent_runs(records: Iterable[Record], *, assume_first_repeat: bool = False) -> list[AgentRun]:
@@ -103,7 +111,8 @@ def parse_agent_runs(records: Iterable[Record], *, assume_first_repeat: bool = F
                                   f"in [0, 1] (got {conf!r}).")
         run = AgentRun(rec.source, _need(rec, "case_id"), _need(rec, "run_id"), _need(rec, "attempt", "int"),
                        repeat, _need(rec, "model_key"), _need(rec, "model_id"), status,
-                       float(conf) if conf is not None else None, d.get("diagnosis_schema_version"))
+                       float(conf) if conf is not None else None, d.get("diagnosis_schema_version"),
+                       _refusal_category(rec))
         if run.run_id in by_run_id:
             raise DuplicateKeyError(f"duplicate agent run_id {run.run_id!r}: "
                                     f"{by_run_id[run.run_id].source} and {run.source}.")
@@ -118,6 +127,51 @@ def parse_agent_runs(records: Iterable[Record], *, assume_first_repeat: bool = F
             raise JoinError(f"{r.source}: attempt {r.attempt} run with no attempt-1 run for the same "
                             "case, model_key and repeat.")
     return runs
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What a submitted diagnosis says, for scoring (metrics.md §2). Kept apart from the run table
+    (keyed by run_id), so the table stays label-free."""
+
+    source: str
+    service: str                                  # root_cause.service
+    fault_type: str                               # root_cause.fault_type
+    candidates: tuple[tuple[str, str], ...]       # ranked_candidates as (service, fault_type), 1-3 entries
+
+
+def parse_agent_answers(records: Iterable[Record]) -> dict[str, Answer]:
+    """`Answer` per submitted agent run, by run_id. Non-submitted runs have none. Checks only what
+    scoring needs, plus diagnosis.v1's rule that the first candidate equals root_cause."""
+    out: dict[str, Answer] = {}
+    for rec in records:
+        _check_record_type(rec, "agent_run")
+        d = rec.data
+        if d.get("status") != "submitted":
+            continue
+        run_id = _need(rec, "run_id")
+        diag = d.get("diagnosis")
+        if not isinstance(diag, dict):
+            raise RecordError(f"{rec.source}: submitted run without a diagnosis.")
+
+        def pair(x, where):
+            ok = isinstance(x, dict) and all(isinstance(x.get(k), str) and x[k] for k in ("service", "fault_type"))
+            if not ok:
+                raise RecordError(f"{rec.source}: {where} needs non-empty string service and fault_type.")
+            return x["service"], x["fault_type"]
+
+        root = pair(diag.get("root_cause"), "diagnosis.root_cause")
+        cands = diag.get("ranked_candidates")
+        if not isinstance(cands, list) or not 1 <= len(cands) <= 3:
+            raise RecordError(f"{rec.source}: diagnosis.ranked_candidates must hold 1 to 3 entries.")
+        cands = tuple(pair(c, f"diagnosis.ranked_candidates[{i}]") for i, c in enumerate(cands))
+        if cands[0] != root:
+            raise RecordError(f"{rec.source}: the first ranked candidate {cands[0]} differs from "
+                              f"root_cause {root} (diagnosis.v1 rule).")
+        if run_id in out:
+            raise DuplicateKeyError(f"duplicate agent run_id {run_id!r}: {out[run_id].source} and {rec.source}.")
+        out[run_id] = Answer(rec.source, root[0], root[1], cands)
+    return out
 
 
 def _model_keys(runs: list[AgentRun], model_keys) -> list[str]:

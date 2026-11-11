@@ -22,7 +22,8 @@ Entry IDs follow the team's existing numbering for the item. D-6 is the ID used 
 | Pinned in `configs/verifier.toml` | **Not yet.** At the time of writing `configs/verifier.toml` has only `[checks]` and no alias entry. The alias lives in `configs/ingest.toml`. `configs/verifier.toml` belongs to Rohit, so this file does not change it. Open item: Rohit to add the pin, or the team to confirm that `configs/ingest.toml` is the pin. |
 | Related, not part of D-6 | OB trace columns whose service is `health` or `traceservice` are never in `cases.services` (Pavani: 0 of 90 RE2-OB cases; Rohit has not inspected them), so the valid-services filter drops them. The valid-services question after store v1.1.0 is D-7 (open, Sonika). |
 | Why it matters to evaluation | Without the alias the frontend's trace evidence would not count towards the multi-source ranking, which could lower AC@k for cases where the frontend is the root cause. With it, the arm departs from RCAEval's published scoring on those columns. Report the arm as "multi-source BARO with D-6", never as unmodified RCAEval. |
-| Status | Not run. `mmbaro` has not been executed on any case (mmbaro_inputs.md §7). |
+| Verified | Rohit confirmed on store v1.1.0: `frontend` is in `cases.services` for all 90 RE2-OB and all 30 RE3-OB cases, and the alias is a whole-name replacement that can never produce `front` (`front` is a Sock Shop `network_group` entity, not a service). Reported by Rohit; I have not re-run the check on the store myself. |
+| Status | Verified as above. `mmbaro` itself has not been executed on any case (mmbaro_inputs.md §7). |
 
 ## D-7: `loadgenerator` stays excluded from `valid_services` in RE2
 

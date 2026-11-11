@@ -66,7 +66,7 @@ def test_committed_config_has_the_stage_a_keys_and_leaves_tbd_values_unset():
     assert c.store_schema_version() == "1.1.0"
     assert c.valid_services_exclusions("RE2") == ("loadgenerator",)
     assert c.valid_services_exclusions("RE3") == ()
-    assert c.judge_order() == "confidence_only"
+    assert c.judge_order() == "tier_first"
     for key in ("bootstrap.seed", "bootstrap.n_resamples", "chance.seed", "coverage.target"):
         with pytest.raises(ConfigUnsetError):
             c.require(key)
