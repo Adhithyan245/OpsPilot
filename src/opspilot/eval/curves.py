@@ -130,6 +130,53 @@ def matched_precision(curve: Curve, target: float) -> MatchedPoint | None:
 
 
 @dataclass(frozen=True)
+class MatchCheck:
+    """Whether arms were compared at matched coverage (metrics.md §6)."""
+    matched: bool
+    spread: float | None        # largest minus smallest realised coverage; None if an arm has none
+    tolerance: float
+    reason: str | None          # why it is not matched
+
+
+def check_matched(realised: Mapping[str, float | None], tolerance: float) -> MatchCheck:
+    """`realised` maps an arm name to its realised coverage at the target (None: the arm never reaches
+    it). Realised coverages that differ by more than `tolerance` make the comparison 'not matched'."""
+    missing = sorted(k for k, v in realised.items() if v is None)
+    if missing:
+        return MatchCheck(False, None, tolerance, f"{', '.join(missing)} never reach the target coverage")
+    vals = list(realised.values())
+    spread = max(vals) - min(vals) if vals else 0.0
+    if spread > tolerance + _EPS:
+        return MatchCheck(False, spread, tolerance,
+                          f"realised coverages differ by {spread:.4g}, more than the tolerance {tolerance:.4g}")
+    return MatchCheck(True, spread, tolerance, None)
+
+
+def match_flags(comparison: "ModelComparison", config: EvalConfig
+                ) -> dict[tuple[str, str | None, str | None, str], MatchCheck]:
+    """For one model, whether each other arm was matched to OpsPilot's realised coverage, at c* and
+    at c_ops. Keys are (arm, variant, judge_model_key, 'c_star' | 'c_ops'). Reads
+    `coverage.match_tolerance` from the config and stops, naming it, if it is unset. Empty if the
+    model has no OpsPilot arm to compare against. Computed on the original sample."""
+    tol = config.match_tolerance()
+    ops = next((a for a in comparison.arms if a.arm == "opspilot" and a.variant is None), None)
+    if ops is None:
+        return {}
+    out = {}
+    for a in comparison.arms:
+        if a is ops or a.variant is not None or a.curve is None:
+            continue
+        for target, mine, ref in (("c_star", a.matched_c_star, ops.matched_c_star),
+                                  ("c_ops", a.matched_c_ops, ops.matched_c_ops)):
+            if target == "c_ops" and comparison.c_ops is None:
+                continue
+            out[(a.arm, a.variant, a.judge_model_key, target)] = check_matched(
+                {a.arm: None if mine is None else mine.realised_coverage,
+                 "opspilot": None if ref is None else ref.realised_coverage}, tol)
+    return out
+
+
+@dataclass(frozen=True)
 class OperatingPoint:
     """The verdict arm's accept point (§4): accepted precision, coverage and |A|."""
     coverage: float

@@ -36,7 +36,8 @@ from .correctness import Credit, agent_credit, check_scoring_inputs, ranker_cred
 from .curves import (RANKER_ARMS, VERDICT_ARMS, Item, aurc, build_curve, matched_precision, rank_key,
                      risk_coverage)
 from .errors import JoinError
-from .io import Label
+from .cost import ArmCost
+from .io import Label, assert_labels_cover
 from .table import NO_MODEL, RunRow, RunTable
 
 # 95% percentile interval (CLAUDE.md §6, metrics.md §7)
@@ -310,19 +311,12 @@ class BootstrapResult:
         return Estimate(point, cluster, case, note or note2)
 
 
-def bootstrap_metrics(table: RunTable, case_ids: Iterable[str], answers: Mapping[str, Answer],
-                      labels: Mapping[str, Label], valid: Mapping[str, frozenset[str]],
-                      config: EvalConfig, *, scope: str = "all cases") -> BootstrapResult:
-    """Point estimates and 95% intervals (cluster primary, case-level sensitivity) for every metric.
-
-    For a subset (one system, RE3 only, ...) pass the subset's case IDs and a table restricted to
-    them (`RunTable.restricted_to`), and say so in `scope`; resampling is then within the subset.
-    Unset [bootstrap] settings, c* or judge_order stop here, naming the key.
-    """
-    settings = config.bootstrap_settings()
-    cases = list(case_ids)
-    prep = Prepared(table, cases, answers, labels, valid, config)
-    point = prep.evaluate(np.ones((1, prep.n)))
+def _bootstrap(scope: str, cases: list[str], labels: Mapping[str, Label], settings: BootstrapSettings,
+               evaluate) -> BootstrapResult:
+    """The resampling shared by every bootstrap here: `evaluate(W)` maps a (B, N) weight matrix to
+    {MetricKey: (B,) values}. The draws depend only on the seed, the case order and the groups, so
+    two calls with the same case list use the same resamples."""
+    point = evaluate(np.ones((1, len(cases))))
     group_of_case, sizes = case_groups(cases, labels)
     g = int(group_of_case.max()) + 1
     enough = g >= settings.min_groups
@@ -330,7 +324,7 @@ def bootstrap_metrics(table: RunTable, case_ids: Iterable[str], answers: Mapping
     samples: dict[MetricKey, tuple[np.ndarray, np.ndarray]] = {}
     if enough:
         w_cluster, w_case = draw_weights(settings, group_of_case, g)
-        cl, cs = prep.evaluate(w_cluster), prep.evaluate(w_case)
+        cl, cs = evaluate(w_cluster), evaluate(w_case)
         samples = {k: (cl[k], cs[k]) for k in point}
 
     estimates = {}
@@ -344,3 +338,55 @@ def bootstrap_metrics(table: RunTable, case_ids: Iterable[str], answers: Mapping
         case, note2 = percentile_interval(samples[k][1], settings)
         estimates[k] = Estimate(p, cluster, case, note or note2)
     return BootstrapResult(scope, len(cases), g, sizes, settings, enough, estimates, samples)
+
+
+def bootstrap_metrics(table: RunTable, case_ids: Iterable[str], answers: Mapping[str, Answer],
+                      labels: Mapping[str, Label], valid: Mapping[str, frozenset[str]],
+                      config: EvalConfig, *, scope: str = "all cases") -> BootstrapResult:
+    """Point estimates and 95% intervals (cluster primary, case-level sensitivity) for every metric.
+
+    For a subset (one system, RE3 only, ...) pass the subset's case IDs and a table restricted to
+    them (`RunTable.restricted_to`), and say so in `scope`; resampling is then within the subset.
+    Unset [bootstrap] settings, c* or judge_order stop here, naming the key.
+    """
+    settings = config.bootstrap_settings()
+    cases = list(case_ids)
+    prep = Prepared(table, cases, answers, labels, valid, config)
+    return _bootstrap(scope, cases, labels, settings, prep.evaluate)
+
+
+def evaluate_costs(costs: Iterable[ArmCost], W: np.ndarray) -> dict[MetricKey, np.ndarray]:
+    """Cost and latency per case and per accepted diagnosis for each row of the (B, N) weight matrix.
+    Per case = weighted cost / N_b; per accepted = weighted cost / weighted number accepted (NaN if
+    none is accepted). Latency is left out for arms that do not record it."""
+    W = np.asarray(W, dtype=float)
+    nb = W.sum(axis=1)
+    out: dict[MetricKey, np.ndarray] = {}
+    for a in costs:
+        if W.shape[1] != len(a.case_costs):
+            raise ValueError(f"{a.arm}: {len(a.case_costs)} per-case values for {W.shape[1]} cases")
+        acc = None if a.case_accepted is None else W @ np.asarray(a.case_accepted, dtype=float)
+        for name, vec in (("cost", a.case_costs), ("latency", a.case_latencies)):
+            if vec is None:
+                continue
+            total = W @ np.asarray(vec, dtype=float)
+            key = lambda metric: MetricKey(a.model_key, a.arm, a.variant, a.judge_model_key, metric)  # noqa: E731
+            out[key(f"{name}_per_case")] = _ratio(total, nb)
+            if acc is not None:
+                out[key(f"{name}_per_accepted")] = _ratio(total, acc)
+    return out
+
+
+def bootstrap_costs(costs: Iterable[ArmCost], case_ids: Iterable[str], labels: Mapping[str, Label],
+                    config: EvalConfig, *, scope: str = "all cases") -> BootstrapResult:
+    """95% intervals for cost and latency per case and per accepted diagnosis (metrics.md §12.4).
+
+    `case_ids` must be the list, in the same order, that `cost.arm_costs` was called with (the
+    per-case vectors follow it). With the same config and case list the resamples are the ones
+    `bootstrap_metrics` uses, so a cost can be compared with an accuracy on the same draws.
+    """
+    settings = config.bootstrap_settings()
+    cases = list(case_ids)
+    costs = list(costs)
+    assert_labels_cover(cases, labels)
+    return _bootstrap(scope, cases, labels, settings, lambda W: evaluate_costs(costs, W))

@@ -123,7 +123,7 @@ to it.
 - **"Best" and "top" model (proposal, `[TBD: team sign-off]`).** The plan says "best frontier model" (G1b)
   and "top frontier model" (G1d) without a metric. **Highest AC@1** is Sonika's proposal: service-level AC@1
   (metrics.md §2) over all `N`, non-submitted runs counted wrong, per `model_key`. Planned: the choice,
-  `τ`, `δ` and the other tunable values live in `configs/eval.toml` (not created yet), each with a comment
+  `τ`, `δ` and the other tunable values live in `configs/eval.toml` (the file exists; these keys are not set yet), each with a comment
   saying where it came from (CLAUDE.md §0.3).
 - **G1b.** "Wrong-but-confident" is not defined in metrics.md or the plan. The definition here is a
   proposal: the confidence is the agent's own `root_cause.confidence` and the denominator is `N`, as in

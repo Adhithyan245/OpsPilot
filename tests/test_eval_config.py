@@ -70,3 +70,12 @@ def test_committed_config_has_the_stage_a_keys_and_leaves_tbd_values_unset():
     for key in ("bootstrap.seed", "bootstrap.n_resamples", "chance.seed", "coverage.target"):
         with pytest.raises(ConfigUnsetError):
             c.require(key)
+
+
+def test_match_tolerance_is_validated_and_fails_when_unset():
+    assert EvalConfig({"coverage": {"match_tolerance": 0.05}}).match_tolerance() == 0.05
+    with pytest.raises(ConfigUnsetError, match=r"coverage\.match_tolerance"):
+        EvalConfig({}).match_tolerance()
+    for bad in (-0.1, 1.5, True, "5%"):
+        with pytest.raises(ConfigError):
+            EvalConfig({"coverage": {"match_tolerance": bad}}).match_tolerance()

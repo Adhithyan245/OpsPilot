@@ -181,3 +181,35 @@ def test_load_cost_log(tmp_path):
     p.write_text("{not json\n")
     with pytest.raises(RecordError, match="not valid JSON"):
         load_cost_log(p)
+
+
+# ---------------------------------------------------------------- latency cross-check (warning only)
+
+def lat_line(run_id, latency, role="agent", model="m1"):
+    return CostEntry(f"log:{run_id}:{latency}", run_id, "c1", role, model, .01, False, latency)
+
+
+def test_latency_cross_check_warns_but_never_stops():
+    import warnings
+    from opspilot.eval.cost import latency_cross_check
+    recs = [agent("c1", cost=.1, latency=10.0), agent("c2", cost=.1, latency=10.0),
+            agent("c3", cost=.1, latency=10.0), agent("c4", cost=.1, latency=10.0)]
+    runs = ad.parse_agent_runs(recs)
+    jrec = judge(recs[0], cost=.01, latency=2.0)
+    jcosts = ad.parse_judge_costs([jrec])
+    entries = [lat_line("ar-c1-m1-r1-a1", 4.0), lat_line("ar-c1-m1-r1-a1", 3.0),       # 7 <= 10: fine
+               lat_line("ar-c2-m1-r1-a1", 6.0), lat_line("ar-c2-m1-r1-a1", 5.0),       # 11 > 10: warning
+               lat_line("ar-c3-m1-r1-a1", 10.0005),                                      # within rounding: fine
+               lat_line("lost-run", 99.0),                                               # no saved run: skipped
+               CostEntry("x", "ar-c4-m1-r1-a1", "c4", "agent", "m1", .01, False, None),  # no latency: skipped
+               lat_line(jrec.data["run_id"], 3.0, role="judge", model="j1")]            # 3 > 2: judge warning
+    with pytest.warns(UserWarning, match="2 run"):
+        found = latency_cross_check(entries, runs, jcosts)
+    assert [(w.role, w.run_id, w.n_lines) for w in found] == [
+        ("agent", "ar-c2-m1-r1-a1", 2), ("judge", jrec.data["run_id"], 1)]
+    assert found[0].logged_s == A(11.0) and found[0].run_latency_s == 10.0 and found[0].excess_s == A(1.0)
+    assert found[1].excess_s == A(1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                      # warn=False: nothing is emitted
+        assert len(latency_cross_check(entries, runs, jcosts, warn=False)) == 2
+        assert latency_cross_check([e for e in entries if e.run_id.startswith("ar-c1")], runs) == []

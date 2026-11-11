@@ -135,6 +135,14 @@ class EvalConfig:
             raise ConfigError(f"{self.source}: coverage.target must be a number in (0, 1], got {v!r}.")
         return float(v)
 
+    def match_tolerance(self) -> float:
+        """How far apart (in coverage, a fraction of N) two arms' realised coverages may be for the
+        comparison to count as matched (metrics.md section 6); unset until the team decides."""
+        v = self.require("coverage.match_tolerance")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1:
+            raise ConfigError(f"{self.source}: coverage.match_tolerance must be a number in [0, 1], got {v!r}.")
+        return float(v)
+
     def judge_order(self) -> str:
         v = self.require("ranking.judge_order")
         if v not in JUDGE_ORDERS:

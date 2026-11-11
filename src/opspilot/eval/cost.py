@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import math
+import warnings
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Iterable, Mapping
@@ -34,6 +35,8 @@ COST_ROLES = ("agent", "judge")
 # rounded to 6 decimals after each request (agent/loop.py). The sum of the lines and the run's figure
 # can therefore differ by up to half a millionth of a dollar per request. Not a tunable.
 ROUNDING_USD = 0.5e-6
+# Latencies are rounded to 3 decimals (agent/models.py, agent/loop.py): half a millisecond per request.
+LATENCY_ROUNDING_S = 0.5e-3
 VERIFIER_ARMS = ("opspilot", "baro_filter")
 VERIFIER_LATENCY_NOTE = ("agent part only: the verifier's own time is not recorded in verdict_record v1.1.0 "
                          "[TBD: Rohit] (metrics.md §12.4)")
@@ -207,6 +210,7 @@ class ArmCost:
     latency_note: str | None
     case_costs: tuple[float, ...]           # per case, in the order of the case list (for a bootstrap)
     case_latencies: tuple[float, ...] | None
+    case_accepted: tuple[bool, ...] | None  # per case: the arm accepted it (None for rankers and chance)
 
 
 def _run_cost(run: AgentRun) -> tuple[float, float]:
@@ -251,6 +255,12 @@ def arm_costs(table: RunTable, case_ids: Iterable[str], runs: list[AgentRun],
                     cost[i] += jc.cost_usd
                     lat[i] += jc.latency_s
         accepted = None if arm in MODEL_INDEPENDENT_ARMS else sum(r.decision == "accept" for r in rows)
+        acc_vec = None
+        if accepted is not None:
+            flags = [False] * n
+            for row in rows:
+                flags[pos[row.case_id]] = row.decision == "accept"
+            acc_vec = tuple(flags)
         tc = math.fsum(cost)
         tl = None if lat is None else math.fsum(lat)
         note = (VERIFIER_LATENCY_NOTE if arm in VERIFIER_ARMS else
@@ -259,5 +269,57 @@ def arm_costs(table: RunTable, case_ids: Iterable[str], runs: list[AgentRun],
             arm, model_key, variant, jkey, n, accepted, without, tc, tc / n,
             tc / accepted if accepted else None,
             tl, None if tl is None else tl / n, tl / accepted if (tl is not None and accepted) else None,
-            note, tuple(cost), None if lat is None else tuple(lat)))
+            note, tuple(cost), None if lat is None else tuple(lat), acc_vec))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# latency cross-check (warning only)
+# ---------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class LatencyWarning:
+    role: str
+    run_id: str
+    model_key: str
+    n_lines: int
+    logged_s: float          # sum of the cost-log lines' model-call latency
+    run_latency_s: float     # the run record's wall-clock latency, tool execution included
+    excess_s: float
+
+
+def latency_cross_check(entries: Iterable[CostEntry], runs: list[AgentRun],
+                        judge_costs: Mapping[tuple[str, str], JudgeCost] | None = None, *,
+                        warn: bool = True) -> list[LatencyWarning]:
+    """Cross-check each saved run's latency against its cost-log lines (metrics.md §12.4).
+
+    The lines hold model-call time only, so their sum cannot exceed the run's wall-clock latency
+    (tool execution is on top), apart from rounding. A run where it does is returned, and a single
+    `UserWarning` summarises them if `warn` is true. This never raises and never changes a figure:
+    the run's own `latency_s` is what the cost and latency per arm use. Runs with no log lines,
+    lines with no latency, and log lines with no saved run are skipped.
+    """
+    saved: dict[tuple[str, str], tuple[str, float | None]] = {}
+    for r in runs:
+        saved[("agent", r.run_id)] = (r.model_key, r.latency_s)
+    for jc in (judge_costs or {}).values():
+        saved[("judge", jc.run_id)] = (jc.judge_model_key, jc.latency_s)
+    lines: dict[tuple[str, str], list[float]] = defaultdict(list)
+    for e in entries:
+        if e.latency_s is not None and (e.role, e.run_id) in saved:
+            lines[(e.role, e.run_id)].append(e.latency_s)
+    out = []
+    for (role, run_id), lats in sorted(lines.items()):
+        model_key, run_latency = saved[(role, run_id)]
+        if run_latency is None:
+            continue
+        logged = math.fsum(lats)
+        slack = LATENCY_ROUNDING_S * (len(lats) + 1)
+        if logged > run_latency + slack:
+            out.append(LatencyWarning(role, run_id, model_key, len(lats), logged, run_latency, logged - run_latency))
+    if out and warn:
+        worst = max(out, key=lambda w: w.excess_s)
+        warnings.warn(f"{len(out)} run(s) have more model-call time in the cost log than their own latency_s "
+                      f"(worst: {worst.run_id!r}, {worst.logged_s:.3f} s logged vs {worst.run_latency_s:.3f} s); "
+                      "the run records' latency is used as it is.", UserWarning, stacklevel=2)
     return out

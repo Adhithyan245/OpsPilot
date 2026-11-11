@@ -265,3 +265,47 @@ def test_chance_credit_is_a_hit_only_when_the_label_was_drawn():
         labels = {"c1": Label("c1", "RE2", "OB", label_service, "cpu")}
         (acc,) = accuracy(RunTable([row]), ["c1"], {}, labels, valid)
         assert (acc.arm, acc.ac1, acc.ac3) == ("chance", ac1, ac3)
+
+
+# ---------------------------------------------------------------- the not-matched flag
+
+def test_check_matched_uses_the_tolerance_and_missing_arms():
+    from opspilot.eval.curves import check_matched
+    ok = check_matched({"a": .60, "b": .64}, .05)
+    assert ok.matched and ok.spread == A(.04) and ok.reason is None
+    assert check_matched({"a": .60, "b": .65}, .05).matched                 # exactly the tolerance: matched
+    bad = check_matched({"a": .60, "b": .70}, .05)
+    assert not bad.matched and bad.spread == A(.10) and "more than the tolerance" in bad.reason
+    gone = check_matched({"a": .60, "b": None}, .05)
+    assert not gone.matched and gone.spread is None and "b never reach" in gone.reason
+
+
+def test_match_flags_compare_each_arm_with_opspilot():
+    from opspilot.eval.curves import match_flags
+    cases = ["c1", "c2", "c3", "c4"]
+    # the agent's confidences tie for c1 and c2, so its first curve point has coverage .5; OpsPilot's
+    # keys are all different, so its points are at .25, .5, .75, 1
+    recs = [agent("c1", service="a", conf=.9), agent("c2", service="a", conf=.9),
+            agent("c3", service="a", conf=.5), agent("c4", service="a", conf=.5)]
+    by = {r.data["case_id"]: r for r in recs}
+    runs, answers = ad.parse_agent_runs(recs), ad.parse_agent_answers(recs)
+    verdicts = [verdict(by["c1"], v="accept", checks=("pass", "pass", "abstain")),
+                verdict(by["c2"], v="accept", checks=("pass", "abstain", "abstain")),
+                verdict(by["c3"], v="not_sure", checks=("pass", "abstain", "abstain")),
+                verdict(by["c4"], v="reject", checks=("fail", "fail", "abstain"))]
+    rows = ad.agent_alone_rows(runs, cases) + ad.verdict_rows(verdicts, runs, cases, arms=["opspilot"])
+    valid = {c: frozenset("abc") for c in cases}
+    labels = {c: Label(c, "RE2", "OB", "a", "cpu") for c in cases}
+    cfg = {"ranking": {"judge_order": "tier_first"}, "coverage": {"target": 0.25, "match_tolerance": 0.05}}
+    (cmp_,) = risk_coverage(RunTable(rows), cases, answers, labels, valid, EvalConfig(cfg))
+    flags = match_flags(cmp_, EvalConfig(cfg))
+    # c* = .25: OpsPilot reaches it at .25 but the agent only at .5 (spread .25 > .05): not matched
+    star = flags["agent_alone", None, None, "c_star"]
+    assert not star.matched and star.spread == A(.25) and star.tolerance == .05
+    # c_ops = OpsPilot's accept coverage = .5 (c1 and c2): both curves have a point exactly there
+    assert flags["agent_alone", None, None, "c_ops"].matched
+    assert ("opspilot", None, None, "c_star") not in flags               # OpsPilot is the reference
+    wide = dict(cfg, coverage={"target": 0.25, "match_tolerance": 0.25})
+    assert match_flags(cmp_, EvalConfig(wide))["agent_alone", None, None, "c_star"].matched
+    with pytest.raises(ConfigUnsetError, match=r"coverage\.match_tolerance"):
+        match_flags(cmp_, EvalConfig({"coverage": {"target": 0.25}}))

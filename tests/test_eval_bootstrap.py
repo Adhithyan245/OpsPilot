@@ -254,3 +254,66 @@ def test_bootstrap_settings_are_validated():
                 {"max_undefined_fraction": 1.5}, {"min_groups_for_cluster_ci": 0}):
         with pytest.raises(ConfigError):
             EvalConfig({"bootstrap": dict(BOOT, **bad)}).bootstrap_settings()
+
+
+# ---------------------------------------------------------------- bootstrap of cost and latency
+
+def cost_arm(costs, accepted, latencies, arm="agent_alone", model="m1"):
+    from opspilot.eval.cost import ArmCost
+    n = len(costs)
+    return ArmCost(arm, model, None, None, n, None if accepted is None else sum(accepted), 0, sum(costs),
+                   sum(costs) / n, None, None, None, None, None, tuple(costs),
+                   None if latencies is None else tuple(latencies),
+                   None if accepted is None else tuple(accepted))
+
+
+AGENT_COSTS = cost_arm((.10, .20, .05, .15, 0.0), (True, True, False, False, False), (10., 20., 5., 15., 0.))
+
+
+def test_evaluate_costs_with_weights():
+    from opspilot.eval.bootstrap import evaluate_costs
+    K_ = lambda m: MetricKey("m1", "agent_alone", None, None, m)           # noqa: E731
+    out = evaluate_costs([AGENT_COSTS], np.array([[1, 1, 1, 1, 1], [2, 1, 1, 1, 1], [0, 0, 1, 1, 1]]))
+    # all ones: cost .50 over N = 5 -> .10; over the 2 accepted -> .25; latency 50 -> 10 and 25
+    # (2,1,1,1,1): cost .20*... = .20 + .20 + .05 + .15 = .60 over N_b = 6 -> .10; over 3 accepted -> .20;
+    #              latency 20 + 20 + 5 + 15 = 60 -> 10 and 20
+    # (0,0,1,1,1): cost .05 + .15 = .20 over 3 -> .0666667; nobody accepted: per accepted undefined
+    assert out[K_("cost_per_case")] == A([.10, .10, .20 / 3])
+    assert out[K_("cost_per_accepted")][:2] == A([.25, .20]) and np.isnan(out[K_("cost_per_accepted")][2])
+    assert out[K_("latency_per_case")] == A([10, 10, 20 / 3])
+    assert out[K_("latency_per_accepted")][:2] == A([25, 20]) and np.isnan(out[K_("latency_per_accepted")][2])
+
+
+def test_arms_without_a_verdict_or_latency_get_fewer_cost_metrics():
+    from opspilot.eval.bootstrap import evaluate_costs
+    baro = cost_arm((0.0,) * 5, None, None, arm="baro", model="none")
+    out = evaluate_costs([baro], np.ones((1, 5)))
+    assert sorted(k.metric for k in out) == ["cost_per_case"] and out[next(iter(out))] == A([0.0])
+
+
+def test_cost_bootstrap_uses_the_same_resamples_as_the_other_metrics():
+    from opspilot.eval.bootstrap import bootstrap_costs
+    table, answers = scenario()
+    res = bootstrap_metrics(table, CASES, answers, LABELS, VALID, EvalConfig(CFG))
+    # a 'cost' vector equal to the agent's per-case AC@1 credit (1, 1, 0, 1, 0) must give exactly
+    # the same intervals as AC@1: the same draws, the same formula
+    ac1_vec = cost_arm((1.0, 1.0, 0.0, 1.0, 0.0), (True, True, False, True, False), None)
+    cres = bootstrap_costs([ac1_vec], CASES, LABELS, EvalConfig(CFG), scope="cost")
+    e, ref = cres.estimates[K("cost_per_case")], res.estimates[K("ac1")]
+    assert e.point == A(3 / 5) == A(ref.point) and e.cluster == ref.cluster and e.case_level == ref.case_level
+    assert (cres.n_groups, cres.group_sizes, cres.scope) == (3, {1: 1, 2: 2}, "cost")
+    d = cres.difference(K("cost_per_case"), K("cost_per_case"))
+    assert (d.point, d.cluster.lo, d.cluster.hi) == (0.0, 0.0, 0.0)
+
+
+def test_cost_bootstrap_with_too_few_groups_and_unset_settings():
+    from opspilot.eval.bootstrap import bootstrap_costs
+    few = EvalConfig(dict(CFG, bootstrap=dict(BOOT, min_groups_for_cluster_ci=4)))
+    res = bootstrap_costs([AGENT_COSTS], CASES, LABELS, few)
+    e = res.estimates[K("cost_per_case")]
+    assert e.point == A(.10) and e.cluster is None and e.case_level is None and "3 groups" in e.note
+    with pytest.raises(ConfigUnsetError, match=r"bootstrap\.seed"):
+        bootstrap_costs([AGENT_COSTS], CASES, LABELS,
+                        EvalConfig({"bootstrap": {k: v for k, v in BOOT.items() if k != "seed"}}))
+    with pytest.raises(ValueError, match="per-case values"):
+        bootstrap_costs([AGENT_COSTS], CASES[:3], LABELS, EvalConfig(CFG))

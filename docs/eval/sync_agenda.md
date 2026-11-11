@@ -92,7 +92,7 @@ cases (D4), so no pilot list is needed first.
 |---|---|---|
 | 13 | Q10 sign-off (score = number of passed checks; tier, then score, then agent confidence) | Sign off; rows 26 and 27 are done in v1.1.0, verify |
 | 14 | Service-only as the primary AC match; strict variant as sensitivity | Yes |
-| 15 | Bootstrap seed and chance seed, and the config file | Any fixed integers chosen at the meeting, recorded in `configs/eval.toml` (planned, not created) with a source comment; no convention claimed |
+| 15 | Bootstrap seed and chance seed, and the config file | Any fixed integers chosen at the meeting, recorded in `configs/eval.toml` (created; these keys are unset until decided) with a source comment; no convention claimed |
 | 16 | Coverage-matching tolerance | ±5 coverage points (one sweep case is 1.7 points) |
 | 17 | Undefined-precision resample cut-off; minimum groups for a cluster CI | 5% of resamples; 10 groups (allows RE2 per system, 12 groups each; not RE3, 3–4) |
 | 18 | Re-run policy for `api_error`, `cost_limit`, ranker `error` | Aligned with the runner. `cost_limit`: nothing to decide; it is not saved and the runner re-runs it on resume, and `missing ≠ 0` blocks Gate 1 only after the resume completes. `api_error`: its record is saved and a resume skips it, so default: Adhi re-runs up to 3 tries by deleting the record, same for all models, decided before results. Ranker `error`: same 3 tries |
@@ -101,9 +101,9 @@ cases (D4), so no pilot list is needed first.
 | 21 | Keep the (tier, score)-only sensitivity curve | Keep |
 | 22 | Score and curve for BARO and multi-source BARO | Curve from the top-1 score, secondary to AC@k |
 | 23 | Ranker `no_anomaly` / `error` rule (AC@k = 0, abstain, separate counts) | Sign off |
-| 24 | Valid-services asymmetry (BARO filtered, agents not) until store v1.1.0 | Accept and disclose; it favours BARO, so it works against us |
+| 24 | ~~Valid-services asymmetry (BARO filtered, agents not) until store v1.1.0~~ **Mostly closed by store v1.1.0:** agents and rankers both start from `cases.services`, which no longer holds the network-only entities. What remains is D-7: `loadgenerator` in RE2 (excluded for rankers and chance, still visible to agents) and the other quirk entities (item 50) | Accept and disclose the remaining difference; it favours BARO, so it works against us |
 | 25 | Split spec sign-off; Stage 3 hash re-check | Sign off; adopt the re-check |
-| 47 | Sign off the proposals: "highest AC@1" as best/top model (G1b, G1d), `B = 10,000` and the percentile interpolation (metrics.md §7); all planned for `configs/eval.toml` with source comments | Accept all; create `configs/eval.toml` in the sign-off PR |
+| 47 | Sign off the proposals: "highest AC@1" as best/top model (G1b, G1d), `B = 10,000` and the percentile interpolation (metrics.md §7); all keys in `configs/eval.toml` with source comments | Accept all; set the values in `configs/eval.toml` in the sign-off PR |
 | 48 | Sign off the metrics.md §12 definitions (unsupported-diagnosis rate, claim consistency, injection false-accept rate, cost and latency per case and per accepted diagnosis). Open asks: should Adhi store tool outputs (content-level claim consistency), should verdict records and ranker output carry a latency field (Rohit) | Accept as proposals; ask both |
 | 49 | Ranker-output schema ownership: Sonika owns `schemas/ranker_output.v1.json`, Rohit produces the records. Propose a CLAUDE.md change (needs team agreement): repo map `schemas/` gains "Sonika (ranker-output schema; Rohit produces the records)", and the §4 shared-interfaces table gains "Ranker output (ranker, ranked, status, versions) \| Sonika (schema), Rohit (producer) \| Sonika (harness)" | Accept both lines |
 | 43 | **Multi-source BARO (`mmbaro`) inputs.** It is a Must-tier arm (CLAUDE.md §2) and not a scope cut. The problem is a data dependency: the log and trace inputs it needs are not in the store in the form `mmbaro` needs. Rohit says exactly what `mmbaro` needs (tables, columns, granularity); Pavani says whether the store can provide it, and by when. The ranker schema already allows an all-null, rank-only ranking for `baro_multisource` | Keep the rank-only support. Resolve the inputs before Week 3 |
@@ -134,7 +134,7 @@ cases (D4), so no pilot list is needed first.
 | # | Item | Recommended default |
 |---|---|---|
 | 36 | Confirm split_spec.md matches `splits.py` (key includes `dataset`; seed; hash procedure) | Confirm or correct |
-| 37 | Date for store v1.1.0 (ends the valid-services workaround) | Give a date; until then the workaround stands |
+| 37 | ~~Date for store v1.1.0 (ends the valid-services workaround)~~ **Done:** store v1.1.0 is on dev and in use; the harness derives `valid_services` from the store (metrics.md §2, D-7) | None |
 | 50 | **D-7 question.** Sonika proposes excluding `loadgenerator` in RE2 (it is still in RE2 `cases.services` as a real pod; it is already excluded in RE3 by store v1.1.0). Which other entities that are observed only in `metrics.csv` and still in `cases.services` should be excluded from `valid_services`: `frontend-external` (118 OB cases), `PassthroughCluster`, `InboundPassthroughClusterIpv4`, `istio-init`, the Sock Shop containers seen in OB and the Online Boutique containers seen in SS? Why Pavani: she knows how they arise (STORE_SCHEMA.md, Known data quirks) and whether a store rule can drop them. Until decided they stay in `valid_services`. Recorded in `configs/eval.toml` and `docs/eval/deviations.md` | Pavani answers per entity; then Sonika updates the `exclude` list |
 | 38 | Hand test labels to Sonika privately **now** (task 1.2 seals them), if not already done; delete her copy afterwards. Sonika checks the hash on receipt and holds them unopened until Stage 3 | As the sealed README says: steps 1–3 at generation; opening only at Stage 3, after M2 |
 
