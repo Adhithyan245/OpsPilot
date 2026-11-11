@@ -14,7 +14,16 @@ A signal is never skipped. The onset is the timestamp of the first point of the 
 `persistence_points` consecutive anomalous points (in time order, missing values break a run),
 searched in [onset_search_start, alert_ts + search_end_after_alert_s]. onset_search_start is
 "alert_ts - 15 s" (provisional): alert_ts is the injection time, so onsets well before it can't be
-the fault. Only trusted/derived store fields
+the fault.
+
+Cut-off onsets (Adhi's PR #15 review, point 3): if the first run starts at the first point in the
+window, the series was already anomalous when the window opened, so the true onset may be earlier
+and is unknown. That signal is recorded as missing evidence ("onset cut off at window start"), not
+as an onset. Not a tuned value: a logic rule, adopted from review.
+
+A baseline row with a NULL or non-finite statistic is unusable and is recorded as missing evidence
+(point 5). Points are read in (ts, seq) order, so ties at one timestamp are deterministic (point 4).
+Only trusted/derived store fields
 are read (M ts/entity/metric/value, B statistics), so no untrusted text can count as proof.
 """
 from __future__ import annotations
@@ -127,9 +136,11 @@ class Window:
 
 @dataclass(frozen=True)
 class SignalData:
-    """One signal of one service: its baseline row (None if missing) and its points in the window."""
+    """One signal of one service: its baseline row (None if missing) and its points in the window.
+    baseline_problem: why the baseline is None when a row exists but is unusable (NULL statistic)."""
     baseline: Baseline | None
     points: tuple[Point, ...] = ()
+    baseline_problem: str | None = None
 
 
 @dataclass(frozen=True)
@@ -139,6 +150,7 @@ class Onset:
     ts: datetime
     rule: str
     evidence_ids: tuple[str, ...]  # baseline row, then the run's points
+    cut_off: bool = False          # the run starts at the window's first point (true onset unknown)
 
 
 def search_window(alert_ts: datetime, cfg: OnsetConfig) -> Window:
@@ -184,7 +196,9 @@ def detect_onset(points: tuple[Point, ...] | list[Point], baseline: Baseline, wi
                  cfg: OnsetConfig, direction: str | None = None) -> Onset | None:
     """First run of persistence_points consecutive anomalous points inside the window. With a
     direction ("up"/"down"), a point counts only if it is also on that side of the median
-    (check 5's signatures); checks 2 and 3 pass none."""
+    (check 5's signatures); checks 2 and 3 pass none. cut_off is True when that run starts at the
+    window's first point. The sort is stable, so points with the same ts keep the order they were
+    read in (ts, seq)."""
     pts = sorted((p for p in points if window.start <= p.ts <= window.end), key=lambda p: p.ts)
     run: list[Point] = []
     for p in pts:
@@ -192,7 +206,8 @@ def detect_onset(points: tuple[Point, ...] | list[Point], baseline: Baseline, wi
             run.append(p)
             if len(run) == cfg.persistence_points:
                 return Onset(baseline.entity, baseline.signal, run[0].ts, anomaly_rule(baseline),
-                             (baseline.evidence_id, *(q.evidence_id for q in run)))
+                             (baseline.evidence_id, *(q.evidence_id for q in run)),
+                             cut_off=run[0] is pts[0])
         else:
             run = []
     return None
@@ -205,6 +220,7 @@ class Scan:
     onsets: list[Onset] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     quiet: list[str] = field(default_factory=list)       # data present, no onset
+    cut_off: list[str] = field(default_factory=list)     # signals anomalous from the window's first point
     baseline_ids: list[str] = field(default_factory=list)
 
     @property
@@ -215,18 +231,27 @@ class Scan:
 def scan_signals(entity: str, data: dict[str, SignalData], window: Window, cfg: OnsetConfig,
                  directions: dict[str, str] | None = None) -> Scan:
     """Run detect_onset on each signal (in the given order), with its direction if given. A signal
-    without a baseline or without points in the window is recorded as missing, never skipped."""
+    without a usable baseline, without points in the window, or whose onset is cut off by the
+    window start is recorded as missing, never skipped silently."""
     s = Scan(entity)
     for signal, d in data.items():
         if d.baseline is None:
-            s.missing.append(f"metric baseline for {entity} {signal}")
+            s.missing.append(f"metric baseline for {entity} {signal}"
+                             + (f" ({d.baseline_problem})" if d.baseline_problem else ""))
             continue
         s.baseline_ids.append(d.baseline.evidence_id)
         if not any(window.start <= p.ts <= window.end for p in d.points):
             s.missing.append(f"metric series for {entity} {signal} in {window}")
             continue
         onset = detect_onset(d.points, d.baseline, window, cfg, (directions or {}).get(signal))
-        (s.onsets.append(onset) if onset else s.quiet.append(signal))
+        if onset is None:
+            s.quiet.append(signal)
+        elif onset.cut_off:
+            s.cut_off.append(signal)
+            s.missing.append(f"onset for {entity} {signal}: cut off at window start (anomalous from the "
+                             f"first point in {window}; the true onset may be earlier)")
+        else:
+            s.onsets.append(onset)
     return s
 
 
@@ -245,9 +270,9 @@ def load_case_times(con, case_id: str) -> dict | None:
 
 _SERIES_SQL = {
     "metrics": "SELECT evidence_id, ts, value FROM metrics WHERE case_id = ? AND entity = ? "
-               "AND entity_type = 'service' AND metric = ? AND ts BETWEEN ? AND ? ORDER BY ts",
+               "AND entity_type = 'service' AND metric = ? AND ts BETWEEN ? AND ? ORDER BY ts, seq",
     "simple_metrics": "SELECT evidence_id, ts, value FROM simple_metrics WHERE case_id = ? AND entity = ? "
-                      "AND metric = ? AND ts BETWEEN ? AND ? ORDER BY ts",
+                      "AND metric = ? AND ts BETWEEN ? AND ? ORDER BY ts, seq",
 }
 
 
@@ -263,9 +288,15 @@ def load_signal(con, case_id: str, entity: str, signal: str, window: Window,
         [case_id, entity, signal_type, signal]).fetchall()
     if len(rows) > 1:
         raise ValueError(f"{case_id}: {len(rows)} baseline rows for {entity} {signal_type} {signal}")
-    baseline = None
+    baseline, problem = None, None
     if rows:
-        eid, median, mad, p05, p95 = rows[0]
-        baseline = Baseline(eid, entity, signal, float(median), float(mad), float(p05), float(p95))
+        eid, *stats = rows[0]
+        bad = [n for n, v in zip(("median", "mad", "p05", "p95"), stats, strict=True)
+               if v is None or not math.isfinite(float(v))]
+        if bad:
+            problem = f"baseline row {eid} has NULL or non-finite {bad}"
+        else:
+            baseline = Baseline(eid, entity, signal, *(float(v) for v in stats))
     pts = con.execute(_SERIES_SQL[table], [case_id, entity, signal, window.start, window.end]).fetchall()
-    return SignalData(baseline, tuple(Point(e, t, None if v is None else float(v)) for e, t, v in pts))
+    return SignalData(baseline, tuple(Point(e, t, None if v is None else float(v)) for e, t, v in pts),
+                      problem)
