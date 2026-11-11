@@ -57,6 +57,16 @@ def test_schema_has_no_service_name_list():
     assert errors(rec)                                  # still a non-empty string
 
 
+def test_date_time_format_is_checked_when_rfc3339_validator_is_installed():
+    """pyproject lists rfc3339-validator, which makes jsonschema check `format: date-time`. The fixtures'
+    timestamps are valid; a value that matches the offset pattern but is not a real time is refused."""
+    assert errors(EXAMPLE) == []
+    for field in ("produced_at", "onset_ts"):
+        rec = copy.deepcopy(EXAMPLE)
+        rec[field] = "2026-13-45T25:61:00+00:00"            # has a UTC offset, but month 13 and hour 25 do not exist
+        assert errors(rec), field
+
+
 @pytest.mark.parametrize("ranker", ["baro", "baro_multisource"])
 def test_ranker_values(ranker):
     rec = copy.deepcopy(EXAMPLE)

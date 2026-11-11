@@ -19,7 +19,7 @@ _ARROW = {"VARCHAR": pa.string(), "VARCHAR[]": pa.list_(pa.string()), "BOOLEAN":
           "BIGINT": pa.int64(), "INTEGER": pa.int32(), "DOUBLE": pa.float64(),
           "TIMESTAMPTZ": pa.timestamp("us", tz="UTC")}
 
-CONFIG = EvalConfig({"store": {"schema_version": "1.1.0"},
+CONFIG = EvalConfig({"store": {"schema_version": "1.2.0"},
                      "valid_services": {"exclude": {"RE2": ["loadgenerator"], "RE3": []}}}, "test-config")
 
 
@@ -32,7 +32,7 @@ def write(store: Path, table: str, case_id: str, rows: list[dict]):
     pq.write_table(pa.table(arrays), d / "data.parquet")
 
 
-def case_row(dataset, services, version="1.1.0"):
+def case_row(dataset, services, version="1.2.0"):
     return {"dataset": dataset, "system": "OB", "schema_version": version, "services": services}
 
 
@@ -77,7 +77,7 @@ def test_a_network_group_entity_listed_as_a_service_stops_the_harness(tmp_path, 
 
 def test_wrong_store_version_stops_the_harness(tmp_path, dev):
     con = store_with(tmp_path, {"c1": case_row("RE2", ["a"], version="1.0.0")})
-    with pytest.raises(StoreVersionError, match="'1.0.0'.*'1.1.0'"):
+    with pytest.raises(StoreVersionError, match="'1.0.0'.*'1.2.0'"):
         valid_services_by_case(["c1"], config=CONFIG, con=con)
 
 
@@ -89,7 +89,7 @@ def test_case_missing_from_the_store_is_a_join_error(tmp_path, dev):
 
 def test_unset_exclusion_for_a_dataset_fails_clearly(tmp_path, dev):
     con = store_with(tmp_path, {"c1": case_row("RE2", ["a"])})
-    cfg = EvalConfig({"store": {"schema_version": "1.1.0"}, "valid_services": {"exclude": {"RE3": []}}})
+    cfg = EvalConfig({"store": {"schema_version": "1.2.0"}, "valid_services": {"exclude": {"RE3": []}}})
     with pytest.raises(ConfigUnsetError, match=r"valid_services\.exclude\.RE2"):
         valid_services_by_case(["c1"], config=cfg, con=con)
 

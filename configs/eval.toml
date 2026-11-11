@@ -6,11 +6,13 @@
 # Nothing here is a result.
 
 [store]
-# docs/data/STORE_SCHEMA.md (title: "evidence store schema (v1.1.0)") and
-# docs/data/store_fingerprint.json. The harness derives valid_services from cases.services, which
-# only means "no network_group entities" from v1.1.0 on, so it refuses any case whose
-# cases.schema_version differs.
-schema_version = "1.1.0"
+# docs/data/STORE_SCHEMA.md (title: "evidence store schema (v1.2.0)"), docs/data/store_fingerprint.json
+# and Pavani's commit 40c6406. The harness derives valid_services from cases.services, which only means
+# "no network_group entities" from v1.1.0 on, so it refuses any case whose cases.schema_version differs.
+# v1.2.0 only adds simple_metric rows to `baselines`; cases.services, dataset and the network_group
+# rule are unchanged from v1.1.0 (her commit message and the code diff), so nothing the harness reads moved.
+# The same value is required of every agent and judge record's store_schema_version.
+schema_version = "1.2.0"
 
 [ranking]
 # docs/eval/metrics.md section 5 ("Asymmetry to confirm") and docs/eval/sync_agenda.md item 20.

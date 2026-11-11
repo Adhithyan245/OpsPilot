@@ -3,6 +3,9 @@
 Callers pass the records they loaded; this runs the adapters in order and the checks that need more
 than one source, so none of them depends on the caller remembering it:
 
+* the cases must be dev cases, unless `final_test` is true (CLAUDE.md §7.1), checked before anything else;
+* every agent and judge record's `store_schema_version` equals the config's `[store] schema_version`
+  (one single value, else MixedVersionError);
 * the verdict records are validated against the config their own hash names (inside `verdict_rows`);
 * when ranker records and verdict records are both given, every ranker record's `config_sha256` must
   equal the verdict records' `verifier_config_sha256` (`check_ranker_config_hashes`);
@@ -19,10 +22,10 @@ from typing import Iterable, Mapping
 from opspilot.verifier.record import CONFIG_PATH as VERIFIER_CONFIG
 
 from . import adapters as ad
+from .config import EvalConfig
 from .errors import JoinError
-from .io import Record
+from .io import Record, assert_dev_cases
 from .table import RunTable
-from .verifier_config import ARCHIVE_DIR
 
 
 @dataclass(frozen=True)
@@ -33,7 +36,7 @@ class RunInputs:
     judge_costs: dict[tuple[str, str], ad.JudgeCost]   # for cost and latency per arm
 
 
-def build_run_table(case_ids: Iterable[str], agent_records: Iterable[Record], *,
+def build_run_table(case_ids: Iterable[str], agent_records: Iterable[Record], config: EvalConfig, *,
                     judge_records: Iterable[Record] | None = None,
                     verdict_records: Iterable[Record] | None = None,
                     ranker_records: Iterable[Record] | None = None,
@@ -41,14 +44,20 @@ def build_run_table(case_ids: Iterable[str], agent_records: Iterable[Record], *,
                     chance_seed: int | None = None,
                     assume_first_repeat: bool = False,
                     verifier_arms: Iterable[str] = ad.VERIFIER_ARMS,
-                    config_archive_dir: Path = ARCHIVE_DIR,
+                    final_test: bool = False,
+                    config_archive_dir: Path | None = None,
                     verifier_config: Path = VERIFIER_CONFIG) -> RunInputs:
     """Run table (attempt and repeat rows included) from the records of one input set.
 
     A source that is None is left out. Ranker records and the chance arm need `valid_services`.
     """
     cases = list(case_ids)
+    assert_dev_cases(cases, final_test=final_test)     # first: nothing is read for a case outside the dev split
     agent_records = list(agent_records)
+    if judge_records is not None:
+        judge_records = list(judge_records)
+    # every agent and judge record was produced on the store version the harness is configured for
+    ad.check_store_versions(agent_records + (judge_records or []), config.store_schema_version())
     if (ranker_records is not None or chance_seed is not None) and valid_services is None:
         raise JoinError("valid_services is required for ranker records and for the chance arm.")
 
@@ -58,7 +67,6 @@ def build_run_table(case_ids: Iterable[str], agent_records: Iterable[Record], *,
 
     judge_costs: dict = {}
     if judge_records is not None:
-        judge_records = list(judge_records)
         rows += ad.judge_rows(judge_records, runs, cases)
         judge_costs = ad.parse_judge_costs(judge_records)
 

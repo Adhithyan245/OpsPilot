@@ -60,13 +60,13 @@ def test_the_never_sent_back_rules_are_enforced():
 
 def test_resolution_order_archive_first_then_current_then_error(tmp_path):
     cur_hash = config_hash(CONFIG_PATH)
-    assert resolve_verifier_config(cur_hash, archive_dir=tmp_path / "none") == CONFIG_PATH      # current, same content
+    assert resolve_verifier_config(cur_hash, archive=tmp_path / "none") == CONFIG_PATH      # current, same content
     archived = archive_config(tmp_path / "configs", CONFIG_PATH.read_text())
     assert archived == cur_hash
-    assert resolve_verifier_config(cur_hash, archive_dir=tmp_path / "configs") == tmp_path / "configs" / f"{cur_hash}.toml"
+    assert resolve_verifier_config(cur_hash, archive=tmp_path / "configs") == tmp_path / "configs" / f"{cur_hash}.toml"
     other = "d" * 64
     with pytest.raises(VerifierConfigError, match=rf"{other}.*not archived at.*{cur_hash}"):
-        resolve_verifier_config(other, archive_dir=tmp_path / "configs")
+        resolve_verifier_config(other, archive=tmp_path / "configs")
 
 
 def test_an_archived_file_must_hash_to_its_name(tmp_path):
@@ -74,10 +74,34 @@ def test_an_archived_file_must_hash_to_its_name(tmp_path):
     name = "e" * 64
     (tmp_path / "configs" / f"{name}.toml").write_text(OLD_CONFIG)
     with pytest.raises(VerifierConfigError, match="content hashes to"):
-        resolve_verifier_config(name, archive_dir=tmp_path / "configs")
+        resolve_verifier_config(name, archive=tmp_path / "configs")
+
+
+def test_the_archive_directory_comes_from_opspilot_verifier_dir(tmp_path, monkeypatch):
+    from opspilot.eval.verifier_config import DEFAULT_ARCHIVE_DIR, archive_dir
+    monkeypatch.delenv("OPSPILOT_VERIFIER_DIR", raising=False)
+    assert archive_dir() == DEFAULT_ARCHIVE_DIR and DEFAULT_ARCHIVE_DIR.parts[-3:] == ("data", "verifier", "configs")
+    archive = tmp_path / "elsewhere"
+    old = archive_config(archive, OLD_CONFIG)
+    monkeypatch.setenv("OPSPILOT_VERIFIER_DIR", str(archive))
+    assert archive_dir() == archive
+    a, runs = setup()
+    rec = verdict(a, checks=("pass", "pass"), sha=old)
+    # no explicit archive argument: the environment variable decides
+    rows = ad.verdict_rows([rec], runs, CASES, arms=["opspilot"])
+    assert [r.verifier_config_sha256 for r in rows] == [old]
+    assert resolve_verifier_config(old) == archive / f"{old}.toml"
+    # an explicit argument overrides it, and with the variable unset the old config is not found
+    with pytest.raises(VerifierConfigError, match=old):
+        ad.verdict_rows([rec], runs, CASES, arms=["opspilot"], config_archive_dir=tmp_path / "other")
+    monkeypatch.delenv("OPSPILOT_VERIFIER_DIR")
+    with pytest.raises(VerifierConfigError, match=old):
+        ad.verdict_rows([rec], runs, CASES, arms=["opspilot"])
+    monkeypatch.setenv("OPSPILOT_VERIFIER_DIR", "")                 # empty counts as unset
+    assert archive_dir() == DEFAULT_ARCHIVE_DIR
 
 
 def test_a_malformed_hash_is_refused_before_any_path_is_built(tmp_path):
     for bad in ("../../etc/passwd", "A" * 64, "abc", None):
         with pytest.raises(RecordError, match="64 lowercase hex"):
-            resolve_verifier_config(bad, archive_dir=tmp_path)
+            resolve_verifier_config(bad, archive=tmp_path)

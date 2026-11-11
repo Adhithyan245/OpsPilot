@@ -110,7 +110,7 @@ Let `s*` = `label.root_cause_service` and `t*` = `label.fault_type`. For a submi
   (they have no fault type, so the strict variants do not apply to them). For the BARO rankers it is
   **tie-aware** and can be fractional (§10); chance has no scores and so no ties.
 
-### Valid services (store v1.1.0; decision D-7)
+### Valid services (store v1.1.0 and later; decision D-7)
 
 From store v1.1.0, `cases.services` already leaves out the network-only entities (`entity_type =
 'network_group'`: `ts`, `front`, `session` and `queue` in every case where they occur, and
@@ -124,8 +124,11 @@ proposal, pending Pavani and team sign-off, [deviations.md](deviations.md)):** `
 `RE3 = []`, because in RE2 `loadgenerator` is a real pod and stays in `cases.services`. Until Pavani
 answers (sync agenda item 50), `frontend-external`, `PassthroughCluster`, `InboundPassthroughClusterIpv4`,
 `istio-init` and the cross-system containers are **not** excluded. The harness reads only the case IDs of
-the split, requires `cases.schema_version` to equal `[store] schema_version` (1.1.0), and stops if a
-`network_group` entity is in the derived set. Effects:
+the split, requires `cases.schema_version` to equal `[store] schema_version` (1.2.0 at the time of writing), and stops if a
+`network_group` entity is in the derived set. Store v1.2.0 (Pavani's commit `40c6406`) only adds
+`simple_metric` rows to `baselines`; `cases.services`, `dataset` and the `network_group` rule are unchanged from
+v1.1.0, so nothing in this section changed but the version number (source: her commit message and the code
+diff; not re-run against the store here). Effects:
 
 - A diagnosis whose `root_cause.service` is outside `valid_services` is a **submitted, wrong** run
   (`correct_i = 0`), not a non-submitted one. The harness reports how many there are per model
@@ -406,7 +409,7 @@ are not used.
   verifier version (`verdict_record.versions.verifier_version`) **and** one config hash
   (`verdict_record.versions.verifier_config_sha256`; the hash of `configs/verifier.toml`, which also fixes
   the checks each arm lists). The harness **validates every verdict record with `validate_verdict_record` against the config its own
-  `verifier_config_sha256` names** (the archived copy `data/verifier/configs/<hash>.toml` if it exists; otherwise
+  `verifier_config_sha256` names** (the archived copy `<hash>.toml` in the directory named by the environment variable `OPSPILOT_VERIFIER_DIR`, default `data/verifier/configs`, if it exists; otherwise
   `configs/verifier.toml`, only if its `config_hash()` equals that hash; otherwise an error naming the hash),
   **and asserts a single `verifier_version` and a single
   `verifier_config_sha256` among the verifier records of any one comparison**, and stops, listing the
@@ -426,7 +429,7 @@ version is bumped as that file's "Changing this schema" section says. Sonika is 
 | **R2** | **Ordering is not stored.** The harness builds the key (verdict tier, `score`, `agent_run.diagnosis.root_cause.confidence`). The verifier does not write the confidence into its record. | `verdict_record.verdict`, `.score`; `agent_run.diagnosis.root_cause.confidence` via the join | The harness fails if the joined agent run has no confidence. |
 | **R3** | **One record per attempt, chained by `previous_run_id`.** Every diagnosis attempt the verifier judges gets its own record (`diagnosis.attempt = k`), including attempts the router sends back. The attempts of one `(case_id, arm, variant, model_key, repeat)` form a chain (`model_key` and `repeat` come from the joined agent run; the record carries neither), and **the harness checks the chain** (a single-record validator cannot): (a) the `attempt = 1` record has `diagnosis.previous_run_id = null`, and there is exactly one; (b) each later attempt k has `previous_run_id` equal to the `diagnosis.run_id` of the attempt k − 1 record of the same chain, with no gap and no fork (two records pointing at the same previous run); (c) a record with `router.action = "sent_back"` at attempt k must be followed by **either** (i) a record for attempt k + 1 whose `previous_run_id` is its `run_id`, **or** (ii) an agent run record at attempt k + 1 with the same `case_id`, `model_key` and `repeat` whose `status` is not `submitted`, so that there is no diagnosis to judge and no verdict record; with neither, or with a submitted attempt-k + 1 run that has no verdict record, it is an error; (d) the last verdict record of a chain has `router.action = "final"`, except when (c)(ii) applies. Owner: the harness (Sonika). It relies on verdict-record v1.1.0 (`previous_run_id`, `router`; Rohit's validator already enforces, per record, that `previous_run_id` is null exactly when `attempt` is 1 and that an accept or a `baro_filter` record is never sent back), on `dev` since PR #3. | `verdict_record.diagnosis.attempt`, `.diagnosis.run_id`, `.diagnosis.previous_run_id`, `.router.action` | The primary analysis reads the `attempt = 1` record. A chain that breaks (a)–(d) is a harness error naming the records, never repaired or dropped. A `sent_back` record with neither a successor record nor a non-submitted agent run at attempt k + 1 is an error, not an implicit final. A chain that ends as in (c)(ii) gives an `abstain` row at attempt k + 1 for that arm and variant, carrying the agent run's `status` (for example `turn_limit`), with `router_action = "final"`; the primary analysis does not see it. |
 | **R4** | **Replays are stored separately** from original records (location `[TBD: Rohit]`, task 2.4). **The harness loads one input set per run.** A replay is a separate input set: it is never loaded together with the originals (so the duplicate-key and `run_id` checks of R5 and §10 never see both), and a run is either on the originals or on a replay. **Comparing a replay with the original is a separate step**, not part of the harness run; it stays Rohit's (all fields except `produced_at`). | `verdict_record.produced_at` | The harness is given explicit input directories and never the replay one. |
-| **R5** | **Uniqueness and completeness.** The key is `(case_id, arm, variant, diagnosis.run_id, diagnosis.attempt)`, with an absent `variant` treated as null. **Completeness is checked for attempt 1 and `repeat = 1` only (the main analysis):** for every submitted attempt-1, repeat-1 agent diagnosis in the evaluation set there must be a record for each verifier arm (main variant). A later attempt (k > 1) has no completeness requirement of its own: the chain rule R3 already requires the successor of a `sent_back` record. A repeat (`repeat > 1`) has none either: its records, if present, stay in the table but a missing one is not an error. The LLM-judge check (§10, adapter B) follows the same rule: attempt 1 and `repeat = 1`. | `verdict_record.case_id`, `.arm`, `.variant`, `.diagnosis.run_id`, `.diagnosis.attempt` | **Duplicate key: error**, naming both files (never "keep first"). **Missing record for a submitted diagnosis: harness error**, never an abstain. A verifier crash is fixed and re-run. A variant record is required only for the variant analysis being run (e.g. `baro_onset`, task 3.3). |
+| **R5** | **Uniqueness and completeness.** The key is `(case_id, arm, variant, diagnosis.run_id, diagnosis.attempt)`, with an absent `variant` treated as null. **Completeness is checked for attempt 1 and `repeat = 1` only (the main analysis):** for every submitted attempt-1, repeat-1 agent diagnosis in the evaluation set there must be a record for each verifier arm (main variant). **The sweep owns attempt 1:** when the retry loop starts from a sweep run, it saves only attempts 2 and up, so an attempt-1 run record for a case, model and repeat the sweep already has is a **duplicate and a harness error** (`DuplicateKeyError`), never "keep first". A later attempt (k > 1) has no completeness requirement of its own: the chain rule R3 already requires the successor of a `sent_back` record. A repeat (`repeat > 1`) has none either: its records, if present, stay in the table but a missing one is not an error. The LLM-judge check (§10, adapter B) follows the same rule: attempt 1 and `repeat = 1`. | `verdict_record.case_id`, `.arm`, `.variant`, `.diagnosis.run_id`, `.diagnosis.attempt` | **Duplicate key: error**, naming both files (never "keep first"). **Missing record for a submitted diagnosis: harness error**, never an abstain. A verifier crash is fixed and re-run. A variant record is required only for the variant analysis being run (e.g. `baro_onset`, task 3.3). |
 | **R6** | **Join consistency.** A record must agree with the agent run it points to. | `verdict_record.case_id` = `agent_run.case_id`; `.diagnosis.model_id` = `agent_run.model_id` (a consistency check only: grouping uses `agent_run.model_key`, which the record does not carry); `.diagnosis.attempt` = `agent_run.attempt`; `.versions.diagnosis_schema_version` = `agent_run.diagnosis_schema_version` | A mismatch, a record whose `diagnosis.run_id` matches no agent run, or a record for an agent run whose `status ≠ "submitted"`, is an error. |
 
 **Re-check against verdict_record v1.1.0.** Its `diagnosis` holds `run_id`, `attempt`, `model_id` and
@@ -492,6 +495,12 @@ Notes:
   agent's status; the primary analysis still reads `attempt = 1`. The chain is checked as in §9 R3.
 - The agreement rule inside the BARO-agreement filter (top-1, top-k, or with fault type; Q7) is Rohit's
   and is **not** defined here. The ranker output only has to give him what he needs.
+- **`build.build_run_table` is the one place the table is built from loaded records.** It checks, in this order:
+  the cases are dev cases (`io.assert_dev_cases`, unless `final_test` is set), before anything else; every
+  agent and judge record's `store_schema_version` equals `[store] schema_version` in `configs/eval.toml` as one
+  single value (`MixedVersionError` otherwise, a missing field counting as a different value); the adapters'
+  own checks (including `record_type`, which every record must state); and, when ranker and verdict records
+  are both loaded, that their config hashes agree. Direct calls to an adapter skip the first two checks.
 
 ### BARO ranker-output format (defined)
 

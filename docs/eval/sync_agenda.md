@@ -135,7 +135,7 @@ cases (D4), so no pilot list is needed first.
 | # | Item | Recommended default |
 |---|---|---|
 | 36 | Confirm split_spec.md matches `splits.py` (key includes `dataset`; seed; hash procedure) | Confirm or correct |
-| 37 | ~~Date for store v1.1.0 (ends the valid-services workaround)~~ **Done:** store v1.1.0 is on dev and in use; the harness derives `valid_services` from the store (metrics.md §2, D-7) | None |
+| 37 | ~~Date for store v1.1.0 (ends the valid-services workaround)~~ **Done:** store v1.1.0 is on dev and in use (now v1.2.0, which only adds `baselines` rows); the harness derives `valid_services` from the store (metrics.md §2, D-7) | None |
 | 50 | **D-7 question.** Sonika proposes excluding `loadgenerator` in RE2 (it is still in RE2 `cases.services` as a real pod; it is already excluded in RE3 by store v1.1.0). Which other entities that are observed only in `metrics.csv` and still in `cases.services` should be excluded from `valid_services`: `frontend-external` (118 OB cases), `PassthroughCluster`, `InboundPassthroughClusterIpv4`, `istio-init`, the Sock Shop containers seen in OB and the Online Boutique containers seen in SS? Why Pavani: she knows how they arise (STORE_SCHEMA.md, Known data quirks) and whether a store rule can drop them. Until decided they stay in `valid_services`. Recorded in `configs/eval.toml` and `docs/eval/deviations.md` | Pavani answers per entity; then Sonika updates the `exclude` list |
 | 38 | Hand test labels to Sonika privately **now** (task 1.2 seals them), if not already done; delete her copy afterwards. Sonika checks the hash on receipt and holds them unopened until Stage 3 | As the sealed README says: steps 1–3 at generation; opening only at Stage 3, after M2 |
 

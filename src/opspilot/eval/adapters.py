@@ -25,7 +25,7 @@ from .errors import (ChainError, DuplicateKeyError, JoinError, MissingRecordErro
                      RecordError)
 from .io import Record, schema_problems
 from .table import MISSING, NO_MODEL, RUN_STATUSES, RunRow
-from .verifier_config import ARCHIVE_DIR, resolve_verifier_config
+from .verifier_config import resolve_verifier_config
 
 VERIFIER_ARMS = ("opspilot", "baro_filter")
 
@@ -48,7 +48,7 @@ def _need(rec: Record, field: str, kind: str = "str"):
 
 def _check_record_type(rec: Record, expected: str) -> None:
     rt = rec.data.get("record_type")
-    if rt is not None and rt != expected:
+    if rt != expected:      # required: a record that does not say what it is is not guessed at
         raise RecordError(f"{rec.source}: record_type is {rt!r}, expected {expected!r}.")
 
 
@@ -350,7 +350,7 @@ class _Verdict:
     config_sha256: str
 
 
-def _parse_verdict(rec: Record, *, archive_dir: Path = ARCHIVE_DIR, current_config: Path = VERIFIER_CONFIG
+def _parse_verdict(rec: Record, *, archive: Path | None = None, current_config: Path = VERIFIER_CONFIG
                    ) -> _Verdict:
     d = rec.data
     checks = d.get("checks")
@@ -365,7 +365,7 @@ def _parse_verdict(rec: Record, *, archive_dir: Path = ARCHIVE_DIR, current_conf
         raise RecordError(f"{rec.source}: fails verdict_record.v1.json: {problems}")
     # The full validator (rules 9, 10 and the never-sent-back rules included), against the config the
     # record's own hash names: its archived copy, or configs/verifier.toml if that is the same content.
-    config_path = resolve_verifier_config(d["versions"]["verifier_config_sha256"], archive_dir=archive_dir,
+    config_path = resolve_verifier_config(d["versions"]["verifier_config_sha256"], archive=archive,
                                           current=current_config)
     errors = validate_verdict_record(d, config_path=config_path)
     if errors:
@@ -432,7 +432,7 @@ def _check_chains(verdicts: list[_Verdict], by_run_id: dict[str, AgentRun], runs
 
 
 def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_ids: Iterable[str], *,
-                 arms: Iterable[str] = VERIFIER_ARMS, model_keys=None, config_archive_dir: Path = ARCHIVE_DIR,
+                 arms: Iterable[str] = VERIFIER_ARMS, model_keys=None, config_archive_dir: Path | None = None,
                  verifier_config: Path = VERIFIER_CONFIG) -> list[RunRow]:
     """Adapter C: R1, R2, R3, R5, R6 and the single-version assertion of §8.
 
@@ -446,7 +446,7 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
     by_run_id = {r.run_id: r for r in runs}
     _check_cases(((r.source, r.case_id) for r in runs), case_set)
 
-    verdicts = [_parse_verdict(rec, archive_dir=config_archive_dir, current_config=verifier_config)
+    verdicts = [_parse_verdict(rec, archive=config_archive_dir, current_config=verifier_config)
                 for rec in verdict_records]
 
     seen: dict[tuple, _Verdict] = {}
@@ -518,6 +518,21 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
 # ---------------------------------------------------------------------------------------------
 # D. ranker output (baro, baro_multisource)
 # ---------------------------------------------------------------------------------------------
+
+def check_store_versions(records: Iterable[Record], expected: str) -> None:
+    """Every agent and judge record's `store_schema_version` equals `expected` (the config's
+    `[store] schema_version`), as one single value; a record with none counts as a different value.
+    Raises MixedVersionError listing what was found (metrics.md §8)."""
+    found: dict[str, str] = {}
+    for rec in records:
+        v = rec.data.get("store_schema_version")
+        found.setdefault("<missing>" if v is None else str(v), rec.source)
+    if set(found) != {expected}:
+        raise MixedVersionError(
+            f"agent and judge records carry store_schema_version {sorted(found)} (first file for each: "
+            f"{[found[k] for k in sorted(found)]}), but the harness needs the single value {expected!r} "
+            "(configs/eval.toml [store] schema_version).")
+
 
 def check_ranker_config_hashes(ranker_records: Iterable[Record], verdict_rows: Iterable[RunRow]) -> None:
     """Within one input set, every ranker record's `versions.config_sha256` equals the verdict records'

@@ -566,3 +566,32 @@ def test_ranker_and_verdict_records_must_carry_the_same_config_hash():
     ad.check_ranker_config_hashes([], vrows)
     with pytest.raises(RecordError, match="no versions.config_sha256"):
         ad.check_ranker_config_hashes([clone(good[0], versions__config_sha256=DEL)], vrows)
+
+
+# ---------------------------------------------------------------- record_type is required
+
+def test_record_type_is_required_not_optional():
+    for field_fn, build in ((ad.parse_agent_runs, lambda: agent("c1")),
+                            (ad.parse_agent_answers, lambda: agent("c1"))):
+        with pytest.raises(RecordError, match="record_type is None, expected 'agent_run'"):
+            field_fn([clone(build(), record_type=DEL)])
+        with pytest.raises(RecordError, match="record_type is 'judge_run'"):
+            field_fn([clone(build(), record_type="judge_run")])
+    r1 = agent("c1")
+    runs = ad.parse_agent_runs([r1])
+    with pytest.raises(RecordError, match="record_type is None, expected 'judge_run'"):
+        ad.judge_rows([clone(judge(r1), record_type=DEL)], runs, ["c1"])
+    with pytest.raises(RecordError, match="record_type is None, expected 'judge_run'"):
+        ad.parse_judge_costs([clone(judge(r1), record_type=DEL)])
+
+
+# ---------------------------------------------------------------- the sweep owns attempt 1 (R5)
+
+def test_a_second_attempt_1_run_is_a_harness_error():
+    # the retry loop saves attempts 2 and up; a run record that claims attempt 1 again, for a case and
+    # model and repeat the sweep already has, is a duplicate (metrics.md R5)
+    sweep = agent("c1", attempt=1)
+    again = agent("c1", attempt=1, run_id="retry-loop-a1")
+    with pytest.raises(DuplicateKeyError, match="two agent runs for case/model_key/repeat/attempt"):
+        ad.parse_agent_runs([sweep, again])
+    ad.parse_agent_runs([sweep, agent("c1", attempt=2)])             # attempts 2 and up are the retry loop's
