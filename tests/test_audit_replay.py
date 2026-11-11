@@ -153,7 +153,10 @@ def test_replay_matches_original_exactly_ignoring_produced_at(tmp_path, store):
             {k: v for k, v in orig.items() if k != "produced_at"}
         assert validate_verdict_record(rep) == []
         assert rep["produced_at"] != orig["produced_at"]  # a fresh timestamp, ignored
-    assert json.loads((out / "replay_report.json").read_text())["matches"] is True
+    assert json.loads((tmp_path / "replays" / "r1.report.json").read_text())["matches"] is True
+    # The replay folder holds only verdict records (the harness can read it as an input set, R4).
+    assert sorted(p.name for p in out.rglob("*.json")) == sorted(Path(p).name for p in replayed.values())
+    assert not (out / "replay_report.json").exists()
 
 
 def test_compare_ignores_only_produced_at():
@@ -430,3 +433,73 @@ def test_sweep_run_must_be_attempt_1(tmp_path):
     with pytest.raises(ValueError, match="attempt-1 run record"):
         run_retry_loop(CASE, FakeAgent([]), lambda r: [], audit=AuditLog(CASE, root=tmp_path),
                        sweep_run=dict(_run("a2")))
+
+
+# ---------------------------------------------------------------- Sonika's PR #12 review
+
+
+def test_s1_without_audit_the_loop_archives_the_config(tmp_path):
+    from opspilot.audit import archived_config
+    a1, a2, checks = _checks_by_run()
+    run_retry_loop(CASE, FakeAgent([a1, a2]), lambda r: checks[r["run_id"]], root=tmp_path)
+    assert archived_config(config_hash(CONFIG_PATH), tmp_path).read_bytes() == CONFIG_PATH.read_bytes()
+
+
+@pytest.mark.parametrize("version", [None, "0.9.0"])
+def test_s1_without_audit_the_store_version_is_still_checked(tmp_path, version):
+    run = dict(_run("a1"), store_schema_version=version)
+    with pytest.raises(ValueError, match="rule 7.6"):
+        run_retry_loop(CASE, FakeAgent([run]), lambda r: [], root=tmp_path)
+    assert not (tmp_path / "runs").exists() and not (tmp_path / "records").exists()
+
+
+def test_s3_empty_env_counts_as_unset(monkeypatch):
+    from opspilot.audit.paths import verifier_dir
+    from opspilot.verifier.record import PROJECT_ROOT
+    monkeypatch.setenv("OPSPILOT_VERIFIER_DIR", "")
+    assert verifier_dir() == PROJECT_ROOT / "data" / "verifier"
+
+
+def test_s4_replay_uses_the_logged_root_and_refuses_another(tmp_path, store):
+    audit, _ = _joinable_loop(tmp_path)
+    start = read_audit(audit.path)[0]
+    assert Path(start["verifier_root"]).resolve() == tmp_path.resolve()
+    assert replay_audit(audit.path, store=store).exit_code == 0          # no root given: uses the log's
+    with pytest.raises(ValueError, match="differs from the root the loop used"):
+        replay_audit(audit.path, root=tmp_path / "elsewhere", store=store)
+    r = _script("--audit", str(audit.path), "--root", str(tmp_path / "elsewhere"), env_store=store)
+    assert r.returncode == 2 and "differs from the root" in r.stderr
+
+
+def test_s5_paths_inside_the_repo_are_stored_relative(tmp_path):
+    from opspilot.audit.paths import from_portable, to_portable
+    from opspilot.verifier.record import PROJECT_ROOT
+    inside = PROJECT_ROOT / "data" / "runs" / "sweep-x" / "example" / f"{CASE}.json"  # not created
+    assert to_portable(inside) == f"data/runs/sweep-x/example/{CASE}.json"
+    assert from_portable(to_portable(inside)) == inside
+    assert to_portable(tmp_path / "x.json") == str((tmp_path / "x.json").resolve())   # outside: absolute
+
+
+def test_s6_harness_reads_sweep_file_runs_and_records_without_duplicates(tmp_path, monkeypatch):
+    """Sonika's point 6: the loop's output, fed through her readers, makes one consistent run table."""
+    from opspilot.eval import io
+    from opspilot.eval.build import build_run_table
+    from opspilot.eval.config import EvalConfig
+    from opspilot.ingest import config as ingest_config
+
+    a1, a2, checks = _checks_by_run()
+    sweep_file = tmp_path / "sweep" / "example" / f"{CASE}.json"
+    sweep_file.parent.mkdir(parents=True)
+    sweep_file.write_text(json.dumps(a1))
+    run_retry_loop(CASE, FakeAgent([a1, a2]), lambda r: checks[r["run_id"]],
+                   audit=AuditLog(CASE, root=tmp_path), sweep_run=sweep_file)
+
+    agents = io.load_records([sweep_file, tmp_path / "runs"])
+    verdicts = io.load_records([tmp_path / "records"])
+    assert sorted(r.data["attempt"] for r in agents) == [1, 2]        # attempt 1 once: from the sweep
+    cfg = EvalConfig({"store": {"schema_version": ingest_config.SCHEMA_VERSION}}, "test-config")
+    out = build_run_table([CASE], agents, cfg, verdict_records=verdicts, verifier_arms=("opspilot",),
+                          assume_first_repeat=True, config_archive_dir=tmp_path / "configs")
+    assert sorted((r.attempt, r.run_id) for r in out.runs) == [(1, a1["run_id"]), (2, a2["run_id"])]
+    op = sorted((row.attempt, row.run_id, row.decision, row.router_action) for row in out.table.rows(arm="opspilot"))
+    assert op == [(1, a1["run_id"], "reject", "sent_back"), (2, a2["run_id"], "accept", "final")]

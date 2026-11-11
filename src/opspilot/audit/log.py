@@ -37,7 +37,7 @@ from opspilot.verifier import VERIFIER_VERSION
 from opspilot.verifier.record import CONFIG_PATH, CheckResult, VerdictRecord, utc_now
 
 from .config_archive import archive_config
-from .paths import audit_dir, records_dir
+from .paths import audit_dir, records_dir, to_portable, verifier_dir
 from .records import record_key, write_records
 
 EVENTS = ("loop_start", "attempt", "checks", "verdict", "retry", "loop_end")
@@ -46,6 +46,17 @@ EVENTS = ("loop_start", "attempt", "checks", "verdict", "retry", "loop_end")
 def _store_schema_version() -> str:
     from opspilot.ingest import config as ingest_config
     return ingest_config.SCHEMA_VERSION
+
+
+def check_store_version(run_record: dict) -> str:
+    """Rule 7.6: refuse a run whose store_schema_version (the version of the case it actually read)
+    is missing or differs from the code's ingest_config.SCHEMA_VERSION. Returns it. Used by
+    run_retry_loop for every attempt, with or without an audit log (Sonika's PR #12 point 1)."""
+    got, code = run_record.get("store_schema_version"), _store_schema_version()
+    if got != code:
+        raise ValueError(f"run {run_record.get('run_id')!r} read store schema {got!r}, but the code is "
+                         f"store schema {code!r}; re-run against a store built by this code (rule 7.6)")
+    return got
 
 
 class AuditLog:
@@ -81,18 +92,17 @@ class AuditLog:
 
     def loop_start(self, router_config) -> None:
         self.config_sha256 = archive_config(self.config_path, self.root)
-        self._emit("loop_start", router_config=asdict(router_config))
+        # The verifier root, so replay finds runs/, records/ and configs/ without being told
+        # (Sonika's PR #12 point 4). Repo-relative when inside the repo (point 5).
+        self._emit("loop_start", router_config=asdict(router_config),
+                   verifier_root=to_portable(verifier_dir(self.root)))
 
     def check_run(self, run_record: dict) -> str:
         """Refuse a run for another case, or whose store_schema_version is missing or differs from
         the code's (rule 7.6). Returns the run's store version."""
         if run_record.get("case_id") != self.case_id:
             raise ValueError(f"audit log for {self.case_id!r} got a run for {run_record.get('case_id')!r}")
-        got, code = run_record.get("store_schema_version"), _store_schema_version()
-        if got != code:
-            raise ValueError(f"run {run_record.get('run_id')!r} read store schema {got!r}, but the code is "
-                             f"store schema {code!r}; re-run against a store built by this code (rule 7.6)")
-        return got
+        return check_store_version(run_record)
 
     def attempt(self, run_record: dict, previous_run_id: str | None, feedback_in: str | None, *,
                 saved_by: str = "loop", run_record_path: str | None = None) -> None:

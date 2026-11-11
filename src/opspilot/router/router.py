@@ -275,7 +275,8 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
     from opspilot.audit.records import write_records
     sweep_path: str | None = None
     if isinstance(sweep_run, str | Path):
-        sweep_path = str(Path(sweep_run).resolve())
+        from opspilot.audit.paths import to_portable
+        sweep_path = to_portable(sweep_run)  # repo-relative when inside the repo (Sonika's point 5)
         with open(sweep_run, encoding="utf-8") as fh:
             sweep_run = json.load(fh)
     if sweep_run is not None and not isinstance(sweep_run, dict):
@@ -297,6 +298,12 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
         raise ValueError(f"repeat must be an integer >= 1, got {repeat!r}")
     from opspilot.audit.paths import records_dir
     cfg = load_router_config(config_path)
+    # Archive the config under its hash whenever records may be written, audit or not, so every
+    # verdict record stays valid and replayable after configs/verifier.toml changes (Sonika's PR #12
+    # point 1). Idempotent: AuditLog.loop_start archives the same file again as a no-op.
+    from opspilot.audit.config_archive import archive_config
+    from opspilot.audit.log import check_store_version
+    archive_config(config_path, root)
     if audit is not None:
         audit.loop_start(cfg)
     records: list[VerdictRecord] = []
@@ -331,12 +338,14 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
             raise ValueError(f"attempt {attempt}: run record has repeat {run['repeat']!r}, the loop is repeat {repeat}")
         if not from_sweep:
             run["repeat"] = repeat  # the sweep's own record is left exactly as the sweep wrote it
+        check_store_version(run)  # rule 7.6, every attempt, with or without audit; before saving
         if audit is not None:
-            audit.check_run(run)  # rule 7.6, before anything is saved
+            audit.check_run(run)
         if from_sweep:
             saved_by, run_path = "sweep", sweep_path   # R5: the sweep owns attempt 1; not saved again
         else:
-            saved_by, run_path = "loop", str(save_run_record(run, root))
+            from opspilot.audit.paths import to_portable
+            saved_by, run_path = "loop", to_portable(save_run_record(run, root))
         if audit is not None:
             audit.attempt(run, previous_run_id, feedback, saved_by=saved_by, run_record_path=run_path)
         if run.get("status") != "submitted" or run.get("diagnosis") is None:

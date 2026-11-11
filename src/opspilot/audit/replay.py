@@ -30,10 +30,16 @@ from opspilot.verifier.record import CheckResult, utc_now
 
 from .config_archive import archived_config
 from .log import parse_audit
-from .paths import records_dir, replays_dir, runs_dir
+from .paths import from_portable, records_dir, replays_dir, runs_dir, verifier_dir
 from .records import assert_separate, index_records, record_key, write_records
 
 IGNORED_FIELDS = ("produced_at",)
+
+
+def report_path_for(out_dir: Path | str) -> Path:
+    """The replay report sits beside the replay folder: replays/<replay_id>.report.json."""
+    out = Path(out_dir)
+    return out.parent / f"{out.name}.report.json"
 
 
 def compare_records(original: dict, replay: dict, ignore: tuple[str, ...] = IGNORED_FIELDS) -> list[str]:
@@ -129,6 +135,7 @@ class ReplayReport:
     archived_config: str
     mode: str
     out_dir: str
+    report_path: str
     originals_dir: str
     evidence: dict
     store_version: dict
@@ -163,8 +170,10 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
                  root: Path | str | None = None, originals_dir: Path | str | None = None,
                  store: Path | str | None = None, verify: Verify | None = None,
                  replay_id: str | None = None) -> ReplayReport:
-    """Rebuild the verdict records of one audit log; write them and replay_report.json to out_dir
-    (default <root>/replays/<replay_id>/). Raises on a broken log, a missing or edited archived
+    """Rebuild the verdict records of one audit log and write them to out_dir (default
+    <root>/replays/<replay_id>/). The report goes BESIDE that folder, as <out_dir>.report.json, so the
+    replay folder holds only verdict records and the harness can read it as an input set (metrics.md
+    R4; Sonika's PR #12 point 2). Raises on a broken log, a missing or edited archived
     config, a replay directory that isn't separate, or a duplicate key. Mismatches (records, saved
     run records, evidence, store version) are reported (ReplayReport.matches is False); a log from
     a crashed loop is replayed as far as it goes and reported as incomplete."""
@@ -173,6 +182,16 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
     start = events[0]
     case_id, loop_id = start["case_id"], start["loop_id"]
     sha = start["versions"]["verifier_config_sha256"]
+    # The log records its verifier root (Sonika's PR #12 point 4). Without root=, use it; a
+    # different explicit root is refused (couldn't run), not reported as a mismatch.
+    logged_root = start.get("verifier_root")
+    if logged_root is not None:
+        logged = from_portable(logged_root).resolve()
+        if root is None:
+            root = logged
+        elif verifier_dir(root).resolve() != logged:
+            raise ValueError(f"replay root {verifier_dir(root).resolve()} differs from the root the loop "
+                             f"used ({logged}, from the audit log); omit --root or point it there")
     cfg_path = archived_config(sha, root)
     cfg = load_router_config(cfg_path)
     if asdict(cfg) != {k: (tuple(v) if isinstance(v, list) else v) for k, v in start["router_config"].items()}:
@@ -200,7 +219,7 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
         # attempt 1 (R5) isn't in runs/: compare with the sweep's file when the log names it.
         att = ev["attempt"]
         if att.get("saved_by", "loop") == "sweep":
-            saved = Path(att["run_record_path"]) if att.get("run_record_path") else None
+            saved = from_portable(att["run_record_path"]) if att.get("run_record_path") else None
             if saved is None:
                 res.notes.append("run record check skipped: sweep-owned attempt 1 passed without its file path")
         else:
@@ -241,12 +260,12 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
         replay_id=replay_id, audit_path=str(audit_path), case_id=case_id, loop_id=loop_id,
         verifier_config_sha256=sha, archived_config=str(cfg_path),
         mode="rerun_checks" if verify is not None else "recorded_checks",
-        out_dir=str(out_dir), originals_dir=str(originals_dir),
+        out_dir=str(out_dir), report_path=str(report_path_for(out_dir)), originals_dir=str(originals_dir),
         evidence=check_evidence(case_id, used_ids, store),
         store_version=check_store_version(case_id, run_versions, store),
         complete=parsed.complete, incomplete_reason=parsed.incomplete_reason,
         attempts=results, produced_at=utc_now())
-    with open(out_dir / "replay_report.json", "w", encoding="utf-8") as fh:
+    with open(report_path_for(out_dir), "w", encoding="utf-8") as fh:
         json.dump(report.to_dict(), fh, indent=2)
         fh.write("\n")
     return report

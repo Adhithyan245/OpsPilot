@@ -6,7 +6,7 @@ Rebuilds every verdict record in the log with the archived verifier config (by h
 recorded check results, re-resolves their evidence in the store (skipped, and said so, when the
 case isn't ingested), and compares each with its original, ignoring produced_at. Replays are
 written to a separate directory (default data/verifier/replays/<replay_id>/) with
-replay_report.json. Exit codes:
+a report beside it (<replay folder>.report.json). Exit codes:
   0  the log is complete and everything matches
   1  a mismatch (record, saved run record, unresolved evidence, or store schema version)
   2  the replay could not run (broken log, missing/edited archived config, replay dir not
@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     summary = {"matches": report.matches, "complete": report.complete,
                "incomplete_reason": report.incomplete_reason, "exit_code": report.exit_code,
                "case_id": report.case_id, "mode": report.mode,
-               "out_dir": report.out_dir, "evidence": report.evidence["status"],
+               "out_dir": report.out_dir, "report": report.report_path, "evidence": report.evidence["status"],
                "store_version": report.store_version["status"],
                "attempts": [{"attempt": a.attempt, "diffs": a.diffs} for a in report.attempts]}
     print(json.dumps(summary, indent=2))

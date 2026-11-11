@@ -89,6 +89,10 @@ run_retry_loop(case_id, diagnose, verify, audit=None, root=None, repeat=1,
   built (through the audit log when there is one), so a crash on attempt 2 keeps attempt 1's
   run and verdict records (her point 3). `root` defaults to `data/verifier`
   (`$OPSPILOT_VERIFIER_DIR`); with `audit` it must be the audit log's root.
+- **Config archive and store version, audit or not** (Sonika's PR #12 point 1): the loop archives
+  `configs/verifier.toml` under its hash in `<root>/configs/` at loop start, and refuses any attempt
+  whose run record's `store_schema_version` is missing or differs from the code's (rule 7.6), before
+  the run is saved. Both used to happen only with `audit=`.
 - **Guards** (her points 1-2): an attempt that reuses an earlier attempt's `run_id` raises
   (it would make `previous_run_id == run_id`); `model_key` must be the same on every attempt;
   `repeat` (the sweep repeat, loop argument) is stamped on every run record, since `run_agent`

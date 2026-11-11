@@ -16,10 +16,13 @@ data/verifier/                                  ($OPSPILOT_VERIFIER_DIR override
   audit/<case_id>/<loop_id>.jsonl                        one audit log per retry loop (one case)
   configs/<sha256>.toml                                  every verifier config used, by its hash
   replays/<replay_id>/<case_id>/...json                  replayed records (R4: never in records/)
-  replays/<replay_id>/replay_report.json                 what matched, diffs, evidence status
+  replays/<replay_id>.report.json                        BESIDE the replay folder: what matched, diffs, evidence status
 ```
 
-**For the harness (R4):** read `data/verifier/records/` only. Never point it at `replays/`.
+**For the harness (metrics.md R4):** it reads **one input set per run**: either the originals
+(`records/`), or one replay folder (`replays/<replay_id>/`), never both together. A replay folder holds
+only verdict records (its report sits beside it), so it can be read like `records/`. Comparing a replay
+with its original is a separate step, `scripts/replay.py`'s job, not part of a harness run.
 `runs/` holds the agent run record of every retry attempt, written by `run_retry_loop` as soon as
 the attempt returns, including non-submitted and `cost_limit` attempts (Sonika's PR #10 review).
 Records in `runs/` and `records/` are written as they are made, never only at loop end.
@@ -32,7 +35,7 @@ event. Every line has `seq` (0, 1, ...), `ts` (UTC), `event`, `case_id`, `loop_i
 
 | Event | Extra fields |
 |---|---|
-| `loop_start` | `router_config` (the `[router]` values used). The config file is archived under its hash at this point |
+| `loop_start` | `router_config` (the `[router]` values used); `verifier_root` (the output root the loop used, repo-relative when inside the repo; Sonika's PR #12 point 4) |
 | `attempt` | `attempt`, `run_record` (the full agent run record), `previous_run_id`, `feedback_in`, `saved_by` (`loop`, or `sweep` for a sweep-owned attempt 1; R5), `run_record_path` |
 | `checks` | `attempt`, `checks` (every check result, in order) |
 | `verdict` | `attempt`, `key` (R5 key), `record` (the full verdict record), `record_path` (original in `records/`) |
@@ -60,6 +63,8 @@ retry attempt's run record is saved.
 
 ## Config archive (Sonika's PR #5 follow-up 2)
 
+**`run_retry_loop` archives the config itself at loop start, with or without `audit=`** (Sonika's PR #12 point 1), so every record it writes stays valid and replayable after `configs/verifier.toml` changes (e.g. during tuning, task 2.9). `AuditLog.loop_start` archives the same file again, a no-op. Likewise the rule 7.6 store-version check runs in the loop for every attempt, audit or not.
+
 `archive_config()` copies the exact bytes of the config to `configs/<config_hash>.toml` when a loop
 starts. It never overwrites; an existing copy must still hash to its name. `archived_config(sha)`
 refuses a missing or edited copy. Comment-only edits keep the hash (it's over the parsed TOML), so
@@ -71,6 +76,12 @@ the first file written for a hash is the one kept.
 python scripts/replay.py --audit data/verifier/audit/re2-tt-004/<loop_id>.jsonl
 # options: --out <dir>  --originals <dir>  --root <dir>  --store <dir>
 ```
+
+**Root and paths (Sonika's PR #12 points 4–5).** Without `--root`, replay uses the `verifier_root`
+the audit log recorded. An explicit `--root` that differs from it is refused (exit 2), not reported
+as a mismatch. Paths in the log (`verifier_root`, `run_record_path`) are stored relative to the repo
+root when they are inside the repo, so a log survives moving the repo; paths outside it stay
+absolute. An empty `OPSPILOT_VERIFIER_DIR` counts as unset (point 3), as in the harness.
 
 One audit log = one case. No model calls: the agent's run records come from the log. For each
 verified attempt the replay:
@@ -90,10 +101,13 @@ verified attempt the replay:
    reported as skipped in that attempt's `notes`, never as a mismatch;
 5b. compares the runs' `store_schema_version` with the store's current `cases.schema_version` for the
    case (Adhi's point 3). A difference counts as a mismatch; it's `skipped` if the case isn't ingested;
-6. writes the replayed records and `replay_report.json` to a directory that must not be, contain,
+6. writes the replayed records to a directory that must not be, contain,
    or sit inside the originals' directory.
 
-Exit codes (`scripts/replay.py`; also `ReplayReport.exit_code` and `exit_code` in `replay_report.json`):
+The report is written **beside** that directory as `<replay folder>.report.json` (e.g.
+`replays/<replay_id>.report.json`), never inside it (Sonika's PR #12 point 2).
+
+Exit codes (`scripts/replay.py`; also `ReplayReport.exit_code` and `exit_code` in the report):
 
 | Code | Meaning |
 |---|---|
