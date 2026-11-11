@@ -35,8 +35,17 @@ def store(tmp_path):
     return p
 
 
+def _run(name: str, store_version: str | None = None) -> dict:
+    """A hand-made joinable agent run, stamped with the store version the code expects (rule 7.6).
+    The fixture files themselves predate the field and stay as they are (test_baro_filter relies
+    on that)."""
+    from opspilot.ingest import config as ingest_config
+    return dict(_read(JOIN / f"agent_run.{name}.json"),
+                store_schema_version=store_version or ingest_config.SCHEMA_VERSION)
+
+
 def _joinable_loop(root: Path, config_path: Path = CONFIG_PATH):
-    a1, a2 = _read(JOIN / "agent_run.a1.json"), _read(JOIN / "agent_run.a2.json")
+    a1, a2 = _run("a1"), _run("a2")
     checks = {a1["run_id"]: _read(JOIN / "verdict_record.opspilot.a1.json")["checks"],
               a2["run_id"]: _read(JOIN / "verdict_record.opspilot.a2.json")["checks"]}
     audit = AuditLog(CASE, root=root, config_path=config_path)
@@ -47,7 +56,7 @@ def _joinable_loop(root: Path, config_path: Path = CONFIG_PATH):
 
 def _reject_loop(root: Path):
     audit = AuditLog(CASE, root=root)
-    recs = run_retry_loop(CASE, FakeAgent([_read(JOIN / "agent_run.a1.json")]),
+    recs = run_retry_loop(CASE, FakeAgent([_run("a1")]),
                           lambda run: [_c("check1", F), _c("check2", P), _c("check3", "abstain", MISSING)],
                           audit=audit)
     return audit, recs
@@ -84,7 +93,7 @@ def test_audit_log_records_every_step(tmp_path):
 
 
 def test_audit_log_no_diagnosis_attempt(tmp_path):
-    failed = dict(_read(JOIN / "agent_run.a1.json"), status="turn_limit", diagnosis=None)
+    failed = dict(_run("a1"), status="turn_limit", diagnosis=None)
     audit = AuditLog(CASE, root=tmp_path)
     assert run_retry_loop(CASE, FakeAgent([failed]), lambda run: [], audit=audit) == []
     events = read_audit(audit.path)
@@ -258,3 +267,113 @@ def test_script_exit_codes(tmp_path, store):
     refused = _script("--audit", str(audit.path), "--root", str(tmp_path),
                       "--out", str(tmp_path / "records"), env_store=store)
     assert refused.returncode == 2 and "separate" in refused.stderr
+
+
+# ---------------------------------------------------------------- Adhi's PR #12 review
+
+
+def test_point1_tests_never_write_to_the_real_data_dir():
+    from opspilot.audit.paths import verifier_dir
+    from opspilot.verifier.record import PROJECT_ROOT
+    assert verifier_dir().resolve() != (PROJECT_ROOT / "data" / "verifier").resolve()  # conftest autouse
+
+
+def test_point2_caller_run_record_is_not_changed(tmp_path):
+    a1 = _run("a1")
+    before = json.dumps(a1, sort_keys=True)
+    run_retry_loop(CASE, lambda attempt, fb, prev: a1, lambda run: [_c("check1", P), _c("check2", P), _c("check3", P)],
+                   audit=AuditLog(CASE, root=tmp_path), repeat=2)
+    assert json.dumps(a1, sort_keys=True) == before and "repeat" not in a1
+    saved = json.loads((tmp_path / "runs" / CASE / f"{a1['run_id']}.json").read_text())
+    assert saved["repeat"] == 2
+
+
+@pytest.mark.parametrize("version", [None, "0.9.0"])
+def test_point3_run_with_missing_or_other_store_version_is_refused(tmp_path, version):
+    run = _run("a1")
+    run["store_schema_version"] = version
+    with pytest.raises(ValueError, match="rule 7.6"):
+        run_retry_loop(CASE, FakeAgent([run]), lambda r: [], audit=AuditLog(CASE, root=tmp_path))
+    assert not (tmp_path / "runs").exists()  # refused before anything was saved
+
+
+def test_point3_events_stamp_the_runs_store_version_and_replay_reports_it(tmp_path, store):
+    from opspilot.ingest import config as ingest_config
+    audit, _ = _joinable_loop(tmp_path)
+    assert {e["versions"]["store_schema_version"] for e in read_audit(audit.path)} == {ingest_config.SCHEMA_VERSION}
+    sv = replay_audit(audit.path, root=tmp_path, store=store).store_version
+    assert sv["status"] == "skipped" and "not in the evidence store" in sv["reason"]
+    assert sv["runs"] == [ingest_config.SCHEMA_VERSION]
+
+
+def _crash(audit_path: Path, keep: int, cut_last: bool = False) -> None:
+    lines = audit_path.read_text().splitlines()[:keep]
+    if cut_last:
+        lines.append(lines.pop()[:25])  # a write cut off mid-line
+    audit_path.write_text("\n".join(lines) + "\n")
+
+
+@pytest.mark.parametrize("keep, cut_last", [(8, False), (5, False), (8, True)])
+def test_point4_incomplete_log_is_read_and_replayed(tmp_path, store, keep, cut_last):
+    from opspilot.audit.log import parse_audit
+    audit, _ = _joinable_loop(tmp_path)
+    _crash(audit.path, keep, cut_last)
+    parsed = parse_audit(audit.path)
+    assert not parsed.complete and "no loop_end" in parsed.incomplete_reason
+    assert ("cut off" in parsed.incomplete_reason) == cut_last
+    report = replay_audit(audit.path, root=tmp_path, store=store)
+    assert report.matches and not report.complete and report.exit_code == 3
+
+
+def test_point4_incomplete_and_mismatch_is_exit_1(tmp_path, store):
+    audit, _ = _joinable_loop(tmp_path)
+    lines = audit.path.read_text().splitlines()
+    ev = json.loads(lines[2])
+    ev["checks"][0]["status"] = "pass"
+    lines[2] = json.dumps(ev)
+    audit.path.write_text("\n".join(lines[:5]) + "\n")
+    report = replay_audit(audit.path, root=tmp_path, store=store)
+    assert not report.matches and not report.complete and report.exit_code == 1
+
+
+def test_point4_broken_line_in_the_middle_is_still_refused(tmp_path):
+    from opspilot.audit.log import parse_audit
+    audit, _ = _joinable_loop(tmp_path)
+    lines = audit.path.read_text().splitlines()
+    lines[3] = lines[3][:20]
+    audit.path.write_text("\n".join(lines) + "\n")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        parse_audit(audit.path)
+
+
+def test_point5_saved_run_records_are_compared(tmp_path, store):
+    audit, recs = _joinable_loop(tmp_path)
+    saved = tmp_path / "runs" / CASE / f"{recs[0].diagnosis.run_id}.json"
+    run = json.loads(saved.read_text())
+    run["cost_usd"] = 999
+    saved.write_text(json.dumps(run))
+    (tmp_path / "runs" / CASE / f"{recs[1].diagnosis.run_id}.json").unlink()
+    report = replay_audit(audit.path, root=tmp_path, store=store)
+    assert not report.matches and report.exit_code == 1
+    d1, d2 = report.attempts[0].diffs, report.attempts[1].diffs
+    assert any(x.startswith("saved run record differs from the audit log: cost_usd") for x in d1), d1
+    assert any(x.startswith("no saved run record") for x in d2), d2
+
+
+def test_point6_write_records_checks_only_target_files(tmp_path):
+    _, recs = _reject_loop(tmp_path)
+    out = tmp_path / "w"
+    (out / CASE).mkdir(parents=True)
+    (out / CASE / "unrelated.json").write_text("{not json")  # not read any more
+    write_records([recs[0]], out)
+    with pytest.raises(ValueError, match="already exists"):
+        write_records([recs[0]], out)
+
+
+def test_script_exit_code_3_for_an_incomplete_log(tmp_path, store):
+    audit, _ = _joinable_loop(tmp_path)
+    _crash(audit.path, 8)
+    r = _script("--audit", str(audit.path), "--root", str(tmp_path), "--out", str(tmp_path / "rp3"), env_store=store)
+    assert r.returncode == 3, r.stderr
+    out = json.loads(r.stdout)
+    assert out["matches"] is True and out["complete"] is False and out["exit_code"] == 3

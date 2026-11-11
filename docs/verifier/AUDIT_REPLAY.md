@@ -40,8 +40,23 @@ event. Every line has `seq` (0, 1, ...), `ts` (UTC), `event`, `case_id`, `loop_i
 | `loop_end` | `reason` (`final` / `no_diagnosis`), `n_records` |
 
 An attempt with no diagnosis has no `checks` or `verdict` event and is followed by `loop_end`.
-`read_audit()` refuses a log with more than one case or loop, gaps in `seq`, mixed config hashes or
-events out of order.
+`parse_audit()` (and `read_audit()`, which returns its events) refuses a log with more than one
+case or loop, gaps in `seq`, mixed config hashes, events out of order, or an unreadable line other
+than the last.
+
+**Crashed loops (Adhi's PR #12 review, point 4).** A log without `loop_end` is accepted and reported
+as incomplete (`AuditRead.complete = False`, with a reason). If the crash cut the last line off,
+that line is dropped and the reason says so. Replay rebuilds whatever verdicts the log holds.
+
+**Store schema version (rule 7.6; Adhi's point 3).** `loop_start` stamps the code's
+`ingest_config.SCHEMA_VERSION`, since no run has been read yet. Every attempt must carry the run
+record's own `store_schema_version` (the version of the case actually read). A missing or different
+value is refused before the run is saved (treated like the BARO filter does). From then on, the
+events stamp the run's value.
+
+**Run records are copied (Adhi's point 2).** `run_retry_loop` works on a deep copy of what
+`diagnose` returns, so stamping `repeat` never changes the caller's dict. `runs/` is the one place a
+retry attempt's run record is saved.
 
 ## Config archive (Sonika's PR #5 follow-up 2)
 
@@ -68,16 +83,30 @@ verified attempt the replay:
    tool-call log). If the case isn't in the store, the report says `skipped`, never `ok`;
 5. compares the rebuilt record with the original, field by field, **ignoring only `produced_at`**,
    and checks the log's copy of the record against the original file;
+5a. compares each attempt's `run_record` in the log with the saved `runs/<case_id>/<run_id>.json`
+   (Adhi's point 5). A missing file or any difference counts as a mismatch;
+5b. compares the runs' `store_schema_version` with the store's current `cases.schema_version` for the
+   case (Adhi's point 3). A difference counts as a mismatch; it's `skipped` if the case isn't ingested;
 6. writes the replayed records and `replay_report.json` to a directory that must not be, contain,
    or sit inside the originals' directory.
 
-Exit code: `0` everything matches, `1` a difference or unresolved evidence, `2` the replay could not run
-(broken log, missing or edited archived config, replay dir not separate, duplicate key).
+Exit codes (`scripts/replay.py`; also `ReplayReport.exit_code` and `exit_code` in `replay_report.json`):
+
+| Code | Meaning |
+|---|---|
+| `0` | The log is complete and everything matches |
+| `1` | A mismatch: a verdict record, a saved run record, unresolved evidence, or the store schema version. Wins over 3: an incomplete log with a mismatch is 1 |
+| `2` | The replay could not run: broken log, missing or edited archived config, replay dir not separate, duplicate key |
+| `3` | The log is incomplete (the loop crashed), but everything present matches |
 
 **Duplicates (R5).** Records are keyed `(case_id, arm, variant, diagnosis.run_id, diagnosis.attempt)`,
 absent variant = null. `write_records()` raises before writing if a key repeats in the batch or is
-already in the output directory, naming both files. So replaying twice into the same directory fails;
-use a new `replay_id`.
+already in the output directory. So replaying twice into the same directory fails; use a new
+`replay_id`. The file name is built from the key, so only the target files are checked, not the
+whole directory (Adhi's point 6).
+
+**Tests never write to the real `data/verifier/`** (Adhi's point 1): `tests/conftest.py` (a file
+shared by all workstreams) points `OPSPILOT_VERIFIER_DIR` at a temporary directory for every test.
 
 Checked by hand on 2026-11-10 against Rohit's local `re2-tt-004` store (read-only): the joinable
 fixtures' 6 evidence IDs resolve, and `re2-tt-004/M/9999999` is reported unresolved.
