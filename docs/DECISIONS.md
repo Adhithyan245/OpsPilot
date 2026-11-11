@@ -5,6 +5,183 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D5: Provisional verifier values until M2
+
+- **Date:** 2026-11-11
+- **Status:** **Decided 2026-11-11 by Adhi, Pavani, Sonika and Rohit** (approvals on PR #19).
+  Every value below stays PROVISIONAL, as marked in the config files, until M2 (condition 2).
+- **Proposed by:** Rohit, with the three conditions set by Adhi (his PR #13 review, point 5). The
+  same question was raised on PR #15 (Adhi's point 6) and is answered by this entry.
+- **Decision:** The verifier, router and BARO-filter values listed in the table below
+  may be used, marked `PROVISIONAL`, for dev work until M2. They come from `configs/verifier.toml`
+  and `configs/fault_signatures.toml` (owner Rohit, CLAUDE.md rule 0.3), under these conditions:
+  1. **Only values the plans don't mark `[NEEDS]`.** This decision never sets a `[NEEDS]` value.
+     These stay open for the team and must never come from `verifier.toml`:
+     - the false-rejection trigger ("Checks too strict": false rejection above `[NEEDS]` on dev,
+       PROJECT_PLAN §8 risks);
+     - the vacuous-path trigger ("Path check vacuous": random wrong services pass > `[NEEDS]`,
+       same table);
+     - all Gate 1 thresholds (G1b, G1d) and all success thresholds (coverage target, precision
+       margin, poisoned false-accept ceiling, RQ3 cost-precision margin; CLAUDE.md §1).
+  2. **It ends at M2.** By M2, every PROVISIONAL value is either tuned on dev at task 2.9 or
+     confirmed as is. Then its `PROVISIONAL` marker is removed, and nothing changes after M2
+     (rule 7.4). Tuning uses dev cases only (rule 7.1), never the test split, and excludes the
+     reserved re-measurement groups once they are defined.
+  3. **Behaviour choices are listed by name, not only numbers.** The table marks each value
+     `number` or `behaviour`. A behaviour choice is a rule such as which status a check returns in
+     a given situation (e.g. `unseen_evidence = "fail"`, abstain vs fail), which signals or edges
+     count, or how the router maps statuses to verdicts.
+- **Scope of the list:** every PROVISIONAL key in those two files on `dev` and on the open PR
+  branches, read with `git show` on 2026-11-11 and re-checked the same day at these heads: #13
+  `rohit/check1` `70cb0a5`, #15 `rohit/check2-3` `f234866`, #16 `rohit/check4` `b267e32`, #17
+  `rohit/check5` `48444cd` (library hash pin `3f720a5e…`), #18 `rohit/check7` `991668b`.
+  `[onset]`, `[check2]` and `[check3]` have the same values on #15, #16, #17 and #18 (checked);
+  the table names #15, which introduces them. A value whose PR isn't merged is covered only once
+  it is on dev.
+- **Keeping this complete:** any PR that adds or changes a provisional value (a new key, a new
+  value, a new signature entry, or a key removed) must update this table **in the same PR**, and
+  run `python scripts/check_provisional_values.py` (with `--ref <PR>=<branch>` for values on
+  branches that aren't merged). The script checks both ways: every row matches its config, and
+  every key in the two files is a row or excluded by the scope table below. A key in a section the
+  scope table doesn't name (e.g. a brand-new `[check8]`) fails the check, so a new section must be
+  added to the scope table, as covered (with rows) or excluded (with a reason), in the same PR. A
+  reviewer should refuse a PR that changes a provisional value without updating the tables.
+- **What counts as covered:** exactly the files and sections in the `provisional-scope` table
+  below: `configs/verifier.toml` and `configs/fault_signatures.toml`, every section listed there
+  as `covered`, minus the keys and sections listed as `excluded`. Excluded (not provisional
+  verifier choices, or owned elsewhere):
+  - `[checks]` arm lists, which follow the plan (task 1.6; checks 4, 5, 7 are added after Gate 1);
+  - `[baro.valid_services]`, a pinned copy of Sonika's rule in `configs/eval.toml` (D-7, hers);
+  - `[service_aliases]`, a pinned copy of Pavani's `configs/ingest.toml`;
+  - `[check5].library` and `library_sha256` (a file path and its integrity pin);
+  - `fault_signatures.toml` `schema` (the file format version);
+  - each signature entry's `reason` text and `source` label (`source = "hypothesis"` on every
+    entry, a provenance label, not a value; #17).
+- **Behaviour rules in code, not in a config key:** the cut-off rule (from #15: an onset whose run
+  starts at the window's first point is missing evidence, so the check abstains). It applies to
+  checks 2 and 3 (#15) and, through #15's `onset.py` fixes, to check 5 (#17) and check 7 (#18);
+  check 4's stand-in detector on #16 is to get the same rule. It is covered by this decision the
+  same way. Other code-level rules are not listed here; they are documented per check in
+  `docs/verifier/`.
+- **Open behaviour choices, not decided by this entry:** whether a K series with no data before
+  the fault (so no K baseline; 185 series across the 360 cases, mostly `error`) should count as
+  zero. Today check 5 abstains with missing evidence on it (Pavani's PR #17 comment left it to the
+  verifier). This needs a team decision before it can become a value.
+- **Format for the harness:** the table between the `provisional-values` markers is one row per
+  value, with a fixed header. `value` is the TOML literal in backticks, `kind` is `number` or
+  `behaviour` (a string rule such as `"alert_ts - 15 s"` is `behaviour`), and `pr` is `dev` or
+  the PR number. `file` + `section` + `key` is unique; `(top)` is a file's top level and
+  `(table)` a row whose value is the whole section. The `provisional-scope` table is one row per
+  covered or excluded section or key (`section` may be a glob such as `signatures.*`; `key` `*`
+  is the whole section; the most specific row wins).
+- **Next:** Rohit removes the "pending a team decision" wording from the config comments in each
+  PR, pointing them at D5.
+
+<!-- provisional-scope:begin -->
+| file | section | key | scope | why |
+|---|---|---|---|---|
+| verifier.toml | checks | * | excluded | arm lists follow the plan (task 1.6) |
+| verifier.toml | router | * | covered | router rules (Q8, Q9) |
+| verifier.toml | baro | * | covered | BARO-filter choices (Q7) |
+| verifier.toml | baro.valid_services | * | excluded | pinned copy of Sonika's D-7 rule in configs/eval.toml |
+| verifier.toml | service_aliases | * | excluded | pinned copy of Pavani's configs/ingest.toml |
+| verifier.toml | check1 | * | covered | check 1 rules |
+| verifier.toml | check1.time_field | * | covered | one (table) row |
+| verifier.toml | check1.service_field | * | covered | one (table) row |
+| verifier.toml | check1.signal_field | * | covered | one (table) row |
+| verifier.toml | onset | * | covered | shared onset detector |
+| verifier.toml | check2 | * | covered | check 2 rules |
+| verifier.toml | check3 | * | covered | check 3 rules |
+| verifier.toml | check4 | * | covered | check 4 rules |
+| verifier.toml | check5 | * | covered | check 5 rules |
+| verifier.toml | check5 | library | excluded | a file path |
+| verifier.toml | check5 | library_sha256 | excluded | the library's integrity pin |
+| verifier.toml | check7 | * | covered | check 7 rules |
+| fault_signatures.toml | (top) | * | covered | library-wide settings |
+| fault_signatures.toml | (top) | schema | excluded | file format version |
+| fault_signatures.toml | signatures | * | covered | holds one section per fault type |
+| fault_signatures.toml | signatures.* | * | covered | one signature per fault type |
+| fault_signatures.toml | signatures.* | reason | excluded | free text |
+| fault_signatures.toml | signatures.* | source | excluded | provenance label (every entry "hypothesis") |
+<!-- provisional-scope:end -->
+
+<!-- provisional-values:begin -->
+| file | section | key | value | kind | pr | what it does |
+|---|---|---|---|---|---|---|
+| verifier.toml | router | max_retries | `2` | number | dev | Retries after a rejected attempt; "capped at 2" read as 3 attempts at most (Q9) |
+| verifier.toml | router | send_back | `["reject"]` | behaviour | dev | Only rejected attempts go back to the agent; not_sure and accept are final (Q8) |
+| verifier.toml | router | on_fail | `"reject"` | behaviour | dev | Any check fail makes the verdict reject (rule 1, first match wins) |
+| verifier.toml | router | on_abstain_missing | `"not_sure"` | behaviour | dev | An abstain that names missing evidence makes the verdict not_sure (rule 2) |
+| verifier.toml | router | on_abstain_not_applicable | `"neutral"` | behaviour | dev | An abstain with no missing evidence is ignored; the other checks decide (rule 3) |
+| verifier.toml | router | on_all_pass | `"accept"` | behaviour | dev | Every remaining check passes: accept (rule 4) |
+| verifier.toml | router | accept_requires_pass | `true` | behaviour | dev | Accept needs at least one passing check; all not-applicable abstains (score 0) give not_sure |
+| verifier.toml | baro | source_table | `"simple_metrics"` | behaviour | dev | Single-source BARO reads the store's simple_metrics (K) table (Q7b) |
+| verifier.toml | baro | package | `"RCAEval"` | behaviour | dev | BARO comes from the RCAEval package on PyPI (Q7c) |
+| verifier.toml | baro | rcaeval_version | `"1.12.0"` | behaviour | dev | Refuses to run with any other installed RCAEval version (Q7c) |
+| verifier.toml | baro | implementation | `"RCAEval.e2e.baro.baro"` | behaviour | dev | Calls RCAEval's baro() directly, not through the rca wrapper (Q7c) |
+| verifier.toml | baro | window_minutes | `20` | number | dev | RCAEval's standard window: rows before and after the inject time (Q7g) |
+| verifier.toml | baro | inject_time_source | `"cases.alert_ts"` | behaviour | dev | BARO's inject time is the case's alert_ts, the same time the agent sees (Q7h) |
+| verifier.toml | baro | drop_column_suffixes | `["_latency-50"]` | behaviour | dev | Drops latency-50 columns before BARO, as RCAEval's toolkit does |
+| verifier.toml | baro | rename_substrings | `{ "_latency-90" = "_latency" }` | behaviour | dev | Renames latency-90 columns, as RCAEval's toolkit does |
+| verifier.toml | baro | tie_break | `"score_desc_name_asc"` | behaviour | dev | Re-sorts BARO's output by score, then name, so the ranking is replayable |
+| verifier.toml | baro | score_significant_digits | `10` | number | dev | Rounds scores before the tie-break so float noise doesn't reorder ties |
+| verifier.toml | baro | agreement_rule | `"top1_exact"` | behaviour | dev | Agreement = BARO's top-1 service equals root_cause.service exactly (Q7a) |
+| verifier.toml | baro | top1_scope | `"valid_services"` | behaviour | dev | Top-1 is the first BARO service that is a valid service of the case (Q7a) |
+| verifier.toml | baro | fold_db_containers | `false` | behaviour | dev | Database containers are not folded into their service (Q7d) |
+| verifier.toml | baro | top_tie | `"abstain"` | behaviour | dev | Two or more services tied on the top score: the filter abstains (Q7f) |
+| verifier.toml | baro | verdict_map | `{ pass = "accept", fail = "reject", abstain = "not_sure" }` | behaviour | dev | Status to verdict for the one-check baro_filter record |
+| verifier.toml | check1 | onset_tolerance_s | `15` | number | dev | A claim's onset_ts must lie within this many seconds of its cited records' times |
+| verifier.toml | check1 | unseen_evidence | `"fail"` | behaviour | dev | Cited IDs that exist but no tool call returned make check 1 fail (not abstain) |
+| verifier.toml | check1 | service_rule_claim_types | `["anomaly", "fault_signature"]` | behaviour | dev | Claim types the service rule applies to (path claims are check 4's job) |
+| verifier.toml | check1 | match_rule | `"at_least_one"` | behaviour | dev | One cited record with the claimed service/signal is enough; none matching fails; none with the field abstains |
+| verifier.toml | check1 | edge_service_rule | `"at_least_one"` | behaviour | dev | For an edge, the service matches if it is either endpoint; any edge type counts |
+| verifier.toml | check1.time_field | (table) | `{ A = "alert_ts", C = "ts", G = "ts", K = "ts", L = "ts", M = "ts", O = "ts", S = "ts" }` | behaviour | dev | Observation-time field per evidence kind; B, E and H never count for the onset |
+| verifier.toml | check1.service_field | (table) | `{ A = "symptom_service", B = "entity", C = "service", G = "service", H = "service", K = "entity", L = "service", M = "entity", O = "service", S = "service" }` | behaviour | dev | Service field per evidence kind; untrusted fields are refused |
+| verifier.toml | check1.signal_field | (table) | `{ B = "signal", K = "metric", M = "metric" }` | behaviour | dev | Signal field per kind; other kinds can't confirm a signal (abstain) |
+| verifier.toml | onset | mad_scale | `1.4826` | number | 15 | Scales MAD to a standard deviation in the robust z rule |
+| verifier.toml | onset | robust_z_k | `3.5` | number | 15 | A point is anomalous when its robust z exceeds this (MAD > 0) |
+| verifier.toml | onset | band_margin | `0.5` | number | 15 | MAD = 0: anomalous outside p05–p95 widened by this fraction of its width |
+| verifier.toml | onset | constant_min_abs_delta | `0.0` | number | 15 | Constant baseline: any change larger than this counts (0 = any change) |
+| verifier.toml | onset | persistence_points | `5` | number | 15 | Consecutive anomalous points needed for an onset |
+| verifier.toml | onset | onset_search_start | `"alert_ts - 15 s"` | behaviour | 15 | Where the onset search starts, relative to the injection time |
+| verifier.toml | onset | search_end_after_alert_s | `600` | number | 15 | Where the onset search ends, seconds after alert_ts |
+| verifier.toml | check2 | signals | `"claimed"` | behaviour | 15 | Check 2 scans only the signals named in anomaly claims about the root cause |
+| verifier.toml | check2 | signal_type | `"metric"` | behaviour | 15 | Metric baselines and series only, never simple_metrics (BARO's input) |
+| verifier.toml | check3 | symptom_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | 15 | Symptom onset = earliest onset over these metrics of the symptom service |
+| verifier.toml | check3 | clock_skew_margin_s | `15` | number | 15 | Pass if the root-cause onset is no later than the symptom onset plus this |
+| verifier.toml | check3 | same_service | `"abstain"` | behaviour | 15 | Root cause = symptom service: not applicable (abstain, no missing evidence) |
+| verifier.toml | check4 | edge_types | `["call", "entry_call"]` | behaviour | dev | Edge types that count for a hop; shared_host never counts |
+| verifier.toml | check4 | direction | `"dst_to_src"` | behaviour | dev | Path runs root cause to symptom, so hop (a, b) needs an edge from b to a |
+| verifier.toml | check4 | require_endpoints | `true` | behaviour | dev | The path must start at the root cause and end at the symptom service |
+| verifier.toml | check4 | hop_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | A hop is anomalous if one of these metrics shows an onset |
+| verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | dev | The root-cause hop may also use the signals in its anomaly claims |
+| verifier.toml | check4 | no_traces | `"abstain"` | behaviour | dev | Cases without traces (Sock Shop): not applicable |
+| verifier.toml | check4 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable, as check 3 |
+| verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | 17 | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
+| verifier.toml | check5 | no_signature | `"abstain"` | behaviour | 17 | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
+| fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | 17 | Signatures are read from simple_metrics (K), the same series BARO ranks |
+| fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | 17 | cpu fault: CPU usage up on the root cause |
+| fault_signatures.toml | signatures.mem | metrics | `[{ signal = "mem", direction = "up" }]` | behaviour | 17 | mem fault: memory up on the root cause |
+| fault_signatures.toml | signatures.disk | metrics | `[{ signal = "diskio", direction = "up" }]` | behaviour | 17 | disk fault: disk I/O up on the root cause |
+| fault_signatures.toml | signatures.socket | metrics | `[{ signal = "socket", direction = "up" }]` | behaviour | 17 | socket fault: socket count up on the root cause |
+| fault_signatures.toml | signatures.delay | metrics | `[{ signal = "latency-90", direction = "up" }]` | behaviour | 17 | delay fault: latency-90 up on the root cause |
+| fault_signatures.toml | signatures.loss | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | loss fault: errors up on the root cause |
+| fault_signatures.toml | signatures.f1 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f1 (code-level): errors up; f1–f5 share one signature |
+| fault_signatures.toml | signatures.f2 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f2 (code-level): errors up |
+| fault_signatures.toml | signatures.f3 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f3 (code-level): errors up |
+| fault_signatures.toml | signatures.f4 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f4 (code-level): errors up |
+| fault_signatures.toml | signatures.f5 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f5 (code-level): errors up |
+| verifier.toml | check7 | metric_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | 18 | Metrics family: these root-cause metrics can support the diagnosis |
+| verifier.toml | check7 | root_cause_claimed_signals | `true` | behaviour | 18 | The metrics family also uses the signals in the root cause's anomaly claims |
+| verifier.toml | check7 | span_signals | `["span_latency_us", "span_error_rate"]` | behaviour | 18 | Spans family: span duration and error-span rate |
+| verifier.toml | check7 | log_signals | `["log_rate"]` | behaviour | 18 | Logs family: log line rate from trusted fields only |
+| verifier.toml | check7 | min_families | `2` | number | 18 | Families that must support the root cause for a pass |
+| verifier.toml | check7 | one_supporting | `"abstain"` | behaviour | 18 | Only one family supports: abstain, not fail |
+| verifier.toml | check7 | none_supporting | `"fail"` | behaviour | 18 | Enough families exist but none supports: fail |
+<!-- provisional-values:end -->
+
+---
+
 ## D4: No branch rules on dev; main stays locked
 
 - **Date:** 2026-11-11

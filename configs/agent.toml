@@ -96,6 +96,15 @@ signed_off = false
 signed_off_date = ""        # YYYY-MM-DD of the sign-off sync; must appear in the record file
 record = "docs/eval/gate1_rules.md"
 
+[gemini]
+# HTTP settings for the Gemini adapter (google-genai HttpOptions). Without a timeout the SDK waits
+# forever; Pavani's free-tier run hung 17 minutes on the first request (issue #23). Adhi's proposal.
+# A timed-out request ends the run as status api_error, with the error recorded.
+timeout_s = 300
+# Attempts per request, including the first (SDK HttpRetryOptions.attempts). The SDK retries on
+# 408, 429 and 5xx, and on timeouts / connection errors, with exponential backoff. 1 = no retries.
+retry_attempts = 3
+
 [ollama]
 # Ollama server (Ollama docs use http://localhost:11434 in every example). Override with the
 # OPSPILOT_OLLAMA_URL environment variable.

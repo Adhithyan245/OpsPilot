@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -510,7 +511,32 @@ def test_gate1_sign_off_is_recorded_consistently():
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", date), "signed_off = true needs signed_off_date (YYYY-MM-DD)"
     record = PROJECT_ROOT / g["record"]
     assert record.exists(), f"sign-off record {g['record']} is missing"
-    assert date in record.read_text(encoding="utf-8"), f"{g['record']} does not mention the sign-off date {date}"
+    # The date must be on the sign-off line itself, with all four names and no placeholders.
+    lines = [ln for ln in record.read_text(encoding="utf-8").splitlines() if "signed off by" in ln.lower()]
+    assert lines, f"{g['record']} has no 'signed off by' line"
+    line = lines[0]
+    assert date in line, f"the sign-off line does not carry the date {date}: {line!r}"
+    for name in ("Adhi", "Pavani", "Rohit", "Sonika"):
+        assert name in line, f"{name} is missing from the sign-off line"
+    assert "PENDING" not in line.upper() and "[TBD" not in line.upper(), f"the sign-off line still has a placeholder: {line!r}"
+
+
+def test_gate1_guard_ignores_a_placeholder_date(tmp_path, monkeypatch):
+    """signed_off = true with signed_off_date = "PENDING" must NOT open the guard (draft sign-off branches)."""
+    import importlib
+
+    from opspilot.agent import config as cfg
+    src = (cfg.PROJECT_ROOT / "configs" / "agent.toml").read_text(encoding="utf-8")
+    src = re.sub(r"(?m)^signed_off = .*$", "signed_off = true", src)
+    for date, expected in (('"PENDING"', False), ('""', False), ('"2026-11-12"', True)):
+        p = tmp_path / f"agent_{expected}.toml"
+        p.write_text(re.sub(r'(?m)^signed_off_date = .*$', f"signed_off_date = {date}", src), encoding="utf-8")
+        monkeypatch.setenv("OPSPILOT_AGENT_CONFIG", str(p))
+        try:
+            assert importlib.reload(cfg).GATE1_SIGNED_OFF is expected, date
+        finally:
+            monkeypatch.delenv("OPSPILOT_AGENT_CONFIG")
+            importlib.reload(cfg)
 
 
 def test_records_carry_store_schema_version(tmp_path):
@@ -592,3 +618,34 @@ def test_prompt_states_output_format_rules_checks_rely_on():
     assert "exact metric name" in AGENT_SYSTEM                 # checks 2/3 match signal exactly
     assert "caller first" in AGENT_SYSTEM                      # check 4 path direction
     assert "don't add a propagation_path claim" in AGENT_SYSTEM
+
+
+def test_stale_store_copy_is_refused_before_any_model_call(tmp_path):
+    from opspilot.agent.guards import StoreVersionError
+
+    class OldStore(FakeBackend):
+        def get_alert(self, case_id):
+            a = super().get_alert(case_id)
+            a["case"]["schema_version"] = "0.9.0"
+            return a
+    log = CostLog(tmp_path / "c")
+    factory, h = scripted([turn([("submit_diagnosis", good_diag())])])
+    with pytest.raises(StoreVersionError, match="No model call was made"):
+        run_agent(CID, backend=OldStore(), spec=SPEC, cost_log=log, session_factory=factory)
+    with pytest.raises(StoreVersionError):
+        run_judge(good_diag(), backend=OldStore(), spec=SPEC, cost_log=log, session_factory=factory)
+    assert log.entries() == [] and "s" not in h   # no session was even opened
+
+
+def test_sweep_turns_stale_store_into_a_refusal(tmp_path, monkeypatch):
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+
+    class OldStore(FakeBackend):
+        def get_alert(self, case_id):
+            a = super().get_alert(case_id)
+            a["case"]["schema_version"] = "0.9.0"
+            return a
+    with pytest.raises(GuardError, match="store version"):
+        run_sweep(case_ids=[CID], model_keys=["fake"], out_dir=tmp_path, max_cost_usd=1.0,
+                  allow_unfrozen=True, backend_factory=lambda rid: OldStore(),
+                  session_factory=scripted([])[0], log=lambda m: None)

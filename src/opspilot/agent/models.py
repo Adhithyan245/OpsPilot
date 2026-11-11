@@ -201,7 +201,13 @@ class GeminiSession:
         from google.genai import types
         self.types = types
         self.spec = spec
-        self.client = client or genai.Client()
+        if client is None:
+            from . import config as _cfg
+            g = _cfg.GEMINI
+            client = genai.Client(http_options=types.HttpOptions(
+                timeout=int(float(g.get("timeout_s", 300)) * 1000),   # the SDK takes milliseconds
+                retry_options=types.HttpRetryOptions(attempts=int(g.get("retry_attempts", 3)))))
+        self.client = client
         decls = [types.FunctionDeclaration(name=t["name"], description=t.get("description", ""),
                                            parameters_json_schema=_inline_refs(t["input_schema"]))
                  for t in tools]
@@ -302,7 +308,7 @@ class OllamaSession:
         self.spec = spec
         self.base_url = (base_url or o.get("base_url", "http://localhost:11434")).rstrip("/")
         if client is None:
-            import httpx   # only for a real server; tests pass their own client
+            import httpx  # only for a real server; tests pass their own client
             client = httpx.Client(timeout=timeout_s or o.get("timeout_s", 900))
         self.client = client
         self.tools = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
