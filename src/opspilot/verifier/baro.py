@@ -35,7 +35,8 @@ from .record import CONFIG_PATH, PROJECT_ROOT, config_hash, utc_now
 
 # Version of this wrapper (the code that prepares BARO's input and writes the ranking and the
 # ranker output). Not RCAEval's version, which is in the config. Bump on any behaviour change.
-RANKER_VERSION = "0.3.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort
+RANKER_VERSION = "0.4.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort;
+                           # 0.4.0: ranker output run_id = {ranker}-{variant or "main"}-{case_id}-{hash12}
 RANKING_FORMAT_VERSION = "0.1.0"   # the format-neutral ranking file (plan §6)
 RANKER_OUTPUT_SCHEMA_VERSION = "1.0.0"   # Sonika's schemas/ranker_output.v1.json (sonika/week1)
 DEFAULT_OUT_ROOT = PROJECT_ROOT / "data" / "baro"
@@ -499,6 +500,18 @@ def load_ranking(path: Path) -> dict:
         return json.load(fh)
 
 
+def ranker_run_id(ranker: str, variant: str | None, case_id: str, config_sha256: str) -> str:
+    """Ranker-output run_id: {ranker}-{variant or "main"}-{case_id}-{config_sha256[:12]}. Built from the
+    record's own ranker and variant, so e.g. baro and baro_multisource, or the main version and the
+    baro_onset variant, never share a run_id for the same case and config."""
+    for name, v in (("ranker", ranker), ("case_id", case_id)):
+        if not isinstance(v, str) or not v:
+            raise ValueError(f"{name} must be a non-empty string, got {v!r}")
+    if variant is not None and (not isinstance(variant, str) or not variant or variant == "main"):
+        raise ValueError(f"variant must be None or a non-empty name other than 'main', got {variant!r}")
+    return f"{ranker}-{variant or 'main'}-{case_id}-{config_sha256[:12]}"
+
+
 def to_ranker_output(ranking: dict) -> dict:
     """Sonika's ranker_output v1.0.0 (schemas/ranker_output.v1.json on sonika/week1, PR #4).
 
@@ -518,7 +531,7 @@ def to_ranker_output(ranking: dict) -> dict:
     rec = {
         "schema_version": RANKER_OUTPUT_SCHEMA_VERSION,
         "case_id": ranking["case_id"],
-        "run_id": f"baro-{ranking['case_id']}-{ranking['versions']['verifier_config_sha256'][:12]}",
+        "run_id": None,                      # set below from the record's own ranker and variant
         "ranker": "baro", "variant": None,
         "implementation": dict(ranking["implementation"]),
         "ranked": ranked, "onset_ts": None, "status": "ok",
@@ -527,6 +540,7 @@ def to_ranker_output(ranking: dict) -> dict:
                      "store_schema_version": ranking["versions"]["store_schema_version"]},
         "produced_at": ranking["produced_at"],
     }
+    rec["run_id"] = ranker_run_id(rec["ranker"], rec["variant"], rec["case_id"], rec["versions"]["config_sha256"])
     if ranking["status"] != "ok":
         rec.update(status="error", ranked=[], error_reason=ranking["reason"])
     elif not scored:

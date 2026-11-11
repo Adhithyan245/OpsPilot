@@ -66,6 +66,10 @@ identical output apart from `produced_at`. About 1.2 s end to end, including imp
   10, which matches neither count; I haven't found what the 2026-11-09 count used. Limit: two scores
   on either side of a rounding boundary can still round apart. The top-1 is unaffected
   (`ts-order-service`, ≈ 535,238.7391).
+- **Ranker-output `run_id`:** `{ranker}-{variant or "main"}-{case_id}-{config_sha256[:12]}`, built by
+  `ranker_run_id()` from the record's own `ranker` and `variant` fields (not a hard-coded `baro`).
+  So `baro` and `baro_multisource`, or the main version and the `baro_onset` variant (task 3.3), never
+  share a run_id for the same case and config. `RANKER_VERSION` 0.4.0.
 - **Non-submitted runs** get no record (`record_from_agent_run` refuses them). How the harness
   counts them is still open for Sonika.
 - **Evidence IDs** are looked up when the ranking is made, not by the check: each service's peak

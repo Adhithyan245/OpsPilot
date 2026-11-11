@@ -398,7 +398,33 @@ def test_ranker_output_order_and_nulls(cfg):
     assert B.ranked_order_problems(out) == []
     assert out["status"] == "ok" and out["onset_ts"] is None and out["ranker"] == "baro"
     assert out["versions"]["config_sha256"] == cfg.config_sha256
-    assert out["run_id"] == f"baro-{CASE}-{cfg.config_sha256[:12]}"
+    assert out["run_id"] == f"baro-main-{CASE}-{cfg.config_sha256[:12]}"
+
+
+def test_ranker_run_id_is_built_from_ranker_and_variant(cfg):
+    h = cfg.config_sha256
+    ids = {
+        ("baro", None): B.ranker_run_id("baro", None, CASE, h),
+        ("baro_multisource", None): B.ranker_run_id("baro_multisource", None, CASE, h),
+        ("baro", "baro_onset"): B.ranker_run_id("baro", "baro_onset", CASE, h),
+    }
+    assert ids[("baro", None)] == f"baro-main-{CASE}-{h[:12]}"
+    assert ids[("baro_multisource", None)] == f"baro_multisource-main-{CASE}-{h[:12]}"
+    assert ids[("baro", "baro_onset")] == f"baro-baro_onset-{CASE}-{h[:12]}"
+    assert ids[("baro", None)] != ids[("baro_multisource", None)]        # same case and config, other ranker
+    assert ids[("baro", None)] != ids[("baro", "baro_onset")]            # main vs the baro_onset variant
+    assert len(set(ids.values())) == 3
+
+
+def test_ranker_output_run_id_follows_its_own_fields(cfg):
+    out = B.to_ranker_output(_ranking(cfg, [("a", "a_x", 1.0)], valid=["a"]))
+    assert out["run_id"] == B.ranker_run_id(out["ranker"], out["variant"], out["case_id"], out["versions"]["config_sha256"])
+
+
+@pytest.mark.parametrize("variant", ["", "main", 3])
+def test_ranker_run_id_rejects_bad_variants(cfg, variant):
+    with pytest.raises(ValueError):
+        B.ranker_run_id("baro", variant, CASE, cfg.config_sha256)
 
 
 def test_ranker_output_must_equal_valid_services(cfg):
