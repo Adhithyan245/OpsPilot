@@ -476,8 +476,9 @@ Common rules: adapters are label-free; they read only the fields listed; a dupli
 
 Notes:
 
-- The OpsPilot and BARO-filter rows for retry attempts (`attempt > 1`) are kept in the table but only
-  used in the retry-loop analysis (§1). In that analysis the row of record, per `(case, arm, variant,
+- The OpsPilot rows for retry attempts (`attempt > 1`) are kept in the table but only
+  used in the retry-loop analysis (§1). The BARO filter is never sent back (a `baro_filter` record is never
+  `sent_back`, §9 R3), so it has attempt 1 only and no retry rows. In that analysis the row of record, per `(case, arm, variant,
   model)`, is the one whose record has `router.action = "final"` (the attempt whose verdict stands), or, for a
   chain that ends in a non-submitted retry (§9 R3 (c)(ii)), the `abstain` row at that attempt carrying the
   agent's status; the primary analysis still reads `attempt = 1`. The chain is checked as in §9 R3.

@@ -119,6 +119,7 @@ cases (D4), so no pilot list is needed first.
 | 30 | Strengthening-case log: open it before strengthening starts (IDs only) | Yes, dated, frozen when strengthening ends |
 | 31 | Producer of the ranker output (schema already defined) | Rohit, as in metrics.md §10 |
 | 34 | Pilot case list (the pilot is Rohit's task): draw only from non-reserved groups | After the reservation (D4); send the list to Sonika |
+| 51 | **Ranker `no_anomaly` versus `error` (Sonika's proposal).** BARO cases whose outcome is deterministic become `status = no_anomaly`: all columns constant, no rows on one side of the alert, a null `alert_ts`. Real exceptions (a crash, a missing package, bad input) stay `status = error`. The two statuses are counted separately (metrics.md §10), and `error` follows the re-run policy of item 18, which would give the same result again for a deterministic case | Rohit maps the deterministic cases to `no_anomaly` in the producer; the team confirms the list |
 
 ## 4. Adhi
 
