@@ -1,6 +1,8 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-10. Branches:
+**Last updated:** 2026-11-11 (check 1 built). Branches:
+- `rohit/check1` (**new, 2026-11-11**): check 1 (evidence exists), built with provisional rules, in a PR into dev with **Sonika** requested. Branched from `origin/dev` `7a7a46e` (after PR #8).
+- `rohit/baro-filter-impl`: the BARO-agreement filter, PR [Adhithyan245/OpsPilot#11](https://github.com/Adhithyan245/OpsPilot/pull/11) into dev (Sonika requested; supersedes PR #6, closed). Its handoff text is on that branch; whichever of #11 and the check-1 PR merges second merges both handoffs.
 - `rohit/config-hash-followups`: Sonika's PR #5 follow-ups 1 and 3 (cached `config_hash()`, fixture-hash regeneration script), in PR [Adhithyan245/OpsPilot#8](https://github.com/Adhithyan245/OpsPilot/pull/8) into dev, Sonika requested as reviewer.
 - `rohit/verdict-config-hash`: merged into dev as PR [Adhithyan245/OpsPilot#5](https://github.com/Adhithyan245/OpsPilot/pull/5) (`5a74e9b`). Done.
 - `rohit/baro-filter`: the BARO-agreement filter plan, `docs/verifier/baro_filter_plan.md`, in **draft** PR [Adhithyan245/OpsPilot#6](https://github.com/Adhithyan245/OpsPilot/pull/6) into dev. 2026-11-10: merged `origin/dev` (after PR #7) into it; the README conflict is resolved by keeping both rows (BARO filter plan and mmbaro inputs). Empty store: 130 passed, 17 skipped. Still a draft.
@@ -24,7 +26,7 @@ verifier depends on is [verifier_interfaces.md](verifier_interfaces.md).
 | Config-hash follow-ups (Sonika's PR #5 items 1 and 3) | **In PR [#8](https://github.com/Adhithyan245/OpsPilot/pull/8) from `rohit/config-hash-followups`, Sonika requested.** (1) `config_hash()` is cached by resolved path and `st_mtime_ns` (`_hash_cached`, same pattern as `configured_checks()`). (3) `python -m opspilot.verifier.fixture_hashes` rewrites the hash in every fixture under `tests/fixtures/verifier/` (`--check` lists stale files, exit 1); note on when to run it in `tests/fixtures/verifier/README.md` and VERDICT_RECORD.md. New tests: cache hit/invalidation, committed fixtures not stale, regeneration on a temp copy. Empty store: 133 passed, 17 skipped |
 | Config-hash check (Sonika's PR #3 follow-up 1) | **On dev:** PR #5, approved by Sonika, merged 2026-11-10 (`5a74e9b`). Her three non-blocking follow-ups are under Open issues. Validator rule 10: `versions.verifier_config_sha256` must equal `config_hash()` of the config the record is validated against; an all-zero or mismatched hash fails. Tests in `tests/test_verdict_record.py` (all-zero, mismatched, fixtures carry the committed hash). No schema change: the JSON Schema already required 64 hex chars, so v1.1.0 stays |
 | Joinable fixture set for the harness | **Done, hand-made:** two agent runs, one judge run and three verdict records for `re2-tt-004`, consistent with each other and checked by tests. Placeholder IDs; illustrative results |
-| Checks 1–3 prototype (task 1.6) | Not started. Blocked on the definitions (Q1–Q3) |
+| Checks 1–3 prototype (task 1.6) | **Check 1 built (2026-11-11), on `rohit/check1`, provisional.** `src/opspilot/verifier/check1.py` returns a verdict-record `CheckResult` (pass / fail / abstain); rules in `configs/verifier.toml [check1]` (onset tolerance 15 s, unseen IDs → fail, edges: at least one endpoint, per-kind service/signal/time fields, untrusted fields refused). Summary: [check_definitions_draft.md, "Check 1 as built"](check_definitions_draft.md#check-1-as-built-2026-11-11-provisional). Run on `re2-tt-004` only: correct → pass, nonexistent_evidence → fail, wrong_service → pass. **No opspilot verdict record yet** (checks 2–3 not built; rule 9 needs all three). Checks 2 and 3: not started, definitions Q2–Q3 open |
 | BARO-agreement filter (task 1.6) | **Planned, no code:** `docs/verifier/baro_filter_plan.md` on `rohit/baro-filter` (2026-11-09), in a **draft PR into dev** (plan doc, one README line, the Q7 row). Q7 has **DRAFT answers pending team confirmation**: agreement = BARO top-1 service equals `root_cause.service`; single-source BARO on `simple_metrics`; implementation `RCAEval.e2e.baro.baro` from PyPI `RCAEval==1.12.0`. Checked: runs offline with no paid calls, ~0.2 s per case on `re2-tt-004`, store-fed scores identical to the raw zip CSV. Full ranking saved per case. **Pilot (task 1.7) blocked until the team signs off D4** (reserved dev groups; rule V4) |
 | Sonika's BARO ranker format (`schemas/ranker_output.v1.json`, `sonika/week1`) | **Reviewed 2026-11-09, reply drafted, not sent yet.** Requests: provenance (RCAEval version, run ID), a rule for services BARO can't score, `onset_ts` always null for `baro` (fix the example), scores for `baro_multisource` (`mmbaro` returns none), optional error reason. Her files unchanged |
 | Multi-source BARO inputs (Must-tier arm; sync agenda item 43) | **Written up 2026-11-09:** [mmbaro_inputs.md](mmbaro_inputs.md), from reading RCAEval 1.12.0 (`baro.py`, plus `main.py` at tag 1.12.0) and inspecting `re2-tt-004` only. `mmbaro` reads `simple_metrics.csv`, `logts.csv`, `tracets_err.csv`, `tracets_lat.csv`. **RE3 has none of the three series files** (all 90 cases; our zips match Zenodo), so upstream `mmbaro` can't run on RE3 (decision D-1). **Store side done:** Pavani added the tables in store v1.1.0 (`b0a13c9`); on re2-tt-004 they rebuild all four inputs exactly (checked 2026-11-10). Option A (keep scores, verify against upstream order) proposed for the ranker output. **`mmbaro` itself not run** (running the downloaded package was blocked in the session) |
@@ -71,6 +73,9 @@ pip install -e ".[dev]" && pytest -q
 OPSPILOT_RAW_DIR=~/Downloads python -m opspilot.ingest ingest --case-id re2-tt-004 --workers 1
 # After editing configs/verifier.toml: refresh the config hash in the verdict-record fixtures
 python -m opspilot.verifier.fixture_hashes
+# Check 1 on ONE dev case (free): a bare diagnosis, or an agent run record (adds the unseen-ID rule)
+python -m opspilot.verifier.check1 --case re2-tt-004 --diagnosis tests/fixtures/verifier/re2-tt-004.correct.json
+python -m opspilot.verifier.check1 --case re2-tt-004 --run tests/fixtures/verifier/joinable/re2-tt-004/agent_run.a1.json
 ```
 
 Exploring the evidence (free) and getting a diagnosis (paid) are covered in sections 2 and 4 of
@@ -123,6 +128,9 @@ store or run with `OPSPILOT_STORE_DIR` pointing at an empty folder.
 
 Messages to send now:
 
+- **To Sonika (check-1 PR, reviewer):** "Check 1 (evidence exists) is in the PR from rohit/check1, and you're requested as reviewer. It returns a verdict-record CheckResult (check1: pass / fail / abstain), run on re2-tt-004 only. Rules are provisional, in configs/verifier.toml [check1]: every cited ID exists and is from this case; each claim's service, signal and onset match the cited records' trusted fields (onset within ±15 s of the cited observation times); for edges the service must be an endpoint of at least one; with a run record, cited-but-unseen IDs fail. Untrusted fields can't be configured as proof. No opspilot verdict record yet, since rule 9 needs checks 2 and 3. The config hash changes (fixtures regenerated with the script)."
+- **To the team (check 1):** "Check 1 is built from the draft with provisional rules for confirmation: onset tolerance 15 s, cited-but-unseen IDs fail (the draft said abstain), and for path claims the service must be an endpoint of at least one cited edge. All in configs/verifier.toml [check1]. Q1 (comparing cited values) stays open: it needs a diagnosis schema v2."
+
 - **To Sonika (PR #5 follow-ups):** "Your follow-ups 1 and 3 from PR #5 are in PR #8 (rohit/config-hash-followups), and you're requested as reviewer. (1) config_hash() is now cached by path and modification time, like configured_checks(). (3) python -m opspilot.verifier.fixture_hashes rewrites the config hash in every verdict-record fixture after configs/verifier.toml changes (--check just lists stale ones); the fixtures README says when to run it. A test also fails if the committed fixtures go stale. Item 2 (where old configs live for replay) stays with task 2.4. PR #6 is caught up with dev too, still a draft."
 
 - **To Sonika (config-hash PR):** "Follow-up 1 is in the PR from rohit/verdict-config-hash, and you're requested as reviewer. validate_verdict_record now checks versions.verifier_config_sha256 against config_hash() of the config it validates with (rule 10), so an all-zero or mismatched hash fails, even when the [checks] lists match. Tests cover both cases. 2 (replay directory) goes in with task 2.4; 3 (rfc3339-validator) once Adhi's test fix is on dev. Also: PR #3 was merged before your review; sorry, I'll wait for your approval next time."
@@ -140,6 +148,8 @@ Messages to send now:
 - **To the team:** "Recorded decision: PROJECT_PLAN.md and TEAM_PLAN.md are the source of truth for the verifier's checks, the BARO-agreement filter and the router. The proposal PDF is background only. The plan only names checks 1, 2, 3, 5 and 7; we need definitions before task 1.6 (list in docs/verifier/verifier_interfaces.md §6A). Also, PROJECT_PLAN.md still lists OpenRCA 2.0 although D1 cut it."
 
 ## Open issues
+
+- **Check 1 (2026-11-11), open points:** (1) the definition and every `[check1]` value are provisional: team to confirm, retune on dev at task 2.9. (2) Signal match is exact; K's `metric` is RCAEval's raw name (`latency-90`), so a claim saying `latency` wouldn't match a K record. (3) A claim that cites a record of another service as context fails (the draft's strict reading). (4) Q1: cited values in `statement` aren't checked (no schema v2). (5) `claims[].path` isn't checked (check 4). (6) The config hash will differ from PR #11's; whichever merges second runs `python -m opspilot.verifier.fixture_hashes`.
 
 The questions for Rohit (Q1–Q11) and the plan-vs-code findings (I1–I12) are in
 [verifier_interfaces.md §6](verifier_interfaces.md#6-missing-unclear-or-inconsistent). The ones that block the next tasks:
@@ -185,6 +195,7 @@ team agreement.
 
 ## Next step
 
+0. **Check-1 PR:** wait for Sonika's approval on GitHub; send her and the team the messages above. Then checks 2 and 3 (definitions Q2, Q3), and only then an opspilot verdict record listing check1–3.
 1. No paid runs from Rohit (2026-11-08); per D3 they run on Pavani's machine. Get the Gate 0 run record for `re2-tt-004` from Pavani and add it next to the hand-made fixtures.
 2. Take [check_definitions_draft.md](check_definitions_draft.md) to the team for confirmation (it also covers Q1–Q6 and the check-3 symptom-onset question). Get answers to Q7–Q9.
 3. Config-hash follow-ups PR: send Sonika the message above; merge only after her approval on GitHub. After Adhi's date-time fix is on dev, add `rfc3339-validator` to `pyproject.toml` in a small follow-up PR (her follow-up 3).

@@ -6,7 +6,7 @@ BARO-agreement filter arm; BARO-onset ablation; hidden-fault test (docs/TEAM_PLA
 | Doc | What |
 |---|---|
 | [verifier_interfaces.md](verifier_interfaces.md) | Diagnosis schema, tool API and evidence store as the verifier uses them; what the plans define; open questions |
-| [check_definitions_draft.md](check_definitions_draft.md) | **DRAFT**, for team confirmation: checks 1, 2, 3, 4, 5, 7 from the proposal plus the plan, with fields, tables and pass/fail/abstain |
+| [check_definitions_draft.md](check_definitions_draft.md) | **DRAFT**, for team confirmation: checks 1, 2, 3, 4, 5, 7 from the proposal plus the plan, with fields, tables and pass/fail/abstain. Check 1 is **built** with provisional rules (section "Check 1 as built") |
 | [VERDICT_RECORD.md](VERDICT_RECORD.md) | Verdict-record schema v1.1.0 (task 0.4): fields, rules, score ordering, router, replay, joinable fixtures |
 | [mmbaro_inputs.md](mmbaro_inputs.md) | Multi-source BARO: files it reads, preprocessing, per-system availability, suggested store tables, mapping to the ranker format |
 | [HANDOFF_verifier.md](HANDOFF_verifier.md) | Current status, how to run, decisions, next step |

@@ -53,6 +53,28 @@ record's "missing evidence" field (TP §3).
 | **Open** | Q1. The proposal says "cited **value**", but diagnosis schema v1 has no structured value field: numbers appear only in the free-text `statement` (I5). Comparing numbers would mean parsing free text, or a schema v2 from Adhi. This draft checks IDs and structured fields only. |
 | **Fixture** | `re2-tt-004.nonexistent_evidence.json` cites `re2-tt-004/M/9999999`, which doesn't exist, so it would `fail` under this draft. |
 
+### Check 1 as built (2026-11-11, provisional)
+
+Built on `rohit/check1` (task 1.6 prototype): `src/opspilot/verifier/check1.py`, tests in
+`tests/test_check1.py`, rules in `configs/verifier.toml [check1]`. **The definition above is still
+a DRAFT**; the build makes these provisional choices (Rohit, 2026-11-11), all in the config:
+
+| Rule | As built | Config |
+|---|---|---|
+| Exists, same case | **fail** if a cited ID is malformed, from another case, or not in the store | — |
+| Service | **fail** if a cited record's service field differs from `claims[].service`. Fields per kind: `[check1.service_field]` (e.g. M/K/B `entity`, L/S/C/H/G/O `service`, A `symptom_service`) | `service_field` |
+| Edges (E) | the claim's service must be an endpoint of **at least one** cited edge, else **fail**. Path shape is check 4's | `edge_service_rule = "at_least_one"` |
+| Signal | **fail** if a cited record's signal field differs from `claims[].signal` (exact match). Only M/K `metric` and B `signal` carry one; if none of a claim's records does, **abstain** | `signal_field` |
+| Onset | **fail** if `onset_ts` is outside [earliest − 15 s, latest + 15 s] of the claim's cited observation times. Observation time per kind in `[check1.time_field]` (A `alert_ts`, others `ts`); B windows, E first/last_seen and H aren't observations. No cited observation → **abstain** | `onset_tolerance_s = 15`, `time_field` |
+| Unseen | with a run record: a cited ID in `cited_but_unseen_evidence_ids` → **fail** (configurable `abstain`). The draft above proposed abstain; changed to fail by Rohit. Bare diagnoses skip it and say so in `reason` | `unseen_evidence = "fail"` |
+| Untrusted | the config is refused if it maps a service, signal or time to a field the store tags `untrusted`, so log message/template etc. never confirm anything | enforced at load |
+| Outcome | any fail → `fail`; else any unconfirmed field → `abstain` (each named in `missing_evidence`); else `pass` | — |
+
+Not checked: values quoted in `statement` (Q1; no diagnosis schema v2), `claims[].path` (check 4).
+On `re2-tt-004` (hand-made fixtures): `correct` → pass; `nonexistent_evidence` → fail
+(`M/9999999` doesn't exist); `wrong_service` → pass (its citations are real and consistent;
+whether the root cause is right is not check 1's job); joinable `agent_run.a1` → fail, `a2` → pass.
+
 ## Check 2: anomalous versus baseline
 
 | | |
