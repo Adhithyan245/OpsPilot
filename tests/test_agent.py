@@ -35,10 +35,12 @@ from opspilot.agent.sweep import (
     read_case_ids,
     run_sweep,
 )
+from opspilot.ingest import config as ingest_config
 from opspilot.tools.interface import CaseTools
 
 # A real DEV case ID: the split guard only allows cases listed in splits/dev.csv.
 CID = read_case_ids(config.SPLITS_DIR / "dev.csv")[0]
+STORE_VERSION = ingest_config.SCHEMA_VERSION
 SPEC = ModelSpec("fake", "anthropic", "fake-model", 4.0, 20.0, 0.2, 5.0, "high")
 
 
@@ -54,7 +56,8 @@ class FakeBackend:
         return {"alert": {"evidence_id": f"{case_id}/A/0", "symptom_service": "frontend",
                           "alert_ts": "2024-01-01T00:10:00+00:00"},
                 "case": {"case_id": case_id, "system": "OB", "symptom_service": "frontend",
-                         "schema_version": "1.1.0",
+                         # the store version the code expects, so version checks downstream pass
+                         "schema_version": STORE_VERSION,
                          "services": ["frontend", "cartservice", "redis-cart"]}}
 
     def list_metrics(self, case_id, entity=None):
@@ -513,7 +516,79 @@ def test_gate1_sign_off_is_recorded_consistently():
 def test_records_carry_store_schema_version(tmp_path):
     factory, _ = scripted([turn([("submit_diagnosis", good_diag())])])
     rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
-    assert rec["store_schema_version"] == "1.1.0"
+    assert rec["store_schema_version"] == STORE_VERSION
     factory, _ = scripted([turn([("submit_verdict", {"verdict": "accept", "confidence": 0.8, "reasons": ["x"]})])])
     jr = run_judge(good_diag(), backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
-    assert jr["store_schema_version"] == "1.1.0"
+    assert jr["store_schema_version"] == STORE_VERSION
+
+
+def test_router_retry_loop_end_to_end(tmp_path):
+    """make_diagnose plugged into Rohit's real run_retry_loop: attempt 1 is rejected and sent back,
+    attempt 2 sees the feedback and is accepted. Scripted model turns; no API calls."""
+    from opspilot.agent.integration import make_diagnose
+    from opspilot.router import run_retry_loop
+
+    sessions = []
+
+    def factory(spec, system, tools, max_tokens):
+        s = ScriptedSession(spec, [turn([("submit_diagnosis", good_diag())])])
+        sessions.append(s)
+        return s
+
+    def verify(run):
+        status = "fail" if run["attempt"] == 1 else "pass"
+        return [{"check_id": c, "status": status if c == "check1" else "pass", "reason": "scripted",
+                 "evidence_ids_used": [], "missing_evidence": []} for c in ("check1", "check2", "check3")]
+
+    log = CostLog(tmp_path / "c.jsonl")
+    diagnose = make_diagnose(CID, spec=SPEC, max_cost_usd=1.0, cost_log=log,
+                             backend_factory=lambda rid: FakeBackend(), session_factory=factory)
+    recs = run_retry_loop(CID, diagnose, verify)
+    assert [(r.diagnosis.attempt, r.verdict, r.router.action) for r in recs] == \
+        [(1, "reject", "sent_back"), (2, "accept", "final")]
+    assert recs[1].diagnosis.previous_run_id == recs[0].diagnosis.run_id
+    # attempt 2's first message carries the verifier's feedback and the previous diagnosis
+    first = sessions[1].sent[0]["user_text"]
+    assert recs[0].router.feedback in first and "Previous diagnosis" in first
+    assert len({e["run_id"] for e in log.entries()}) == 2   # each attempt is its own logged run
+
+
+def test_make_diagnose_shares_one_spend_limit(tmp_path):
+    from opspilot.agent.integration import make_diagnose
+    factory = lambda spec, system, tools, max_tokens: ScriptedSession(
+        spec, [turn([("search_logs", {"query": "x"})])] * 10)
+    diagnose = make_diagnose(CID, spec=SPEC, max_cost_usd=0.003, cost_log=CostLog(tmp_path / "c"),
+                             backend_factory=lambda rid: FakeBackend(), session_factory=factory)
+    r1 = diagnose(1, None, None)
+    assert r1["status"] == "cost_limit"
+    from opspilot.agent.integration import CaseBudgetExhausted
+    n_before = len(CostLog(tmp_path / "c").entries())
+    with pytest.raises(CaseBudgetExhausted):
+        diagnose(2, "check1 failed", good_diag())
+    assert len(CostLog(tmp_path / "c").entries()) == n_before   # refused before any model call
+
+
+def test_citing_the_alert_is_not_unseen(tmp_path):
+    """The alert is shown in the first message, so citing its evidence ID is not 'unseen' (check 1)."""
+    d = good_diag()
+    d["claims"][0]["evidence_ids"] = [f"{CID}/A/0", f"{CID}/M/1"]
+    factory, _ = scripted([turn([("query_metrics", {"service": "cartservice", "metric": "%cpu%"})]),
+                           turn([("submit_diagnosis", d)])])
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted"
+    assert rec["shown_evidence_ids"] == [f"{CID}/A/0"]
+    assert f"{CID}/A/0" not in rec["cited_but_unseen_evidence_ids"]
+    assert rec["cited_but_unseen_evidence_ids"] == [f"{CID}/E/4"]   # cited but no tool call returned it
+
+
+def test_retry_prompt_asks_to_refetch_cited_evidence():
+    from opspilot.agent.prompts import agent_first_message
+    msg = agent_first_message(FakeBackend().get_alert(CID), feedback="check1 failed", previous_diagnosis=good_diag())
+    assert "cite only evidence IDs that your tool calls return in THIS investigation" in msg
+
+
+def test_prompt_states_output_format_rules_checks_rely_on():
+    from opspilot.agent.prompts import AGENT_SYSTEM
+    assert "exact metric name" in AGENT_SYSTEM                 # checks 2/3 match signal exactly
+    assert "caller first" in AGENT_SYSTEM                      # check 4 path direction
+    assert "don't add a propagation_path claim" in AGENT_SYSTEM

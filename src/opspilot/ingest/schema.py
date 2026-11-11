@@ -179,12 +179,13 @@ TABLES: dict[str, dict] = {
     },
     "baselines": {
         "kind": "B",
-        "desc": "Per-service pre-incident baseline statistics.",
+        "desc": "Per-service pre-incident baseline statistics. Since v1.2.0 also simple_metrics (K) signals "
+                "(signal_type='simple_metric'), appended after the other rows so earlier evidence IDs are unchanged.",
         "columns": [
             ("case_id", "VARCHAR", M, ""), ("seq", "BIGINT", M, ""),
             ("entity", "VARCHAR", T, ""),
-            ("signal_type", "VARCHAR", M, "metric | log_rate | log_error_rate | span_latency_us | span_error_rate"),
-            ("signal", "VARCHAR", M, "Metric name, or 'all' for rates"),
+            ("signal_type", "VARCHAR", M, "metric | log_rate | log_error_rate | span_latency_us | span_error_rate | simple_metric"),
+            ("signal", "VARCHAR", M, "Metric name (metrics or simple_metrics), or 'all' for rates"),
             ("window_start", "TIMESTAMPTZ", D, ""), ("window_end", "TIMESTAMPTZ", D, ""),
             ("n", "BIGINT", D, ""), ("mean", "DOUBLE", D, ""), ("std", "DOUBLE", D, ""),
             ("median", "DOUBLE", D, ""), ("mad", "DOUBLE", D, "Median absolute deviation"),

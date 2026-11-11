@@ -199,6 +199,7 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
         "caps": caps.__dict__, "usage": res.usage.as_dict(), "cost_usd": res.cost_usd,
         "latency_s": res.latency_s,
         "tool_calls": [c.__dict__ for c in tools.calls],
+        "shown_evidence_ids": sorted(tools.shown_evidence_ids),   # e.g. the alert, shown in the first message
         # For claim-consistency (Sonika) and check 1 (Rohit): cited IDs no tool ever returned.
         "cited_but_unseen_evidence_ids": [e for e in cited if e not in seen],
         "finished_at": datetime.now(UTC).isoformat(),
