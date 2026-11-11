@@ -130,14 +130,14 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | baro | fold_db_containers | `false` | behaviour | dev | Database containers are not folded into their service (Q7d) |
 | verifier.toml | baro | top_tie | `"abstain"` | behaviour | dev | Two or more services tied on the top score: the filter abstains (Q7f) |
 | verifier.toml | baro | verdict_map | `{ pass = "accept", fail = "reject", abstain = "not_sure" }` | behaviour | dev | Status to verdict for the one-check baro_filter record |
-| verifier.toml | check1 | onset_tolerance_s | `15` | number | 13 | A claim's onset_ts must lie within this many seconds of its cited records' times |
-| verifier.toml | check1 | unseen_evidence | `"fail"` | behaviour | 13 | Cited IDs that exist but no tool call returned make check 1 fail (not abstain) |
-| verifier.toml | check1 | service_rule_claim_types | `["anomaly", "fault_signature"]` | behaviour | 13 | Claim types the service rule applies to (path claims are check 4's job) |
-| verifier.toml | check1 | match_rule | `"at_least_one"` | behaviour | 13 | One cited record with the claimed service/signal is enough; none matching fails; none with the field abstains |
-| verifier.toml | check1 | edge_service_rule | `"at_least_one"` | behaviour | 13 | For an edge, the service matches if it is either endpoint; any edge type counts |
-| verifier.toml | check1.time_field | (table) | `{ A = "alert_ts", C = "ts", G = "ts", K = "ts", L = "ts", M = "ts", O = "ts", S = "ts" }` | behaviour | 13 | Observation-time field per evidence kind; B, E and H never count for the onset |
-| verifier.toml | check1.service_field | (table) | `{ A = "symptom_service", B = "entity", C = "service", G = "service", H = "service", K = "entity", L = "service", M = "entity", O = "service", S = "service" }` | behaviour | 13 | Service field per evidence kind; untrusted fields are refused |
-| verifier.toml | check1.signal_field | (table) | `{ B = "signal", K = "metric", M = "metric" }` | behaviour | 13 | Signal field per kind; other kinds can't confirm a signal (abstain) |
+| verifier.toml | check1 | onset_tolerance_s | `15` | number | dev | A claim's onset_ts must lie within this many seconds of its cited records' times |
+| verifier.toml | check1 | unseen_evidence | `"fail"` | behaviour | dev | Cited IDs that exist but no tool call returned make check 1 fail (not abstain) |
+| verifier.toml | check1 | service_rule_claim_types | `["anomaly", "fault_signature"]` | behaviour | dev | Claim types the service rule applies to (path claims are check 4's job) |
+| verifier.toml | check1 | match_rule | `"at_least_one"` | behaviour | dev | One cited record with the claimed service/signal is enough; none matching fails; none with the field abstains |
+| verifier.toml | check1 | edge_service_rule | `"at_least_one"` | behaviour | dev | For an edge, the service matches if it is either endpoint; any edge type counts |
+| verifier.toml | check1.time_field | (table) | `{ A = "alert_ts", C = "ts", G = "ts", K = "ts", L = "ts", M = "ts", O = "ts", S = "ts" }` | behaviour | dev | Observation-time field per evidence kind; B, E and H never count for the onset |
+| verifier.toml | check1.service_field | (table) | `{ A = "symptom_service", B = "entity", C = "service", G = "service", H = "service", K = "entity", L = "service", M = "entity", O = "service", S = "service" }` | behaviour | dev | Service field per evidence kind; untrusted fields are refused |
+| verifier.toml | check1.signal_field | (table) | `{ B = "signal", K = "metric", M = "metric" }` | behaviour | dev | Signal field per kind; other kinds can't confirm a signal (abstain) |
 | verifier.toml | onset | mad_scale | `1.4826` | number | 15 | Scales MAD to a standard deviation in the robust z rule |
 | verifier.toml | onset | robust_z_k | `3.5` | number | 15 | A point is anomalous when its robust z exceeds this (MAD > 0) |
 | verifier.toml | onset | band_margin | `0.5` | number | 15 | MAD = 0: anomalous outside p05–p95 widened by this fraction of its width |
