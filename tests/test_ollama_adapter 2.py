@@ -1,0 +1,116 @@
+"""Ollama adapter tests (Adhi). The HTTP client is a fake, so no Ollama server or model is needed."""
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+
+import pytest
+
+from opspilot.agent import config
+from opspilot.agent.cost import CostLog, call_cost
+from opspilot.agent.loop import SUBMIT_DIAGNOSIS_SPEC, run_agent
+from opspilot.agent.models import OllamaSession, ToolResult, open_session
+from opspilot.tools.interface import TOOL_SPECS
+from tests.test_agent import CID, FakeBackend, good_diag
+
+SPEC = replace(config.MODELS["ollama-local"], model_id="test-model")
+
+
+class FakeResp:
+    def __init__(self, data):
+        self.data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.data
+
+
+class FakeHTTP:
+    def __init__(self, replies):
+        self.replies, self.requests = list(replies), []
+
+    def post(self, url, json):
+        self.requests.append({"url": url, "json": json})
+        return FakeResp(self.replies.pop(0))
+
+
+def reply(content="", calls=None, reason="stop", p=500, e=40):
+    msg = {"role": "assistant", "content": content}
+    if calls:
+        msg["tool_calls"] = [{"function": {"name": n, "arguments": a}} for n, a in calls]
+    return {"model": "test-model", "message": msg, "done": True, "done_reason": reason,
+            "prompt_eval_count": p, "eval_count": e}
+
+
+def session(replies):
+    h = FakeHTTP(replies)
+    return OllamaSession(SPEC, "sys", TOOL_SPECS + [SUBMIT_DIAGNOSIS_SPEC], 1000, client=h,
+                         base_url="http://x:11434"), h
+
+
+def test_refuses_without_model_name():
+    with pytest.raises(ValueError, match="no model_id"):
+        open_session(config.MODELS["ollama-local"], "s", TOOL_SPECS, 10)
+
+
+def test_request_shape():
+    s, h = session([reply("hi")])
+    s.send(user_text="alert")
+    req = h.requests[0]
+    assert req["url"] == "http://x:11434/api/chat"
+    body = req["json"]
+    assert body["model"] == "test-model" and body["stream"] is False
+    assert body["options"] == {"num_predict": 1000, "num_ctx": config.OLLAMA["num_ctx"]}
+    assert body["messages"][:2] == [{"role": "system", "content": "sys"}, {"role": "user", "content": "alert"}]
+    assert [t["function"]["name"] for t in body["tools"]][-1] == "submit_diagnosis"
+    assert all(t["type"] == "function" for t in body["tools"])
+    assert "$ref" not in json.dumps(body["tools"])
+
+
+def test_tool_calls_and_results_matched_by_name_in_order():
+    s, h = session([reply(calls=[("search_logs", {"query": "e"}), ("get_trace_path", {})]), reply("ok")])
+    t = s.send(user_text="a")
+    assert t.stop_reason == "tool_use" and [c.name for c in t.tool_calls] == ["search_logs", "get_trace_path"]
+    assert t.tool_calls[0].id != t.tool_calls[1].id
+    s.send(tool_results=[ToolResult(t.tool_calls[0].id, "r1"), ToolResult(t.tool_calls[1].id, "bad", True)])
+    msgs = h.requests[1]["json"]["messages"]
+    assert msgs[2]["role"] == "assistant" and len(msgs[2]["tool_calls"]) == 2   # sent back as returned
+    assert msgs[3] == {"role": "tool", "tool_name": "search_logs", "content": "r1"}
+    assert msgs[4] == {"role": "tool", "tool_name": "get_trace_path", "content": "ERROR: bad"}
+
+
+def test_usage_cost_and_stop_reasons():
+    s, _ = session([reply("x", p=1234, e=56), reply("cut", reason="length")])
+    t = s.send(user_text="a")
+    assert (t.usage.input_tokens, t.usage.output_tokens, t.stop_reason) == (1234, 56, "end_turn")
+    assert call_cost(SPEC, t.usage) == 0.0   # local inference, no API cost
+    assert s.send(user_text="b").stop_reason == "max_tokens"
+
+
+def test_full_agent_run_through_ollama_adapter(tmp_path):
+    h = FakeHTTP([reply(calls=[("query_metrics", {"service": "cartservice", "metric": "%cpu%"})]),
+                  reply(calls=[("submit_diagnosis", good_diag())])])
+    factory = lambda spec, system, tools, max_tokens: OllamaSession(spec, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted" and rec["provider"] == "ollama" and rec["cost_usd"] == 0.0
+    assert rec["diagnosis"]["produced_by"]["model_id"] == "test-model"
+
+
+def test_free_gemini_entry_is_zero_priced_and_uses_gemini_adapter():
+    s = config.MODELS["gemini-3.8-flash-free"]
+    assert (s.provider, s.model_id) == ("google", "gemini-3.8-flash")
+    assert (s.input_per_mtok, s.output_per_mtok, s.cache_read_per_mtok, s.cache_write_per_mtok) == (0, 0, 0, 0)
+
+
+def test_model_name_from_environment(monkeypatch):
+    import importlib
+    monkeypatch.setenv("OPSPILOT_OLLAMA_MODEL", "some-local-model")
+    cfg = importlib.reload(config)
+    try:
+        assert cfg.MODELS["ollama-local"].model_id == "some-local-model"
+    finally:
+        monkeypatch.delenv("OPSPILOT_OLLAMA_MODEL")
+        importlib.reload(config)
+    assert config.MODELS["ollama-local"].model_id == ""

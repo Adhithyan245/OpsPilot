@@ -6,8 +6,10 @@ normalised `Turn` objects.
 
 Adapters:
 - AnthropicSession: Claude via the official `anthropic` SDK (Messages API, manual tool loop).
+- GeminiSession: Gemini via the official `google-genai` SDK (manual function-calling loop).
+- OllamaSession: a local open-weights model via Ollama's native /api/chat (no API cost).
 - ScriptedSession: replays fixed turns. For tests and dry runs; never calls an API.
-Other providers in the candidate roster (Google, OpenAI, open-weights, low-cost) are [NEEDS]
+The remaining providers in the candidate roster (OpenAI, open-weights, low-cost) are [NEEDS]
 in the plan. Their adapters are written once the roster is frozen (task 1.3), against each
 SDK's real documentation (CLAUDE.md rule 0.5).
 
@@ -151,9 +153,209 @@ class ScriptedSession:
         return self.turns.pop(0)
 
 
+# --------------------------------------------------------------------------- Google Gemini
+# Checked against the installed google-genai 2.8.0 SDK (types and field descriptions) and Google's
+# Gemini API pricing page (aistudio.google.com/docs/pricing, read 2026-11-11). Not yet run against
+# the real API: no key was available when this was written.
+#
+# Token accounting (SDK field descriptions):
+#   prompt_token_count includes cached tokens -> uncached input = prompt - cached
+#   cached_content_token_count                -> cache reads
+#   candidates_token_count + thoughts_token_count -> output (pricing: "including thinking tokens")
+#   tool_use_prompt_token_count (server-side tool results fed back as input) -> counted as input
+_GEMINI_REFUSAL = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_SAFETY",
+                   "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "LANGUAGE"}
+
+
+def _inline_refs(schema: dict) -> dict:
+    """Return a copy of a JSON schema with local $refs ('#/$defs/x') inlined and $defs removed.
+    Our schemas have no recursive refs. Done so the schema doesn't depend on whether a provider's
+    tool-schema parser resolves $ref."""
+    import copy
+    defs = schema.get("$defs", {})
+
+    def walk(node):
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/$defs/"):
+                target = copy.deepcopy(defs[ref.split("/")[-1]])
+                rest = {k: v for k, v in node.items() if k != "$ref"}
+                return walk({**target, **rest})
+            return {k: walk(v) for k, v in node.items() if k != "$defs"}
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        return node
+    return walk(copy.deepcopy(schema))
+
+
+class GeminiSession:
+    """Gemini via the official google-genai SDK, manual function-calling loop.
+
+    Reads GOOGLE_API_KEY or GEMINI_API_KEY from the environment (the SDK's own rule). Automatic
+    function calling is disabled: the agent loop runs every tool itself. The model's full response
+    content (including thought signatures) is sent back unchanged on the next request."""
+
+    def __init__(self, spec: ModelSpec, system: str, tools: list[dict], max_tokens: int,
+                 client: Any = None):
+        from google import genai
+        from google.genai import types
+        self.types = types
+        self.spec = spec
+        self.client = client or genai.Client()
+        decls = [types.FunctionDeclaration(name=t["name"], description=t.get("description", ""),
+                                           parameters_json_schema=_inline_refs(t["input_schema"]))
+                 for t in tools]
+        kwargs: dict[str, Any] = {
+            "system_instruction": system, "tools": [types.Tool(function_declarations=decls)],
+            "max_output_tokens": max_tokens,
+            "automatic_function_calling": types.AutomaticFunctionCallingConfig(disable=True)}
+        if spec.effort:   # Gemini's equivalent knob is thinking_level (MINIMAL/LOW/MEDIUM/HIGH)
+            kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=spec.effort.upper())
+        self.config = types.GenerateContentConfig(**kwargs)
+        self.contents: list[Any] = []
+        self._calls: dict[str, tuple[str, str | None]] = {}   # our id -> (function name, Gemini's id)
+        self._n = 0
+
+    def send(self, user_text: str | None = None,
+             tool_results: list[ToolResult] | None = None) -> Turn:
+        T = self.types
+        parts = []
+        for r in tool_results or []:
+            name, real_id = self._calls[r.tool_call_id]
+            payload = {"error": r.content} if r.is_error else {"result": r.content}
+            parts.append(T.Part(function_response=T.FunctionResponse(id=real_id, name=name, response=payload)))
+        if user_text:
+            parts.append(T.Part.from_text(text=user_text))
+        if not parts:
+            raise ValueError("send() needs user_text or tool_results")
+        self.contents.append(T.Content(role="user", parts=parts))
+
+        t0 = time.perf_counter()
+        resp = self.client.models.generate_content(model=self.spec.model_id, contents=self.contents,
+                                                   config=self.config)
+        latency = time.perf_counter() - t0
+
+        um = resp.usage_metadata
+        prompt = (getattr(um, "prompt_token_count", 0) or 0) if um else 0
+        cached = (getattr(um, "cached_content_token_count", 0) or 0) if um else 0
+        tool_in = (getattr(um, "tool_use_prompt_token_count", 0) or 0) if um else 0
+        out = ((getattr(um, "candidates_token_count", 0) or 0) + (getattr(um, "thoughts_token_count", 0) or 0)) if um else 0
+        usage = Usage(input_tokens=max(prompt - cached, 0) + tool_in, output_tokens=out,
+                      cache_read_input_tokens=cached, cache_creation_input_tokens=0)
+        served = getattr(resp, "model_version", None) or self.spec.model_id
+
+        fb = getattr(resp, "prompt_feedback", None)
+        if fb is not None and getattr(fb, "block_reason", None):
+            reason = getattr(fb.block_reason, "name", str(fb.block_reason))
+            return Turn(text="", tool_calls=[], stop_reason="refusal", usage=usage, model=served,
+                        request_id=getattr(resp, "response_id", None), latency_s=round(latency, 3),
+                        refusal_category=f"prompt_blocked:{reason}")
+        cand = (resp.candidates or [None])[0]
+        if cand is None or cand.content is None:
+            reason = getattr(getattr(cand, "finish_reason", None), "name", None) if cand else None
+            return Turn(text="", tool_calls=[], stop_reason="refusal" if reason in _GEMINI_REFUSAL else
+                        ("max_tokens" if reason == "MAX_TOKENS" else "end_turn"), usage=usage, model=served,
+                        request_id=getattr(resp, "response_id", None), latency_s=round(latency, 3),
+                        refusal_category=reason if reason in _GEMINI_REFUSAL else None)
+
+        self.contents.append(cand.content)   # unchanged, thought signatures included
+        text, calls = "", []
+        for p in cand.content.parts or []:
+            if getattr(p, "function_call", None) is not None:
+                self._n += 1
+                our_id = f"g{self._n}"
+                fc = p.function_call
+                self._calls[our_id] = (fc.name, getattr(fc, "id", None))
+                calls.append(ToolCall(our_id, fc.name, dict(fc.args or {})))
+            elif getattr(p, "text", None) and not getattr(p, "thought", False):
+                text += p.text
+        reason = getattr(getattr(cand, "finish_reason", None), "name", None)
+        if calls:
+            stop = "tool_use"
+        elif reason == "MAX_TOKENS":
+            stop = "max_tokens"
+        elif reason in _GEMINI_REFUSAL:
+            stop = "refusal"
+        else:
+            stop = "end_turn"   # includes MALFORMED_FUNCTION_CALL: no call ran; the loop nudges once
+        return Turn(text=text, tool_calls=calls, stop_reason=stop, usage=usage, model=served,
+                    request_id=getattr(resp, "response_id", None), latency_s=round(latency, 3),
+                    refusal_category=reason if stop == "refusal" else None)
+
+
+# --------------------------------------------------------------------------- Ollama (local)
+# Checked against Ollama's API docs (github.com/ollama/ollama docs/api.md, docs.ollama.com/api/chat,
+# docs.ollama.com/capabilities/tool-calling, read 2026-11-11): native POST /api/chat with `tools`;
+# tool calls carry no id (results are matched by `tool_name`); `function.arguments` is a JSON object;
+# usage is `prompt_eval_count` / `eval_count`. The docs list only "stop" (and "unload") as
+# done_reason values; "length" for a hit token cap is an assumption, so any other reason with no
+# tool call is treated as a normal end of turn and the loop nudges once.
+class OllamaSession:
+    def __init__(self, spec: ModelSpec, system: str, tools: list[dict], max_tokens: int,
+                 client: Any = None, base_url: str | None = None, num_ctx: int | None = None,
+                 timeout_s: float | None = None):
+        from . import config as _cfg
+        if not spec.model_id:
+            raise ValueError(f"Roster entry {spec.key!r} has no model_id: set it to a local Ollama "
+                             "model name (see `ollama list`) in configs/agent.toml.")
+        o = _cfg.OLLAMA
+        self.spec = spec
+        self.base_url = (base_url or o.get("base_url", "http://localhost:11434")).rstrip("/")
+        if client is None:
+            import httpx  # only for a real server; tests pass their own client
+            client = httpx.Client(timeout=timeout_s or o.get("timeout_s", 900))
+        self.client = client
+        self.tools = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
+                                                        "parameters": _inline_refs(t["input_schema"])}}
+                      for t in tools]
+        self.options = {"num_predict": max_tokens, "num_ctx": num_ctx or o.get("num_ctx", 32768)}
+        self.messages: list[dict] = [{"role": "system", "content": system}]
+        self._calls: dict[str, str] = {}   # our id -> tool name
+        self._n = 0
+
+    def send(self, user_text: str | None = None,
+             tool_results: list[ToolResult] | None = None) -> Turn:
+        if not user_text and not tool_results:
+            raise ValueError("send() needs user_text or tool_results")
+        for r in tool_results or []:   # one tool message per call, in call order
+            content = ("ERROR: " + r.content) if r.is_error else r.content
+            self.messages.append({"role": "tool", "tool_name": self._calls[r.tool_call_id], "content": content})
+        if user_text:
+            self.messages.append({"role": "user", "content": user_text})
+
+        t0 = time.perf_counter()
+        r = self.client.post(f"{self.base_url}/api/chat", json={
+            "model": self.spec.model_id, "messages": self.messages, "tools": self.tools,
+            "stream": False, "options": self.options})
+        latency = time.perf_counter() - t0
+        r.raise_for_status()
+        data = r.json()
+
+        msg = data.get("message") or {}
+        self.messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls", "thinking")}
+                             | {"role": "assistant"})
+        calls = []
+        for c in msg.get("tool_calls") or []:
+            fn = c.get("function") or {}
+            self._n += 1
+            our_id = f"o{self._n}"
+            self._calls[our_id] = fn.get("name", "")
+            args = fn.get("arguments")
+            calls.append(ToolCall(our_id, fn.get("name", ""), args))
+        reason = data.get("done_reason")
+        stop = "tool_use" if calls else ("max_tokens" if reason == "length" else "end_turn")
+        usage = Usage(input_tokens=data.get("prompt_eval_count", 0) or 0, output_tokens=data.get("eval_count", 0) or 0)
+        return Turn(text=msg.get("content") or "", tool_calls=calls, stop_reason=stop, usage=usage,
+                    model=data.get("model") or self.spec.model_id, request_id=None, latency_s=round(latency, 3))
+
+
 def open_session(spec: ModelSpec, system: str, tools: list[dict], max_tokens: int) -> ModelSession:
     if spec.provider == "anthropic":
         return AnthropicSession(spec, system, tools, max_tokens)
+    if spec.provider == "google":
+        return GeminiSession(spec, system, tools, max_tokens)
+    if spec.provider == "ollama":
+        return OllamaSession(spec, system, tools, max_tokens)
     raise NotImplementedError(
         f"No adapter for provider {spec.provider!r} yet. Adapters for the remaining roster "
         f"models are written at task 1.3, once the roster is frozen.")

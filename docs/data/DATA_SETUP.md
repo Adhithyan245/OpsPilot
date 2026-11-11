@@ -42,6 +42,13 @@ Optional: run `python -m opspilot.ingest poison` (about 2 minutes) to build the 
 
 The store is written to `data/store/`. Set `OPSPILOT_RAW_DIR` or `OPSPILOT_STORE_DIR` to use other locations.
 
+### Upgrading to store v1.2.0
+
+v1.2.0 adds baselines for `simple_metrics` (K) to the `baselines` table (`signal_type = 'simple_metric'`),
+with the same window as the other baselines. They come after the existing rows, so every evidence ID from
+v1.1.0, including `baselines` IDs, is unchanged. A K series with no data inside the baseline window gets no
+row; for example, an `error` series that only starts after the fault. Rebuild every case as below.
+
 ### Upgrading from store v1.0.0 to v1.1.0
 
 v1.1.0 adds three tables (`log_template_counts`, `trace_op_series`, `simple_metrics_columns`) and two case

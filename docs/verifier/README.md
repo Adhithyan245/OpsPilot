@@ -10,5 +10,8 @@ BARO-agreement filter arm; BARO-onset ablation; hidden-fault test (docs/TEAM_PLA
 | [CHECK5.md](CHECK5.md) | Check 5, fault signature match (task 2.2): DRAFT library `configs/fault_signatures.toml` (simple_metrics names), rule, blocked on K baselines |
 | [CHECKS_2_3.md](CHECKS_2_3.md) | Checks 2 and 3 and the shared onset detector (task 1.6): **DRAFT** rules, **provisional** `[onset]`/`[check2]`/`[check3]` values, observations on `re2-tt-004`, open points |
 | [VERDICT_RECORD.md](VERDICT_RECORD.md) | Verdict-record schema v1.1.0 (task 0.4): fields, rules, score ordering, router, replay, joinable fixtures |
+| [AUDIT_REPLAY.md](AUDIT_REPLAY.md) | Audit log, config archive and `scripts/replay.py` (task 2.4): where originals, replays and old configs are kept (Sonika's R4), event format, replay rules |
+| [baro_filter_plan.md](baro_filter_plan.md) | BARO-agreement filter (task 1.6): DRAFT Q7 answers, BARO source, feeding it from the store, timing, verdict-record mapping, saved rankings. **Built for one case** (§0); every choice in `configs/verifier.toml`, provisional |
+| [ROUTER.md](ROUTER.md) | Verdict router and retry loop (task 2.3): **provisional** rules in `configs/verifier.toml [router]`, API, open points |
 | [mmbaro_inputs.md](mmbaro_inputs.md) | Multi-source BARO: files it reads, preprocessing, per-system availability, suggested store tables, mapping to the ranker format |
 | [HANDOFF_verifier.md](HANDOFF_verifier.md) | Current status, how to run, decisions, next step |
