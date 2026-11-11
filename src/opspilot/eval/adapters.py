@@ -15,13 +15,17 @@ import json
 import math
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterable, Mapping
+
+from opspilot.verifier.record import CONFIG_PATH as VERIFIER_CONFIG, validate_verdict_record
 
 from . import ranker as ranker_rules
 from .errors import (ChainError, DuplicateKeyError, JoinError, MissingRecordError, MixedVersionError,
                      RecordError)
 from .io import Record, schema_problems
 from .table import MISSING, NO_MODEL, RUN_STATUSES, RunRow
+from .verifier_config import ARCHIVE_DIR, resolve_verifier_config
 
 VERIFIER_ARMS = ("opspilot", "baro_filter")
 
@@ -346,7 +350,8 @@ class _Verdict:
     config_sha256: str
 
 
-def _parse_verdict(rec: Record) -> _Verdict:
+def _parse_verdict(rec: Record, *, archive_dir: Path = ARCHIVE_DIR, current_config: Path = VERIFIER_CONFIG
+                   ) -> _Verdict:
     d = rec.data
     checks = d.get("checks")
     if isinstance(checks, list) and all(isinstance(c, dict) for c in checks):   # R1, before the schema,
@@ -358,6 +363,13 @@ def _parse_verdict(rec: Record) -> _Verdict:
     problems = schema_problems("verdict_record.v1.json", d)
     if problems:
         raise RecordError(f"{rec.source}: fails verdict_record.v1.json: {problems}")
+    # The full validator (rules 9, 10 and the never-sent-back rules included), against the config the
+    # record's own hash names: its archived copy, or configs/verifier.toml if that is the same content.
+    config_path = resolve_verifier_config(d["versions"]["verifier_config_sha256"], archive_dir=archive_dir,
+                                          current=current_config)
+    errors = validate_verdict_record(d, config_path=config_path)
+    if errors:
+        raise RecordError(f"{rec.source}: fails validate_verdict_record against {config_path}: {errors}")
     diag, ver = d["diagnosis"], d["versions"]
     if (diag["attempt"] == 1) != (diag["previous_run_id"] is None):
         raise RecordError(f"{rec.source}: previous_run_id must be null exactly when attempt is 1.")
@@ -420,7 +432,8 @@ def _check_chains(verdicts: list[_Verdict], by_run_id: dict[str, AgentRun], runs
 
 
 def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_ids: Iterable[str], *,
-                 arms: Iterable[str] = VERIFIER_ARMS, model_keys=None) -> list[RunRow]:
+                 arms: Iterable[str] = VERIFIER_ARMS, model_keys=None, config_archive_dir: Path = ARCHIVE_DIR,
+                 verifier_config: Path = VERIFIER_CONFIG) -> list[RunRow]:
     """Adapter C: R1, R2, R3, R5, R6 and the single-version assertion of §8.
 
     `arms` are the verifier arms required for the main variant: every submitted attempt-1 agent
@@ -433,7 +446,8 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
     by_run_id = {r.run_id: r for r in runs}
     _check_cases(((r.source, r.case_id) for r in runs), case_set)
 
-    verdicts = [_parse_verdict(rec) for rec in verdict_records]
+    verdicts = [_parse_verdict(rec, archive_dir=config_archive_dir, current_config=verifier_config)
+                for rec in verdict_records]
 
     seen: dict[tuple, _Verdict] = {}
     for v in verdicts:                                                                    # R5
@@ -504,6 +518,25 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
 # ---------------------------------------------------------------------------------------------
 # D. ranker output (baro, baro_multisource)
 # ---------------------------------------------------------------------------------------------
+
+def check_ranker_config_hashes(ranker_records: Iterable[Record], verdict_rows: Iterable[RunRow]) -> None:
+    """Within one input set, every ranker record's `versions.config_sha256` equals the verdict records'
+    `verifier_config_sha256` (metrics.md §8, §10): both are the hash of `configs/verifier.toml`, so
+    records built from the same config carry the same value. Stops (MixedVersionError) otherwise.
+    Nothing to compare if either side has no records."""
+    ranker_hashes: dict[str, list[str]] = defaultdict(list)
+    for rec in ranker_records:
+        sha = (rec.data.get("versions") or {}).get("config_sha256")
+        if not isinstance(sha, str) or not sha:
+            raise RecordError(f"{rec.source}: no versions.config_sha256.")
+        ranker_hashes[sha].append(rec.source)
+    verdict_hashes = {r.verifier_config_sha256 for r in verdict_rows if r.verifier_config_sha256}
+    if ranker_hashes and verdict_hashes and (set(ranker_hashes) != verdict_hashes or len(ranker_hashes) > 1):
+        raise MixedVersionError(
+            f"ranker records carry config_sha256 {sorted(ranker_hashes)} but the verdict records carry "
+            f"verifier_config_sha256 {sorted(verdict_hashes)}; they must be the same single value within one "
+            f"input set (first ranker file for each: {[v[0] for _, v in sorted(ranker_hashes.items())]}).")
+
 
 def ranker_rows(ranker_records: Iterable[Record], case_ids: Iterable[str],
                 valid_services: Mapping[str, Iterable[str]], *, expected=None) -> list[RunRow]:

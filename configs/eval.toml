@@ -42,6 +42,10 @@ exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 # max_undefined_fraction = ...    # [TBD: team]; a fraction of the B resamples (sync_agenda.md item 17 proposes 5%)
 # min_groups_for_cluster_ci = ...  # [TBD: team]
 #
+# [reserved]
+# sha256 = ...                     # SHA-256 of splits/reserved_remeasure.json, recorded when the D4 draw is
+#                                  # made and signed off (sync_agenda.md, proposal for D4)
+#
 # [chance]
 # seed = ...                       # [TBD: team], separate from the bootstrap seed
 #

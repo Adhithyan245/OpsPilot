@@ -9,7 +9,7 @@ from opspilot.eval.errors import (ChainError, DuplicateKeyError, IncompleteTable
                                   MissingRecordError, MixedVersionError, RecordError)
 from opspilot.eval.table import RunRow, RunTable
 
-from .eval_helpers import DEL, agent, clone, judge, load_joinable, ranker, verdict
+from .eval_helpers import DEL, HASH, agent, archive_config, clone, judge, load_joinable, ranker, verdict
 
 CASES = ["c1", "c2"]
 
@@ -193,7 +193,7 @@ def test_verdict_rows_basic_and_abstains():
     by = {(r.case_id, r.arm): r for r in rows}
     o = by["c1", "opspilot"]
     assert (o.decision, o.score, o.agent_confidence, o.status, o.router_action) == ("accept", 2.0, 0.8, "submitted", "final")
-    assert (o.verifier_version, o.verifier_config_sha256) == ("0.1.0", "a" * 64)
+    assert (o.verifier_version, o.verifier_config_sha256) == ("0.1.0", HASH)
     assert by["c1", "baro_filter"].decision == "reject" and by["c1", "baro_filter"].score == 0.0
     assert [(by["c2", a].decision, by["c2", a].status) for a in ad.VERIFIER_ARMS] == [("abstain", "max_tokens")] * 2
     RunTable(rows).check_primary_complete(CASES)
@@ -323,14 +323,19 @@ def test_r3_chains_are_separate_per_arm_variant_model_and_repeat():
     assert len(rows) == 8
 
 
-def test_mixed_versions_stop_the_harness_listing_values():
+def test_mixed_versions_stop_the_harness_listing_values(tmp_path):
     a, runs = setup_one()
     b = agent("c2")
     runs = ad.parse_agent_runs([a, b])
     with pytest.raises(MixedVersionError, match=r"verifier_version.*0\.1\.0.*0\.2\.0"):
         ad.verdict_rows([verdict(a), verdict(b, ver="0.2.0")], runs, CASES, arms=["opspilot"])
+    # a second, different config (same [checks], so rule 9 holds), archived under its own hash
+    from opspilot.verifier.record import CONFIG_PATH
+    other = archive_config(tmp_path / "configs", CONFIG_PATH.read_text() + "\n[extra]\nk = 1\n")
+    assert other != HASH
     with pytest.raises(MixedVersionError, match="verifier_config_sha256"):
-        ad.verdict_rows([verdict(a), verdict(b, sha="b" * 64)], runs, CASES, arms=["opspilot"])
+        ad.verdict_rows([verdict(a), verdict(b, sha=other)], runs, CASES, arms=["opspilot"],
+                        config_archive_dir=tmp_path / "configs")
 
 
 # ------------------------------------------------------------------ D. rankers
@@ -543,3 +548,21 @@ def test_r3_the_next_run_must_be_the_same_chain_and_must_not_have_submitted():
     runs = ad.parse_agent_runs([a1, agent("c1", attempt=2)])
     with pytest.raises(ChainError, match="was submitted and has no verdict record"):
         ad.verdict_rows([v1], runs, ["c1"], arms=["opspilot"])
+
+
+# ---------------------------------------------------------------- ranker and verdict config hashes agree
+
+def test_ranker_and_verdict_records_must_carry_the_same_config_hash():
+    a, runs = setup_one()
+    vrows = ad.verdict_rows([verdict(a)], runs, CASES, arms=["opspilot"])
+    good = [ranker("c1"), ranker("c2")]                                     # both use the committed config's hash
+    ad.check_ranker_config_hashes(good, vrows)                              # same value: fine
+    other = clone(good[0], versions__config_sha256="f" * 64)
+    with pytest.raises(MixedVersionError, match=r"config_sha256.*f{64}.*verifier_config_sha256"):
+        ad.check_ranker_config_hashes([other, good[1]], vrows)             # one ranker record differs
+    with pytest.raises(MixedVersionError):
+        ad.check_ranker_config_hashes([other], vrows)                      # all differ from the verdict records
+    ad.check_ranker_config_hashes([other], [])                             # no verdict records: nothing to compare
+    ad.check_ranker_config_hashes([], vrows)
+    with pytest.raises(RecordError, match="no versions.config_sha256"):
+        ad.check_ranker_config_hashes([clone(good[0], versions__config_sha256=DEL)], vrows)

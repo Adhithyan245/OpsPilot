@@ -7,10 +7,11 @@ import json
 from pathlib import Path
 
 from opspilot.eval.io import Record
+from opspilot.verifier.record import config_hash
 
 ROOT = Path(__file__).resolve().parents[1]
 JOINABLE = ROOT / "tests" / "fixtures" / "verifier" / "joinable" / "re2-tt-004"
-HASH = "a" * 64
+HASH = config_hash()      # the committed configs/verifier.toml: records are validated against the config their hash names
 
 
 def agent(case="c1", run_id=None, attempt=1, repeat=1, model_key="m1", status="submitted", conf=0.8,
@@ -81,6 +82,20 @@ def ranker(case="c1", services=("a", "b", "c"), scores=(0.9, 0.5, 0.5), ranker_n
     if status == "error":
         d["error_reason"] = "boom"
     return Record(source or f"{d['run_id']}.json", d)
+
+
+def archive_config(directory, text: str) -> str:
+    """Archive `text` as a verifier config under `directory` as <hash>.toml (the layout of PR #12);
+    returns the hash. The hash is taken from a uniquely named scratch file, so config_hash()'s
+    path-and-mtime cache cannot return a stale value."""
+    import uuid
+    directory.mkdir(parents=True, exist_ok=True)
+    scratch = directory.parent / f"scratch-{uuid.uuid4().hex}.toml"
+    scratch.write_text(text, encoding="utf-8")
+    h = config_hash(scratch)
+    (directory / f"{h}.toml").write_text(text, encoding="utf-8")
+    scratch.unlink()
+    return h
 
 
 DEL = object()   # clone(): remove the key (None sets null)

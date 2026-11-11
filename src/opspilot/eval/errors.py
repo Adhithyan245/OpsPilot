@@ -44,6 +44,15 @@ class CostError(HarnessError):
     cost disagrees with the cost log (metrics.md §12.4; gate1_rules.md G1d, Tier 1)."""
 
 
+class VerifierConfigError(HarnessError):
+    """No verifier config can be found for the hash a verdict record names (metrics.md §8, §9)."""
+
+
+class ReservedFileError(HarnessError):
+    """The reserved re-measurement file is missing or does not match its recorded hash (decision D4).
+    The harness fails closed: it never carries on without the list."""
+
+
 class ConfigError(HarnessError):
     """A value in configs/eval.toml that is present but malformed."""
 

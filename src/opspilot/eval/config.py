@@ -26,6 +26,7 @@ KEY_SOURCES = {
     "bootstrap.percentile_interpolation": "docs/eval/metrics.md section 7",
     "bootstrap.max_undefined_fraction": "docs/eval/metrics.md section 7 [TBD: team]; sync_agenda.md item 17",
     "bootstrap.min_groups_for_cluster_ci": "docs/eval/metrics.md section 7 [TBD: team]",
+    "reserved.sha256": "docs/eval/sync_agenda.md, proposal for D4 (set when the draw is signed off)",
     "chance.seed": "docs/eval/metrics.md section 7 [TBD: team]",
     "coverage.target": "docs/eval/metrics.md section 6 [TBD: team] (plan section 1, [NEEDS])",
     "coverage.match_tolerance": "docs/eval/metrics.md section 6 [TBD: team]",
