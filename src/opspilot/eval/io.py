@@ -84,8 +84,8 @@ def load_records(paths, *, final_test: bool = False, sealed: SealedPaths | None 
                 raise NotARecordError(
                     f"{f}: not a record (no record_type, and not a verdict record or a ranker output); it looks like "
                     "a report or another file, for example a replay report. Point the harness at one input set "
-                    "(records/ or a single replay folder), not at a folder that also holds reports, and never at "
-                    "originals and replays together.")
+                    "(records/, or replays/<replay_id>/ for a replay run), not at a folder that also holds reports, and never "
+                    "at originals and replays together.")
             out.append(Record(str(f), data))
     return out
 

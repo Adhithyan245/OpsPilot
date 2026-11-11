@@ -30,9 +30,10 @@ judge_order = "tier_first"
 #
 # Sonika's proposal, pending Pavani and team sign-off (D-7).
 # loadgenerator is a network_group entity in RE3 OB and SS only. In RE2 it is a real pod and stays
-# in cases.services, so it is excluded here. Left out of this list for now, and open for Pavani
-# (docs/eval/sync_agenda.md item 50): frontend-external, PassthroughCluster,
-# InboundPassthroughClusterIpv4, istio-init and the cross-system containers.
+# in cases.services, so it is excluded here. The other entities (frontend-external, PassthroughCluster,
+# InboundPassthroughClusterIpv4, istio-init, cross-system containers) are not in this list: Pavani has
+# answered with a per-system store rule that waits for her store view (docs/eval/sync_agenda.md item 50);
+# loadgenerator stays a separate judgment exclusion here.
 exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 
 # Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:
