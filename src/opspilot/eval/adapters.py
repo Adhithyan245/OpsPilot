@@ -366,9 +366,19 @@ def _parse_verdict(rec: Record) -> _Verdict:
                     ver["diagnosis_schema_version"], ver["verifier_version"], ver["verifier_config_sha256"])
 
 
-def _check_chains(verdicts: list[_Verdict], by_run_id: dict[str, AgentRun]) -> None:
+def _check_chains(verdicts: list[_Verdict], by_run_id: dict[str, AgentRun], runs: list[AgentRun]
+                  ) -> list[tuple[tuple, AgentRun]]:
     """R3: one chain per (case_id, arm, variant, model_key, repeat); model_key and repeat come from
-    the joined agent run."""
+    the joined agent run.
+
+    A `sent_back` record is followed by a record for the next attempt (R3 b), or by an agent run
+    record at attempt k+1 (same case_id, model_key, repeat) that did not submit, so there is no
+    diagnosis to judge. The second kind of chain ends in an abstain: it is returned as
+    (chain key, the non-submitted run) for `verdict_rows` to turn into a row. A `sent_back` record
+    with neither, or with a submitted next run that has no verdict record, is a ChainError.
+    """
+    slots = {(r.case_id, r.model_key, r.repeat, r.attempt): r for r in runs}
+    ended: list[tuple[tuple, AgentRun]] = []
     chains: dict[tuple, list[_Verdict]] = defaultdict(list)
     for v in verdicts:
         run = by_run_id[v.run_id]
@@ -396,8 +406,17 @@ def _check_chains(verdicts: list[_Verdict], by_run_id: dict[str, AgentRun]) -> N
                                  f"exists ({v.source}).")
         last = recs[-1]
         if last.router_action != "final":     # (c) and (d): the schema allows only final / sent_back
-            raise ChainError(f"{label}: attempt {last.attempt} was sent_back but has no successor "
-                             f"({last.source}); the last record of a chain must be 'final'.")
+            nxt = slots.get((ck[0], ck[3], ck[4], last.attempt + 1))
+            if nxt is None:
+                raise ChainError(f"{label}: attempt {last.attempt} was sent_back but has no successor: neither a "
+                                 f"verdict record nor an agent run record at attempt {last.attempt + 1} "
+                                 f"({last.source}); the last record of a chain must be 'final'.")
+            if nxt.status == "submitted":
+                raise ChainError(f"{label}: attempt {last.attempt} was sent_back but has no successor: the attempt "
+                                 f"{nxt.attempt} agent run {nxt.run_id!r} was submitted and has no verdict record "
+                                 f"({last.source}, {nxt.source}).")
+            ended.append((ck, nxt))           # the retry did not submit: the chain ends as an abstain
+    return ended
 
 
 def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_ids: Iterable[str], *,
@@ -450,7 +469,7 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
         if len(values) > 1:                                                               # §8
             raise MixedVersionError(f"more than one {name} among the verifier records: {sorted(values)}.")
 
-    _check_chains(verdicts, by_run_id)                                                    # R3
+    ended = _check_chains(verdicts, by_run_id, runs)                                      # R3
 
     have = {(v.arm, v.run_id, v.attempt) for v in verdicts if v.variant is None}
     for r in runs:                                                                        # R5 completeness
@@ -474,6 +493,11 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
                             source=r.source) for arm in arms]
     for c, m in missing:
         rows += [RunRow(c, m, 1, arm, None, None, None, 1, MISSING, "abstain") for arm in arms]
+    for (case, arm, variant, model_key, repeat), nxt in ended:
+        # a sent_back record whose retry did not submit: the chain ends as an abstain carrying the agent's
+        # status. router_action 'final' marks it as the row of record for the retry-loop analysis (§10 notes).
+        rows.append(RunRow(case, model_key, repeat, arm, variant, None, nxt.run_id, nxt.attempt, nxt.status,
+                           "abstain", router_action="final", source=nxt.source))
     return rows
 
 

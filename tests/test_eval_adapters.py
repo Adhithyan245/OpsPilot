@@ -500,3 +500,46 @@ def test_completeness_is_for_repeat_1_only_for_verdict_records_and_judges():
     # but a missing repeat-1 record is still an error
     with pytest.raises(MissingRecordError, match="no 'opspilot' verdict record"):
         ad.verdict_rows([verdict(r2)], runs, ["c1"], arms=["opspilot"])
+
+
+# ---------------------------------------------------------------- R3 (c): a retry that did not submit
+
+def test_r3_sent_back_then_a_non_submitted_run_ends_as_abstain():
+    a1 = agent("c1", attempt=1)
+    a2 = agent("c1", attempt=2, status="turn_limit")                  # the retry ran out of turns: no diagnosis
+    v1 = verdict(a1, v="reject", action="sent_back", checks=("fail", "pass", "pass"), source="v1.json")
+    runs = ad.parse_agent_runs([a1, a2])
+    rows = ad.verdict_rows([v1], runs, ["c1"], arms=["opspilot"])      # no error
+    by_attempt = {r.attempt: r for r in rows}
+    assert sorted(by_attempt) == [1, 2]
+    first, last = by_attempt[1], by_attempt[2]
+    assert (first.decision, first.router_action, first.status) == ("reject", "sent_back", "submitted")
+    # the chain ends as an abstain that carries the agent's status, and is the row of record
+    assert (last.decision, last.status, last.router_action, last.score) == ("abstain", "turn_limit", "final", None)
+    assert (last.run_id, last.model_key, last.repeat, last.arm, last.variant) == (
+        a2.data["run_id"], "m1", 1, "opspilot", None)
+    t = RunTable(rows)
+    assert [r.attempt for r in t.primary()] == [1]                     # the primary analysis reads attempt 1
+    assert [(r.attempt, r.decision) for r in t.rows(router_action="final")] == [(2, "abstain")]
+
+
+def test_r3_sent_back_then_nothing_is_an_error():
+    a1 = agent("c1", attempt=1)
+    v1 = verdict(a1, v="reject", action="sent_back", checks=("fail", "pass", "pass"), source="v1.json")
+    runs = ad.parse_agent_runs([a1])
+    with pytest.raises(ChainError, match="neither a verdict record nor an agent run record at attempt 2"):
+        ad.verdict_rows([v1], runs, ["c1"], arms=["opspilot"])
+
+
+def test_r3_the_next_run_must_be_the_same_chain_and_must_not_have_submitted():
+    a1 = agent("c1", attempt=1)
+    v1 = verdict(a1, v="reject", action="sent_back", checks=("fail", "pass", "pass"), source="v1.json")
+    # a non-submitted attempt-2 run of a different repeat is not this chain's successor
+    other = [agent("c1", repeat=2, attempt=1), agent("c1", repeat=2, attempt=2, status="turn_limit")]
+    runs = ad.parse_agent_runs([a1] + other)
+    with pytest.raises(ChainError, match="no successor"):
+        ad.verdict_rows([v1, verdict(other[0])], runs, ["c1"], arms=["opspilot"])
+    # a submitted attempt-2 run with no verdict record is still an error
+    runs = ad.parse_agent_runs([a1, agent("c1", attempt=2)])
+    with pytest.raises(ChainError, match="was submitted and has no verdict record"):
+        ad.verdict_rows([v1], runs, ["c1"], arms=["opspilot"])
