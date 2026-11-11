@@ -1,7 +1,7 @@
 # Handoff: verifier and router workstream (Rohit)
 
 **Last updated:** 2026-11-11 (check 1 built). Branches:
-- `rohit/check1` (**new, 2026-11-11**): check 1 (evidence exists), built with provisional rules, in a PR into dev with **Sonika** requested. Branched from `origin/dev` `7a7a46e` (after PR #8).
+- `rohit/check1` (**new, 2026-11-11**): check 1 (evidence exists), built with provisional rules, in PR [Adhithyan245/OpsPilot#13](https://github.com/Adhithyan245/OpsPilot/pull/13) into dev with **Sonika** requested. Branched from `origin/dev` `7a7a46e` (after PR #8).
 - `rohit/baro-filter-impl`: the BARO-agreement filter, PR [Adhithyan245/OpsPilot#11](https://github.com/Adhithyan245/OpsPilot/pull/11) into dev (Sonika requested; supersedes PR #6, closed). Its handoff text is on that branch; whichever of #11 and the check-1 PR merges second merges both handoffs.
 - `rohit/config-hash-followups`: Sonika's PR #5 follow-ups 1 and 3 (cached `config_hash()`, fixture-hash regeneration script), in PR [Adhithyan245/OpsPilot#8](https://github.com/Adhithyan245/OpsPilot/pull/8) into dev, Sonika requested as reviewer.
 - `rohit/verdict-config-hash`: merged into dev as PR [Adhithyan245/OpsPilot#5](https://github.com/Adhithyan245/OpsPilot/pull/5) (`5a74e9b`). Done.
@@ -128,7 +128,7 @@ store or run with `OPSPILOT_STORE_DIR` pointing at an empty folder.
 
 Messages to send now:
 
-- **To Sonika (check-1 PR, reviewer):** "Check 1 (evidence exists) is in the PR from rohit/check1, and you're requested as reviewer. It returns a verdict-record CheckResult (check1: pass / fail / abstain), run on re2-tt-004 only. Rules are provisional, in configs/verifier.toml [check1]: every cited ID exists and is from this case; each claim's service, signal and onset match the cited records' trusted fields (onset within ±15 s of the cited observation times); for edges the service must be an endpoint of at least one; with a run record, cited-but-unseen IDs fail. Untrusted fields can't be configured as proof. No opspilot verdict record yet, since rule 9 needs checks 2 and 3. The config hash changes (fixtures regenerated with the script)."
+- **To Sonika (check-1 PR, reviewer):** "Check 1 (evidence exists) is in PR #13 (rohit/check1), and you're requested as reviewer. It returns a verdict-record CheckResult (check1: pass / fail / abstain), run on re2-tt-004 only. Rules are provisional, in configs/verifier.toml [check1]: every cited ID exists and is from this case; each claim's service, signal and onset match the cited records' trusted fields (onset within ±15 s of the cited observation times); for edges the service must be an endpoint of at least one; with a run record, cited-but-unseen IDs fail. Untrusted fields can't be configured as proof. No opspilot verdict record yet, since rule 9 needs checks 2 and 3. The config hash changes (fixtures regenerated with the script)."
 - **To the team (check 1):** "Check 1 is built from the draft with provisional rules for confirmation: onset tolerance 15 s, cited-but-unseen IDs fail (the draft said abstain), and for path claims the service must be an endpoint of at least one cited edge. All in configs/verifier.toml [check1]. Q1 (comparing cited values) stays open: it needs a diagnosis schema v2."
 
 - **To Sonika (PR #5 follow-ups):** "Your follow-ups 1 and 3 from PR #5 are in PR #8 (rohit/config-hash-followups), and you're requested as reviewer. (1) config_hash() is now cached by path and modification time, like configured_checks(). (3) python -m opspilot.verifier.fixture_hashes rewrites the config hash in every verdict-record fixture after configs/verifier.toml changes (--check just lists stale ones); the fixtures README says when to run it. A test also fails if the committed fixtures go stale. Item 2 (where old configs live for replay) stays with task 2.4. PR #6 is caught up with dev too, still a draft."
@@ -195,7 +195,7 @@ team agreement.
 
 ## Next step
 
-0. **Check-1 PR:** wait for Sonika's approval on GitHub; send her and the team the messages above. Then checks 2 and 3 (definitions Q2, Q3), and only then an opspilot verdict record listing check1–3.
+0. **Check-1 PR [Adhithyan245/OpsPilot#13](https://github.com/Adhithyan245/OpsPilot/pull/13):** wait for Sonika's approval on GitHub; send her and the team the messages above. Then checks 2 and 3 (definitions Q2, Q3), and only then an opspilot verdict record listing check1–3.
 1. No paid runs from Rohit (2026-11-08); per D3 they run on Pavani's machine. Get the Gate 0 run record for `re2-tt-004` from Pavani and add it next to the hand-made fixtures.
 2. Take [check_definitions_draft.md](check_definitions_draft.md) to the team for confirmation (it also covers Q1–Q6 and the check-3 symptom-onset question). Get answers to Q7–Q9.
 3. Config-hash follow-ups PR: send Sonika the message above; merge only after her approval on GitHub. After Adhi's date-time fix is on dev, add `rfc3339-validator` to `pyproject.toml` in a small follow-up PR (her follow-up 3).
