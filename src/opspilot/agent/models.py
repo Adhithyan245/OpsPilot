@@ -298,11 +298,13 @@ class OllamaSession:
         if not spec.model_id:
             raise ValueError(f"Roster entry {spec.key!r} has no model_id: set it to a local Ollama "
                              "model name (see `ollama list`) in configs/agent.toml.")
-        import httpx
         o = _cfg.OLLAMA
         self.spec = spec
         self.base_url = (base_url or o.get("base_url", "http://localhost:11434")).rstrip("/")
-        self.client = client or httpx.Client(timeout=timeout_s or o.get("timeout_s", 900))
+        if client is None:
+            import httpx   # only for a real server; tests pass their own client
+            client = httpx.Client(timeout=timeout_s or o.get("timeout_s", 900))
+        self.client = client
         self.tools = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
                                                         "parameters": _inline_refs(t["input_schema"])}}
                       for t in tools]
