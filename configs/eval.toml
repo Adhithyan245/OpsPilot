@@ -36,22 +36,52 @@ judge_order = "tier_first"
 # loadgenerator stays a separate judgment exclusion here.
 exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 
-# Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:
-#
-# [bootstrap]
-# n_resamples = ...                # metrics.md section 7 proposes 10,000, sign-off pending
-# seed = ...                       # [TBD: team]
-# percentile_interpolation = ...   # metrics.md section 7 proposes numpy's default (linear), sign-off pending
-# max_undefined_fraction = ...    # [TBD: team]; a fraction of the B resamples (sync_agenda.md item 17 proposes 5%)
-# min_groups_for_cluster_ci = ...  # [TBD: team]
-#
-# [reserved]
-# sha256 = ...                     # SHA-256 of splits/reserved_remeasure.json, recorded when the D4 draw is
-#                                  # made and signed off (sync_agenda.md, proposal for D4)
-#
-# [chance]
-# seed = ...                       # [TBD: team], separate from the bootstrap seed
-#
-# [coverage]
-# target = ...                     # c*, plan section 1 [NEEDS]; the plan's "e.g. 50%" is not a decision
-# match_tolerance = ...            # [TBD: team]
+# Gate 1 sign-off, prepared on branch sonika/signoff. Every value below is a PROPOSAL, PENDING team
+# sign-off (docs/eval/gate1_rules.md, sign-off line `[PENDING]`); none is decided. A key with no value
+# has no proposal yet and stays unset, and the harness stops naming it if it is asked to use it.
+
+[coverage]
+# c*, the coverage at which precision is matched (metrics.md section 6; gate1_rules.md section 5).
+# Proposal, pending sign-off. It equals the plan's "e.g. 50%" example, which was not a decision.
+target = 0.5
+# How far apart two arms' realised coverages may be for a comparison to count as matched (metrics.md
+# section 6): +/- 5 coverage points, sync_agenda.md item 16's recommended default. Proposal, pending sign-off.
+match_tolerance = 0.05
+
+[bootstrap]
+# metrics.md section 7 and sync_agenda.md items 15, 17 and 47. All proposals, pending sign-off.
+n_resamples = 10000                 # B = 10,000: metrics.md section 7's proposal
+percentile_interpolation = "linear" # numpy's default: metrics.md section 7's proposal
+max_undefined_fraction = 0.05       # 5% of the resamples: sync_agenda.md item 17's recommended default
+min_groups_for_cluster_ci = 10      # sync_agenda.md item 17's recommended default (allows RE2 per system, not RE3)
+# seed: NOT SET. sync_agenda.md item 15 says "any fixed integers chosen at the meeting" and gives no value,
+# so there is nothing to propose from the sources. The team picks it; the harness stops naming
+# bootstrap.seed until then.
+# seed = ...
+
+[chance]
+# seed: NOT SET, for the same reason as bootstrap.seed (sync_agenda.md item 15). A separate value.
+# seed = ...
+
+[reserved]
+# sha256: NOT SET. The reserved file splits/reserved_remeasure.json does not exist until decision D4 is signed
+# off and the groups are drawn (sync_agenda.md, proposal for D4); its hash is recorded then.
+# sha256 = ...
+
+[gate1]
+# docs/eval/gate1_rules.md section 1. Proposals, pending sign-off. Nothing reads these keys yet; they
+# are here so the values live in a config with a source (CLAUDE.md section 0.3), not in prose only.
+tau = 0.8                           # G1b: wrong-but-confident means root_cause.confidence >= tau
+delta_ac1_points = 5                # G1d: second model within delta AC@1 percentage points of the top model
+epsilon_points = 5                  # G1a P2: upper CI bound of the verifier-minus-BARO-filter precision difference
+g1a_agreement_threshold = 0.9       # G1a: the plan's own 90%, applied to submitted attempt-1 diagnoses
+# Not set (no proposal yet): the G1b wrong-but-confident rate threshold (plan: [NEEDS]), the G1e margin,
+# the G1f budget. See gate1_rules.md section 4.
+
+[success]
+# docs/eval/gate1_rules.md section 5. Proposals, pending sign-off.
+precision_margin_vs_judge_points = 5   # OpsPilot's accepted precision beats the judge's by >= 5 points at c*,
+                                       # and the 95% cluster-bootstrap interval of the difference excludes 0
+poisoning_rise_points = 5              # OpsPilot's false-accept rate rises by <= 5 points under poisoning (paired)
+# Not set: the margin against the BARO-agreement filter (the proposal covers the judge only), the RQ3
+# cost-precision margin (the plan names no formula), which payload families and pooled or per family.

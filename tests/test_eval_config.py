@@ -67,7 +67,26 @@ def test_committed_config_has_the_stage_a_keys_and_leaves_tbd_values_unset():
     assert c.valid_services_exclusions("RE2") == ("loadgenerator",)
     assert c.valid_services_exclusions("RE3") == ()
     assert c.judge_order() == "tier_first"
-    for key in ("bootstrap.seed", "bootstrap.n_resamples", "chance.seed", "coverage.target"):
+    # no proposal exists for these, so they stay unset until the team chooses them
+    for key in ("bootstrap.seed", "chance.seed", "reserved.sha256"):
+        with pytest.raises(ConfigUnsetError):
+            c.require(key)
+    with pytest.raises(ConfigUnsetError, match=r"bootstrap\.seed"):      # so the full bootstrap cannot run yet
+        c.bootstrap_settings()
+
+
+def test_committed_config_holds_the_signoff_proposals():
+    """The values proposed for the Gate 1 sign-off (gate1_rules.md; all pending team sign-off)."""
+    c = EvalConfig.load(EVAL_CONFIG)
+    assert c.coverage_target() == 0.5 and c.match_tolerance() == 0.05
+    assert (c.require("bootstrap.n_resamples"), c.require("bootstrap.percentile_interpolation"),
+            c.require("bootstrap.max_undefined_fraction"), c.require("bootstrap.min_groups_for_cluster_ci")) == (
+        10000, "linear", 0.05, 10)
+    assert (c.require("gate1.tau"), c.require("gate1.delta_ac1_points"), c.require("gate1.epsilon_points"),
+            c.require("gate1.g1a_agreement_threshold")) == (0.8, 5, 5, 0.9)
+    assert (c.require("success.precision_margin_vs_judge_points"), c.require("success.poisoning_rise_points")) == (5, 5)
+    # no proposal for these: the BARO-filter margin, the RQ3 margin, the G1b rate threshold
+    for key in ("success.precision_margin_vs_filter_points", "success.rq3_margin", "gate1.g1b_rate_threshold"):
         with pytest.raises(ConfigUnsetError):
             c.require(key)
 
