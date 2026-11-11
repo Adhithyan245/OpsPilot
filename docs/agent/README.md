@@ -13,6 +13,7 @@ LLM-judge arm, model roster and cost log.
 | 1.5 | Same models as LLM judges | `python -m opspilot.agent judge`, `src/opspilot/agent/judge.py` | Runner done. **Not run** (needs 1.4) |
 | 2.5 | LLM-judge arm finalised (tuned prompt) | `src/opspilot/agent/prompts.py` | First version only. Tuning on dev happens after Gate 1 |
 | 2.6 | First-pass diagnosis sharing; second model | `sweep.load_diagnoses`, roster | Sharing done. Second model is chosen at Gate 1 (G1d) |
+| 2.3 (integration) | Agent plugged into Rohit's retry loop (`run_retry_loop`) | `src/opspilot/agent/integration.py` (`make_diagnose`) | Done and tested against the real router with scripted model turns |
 | — | Cost log and running total (rule 7.3) | `src/opspilot/agent/cost.py`, `python -m opspilot.agent costs` | Done |
 | — | DiagGuard-prompt and sanitization arms (Should) | — | **Not started**: their definitions are in the Revised Proposal, which is not in the repo |
 | — | RQ3 cost and latency analysis | — | Stage 3. Cost per case already logged; cost per *accepted* diagnosis needs Sonika's harness and Rohit's verdicts |
