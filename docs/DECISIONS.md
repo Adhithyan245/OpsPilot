@@ -31,6 +31,10 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 - **How:** [docs/agent/RUNBOOK.md](agent/RUNBOOK.md). Run records and logs stay under `data/`,
   which is git-ignored (CLAUDE.md section 8). They are not committed. Pavani shares the run ID and
   `summary.json` with the team.
+- **Amended 2026-11-11 (Adhi):** the Gate 0 pipeline check runs twice, on free options. Pavani
+  runs Gemini 3.8 Flash on the free tier with a key from Adhi. Adhi runs a local Ollama model on
+  his own machine, using a copy of the re2-tt-004 case from Pavani's store (store v1.2.0). Paid
+  runs (the Claude Gate 0 run and the sweep) still happen on Pavani's machine.
 - **Still open:** whose Anthropic API key is used, and the API budget (`[NEEDS]`). The full sweep
   also still needs the roster frozen (task 1.3) and the Gate 1 rules signed off (rule 7.2).
 

@@ -102,3 +102,15 @@ def test_free_gemini_entry_is_zero_priced_and_uses_gemini_adapter():
     s = config.MODELS["gemini-3.8-flash-free"]
     assert (s.provider, s.model_id) == ("google", "gemini-3.8-flash")
     assert (s.input_per_mtok, s.output_per_mtok, s.cache_read_per_mtok, s.cache_write_per_mtok) == (0, 0, 0, 0)
+
+
+def test_model_name_from_environment(monkeypatch):
+    import importlib
+    monkeypatch.setenv("OPSPILOT_OLLAMA_MODEL", "some-local-model")
+    cfg = importlib.reload(config)
+    try:
+        assert cfg.MODELS["ollama-local"].model_id == "some-local-model"
+    finally:
+        monkeypatch.delenv("OPSPILOT_OLLAMA_MODEL")
+        importlib.reload(config)
+    assert config.MODELS["ollama-local"].model_id == ""

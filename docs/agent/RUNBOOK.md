@@ -60,6 +60,27 @@ needs changing. Gemini's prices double on 2026-12-01 (see `configs/agent.toml`).
 
 Both adapters are unit-tested but have **not yet been run against the real service**.
 
+### Ollama run on Adhi's machine (D3, amended)
+
+1. **Case data from Pavani.** She zips these folders from her store (v1.2.0) and sends them:
+   `data/store/<table>/case_id=re2-tt-004/` for every table: `alerts`, `baselines`,
+   `call_graph`, `cases`, `changes`, `hosts`, `log_template_counts`, `logs`, `metrics`,
+   `simple_metrics`, `simple_metrics_columns`, `spans`, `trace_op_series`. Some may not exist for
+   this case; skip those. Unzip into the same paths under `D:/OpsPilot/data/store/`. Dev case
+   only, no labels (rule 7.1).
+2. **Check it loads:** `python -c "from opspilot.tools.backend import EvidenceTools; print(EvidenceTools(log_calls=False).get_alert('re2-tt-004')['case']['schema_version'])"`
+   should print `1.2.0`.
+3. **Pick and pull a model** that supports tools (ollama.com/search?c=tool). This machine has
+   14 GB RAM and no NVIDIA GPU, so choose a small one. Ollama's own tool-calling examples use
+   `llama3.2` and `qwen3`. Then `ollama pull <name>`.
+4. **Run:**
+   ```powershell
+   $env:OPSPILOT_OLLAMA_MODEL = "<name>"
+   python -m opspilot.agent sweep --models ollama-local --case re2-tt-004 --max-cost-usd 1 --allow-unfrozen
+   ```
+   If it runs out of memory or is very slow, lower `[ollama] num_ctx` in `configs/agent.toml`
+   (for this run only; don't commit it).
+
 **Check the result:**
 
 ```bash
