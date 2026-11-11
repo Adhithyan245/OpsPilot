@@ -35,6 +35,15 @@ judge_order = "tier_first"
 # InboundPassthroughClusterIpv4, istio-init and the cross-system containers.
 exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 
+[reserved]
+# Decision D4 (docs/eval/sync_agenda.md, "Proposal for D4"; scripts/draw_reserved_groups.py). Proposal,
+# pending sign-off. The seed of the draw of the extra reserved groups: fixed before any pilot results;
+# the value is arbitrary.
+seed = 20261114
+# sha256: NOT SET. The reserved file splits/reserved_remeasure.json does not exist until D4 is agreed and the
+# draw is made; the SHA-256 the script prints is recorded here then.
+# sha256 = ...
+
 # Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:
 #
 # [bootstrap]
@@ -43,10 +52,6 @@ exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 # percentile_interpolation = ...   # metrics.md section 7 proposes numpy's default (linear), sign-off pending
 # max_undefined_fraction = ...    # [TBD: team]; a fraction of the B resamples (sync_agenda.md item 17 proposes 5%)
 # min_groups_for_cluster_ci = ...  # [TBD: team]
-#
-# [reserved]
-# sha256 = ...                     # SHA-256 of splits/reserved_remeasure.json, recorded when the D4 draw is
-#                                  # made and signed off (sync_agenda.md, proposal for D4)
 #
 # [chance]
 # seed = ...                       # [TBD: team], separate from the bootstrap seed

@@ -1,7 +1,9 @@
 """Sealed-data guard for the evaluation harness (CLAUDE.md rule 7.1; owner Sonika).
 
-The harness refuses `splits/test.csv` and anything under `data/sealed/` unless the caller passes
-`final_test=True`. It fails closed, like src/opspilot/agent/guards.py:
+The harness refuses **any `splits/test*` file or folder** (every name under `splits/` that starts with
+"test", whatever follows, case-insensitively) and anything under `data/sealed/` unless the caller passes
+`final_test=True`. The prefix rule is deliberately wide: it also refuses names such as `test.csv.txt` or
+`test_labels.csv`, because a copy or a variant of the sealed split is as sealed as the original. It fails closed, like src/opspilot/agent/guards.py:
 
 * the flag must be the boolean `True` (no truthy strings or numbers);
 * paths are resolved through symlinks, `..` and case differences before they are compared, and
@@ -30,6 +32,9 @@ def _norm(path: str | os.PathLike) -> str:
     return os.path.normcase(os.path.realpath(os.fspath(path))).casefold()
 
 
+TEST_PREFIX = "test"      # any entry of splits/ whose name starts with this is sealed (compared case-folded)
+
+
 @dataclass(frozen=True)
 class SealedPaths:
     """Where the sealed material lives, relative to one project root."""
@@ -38,7 +43,18 @@ class SealedPaths:
 
     @property
     def files(self) -> tuple[Path, ...]:
+        """The one named sealed file. Anything else under splits/ named test* is covered by `splits_dir`
+        and TEST_PREFIX (see `is_sealed`)."""
         return (self.root / "splits" / "test.csv",)
+
+    @property
+    def splits_dir(self) -> Path:
+        return self.root / "splits"
+
+    def test_entries(self) -> list[Path]:
+        """The entries of splits/ whose name starts with TEST_PREFIX (a directory listing: names only;
+        nothing is opened). Used to catch a hard link to one of them."""
+        return [p for p in sorted(self.splits_dir.iterdir()) if p.name.casefold().startswith(TEST_PREFIX)]
 
     @property
     def dirs(self) -> tuple[Path, ...]:
@@ -64,11 +80,16 @@ def is_sealed(path: str | os.PathLike, sealed: SealedPaths | None = None) -> boo
     for f in sealed.files:
         if target == _norm(f):
             return True
+    splits = _norm(sealed.splits_dir).rstrip(os.sep) + os.sep
+    if target.startswith(splits) and target[len(splits):].split(os.sep, 1)[0].startswith(TEST_PREFIX):
+        return True          # splits/test*, a file or a folder (and anything inside it)
+    if target_exists:        # hard links, bind mounts: compare with every existing splits/test* file
         try:
-            if target_exists and f.exists() and os.path.samefile(path, f):   # hard links, bind mounts
-                return True
+            for f in sealed.test_entries():
+                if f.is_file() and os.path.samefile(path, f):
+                    return True
         except OSError as e:
-            raise SealedAccessError(f"cannot compare {path!r} with {f} ({e}); refusing.") from e
+            raise SealedAccessError(f"cannot compare {path!r} with the splits/test* files ({e}); refusing.") from e
     for d in sealed.dirs:
         dn = _norm(d)
         if target == dn or target.startswith(dn.rstrip(os.sep) + os.sep):
@@ -83,7 +104,7 @@ def assert_not_sealed(path: str | os.PathLike, *, final_test: bool = False,
         raise SealedAccessError(f"final_test must be the boolean True or False, got {final_test!r}.")
     if is_sealed(path, sealed) and final_test is not True:
         raise SealedAccessError(
-            f"{path} is sealed (splits/test.csv or data/sealed/). It may only be read with the "
+            f"{path} is sealed (a splits/test* file or data/sealed/). It may only be read with the "
             "explicit final-test flag, once, at Stage 3 (CLAUDE.md rule 7.1).")
     return Path(path)
 

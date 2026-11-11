@@ -136,3 +136,44 @@ once-only test run.
 | Test group count (needs the sealed labels, so only at Stage 3) | Sonika |
 | ~~Align `metrics.md` §1 and §7 with the group key above~~ (done) | Sonika |
 | Whether the Stage 3 hash re-check (§5) is adopted | team |
+
+## 8. Reserved re-measurement groups (D4)
+
+Status: **proposal, pending team sign-off** (`docs/eval/sync_agenda.md`, "Proposal for D4"). The file
+described here does not exist yet and the draw has not been run. Dev data only: the draw reads
+`labels/dev_labels.csv`, `splits/dev.csv` and `splits/dev_sweep60.csv` through the harness guards, which
+refuse `splits/test*` and `data/sealed/`. Nothing here depends on the test labels.
+
+Procedure, as implemented in `scripts/draw_reserved_groups.py`:
+
+1. **Grouping key.** The same as §2: group = `(dataset, system, root_cause_service, fault_type)`. Whole
+   groups are reserved, never single cases.
+2. **Outside the sweep.** Every dev group with no case in `splits/dev_sweep60.csv` is reserved. From the
+   dev labels and the sweep list this is **6 groups (18 cases, all RE2, 2 per system)** (`sync_agenda.md` §0).
+3. **RE3 draw.** **4** more whole groups are drawn from the RE3 dev groups that have at least one case in the
+   sweep. RE3 has no group outside the sweep, so this draw is the only way RE3 enters the set. The draw is
+   plain (not stratified by system; whether to stratify is `[TBD: team]`).
+4. **Exclusion.** Any group containing `re2-tt-004` is left out of the pool (that case was inspected
+   already). That group is RE2, so it does not change the RE3 pool; it also is not one of the 6 outside groups.
+5. **Ranking.** Each pool group is ranked by the SHA-256 of the JSON encoding of
+   `[seed, dataset, system, root_cause_service, fault_type]` (ASCII, read as a big-endian integer); the 4
+   smallest ranks are taken, ties broken by the group key. SHA-256 and JSON are fixed by their
+   specifications, so the result does not depend on the Python version or the file order.
+6. **Seed.** `reserved.seed` in `configs/eval.toml` (currently `20261114`, arbitrary, fixed before any pilot
+   results; changing it needs team agreement).
+
+Output: `splits/reserved_remeasure.json`, a JSON array of distinct dev case IDs, sorted, and nothing else
+(no labels, no group keys). The script refuses to overwrite an existing file and never prints case IDs. Its
+SHA-256 is printed once at the real run and then recorded as `reserved.sha256` in `configs/eval.toml`.
+**The hash is not known yet** because the draw has not been made; no value is stated here.
+
+Rules once the file exists:
+
+- Nobody builds or strengthens checks 4, 5 or 7 using these groups: no inspecting their diagnoses, verdicts
+  or check outputs for that purpose.
+- Failure-mode coding (G1c) skips them.
+- They count normally in the G1b and G1d measurements, which tune nothing.
+- Rohit's pilot cases come only from non-reserved groups. The draw is made before the pilot cases are
+  chosen.
+- If the draw leaves fewer cases than the minimum for the failure-mode coding sample, the team decides;
+  nothing is substituted silently.
