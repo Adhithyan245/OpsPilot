@@ -138,6 +138,7 @@ class _Series:
     not_sure: np.ndarray | None = None
     ranked: list | None = None           # (case index, key, sensitivity key, correct); None = no curve
     reason: str | None = None
+    wrong_confident: np.ndarray | None = None   # agent alone, only if gate1.tau is set: submitted, wrong, confidence >= tau
 
 
 class Prepared:
@@ -150,6 +151,7 @@ class Prepared:
         self.n = len(cases)
         self.c_star = config.coverage_target()
         judge_order = config.judge_order()
+        self.tau = config.get("gate1.tau")      # G1b's confidence cut-off; the wrong-but-confident metrics need it
         comparisons = risk_coverage(table, cases, answers, labels, valid, config)
         self.c_cmp = {m.model_key: m.c_cmp for m in comparisons}
         idx = {c: i for i, c in enumerate(cases)}
@@ -169,6 +171,8 @@ class Prepared:
             s.ac1, s.ac3 = np.zeros(n), np.zeros(n)
         if a.arm == "agent_alone":
             s.ac1_strict, s.ac3_strict = np.zeros(n), np.zeros(n)
+            if self.tau is not None:
+                s.wrong_confident = np.zeros(n, bool)
         if a.arm in ("agent_alone",) + VERDICT_ARMS + ("llm_judge",):
             s.accepted, s.rejected, s.not_sure = np.zeros(n, bool), np.zeros(n, bool), np.zeros(n, bool)
         ranked = []
@@ -188,6 +192,9 @@ class Prepared:
                 s.ac1[i], s.ac3[i] = credit.ac1, credit.ac3
             if s.ac1_strict is not None:
                 s.ac1_strict[i], s.ac3_strict[i] = credit.ac1_strict, credit.ac3_strict
+            if s.wrong_confident is not None:
+                s.wrong_confident[i] = bool(scored and credit.ac1 == 0 and r.agent_confidence is not None
+                                            and r.agent_confidence >= self.tau)
             if s.accepted is not None:
                 s.accepted[i] = r.decision == "accept"
                 s.rejected[i] = r.decision == "reject"
@@ -226,6 +233,12 @@ class Prepared:
             if s.ac1_strict is not None:
                 put(s, "ac1_strict", _ratio(W @ s.ac1_strict, nb))
                 put(s, "ac3_strict", _ratio(W @ s.ac3_strict, nb))
+            if s.wrong_confident is not None:
+                # G1b: submitted, wrong and confident. Over the submitted diagnoses (the agreed denominator),
+                # and over N (all cases) alongside (gate1_rules.md section 1, G1b).
+                wc = W @ s.wrong_confident
+                put(s, "wrong_confident_rate", _ratio(wc, sc))
+                put(s, "wrong_confident_rate_n", _ratio(wc, nb))
             if s.arm in VERDICT_ARMS + ("llm_judge",):
                 acc = W @ s.accepted
                 put(s, "coverage", _ratio(acc, nb))
