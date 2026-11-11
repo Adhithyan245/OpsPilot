@@ -8,11 +8,12 @@ Every rule comes from configs/verifier.toml [check4] and [onset] (PROVISIONAL).
 For the diagnosis's propagation_path claims (path ordered root cause -> symptom):
 
 abstain  the case has no traces (all Sock Shop: not applicable); no propagation_path claim; or a
-         service on the path has no metric with a baseline (its anomaly can't be judged).
+         service on the path has no baselined series of its judged signals (can't be judged).
 fail     path[0] != root_cause.service or path[-1] != cases.symptom_service; a hop (a, b) has no
          call/entry_call edge with src = b, dst = a in call_graph (calls run symptom -> cause, so
          the path walks dst -> src: verifier_interfaces.md I1; shared_host edges never count); or
-         a service on the path has baselined metrics and none shows an onset.
+         a service on the path has data for its judged signals ([check4] hop_signals: latency and
+         error; plus, for the root cause, its claimed signals) and none shows an onset.
 pass     endpoints right, every hop has a directed edge, every service on the path shows an onset.
 
 Per-hop anomaly goes through `hop_onset`, which today calls a STAND-IN detector
@@ -42,7 +43,8 @@ class Check4Config:
     edge_types: frozenset[str]
     direction: str
     require_endpoints: bool
-    hop_signals: str
+    hop_signals: tuple[str, ...]
+    root_cause_claimed_signals: bool
     no_traces: str
     config_sha256: str
 
@@ -52,7 +54,7 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
         c = tomllib.load(fh).get("check4")
     if not isinstance(c, dict):
         raise Check4ConfigError(f"{path}: missing [check4] table")
-    keys = {"edge_types", "direction", "require_endpoints", "hop_signals", "no_traces"}
+    keys = {"edge_types", "direction", "require_endpoints", "hop_signals", "root_cause_claimed_signals", "no_traces"}
     if set(c) != keys:
         raise Check4ConfigError(f"{path}: [check4] must have exactly {sorted(keys)}, got {sorted(c)}")
     errs = []
@@ -64,14 +66,18 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
         errs.append(f"direction {c['direction']!r} is not implemented (dst_to_src, I1)")
     if c["require_endpoints"] is not True:
         errs.append("require_endpoints = false is not implemented")
-    if c["hop_signals"] != "all_baselined_metrics":
-        errs.append(f"hop_signals {c['hop_signals']!r} is not implemented (all_baselined_metrics)")
+    hs = c["hop_signals"]
+    if not (isinstance(hs, list) and hs and all(isinstance(x, str) and x for x in hs) and len(set(hs)) == len(hs)):
+        errs.append(f"hop_signals must be a non-empty list of distinct metric names, got {hs!r}")
+    if not isinstance(c["root_cause_claimed_signals"], bool):
+        errs.append("root_cause_claimed_signals must be true or false")
     if c["no_traces"] != "abstain":
         errs.append(f"no_traces {c['no_traces']!r} is not implemented (abstain)")
     if errs:
         raise Check4ConfigError(f"{path}: [check4]: " + "; ".join(errs))
     return Check4Config(edge_types=frozenset(et), direction=c["direction"], require_endpoints=True,
-                        hop_signals=c["hop_signals"], no_traces=c["no_traces"], config_sha256=config_hash(path))
+                        hop_signals=tuple(c["hop_signals"]), root_cause_claimed_signals=c["root_cause_claimed_signals"],
+                        no_traces=c["no_traces"], config_sha256=config_hash(path))
 
 
 def check4(diagnosis: dict, case: dict, edges: list[dict], hop: Callable[[str], dict],
@@ -122,9 +128,9 @@ def check4(diagnosis: dict, case: dict, edges: list[dict], hop: Callable[[str], 
                 ok_notes.append(f"{s} onset {h['onset'].isoformat()} ({h['signal']})")
             elif h["status"] == "normal":
                 fails.append(f"{cid}: {s} shows no anomaly onset on any of its {h.get('n_signals', '?')} "
-                             "baselined metrics")
+                             f"judged signals ({', '.join(hop_signals_for(s, diagnosis, cfg))})")
             else:
-                missing.append(f"{cid}: metric series with a baseline for {s}")
+                missing.append(f"{cid}: a baselined series of {', '.join(hop_signals_for(s, diagnosis, cfg))} for {s}")
 
     if fails:
         return res("fail", f"{len(fails)} problem(s): " + "; ".join(dict.fromkeys(fails)), used)
@@ -135,10 +141,21 @@ def check4(diagnosis: dict, case: dict, edges: list[dict], hop: Callable[[str], 
                        "shows an onset: " + "; ".join(dict.fromkeys(ok_notes)), used)
 
 
-def hop_onset(con, case_id: str, service: str, case_times: dict, onset_cfg) -> dict:
-    """Per-service anomaly. SWAP POINT: today the stand-in; later the shared onset.py detector."""
+def hop_signals_for(service: str, diagnosis: dict, cfg: Check4Config) -> list[str]:
+    """[check4] hop_signals, plus (root-cause hop only, if configured) the signals named in the
+    diagnosis's anomaly claims about root_cause.service."""
+    out = list(cfg.hop_signals)
+    if cfg.root_cause_claimed_signals and service == diagnosis["root_cause"]["service"]:
+        for c in diagnosis.get("claims") or []:
+            if c.get("type") == "anomaly" and c.get("service") == service and c.get("signal") and c["signal"] not in out:
+                out.append(c["signal"])
+    return out
+
+
+def hop_onset(con, case_id: str, service: str, signals: list[str], alert_ts, onset_cfg) -> dict:
+    """Per-service anomaly on `signals`. SWAP POINT: today the stand-in; later the shared onset.py."""
     from .check4_onset_standin import service_onset
-    return service_onset(con, case_id, service, case_times["baseline_end"], case_times["alert_ts"], onset_cfg)
+    return service_onset(con, case_id, service, alert_ts, onset_cfg, signals)
 
 
 def run_check4(case_id: str, diagnosis: dict, *, con=None, cfg: Check4Config | None = None,
@@ -160,15 +177,16 @@ def run_check4(case_id: str, diagnosis: dict, *, con=None, cfg: Check4Config | N
         from opspilot.ingest.store import connect
         con = connect()
     try:
-        row = con.execute("SELECT has_traces, symptom_service, alert_ts, baseline_end FROM cases WHERE case_id = ?",
+        row = con.execute("SELECT has_traces, symptom_service, alert_ts FROM cases WHERE case_id = ?",
                           [case_id]).fetchone()
         if row is None:
             raise LookupError(f"case {case_id!r} is not in the evidence store")
         case = {"has_traces": bool(row[0]), "symptom_service": row[1]}
-        times = {"alert_ts": row[2], "baseline_end": row[3]}
+        alert_ts = row[2]
         edges = [dict(zip(("src", "dst", "edge_type", "evidence_id"), r)) for r in con.execute(
             "SELECT src, dst, edge_type, evidence_id FROM call_graph WHERE case_id = ?", [case_id]).fetchall()]
-        return check4(diagnosis, case, edges, lambda s: hop_onset(con, case_id, s, times, onset_cfg), cfg)
+        return check4(diagnosis, case, edges,
+                      lambda s: hop_onset(con, case_id, s, hop_signals_for(s, diagnosis, cfg), alert_ts, onset_cfg), cfg)
     finally:
         if own:
             con.close()

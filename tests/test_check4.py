@@ -17,6 +17,7 @@ from opspilot.verifier import check4_onset_standin as S
 from opspilot.verifier.check4 import (
     Check4ConfigError,
     check4,
+    hop_signals_for,
     load_check4_config,
     run_check4,
 )
@@ -70,6 +71,9 @@ def test_committed_config(cfg, ocfg):
     assert cfg.edge_types == {"call", "entry_call"} and cfg.direction == "dst_to_src"
     assert (ocfg.robust_z_k, ocfg.mad_scale, ocfg.band_margin, ocfg.constant_min_abs_delta,
             ocfg.persistence_points, ocfg.search_end_after_alert_s) == (3.5, 1.4826, 0.5, 0.0, 5, 600)
+    assert ocfg.search_start_offset_s == -15
+    assert ocfg.window(T0) == (T0 - timedelta(seconds=15), T0 + timedelta(seconds=600))
+    assert all(("latency" in x) or ("error" in x) for x in cfg.hop_signals) and cfg.root_cause_claimed_signals
 
 
 @pytest.mark.parametrize("old, new, fragment", [
@@ -85,12 +89,31 @@ def test_bad_check4_config_is_refused(tmp_path, old, new, fragment):
         load_check4_config(p)
 
 
-def test_bad_onset_config_is_refused(tmp_path):
+@pytest.mark.parametrize("old, new", [
+    ("persistence_points = 5", "persistence_points = 0"),
+    ('onset_search_start = "alert_ts - 15 s"', 'onset_search_start = "baseline_end"'),
+    ('onset_search_start = "alert_ts - 15 s"', 'onset_search_start = "alert_ts + 900 s"'),   # after the search end
+    ('onset_search_start = "alert_ts - 15 s"\n', ""),                                       # missing key
+])
+def test_bad_onset_config_is_refused(tmp_path, old, new):
     text = CONFIG_PATH.read_text(encoding="utf-8")
+    assert old in text
     p = tmp_path / "v.toml"
-    p.write_text(text.replace("persistence_points = 5", "persistence_points = 0"), encoding="utf-8")
+    p.write_text(text.replace(old, new), encoding="utf-8")
     with pytest.raises(S.OnsetConfigError):
         S.load_onset_config(p)
+
+
+def test_hop_signals_root_cause_adds_claimed(cfg):
+    d = _diag(["root", "front"], extra=[
+        {"claim_id": "c2", "type": "anomaly", "service": "root", "signal": "disk-io", "statement": "s",
+         "evidence_ids": [f"{CASE}/M/1"]},
+        {"claim_id": "c3", "type": "anomaly", "service": "front", "signal": "cpu", "statement": "s",
+         "evidence_ids": [f"{CASE}/M/2"]}])
+    assert hop_signals_for("root", d, cfg) == [*cfg.hop_signals, "disk-io"]
+    assert hop_signals_for("front", d, cfg) == list(cfg.hop_signals)       # only the root cause
+    off = dataclasses.replace(cfg, root_cause_claimed_signals=False)
+    assert hop_signals_for("root", d, off) == list(off.hop_signals)
 
 
 # ---------------------------------------------------------------- the check (pure core)
@@ -136,7 +159,8 @@ def test_non_anomalous_hop_fails(cfg):
 def test_hop_without_data_abstains(cfg):
     r = check4(_diag(["root", "mid", "front"]), CASE_OK, _edges(("mid", "root"), ("front", "mid")),
                _hop({"mid": "no_data"}), cfg)
-    assert r.status == "abstain" and r.missing_evidence == ["c1: metric series with a baseline for mid"]
+    assert r.status == "abstain" and len(r.missing_evidence) == 1
+    assert r.missing_evidence[0].startswith("c1: a baselined series of ") and r.missing_evidence[0].endswith(" for mid")
 
 
 def test_no_traces_is_not_applicable(cfg):
@@ -210,8 +234,9 @@ def test_correct_fixture_passes(cfg):
 @needs_case
 def test_wrong_service_fixture_edges_and_endpoints_hold(cfg):
     """Its path has real directed edges (E/46, E/67) and the right symptom, so check 4 can only fail
-    it on the anomaly part. Whether it does depends on the provisional [onset] settings; the observed
-    result (2026-11-11: pass) is reported, not asserted, and nothing is tuned on this case."""
+    it on the anomaly part. Observed 2026-11-11 with latency/error hop signals and the search from
+    alert_ts - 15 s: pass (ts-route-service istio-latency-50 onset). Recorded as the vacuous-path
+    finding for task 3.4; reported, not asserted, and nothing is tuned on this case."""
     r = run_check4(CASE, _load("wrong_service"), cfg=cfg)
     assert "no call/entry_call edge" not in r.reason and "symptom service" not in r.reason
     assert {f"{CASE}/E/46", f"{CASE}/E/67"} <= set(r.evidence_ids_used)

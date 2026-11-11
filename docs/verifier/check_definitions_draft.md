@@ -107,17 +107,23 @@ it.** The definition above is still a DRAFT. Provisional choices (Rohit, 2026-11
 | Endpoints | `path[0]` = `root_cause.service` and `path[-1]` = `cases.symptom_service`, else **fail** |
 | Direction | each hop (a, b) needs a `call_graph` edge `src = b`, `dst = a` (I1: the path walks dst → src), else **fail** |
 | Edge types | `call` and `entry_call` count (Q4b answered provisionally: yes); `shared_host` never counts (Q4c), and the config refuses it |
-| Every hop anomalous | each service on the path must show an onset on **any** of its metrics that has a metric baseline (`hop_signals = "all_baselined_metrics"`). Baselined metrics with no onset → **fail**; no baselined metric with data → **abstain** |
-| Anomaly rule | the shared `[onset]` settings of checks 2–3: robust z > 3.5 (MAD × 1.4826); if MAD = 0, the p05–p95 band ± 0.5 × width; if the band is empty, any change from the median; 5 consecutive points; searched from `baseline_end` to `alert_ts` + 600 s. Run by a **stand-in** (`check4_onset_standin.py`) behind `check4.hop_onset` until the shared `onset.py` is on dev; then the stand-in is deleted. On `re2-tt-004` the stand-in gives the same onsets, signals and evidence IDs as the shared detector for the four services on the fixture paths (checked 2026-11-11 against its uncommitted copy) |
+| Every hop anomalous | each service on the path must show an onset on one of its **latency or error** signals (`[check4] hop_signals`, the same idea as check 3's `symptom_signals`; names as observed on Train Ticket RE2). The root-cause hop may also use the signals named in the diagnosis's anomaly claims about it (`root_cause_claimed_signals = true`). Data for those signals but no onset → **fail**; no baselined series of them → **abstain**. Changed 2026-11-11 from "any baselined metric", on principle (a propagating fault shows as latency/errors along the call path), not tuned on any case |
+| Anomaly rule | the shared `[onset]` settings of checks 2–3: robust z > 3.5 (MAD × 1.4826); if MAD = 0, the p05–p95 band ± 0.5 × width; if the band is empty, any change from the median; 5 consecutive points; searched from **`onset_search_start = "alert_ts - 15 s"`** (alert_ts is the injection time, so nothing before it can be the fault; changed 2026-11-11 from `baseline_end` = alert − 30 s) to `alert_ts` + 600 s. Run by a **stand-in** (`check4_onset_standin.py`) behind `check4.hop_onset` until the shared `onset.py` is on dev (PR #15); then the stand-in is deleted. The `[onset]` block is identical to the one on `rohit/check2-3`, and on `re2-tt-004` the stand-in gives the same onsets, signals and evidence IDs as the shared detector for the four services on the fixture paths (checked 2026-11-11, after both changes) |
 
-**Results on `re2-tt-004` (hand-made fixtures; nothing tuned on this case):** `correct` → pass.
-`wrong_service` → **pass**. Its edges `E/46` and `E/67` are real and its endpoints are right, and
-`ts-route-service` shows an onset (`container-memory-usage-bytes`, 04:47:48). The draft expected a
-fail here. Under "any baselined metric" and these settings, the per-hop test doesn't separate the
-wrong path from the right one on this case. That is the plan's **"path check vacuous" risk** (PP §7;
-task 3.4's random-service control measures it). It also matters that several onsets fall **before**
-the alert (search starts 30 s earlier, at `baseline_end`; e.g. `ts-ui-dashboard` at 04:47:31). Both
-are reported for the team and for tuning on dev at task 2.9; they are not fixed here.
+**Results on `re2-tt-004` (hand-made fixtures; nothing tuned on this case), after the two changes:**
+`correct` → pass (`ts-order-service` and `ts-ui-dashboard`, `istio-latency-99` onsets at 04:47:46).
+`wrong_service` → **still pass**: its edges `E/46`, `E/67` and endpoints are real, and every service
+on its path shows a latency onset (`ts-route-service` `istio-latency-50` at 04:48:52,
+`ts-travel-service` `istio-latency-99` at 04:48:49).
+
+**Vacuous-path finding (for task 3.4, recorded 2026-11-11, not tuned further).** On this case
+the per-hop anomaly test does not separate the hand-made wrong path from the right one: during the
+fault, latency rises across many Train Ticket services, including services off the true path, so
+any real call path ending at the symptom tends to have an onset on every hop. This is the plan's
+"path check vacuous" risk (PP §7, trigger "random wrong services pass > `[NEEDS]`"); task 3.4's
+random-wrong-service control measures it on held-out data. One case, hand-made diagnoses: an
+observation, not a rate. Also noted: both services on the correct path have their onset at
+04:47:46, the first point of the search window, so their anomalous run may have started earlier.
 
 ## Check 5: fault signature match
 
