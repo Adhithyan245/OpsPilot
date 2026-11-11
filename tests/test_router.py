@@ -53,15 +53,29 @@ def _cfg_file(tmp_path: Path, **router) -> Path:
         else:
             data["router"][k] = v
 
+    def key(k):
+        return k if k.replace("_", "a").replace("-", "a").isalnum() else json.dumps(k)
+
     def val(v):
         if isinstance(v, bool):
             return "true" if v else "false"
+        if isinstance(v, dict):      # inline table (no nested tables inside)
+            return "{ " + ", ".join(f"{key(k)} = {val(x)}" for k, x in v.items()) + " }"
+        if isinstance(v, list):
+            return "[" + ", ".join(val(x) for x in v) + "]"
         return json.dumps(v)
 
-    lines = []
+    def emit(name, body, lines):
+        # Dicts that themselves contain dicts become sub-tables; everything else is key = value.
+        sub = {k: v for k, v in body.items() if isinstance(v, dict) and any(isinstance(x, dict) for x in v.values())}
+        lines.append(f"[{name}]")
+        lines += [f"{key(k)} = {val(v)}" for k, v in body.items() if k not in sub]
+        for k, v in sub.items():
+            emit(f"{name}.{key(k)}", v, lines)
+
+    lines: list[str] = []
     for table, body in data.items():
-        lines.append(f"[{table}]")
-        lines += [f"{k} = {val(v)}" for k, v in body.items()]
+        emit(key(table), body, lines)
     p = tmp_path / "verifier.toml"
     p.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return p
