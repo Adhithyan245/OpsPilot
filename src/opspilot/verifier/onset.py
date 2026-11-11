@@ -168,13 +168,27 @@ def is_anomalous(x: float | None, b: Baseline, cfg: OnsetConfig) -> bool:
     return abs(x - b.median) > cfg.constant_min_abs_delta
 
 
+DIRECTIONS = ("up", "down")
+
+
+def on_side(x: float | None, b: Baseline, direction: str | None) -> bool:
+    """True if x lies on `direction`'s side of the baseline median (always True without one)."""
+    if direction is None:
+        return True
+    if direction not in DIRECTIONS:
+        raise ValueError(f"direction must be one of {DIRECTIONS} or None, got {direction!r}")
+    return x is not None and (x > b.median if direction == "up" else x < b.median)
+
+
 def detect_onset(points: tuple[Point, ...] | list[Point], baseline: Baseline, window: Window,
-                 cfg: OnsetConfig) -> Onset | None:
-    """First run of persistence_points consecutive anomalous points inside the window."""
+                 cfg: OnsetConfig, direction: str | None = None) -> Onset | None:
+    """First run of persistence_points consecutive anomalous points inside the window. With a
+    direction ("up"/"down"), a point counts only if it is also on that side of the median
+    (check 5's signatures); checks 2 and 3 pass none."""
     pts = sorted((p for p in points if window.start <= p.ts <= window.end), key=lambda p: p.ts)
     run: list[Point] = []
     for p in pts:
-        if is_anomalous(p.value, baseline, cfg):
+        if is_anomalous(p.value, baseline, cfg) and on_side(p.value, baseline, direction):
             run.append(p)
             if len(run) == cfg.persistence_points:
                 return Onset(baseline.entity, baseline.signal, run[0].ts, anomaly_rule(baseline),
@@ -198,9 +212,10 @@ class Scan:
         return min(self.onsets, key=lambda o: (o.ts, o.signal)) if self.onsets else None
 
 
-def scan_signals(entity: str, data: dict[str, SignalData], window: Window, cfg: OnsetConfig) -> Scan:
-    """Run detect_onset on each signal (in the given order). A signal without a baseline or without
-    points in the window is recorded as missing, never skipped silently."""
+def scan_signals(entity: str, data: dict[str, SignalData], window: Window, cfg: OnsetConfig,
+                 directions: dict[str, str] | None = None) -> Scan:
+    """Run detect_onset on each signal (in the given order), with its direction if given. A signal
+    without a baseline or without points in the window is recorded as missing, never skipped."""
     s = Scan(entity)
     for signal, d in data.items():
         if d.baseline is None:
@@ -210,7 +225,7 @@ def scan_signals(entity: str, data: dict[str, SignalData], window: Window, cfg: 
         if not any(window.start <= p.ts <= window.end for p in d.points):
             s.missing.append(f"metric series for {entity} {signal} in {window}")
             continue
-        onset = detect_onset(d.points, d.baseline, window, cfg)
+        onset = detect_onset(d.points, d.baseline, window, cfg, (directions or {}).get(signal))
         (s.onsets.append(onset) if onset else s.quiet.append(signal))
     return s
 
@@ -228,9 +243,20 @@ def load_case_times(con, case_id: str) -> dict | None:
     return None if row is None else {"alert_ts": row[0], "baseline_end": row[1], "symptom_service": row[2]}
 
 
+_SERIES_SQL = {
+    "metrics": "SELECT evidence_id, ts, value FROM metrics WHERE case_id = ? AND entity = ? "
+               "AND entity_type = 'service' AND metric = ? AND ts BETWEEN ? AND ? ORDER BY ts",
+    "simple_metrics": "SELECT evidence_id, ts, value FROM simple_metrics WHERE case_id = ? AND entity = ? "
+                      "AND metric = ? AND ts BETWEEN ? AND ? ORDER BY ts",
+}
+
+
 def load_signal(con, case_id: str, entity: str, signal: str, window: Window,
-                signal_type: str = "metric") -> SignalData:
-    """Baseline row (B) and metric points (M, entity_type 'service') of one signal, read-only."""
+                signal_type: str = "metric", table: str = "metrics") -> SignalData:
+    """Baseline row (B, given signal_type) and points of one signal, read-only. table: 'metrics'
+    (M, entity_type 'service'; checks 2-3) or 'simple_metrics' (K; check 5)."""
+    if table not in _SERIES_SQL:
+        raise ValueError(f"table must be one of {sorted(_SERIES_SQL)}, got {table!r}")
     rows = con.execute(
         "SELECT evidence_id, median, mad, p05, p95 FROM baselines "
         "WHERE case_id = ? AND entity = ? AND signal_type = ? AND signal = ?",
@@ -241,8 +267,5 @@ def load_signal(con, case_id: str, entity: str, signal: str, window: Window,
     if rows:
         eid, median, mad, p05, p95 = rows[0]
         baseline = Baseline(eid, entity, signal, float(median), float(mad), float(p05), float(p95))
-    pts = con.execute(
-        "SELECT evidence_id, ts, value FROM metrics WHERE case_id = ? AND entity = ? "
-        "AND entity_type = 'service' AND metric = ? AND ts BETWEEN ? AND ? ORDER BY ts",
-        [case_id, entity, signal, window.start, window.end]).fetchall()
+    pts = con.execute(_SERIES_SQL[table], [case_id, entity, signal, window.start, window.end]).fetchall()
     return SignalData(baseline, tuple(Point(e, t, None if v is None else float(v)) for e, t, v in pts))

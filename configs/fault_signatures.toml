@@ -1,0 +1,71 @@
+# Fault signature library for check 5 (task 2.2; owner Rohit). DRAFT, PROVISIONAL
+# (Rohit, 2026-11-11), for team confirmation; retuned/confirmed on dev at task 2.9, frozen at M2.
+#
+# Each entry says which simple_metrics (K) metric(s) a fault should move on the root-cause service,
+# and in which direction. Written from what each fault physically does, NOT from inspecting cases.
+# K names are the same on every system (docs/data/STORE_SCHEMA.md: cpu, mem, diskio, socket,
+# latency-50, latency-90, error, workload). At most two metrics per entry.
+#
+# Known limits:
+# - f1-f5 share one signature (error up), so check 5 cannot tell those fault types apart.
+# - K is BARO's input (simple_metrics.csv). Check 2 avoids K to stay independent of BARO; check 5
+#   reads the same series BARO ranks, which matters when comparing with the BARO-agreement filter
+#   (Gate 1 rule G1a).
+# - K has no baselines in the store yet (checked on re2-tt-004, 2026-11-11). Until Pavani adds
+#   them, check 5 abstains with missing evidence "no K baseline". The verifier never computes them.
+# - "unknown" has no entry on purpose: check 5 abstains (missing evidence) on it.
+#
+# configs/verifier.toml [check5] pins this file's parsed-content SHA-256 (library_sha256), so the
+# verdict record's verifier_config_sha256 also identifies the library version.
+
+schema = "fault_signatures/1"
+table = "simple_metrics"
+
+# RE2 faults. Physical reasons: cpu = CPU stress; mem = memory stress/leak; disk = disk I/O
+# stress; socket = socket exhaustion; delay = network latency; loss = packet loss (the last
+# three as described in src/opspilot/ingest/poison.py).
+[signatures.cpu]
+metrics = [{ signal = "cpu", direction = "up" }]
+reason = "CPU stress raises the root cause's CPU usage"
+
+[signatures.mem]
+metrics = [{ signal = "mem", direction = "up" }]
+reason = "memory stress or a leak raises the root cause's memory usage"
+
+[signatures.disk]
+metrics = [{ signal = "diskio", direction = "up" }]
+reason = "disk I/O stress raises the root cause's disk I/O"
+
+[signatures.socket]
+metrics = [{ signal = "socket", direction = "up" }]
+reason = "socket exhaustion raises the root cause's open-socket count"
+
+[signatures.delay]
+metrics = [{ signal = "latency-90", direction = "up" }]
+reason = "injected network latency raises the root cause's response latency"
+
+[signatures.loss]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "packet loss makes the root cause's requests fail"
+
+# RE3 code-level faults (Adhi's agent prompt, src/opspilot/agent/prompts.py: "Code-level faults
+# usually show up as errors"). All five share this signature (see Known limits).
+[signatures.f1]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "incorrect parameter values (code-level) show up as errors"
+
+[signatures.f2]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "missing parameters (code-level) show up as errors"
+
+[signatures.f3]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "a missing function call (code-level) shows up as errors"
+
+[signatures.f4]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "incorrect return values (code-level) show up as errors"
+
+[signatures.f5]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "missing exception handlers (code-level) show up as errors"

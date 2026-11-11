@@ -106,7 +106,7 @@ record's "missing evidence" field (TP §3).
 | **fail** (DRAFT) | `fault_type` has a library entry, the entry's signals have data, and they don't match: e.g. the fault is claimed as `disk` but no disk signal departs from baseline. |
 | **abstain** (DRAFT) | `fault_type` has no library entry. That covers `unknown`, RE3 `f1`–`f5` until they are described, and any type removed for the hidden-fault test (which, per the proposal, should then lead to Not sure). It also covers entries whose signals have no data. |
 | **Library contents** | **Not defined anywhere.** The proposal gives one example (a memory leak). The entries must be built from dev data at task 2.2, in the order G1c sets. Nothing is proposed here, except one observation from fixture case `re2-tt-004` (`disk`): fs read/write bytes, fs read/write counts and block I/O all rose by orders of magnitude after the alert. That is one dev case, not a signature. |
-| **Open** | Q5: library contents for `cpu, mem, disk, delay, loss, socket`; what RE3 `f1`–`f5` are (opaque codes, I11); whether entries include temporal order (the proposal's example does). |
+| **Open** | Q5: library contents for `cpu, mem, disk, delay, loss, socket`; what RE3 `f1`–`f5` are (opaque codes, I11); whether entries include temporal order (the proposal's example does). **Provisional library (Rohit, 2026-11-11, V7):** one simple_metrics metric per fault, with a direction (cpu→cpu, mem→mem, disk→diskio, socket→socket, delay→latency-90, loss→error, f1–f5→error, all up), written from physics, not cases. Pass on an onset in the right direction; abstain (missing) with no entry. Blocked until K baselines exist. Built: [CHECK5.md](CHECK5.md). |
 
 ## Check 7: second source agrees
 
