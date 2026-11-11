@@ -75,9 +75,9 @@ tau = 0.8                           # G1b: wrong-but-confident means root_cause.
 delta_ac1_points = 5                # G1d: second model within delta AC@1 percentage points of the top model
 epsilon_points = 5                  # G1a P2: upper CI bound of the verifier-minus-BARO-filter precision difference
 g1a_agreement_threshold = 0.9       # G1a: the plan's own 90%, applied to submitted attempt-1 diagnoses
-# G1b: the wrong-but-confident rate threshold, 10%. Proposal, pending sign-off. The proposal was worded
-# "of submitted diagnoses" while gate1_rules.md defines the rate over N (all cases): the denominator is to
-# be confirmed (gate1_rules.md section 1, G1b).
+# G1b: the wrong-but-confident rate threshold, 10% of the model's submitted diagnoses. Proposal, pending
+# sign-off. A run that did not submit cannot be confidently wrong, and counting it would favour models that
+# fail to submit; the rate over N (all cases) is reported alongside (gate1_rules.md section 1, G1b).
 g1b_rate_threshold = 0.10
 # G1e: the judge "matches" OpsPilot if their accepted-precision gap is within this many percentage points.
 # Proposal, pending sign-off.
