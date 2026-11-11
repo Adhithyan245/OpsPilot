@@ -82,7 +82,11 @@ g1b_rate_threshold = 0.10
 # G1e: the judge "matches" OpsPilot if their accepted-precision gap is within this many percentage points.
 # Proposal, pending sign-off.
 g1e_margin_points = 5
-# Not set (no proposal yet): the G1f budget (Adhi's D6). See gate1_rules.md section 4.
+# G1f (gate1_rules.md section 4). Both are [TBD: team], with no proposal yet, so they are left unset; the Gate 1
+# report (python -m opspilot.eval.gate1_report) names them as "threshold unset" and cannot compute G1f until
+# they are set:
+# g1f_budget_usd = ...               # the budget in USD (plan: [NEEDS]); from Adhi's D6
+# g1f_planned_case_runs = ...        # case runs planned for the rest of the study, repeats included; from the run plan
 
 [success]
 # docs/eval/gate1_rules.md section 5. Proposals, pending sign-off.
