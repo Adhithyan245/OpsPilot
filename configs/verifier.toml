@@ -17,3 +17,70 @@
 opspilot = ["check1", "check2", "check3"]
 # The BARO-agreement filter has one check (verdict record rule 6).
 baro_filter = ["baro_agreement"]
+
+# ---------------------------------------------------------------------------------------------
+# BARO-agreement filter (task 1.6) and the single-source BARO ranking it reads.
+# Plan: docs/verifier/baro_filter_plan.md. Code: src/opspilot/verifier/baro.py, baro_filter.py.
+#
+# PROVISIONAL. Every value below is a DRAFT answer to Q7 (Rohit, 2026-11-09), pending team
+# confirmation. They are here, not in code, so the team can change any of them without a code
+# change, and so the config hash in every verdict record and ranker output tells results made
+# with different choices apart. The filter has no tuned thresholds.
+# Only the values the code implements are accepted; anything else stops the run (fail closed).
+[baro]
+# Q7b: single-source BARO on the store's simple_metrics table (kind K). Multi-source BARO is a
+# separate arm (docs/PROJECT_PLAN.md §2 lists "BARO, multi-source BARO" separately).
+source_table = "simple_metrics"
+# Q7c: RCAEval's own baro() from PyPI, called directly (not through RCAEval's `rca` wrapper,
+# which hides failures). The run refuses to start if the installed RCAEval version differs.
+package = "RCAEval"
+rcaeval_version = "1.12.0"
+implementation = "RCAEval.e2e.baro.baro"
+# Q7g: RCAEval's standard window, STANDARD_LENGTH = 20 minutes (RCAEval/agent/export.py),
+# applied as in RCAEval/agent/toolkit.py standard_metrics: the last (window_minutes*60/2) rows
+# before the inject time and the first (window_minutes*60/2) rows at or after it. Rows, not
+# seconds, exactly as RCAEval does it.
+window_minutes = 20
+# Q7h: BARO is given the inject time = cases.alert_ts (I6), the same time the agent's alert has.
+inject_time_source = "cases.alert_ts"
+# Input preparation, copied from RCAEval/agent/toolkit.py `metrics`: drop columns ending in
+# "_latency-50", replace +-inf with NaN, forward-fill then fill 0, rename "_latency-90" to
+# "_latency" (substring replace, as RCAEval does).
+drop_column_suffixes = ["_latency-50"]
+rename_substrings = { "_latency-90" = "_latency" }
+# Plan §3 step 6: re-sort BARO's output by (score descending, column name ascending), so the
+# ranking doesn't depend on column order (Python's sort is stable). Needed for replay.
+tie_break = "score_desc_name_asc"
+# Q7a: agreement = BARO's top-1 service equals the diagnosis's root_cause.service, exact string
+# match. top1_scope: the top-1 is the first service in BARO's service ranking that is a valid
+# service of the case ([baro.valid_services] below), i.e. rank 1 of the ranker output.
+agreement_rule = "top1_exact"
+top1_scope = "valid_services"
+# Q7d: database containers (ts-order-mongo, ...) are not folded into their service.
+fold_db_containers = false
+# Q7f: two or more different services tie on BARO's top score -> the check abstains.
+top_tie = "abstain"
+# Status -> verdict for the one-check baro_filter record. Draft router convention
+# (docs/verifier/check_definitions_draft.md: any fail -> reject, all pass -> accept, else
+# not sure). Q8 is still open.
+verdict_map = { pass = "accept", fail = "reject", abstain = "not_sure" }
+
+[baro.valid_services]
+# Which entities count as services, for the ranker output's `ranked` list and the filter's top-1.
+# valid_services(case) = cases.services - exclude[dataset] - non_service_entities.
+# exclude: a copy of Sonika's proposed configs/eval.toml [valid_services] exclude (D-7, Sonika's
+# proposal on sonika/harness 663182e, pending Pavani and team sign-off; not on dev). Kept equal
+# to hers so her harness's check "ranked == valid_services" holds.
+exclude = { RE2 = ["loadgenerator"], RE3 = [] }
+# The deny list in Sonika's schemas/ranker_output.v1.json v1.0.0 (sonika/week1, PR #4, not on
+# dev): these names may never appear in a ranker record. Since store v1.1.0 most are already out
+# of cases.services (docs/data/STORE_SCHEMA.md, I10); here they are a safety net.
+non_service_entities = ["ts", "front", "session", "queue", "loadgenerator"]
+
+# A copy of configs/ingest.toml [systems.service_aliases] (Pavani's), so our config hash covers
+# the alias (decision D-6b, docs/verifier/mmbaro_inputs.md §4). The BARO wrappers refuse to run if
+# this copy differs from what ingestion loads (opspilot.ingest.config.SERVICE_ALIASES).
+# Single-source BARO reads simple_metrics, which gets no alias, so for the filter this only pins
+# the alias; multi-source BARO's trace columns use it (D-6).
+[service_aliases]
+OB = { frontendservice = "frontend" }

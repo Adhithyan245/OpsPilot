@@ -1,9 +1,11 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-10. Branches:
+**Last updated:** 2026-11-10 (BARO filter built). Branches:
 - `rohit/verdict-config-hash`: merged into dev as PR [Adhithyan245/OpsPilot#5](https://github.com/Adhithyan245/OpsPilot/pull/5) (`5a74e9b`). Done.
-- `rohit/baro-filter`: the BARO-agreement filter plan, `docs/verifier/baro_filter_plan.md`. Rebased on `origin/dev` (after PR #3) and in a **draft** PR into dev.
-- `rohit/mmbaro-inputs`: `docs/verifier/mmbaro_inputs.md`, in **draft** PR [Adhithyan245/OpsPilot#7](https://github.com/Adhithyan245/OpsPilot/pull/7) into dev. Its README row conflicts with PR #6's; whichever merges second keeps both rows.
+- `rohit/baro-filter-impl` (**new, 2026-11-10**): the BARO-agreement filter **built for one case** (task 1.6), in a PR into dev with **Sonika** requested as reviewer. Branched from `origin/dev` (`79c45c3`); its first commit is the clean squashed plan commit `dfeb258` cherry-picked from `rohit/baro-filter` (no raw case folder name in it). It **supersedes draft PR [Adhithyan245/OpsPilot#6](https://github.com/Adhithyan245/OpsPilot/pull/6)**, which is closed with a link to the new PR and a note that Pavani's two comments there (the raw folder name, the stale "series not ingested" line) were addressed.
+- `rohit/baro-filter`: the plan only (PR #6, closed as superseded). Squashed and force-pushed 2026-11-10 (`dfeb258`) to drop a raw case folder name Pavani flagged. Keep the branch; nothing new goes on it.
+- `rohit/mmbaro-inputs`: merged into dev as PR [Adhithyan245/OpsPilot#7](https://github.com/Adhithyan245/OpsPilot/pull/7) (`79c45c3`). Done.
+- `rohit/config-hash-followups` (PR [Adhithyan245/OpsPilot#8](https://github.com/Adhithyan245/OpsPilot/pull/8)) and `rohit/mmbaro-d6-notes` (PR [Adhithyan245/OpsPilot#9](https://github.com/Adhithyan245/OpsPilot/pull/9)): open. Both touch this handoff, and #8 the fixture hashes, so expect conflicts with the BARO filter PR; whichever merges later keeps both sides.
 - `rohit/verdict-schema-v1.1`: merged into dev as PR [Adhithyan245/OpsPilot#3](https://github.com/Adhithyan245/OpsPilot/pull/3). Done.
 
 Read this first if you are picking up the verifier work. The technical map of everything the
@@ -23,8 +25,8 @@ verifier depends on is [verifier_interfaces.md](verifier_interfaces.md).
 | Config-hash check (Sonika's PR #3 follow-up 1) | **On dev:** PR #5, approved by Sonika, merged 2026-11-10 (`5a74e9b`). Her three non-blocking follow-ups are under Open issues. Validator rule 10: `versions.verifier_config_sha256` must equal `config_hash()` of the config the record is validated against; an all-zero or mismatched hash fails. Tests in `tests/test_verdict_record.py` (all-zero, mismatched, fixtures carry the committed hash). No schema change: the JSON Schema already required 64 hex chars, so v1.1.0 stays |
 | Joinable fixture set for the harness | **Done, hand-made:** two agent runs, one judge run and three verdict records for `re2-tt-004`, consistent with each other and checked by tests. Placeholder IDs; illustrative results |
 | Checks 1–3 prototype (task 1.6) | Not started. Blocked on the definitions (Q1–Q3) |
-| BARO-agreement filter (task 1.6) | **Planned, no code:** `docs/verifier/baro_filter_plan.md` on `rohit/baro-filter` (2026-11-09), in a **draft PR into dev** (plan doc, one README line, the Q7 row). Q7 has **DRAFT answers pending team confirmation**: agreement = BARO top-1 service equals `root_cause.service`; single-source BARO on `simple_metrics`; implementation `RCAEval.e2e.baro.baro` from PyPI `RCAEval==1.12.0`. Checked: runs offline with no paid calls, ~0.2 s per case on `re2-tt-004`, store-fed scores identical to the raw zip CSV. Full ranking saved per case. **Pilot (task 1.7) blocked until the team signs off D4** (reserved dev groups; rule V4) |
-| Sonika's BARO ranker format (`schemas/ranker_output.v1.json`, `sonika/week1`) | **Reviewed 2026-11-09, reply drafted, not sent yet.** Requests: provenance (RCAEval version, run ID), a rule for services BARO can't score, `onset_ts` always null for `baro` (fix the example), scores for `baro_multisource` (`mmbaro` returns none), optional error reason. Her files unchanged |
+| BARO-agreement filter (task 1.6) | **Built for one case, in a PR from `rohit/baro-filter-impl`** (2026-11-10). `src/opspilot/verifier/baro.py` (BARO ranking, saved ranking, ranker output), `baro_filter.py` (`baro_agreement` check → `baro_filter` verdict record v1.1.0), CLI `python -m opspilot.verifier baro`, `tests/test_baro_filter.py`. **Every choice is PROVISIONAL and in `configs/verifier.toml`** (`[baro]`, `[baro.valid_services]`, `[service_aliases]`): Q7 (a)–(c), the window, tie-break, top-tie rule, DB folding, verdict map, valid-service rule, alias copy. Run on **`re2-tt-004` only**, with hand-made diagnoses: correct → pass/accept, wrong_service → fail/reject. Details and departures from the plan: [baro_filter_plan.md §0](baro_filter_plan.md#0-what-was-built-2026-11-10). **Pilot (task 1.7) and any multi-case run blocked until D4 is signed off** (rule V4) |
+| Sonika's BARO ranker format (`schemas/ranker_output.v1.json`, `sonika/week1`, PR #4, **not on dev**) | **Produced** for `re2-tt-004` (`data/baro/<hash12>/re2-tt-004.ranker_output.json`). Follows her v1.0.0 exactly; validated against her schema on both `sonika/week1` and `sonika/harness` and through her `ranker_rows` adapter (from a read-only export in a scratch folder; nothing of hers is imported or committed here). The schema test in `tests/test_baro_filter.py` **skips on dev** until her schema is there. Unscored services are `score: null` at the end of `ranked`, because her schema requires it; **her preference for a separate `unscored` list is an open point for her** (see Open issues). My 2026-11-09 review reply: not sent yet |
 | Multi-source BARO inputs (Must-tier arm; sync agenda item 43) | **Written up 2026-11-09:** [mmbaro_inputs.md](mmbaro_inputs.md), from reading RCAEval 1.12.0 (`baro.py`, plus `main.py` at tag 1.12.0) and inspecting `re2-tt-004` only. `mmbaro` reads `simple_metrics.csv`, `logts.csv`, `tracets_err.csv`, `tracets_lat.csv`. **RE3 has none of the three series files** (all 90 cases; our zips match Zenodo), so upstream `mmbaro` can't run on RE3 (decision D-1). **Store side done:** Pavani added the tables in store v1.1.0 (`b0a13c9`); on re2-tt-004 they rebuild all four inputs exactly (checked 2026-11-10). Option A (keep scores, verify against upstream order) proposed for the ranker output. **`mmbaro` itself not run** (running the downloaded package was blocked in the session) |
 | Checks 4, 5, 7, router, audit/replay (tasks 2.1–2.4) | Not started (Stage 2, after Gate 1) |
 
@@ -39,7 +41,7 @@ verifier depends on is [verifier_interfaces.md](verifier_interfaces.md).
   verdict-record v1.1.0, merged 2026-11-09 23:41 UTC (`1fb9587`) by RohitAradhya247. **It was merged
   before any approving review**; Sonika approved on GitHub afterwards (23:47 UTC). Her approval is on
   record, but for rule 8 future PRs wait for the approval before merging.
-- **Not on dev yet:** the BARO filter plan (draft PR #6 from `rohit/baro-filter`) and the mmbaro
+- **Not on dev yet:** the BARO-agreement filter (plan + code, PR from `rohit/baro-filter-impl`; supersedes draft PR #6), PR #8 (config-hash follow-ups) and PR #9 (D-6 notes). `router/` and `audit/` are still empty `__init__.py` files.
   inputs doc (draft PR #7 from `rohit/mmbaro-inputs`). The config-hash check is on dev (PR #5). `router/` and `audit/` are still empty `__init__.py` files.
 
 **Review process.** CLAUDE.md §7 rule 8: every merge is reviewed by one other team member. Rohit's
@@ -63,10 +65,18 @@ New on dev since the last handoff (2026-11-09):
 ```bash
 git config core.hooksPath .githooks
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]" && pytest -q
+pip install -e ".[dev,baro]" && pytest -q     # the baro extra pulls RCAEval==1.12.0 + scikit-learn
 # Ingest one dev case from the RCAEval zips (free, ~10 s). Zips are in ~/Downloads on Rohit's machine.
 OPSPILOT_RAW_DIR=~/Downloads python -m opspilot.ingest ingest --case-id re2-tt-004 --workers 1
+# BARO ranking + ranker output + BARO-agreement verdict for ONE dev case (free, ~1 s):
+python -m opspilot.verifier baro --case re2-tt-004 \
+    --diagnosis tests/fixtures/verifier/re2-tt-004.correct.json --run-id handmade-correct --model-id handmade-fixture
+# or from an agent run record: --run <agent_run.json> [--previous-run-id <id> for attempt > 1]
+# Outputs: data/baro/<config_sha256[:12]>/ (git-ignored)
 ```
+
+The BARO CLI takes exactly one `--case`. Don't loop it over cases: multi-case runs wait for D4 and
+Sonika's `load_reserved_case_ids()` (rule V4).
 
 Exploring the evidence (free) and getting a diagnosis (paid) are covered in sections 2 and 4 of
 [verifier_interfaces.md](verifier_interfaces.md). Use dev cases only. `re2-tt-001` is a **test**
@@ -77,7 +87,8 @@ case: don't use it.
 | Interface | State | Used by |
 |---|---|---|
 | Verdict record | **v1.0.0 on dev; v1.1.0 in draft PR.** `schemas/verdict_record.v1.json`; `opspilot.verifier.record.VerdictRecord` and `validate_verdict_record`; doc [VERDICT_RECORD.md](VERDICT_RECORD.md). v1.1.0 fields (`checks` = every check configured for the arm): `arm` (`opspilot` / `baro_filter`), optional `variant` (e.g. `baro_onset`), `diagnosis` (`run_id`, `attempt`, `model_id`, `previous_run_id`), `verdict`, `score` (pass count), `checks` (incl. `baro_agreement` for the filter), `missing_evidence` union, `router` (`action`, `feedback`), `versions` (incl. config hash), `produced_at`. **One record per attempt** | Sonika |
-| `configs/verifier.toml` (file name confirmed by Rohit, settles Q11's name part) | **Holds `[checks]` only** (on PR #3): the checks each arm lists, `opspilot = check1–3` (Stage 1, task 1.6), `baro_filter = baro_agreement`. No thresholds yet (task 2.9). Its parsed-content SHA-256 goes into every verdict record; current hash `56fcc0fa…` | Sonika (via the hash) |
+| `configs/verifier.toml` (file name confirmed by Rohit, settles Q11's name part) | `[checks]` (PR #3) plus, on the BARO filter PR, **`[baro]`, `[baro.valid_services]` and `[service_aliases]`**, all provisional with source comments. No tuned thresholds yet (task 2.9). Its parsed-content SHA-256 goes into every verdict record and ranker output; **hash on the BARO filter branch `212e174a…`** (dev: `56fcc0fa…`). The hand-made fixtures carry the new hash | Sonika (via the hash) |
+| BARO ranker output (producer; format is Sonika's) | `opspilot.verifier.baro.to_ranker_output`, her `ranker_output.v1.json` v1.0.0. `ranker_version` = `opspilot.verifier.baro.RANKER_VERSION` (`0.1.0`); `run_id` = `baro-<case_id>-<config hash[:12]>` | Sonika |
 
 Verdict-record design decisions (Rohit, 2026-11-08): `pydantic>=2` added to `pyproject.toml`
 (was only a transitive dependency of `anthropic`, which allows v1; **flag in the PR**, shared file);
@@ -115,8 +126,13 @@ store or run with `OPSPILOT_STORE_DIR` pointing at an empty folder.
   it end to end on the joinable set and use `score` for ordering. Once the config-hash PR merges,
   `validate_verdict_record` also rejects a record whose config hash doesn't match.
 - **Adhi and Pavani** can read the verifier's interface map and check-definitions draft on dev.
+- **Sonika** (once the BARO filter PR merges) can read real `baro_filter` verdict records and a real
+  `baro` ranker output for `re2-tt-004`, and test her ranker adapter and the BARO arm's AC@k on it.
 
 Messages to send now:
+
+- **To Sonika (BARO filter PR, reviewer):** "The BARO-agreement filter is in the PR from rohit/baro-filter-impl, and you're requested as reviewer. Run on re2-tt-004 only (no other case until D4 is signed off). It writes a baro_filter verdict record (v1.1.0, one baro_agreement check) and BARO's full ranking in your ranker_output v1.0.0 format. The output passes your schema on sonika/week1 and on sonika/harness, and your ranker_rows adapter accepts it (68 services, none unscored). Every choice is provisional and in configs/verifier.toml. Valid services copy your D-7 proposal (exclude RE2 = [loadgenerator]) plus your schema's deny list, so ranked always equals your valid_services. Open points for you: (1) unscored services: your schema still requires them in ranked with score null, so that's what I write; you mentioned preferring a separate `unscored` list with ranked holding scored services only. If you change the schema I'll switch (only to_ranker_output changes). (2) Agent runs that didn't submit get no baro_filter record; how should the harness count them? (3) Your schema is on PR #4, not on dev, so the schema test skips on dev until it merges. (4) The config hash changes to 212e174a… (fixtures updated)."
+- **To the team (Q7):** "The BARO-agreement filter is built with the Q7 draft answers as provisional settings in configs/verifier.toml: top-1 exact match, single-source BARO, RCAEval 1.12.0, ±10 min window, ties at the top abstain, no DB-container folding. Changing any of them is a config edit, not code, and the config hash keeps the results apart. Still needs your confirmation before the pilot (task 1.7), which also waits for D4."
 
 - **To Sonika (config-hash PR):** "Follow-up 1 is in the PR from rohit/verdict-config-hash, and you're requested as reviewer. validate_verdict_record now checks versions.verifier_config_sha256 against config_hash() of the config it validates with (rule 10), so an all-zero or mismatched hash fails, even when the [checks] lists match. Tests cover both cases. 2 (replay directory) goes in with task 2.4; 3 (rfc3339-validator) once Adhi's test fix is on dev. Also: PR #3 was merged before your review; sorry, I'll wait for your approval next time."
 
@@ -133,6 +149,18 @@ Messages to send now:
 - **To the team:** "Recorded decision: PROJECT_PLAN.md and TEAM_PLAN.md are the source of truth for the verifier's checks, the BARO-agreement filter and the router. The proposal PDF is background only. The plan only names checks 1, 2, 3, 5 and 7; we need definitions before task 1.6 (list in docs/verifier/verifier_interfaces.md §6A). Also, PROJECT_PLAN.md still lists OpenRCA 2.0 although D1 cut it."
 
 ## Open issues
+
+- **BARO filter PR (2026-11-10), open points:**
+  - **Unscored services in the ranker output.** Sonika prefers a separate `unscored` list with `ranked` holding scored services only. Her schema (`sonika/week1` `1f5d2e3`) still requires every valid service in `ranked`, with `score: null` last, and forbids extra top-level fields, so the build follows the schema. If she changes it, only `to_ranker_output` changes (and `RANKER_VERSION`).
+  - **Her schema isn't on dev** (PR #4). The conformance test skips on dev. Re-check once it merges, and against any later version.
+  - **Valid services copy her unmerged D-7 proposal** (`configs/eval.toml` on `sonika/harness`). If D-7 changes, update `[baro.valid_services]` to match.
+  - **CI doesn't install the `baro` extra** (`.github/workflows/tests.yml` installs `.[dev]` only), so the tests that call RCAEval skip in CI; the pure-logic tests still run. Adding `,baro` there is a team decision (the workflow isn't mine).
+  - **Tie groups: 7, not 10.** The plan said `re2-tt-004` has 10 tied-score groups; with exact equality there are 7. Also 12 score pairs differ only in float rounding and are ordered by score, so a different numpy or sklearn build could swap them: a replay risk. Pin versions.
+  - **No golden raw-zip test.** It would need `ingest.catalog.load_catalog()`, which parses every folder name in the zip, test cases included (rule 7.1). Equality was checked once, on 2026-11-09.
+  - **Non-submitted agent runs** get no `baro_filter` record. How the harness counts them is open for Sonika.
+  - **The filter accepts a diagnosis that cites a nonexistent evidence ID** (`agent_run.a1`, root cause `ts-order-service`). That's expected: the filter only compares the top-1 service, and citation checks are OpsPilot's job (check 1). Worth keeping as a concrete example for the core-question comparison.
+- **Raw folder name in old PR #6 commits (2026-11-10).** The pre-squash commits of `rohit/baro-filter` (`459f6d2`, `b2e444f`, `1bc3ce3`) named a raw case folder. They're gone from the branch, but GitHub keeps force-pushed commits reachable by SHA. Removing them for good needs GitHub Support. A local backup branch `backup/baro-filter-pre-squash` exists on Rohit's machine; delete it once the squash is confirmed. The new branch carries only `dfeb258`.
+- **`labels/dev_labels.csv` raw folder-path column:** Pavani is keeping it (`raw_key`; same format as the sealed test file, ignored by Sonika's harness). Closed.
 
 The questions for Rohit (Q1–Q11) and the plan-vs-code findings (I1–I12) are in
 [verifier_interfaces.md §6](verifier_interfaces.md#6-missing-unclear-or-inconsistent). The ones that block the next tasks:
@@ -178,9 +206,9 @@ team agreement.
 
 ## Next step
 
-1. No paid runs from Rohit (2026-11-08); per D3 they run on Pavani's machine. Get the Gate 0 run record for `re2-tt-004` from Pavani and add it next to the hand-made fixtures.
-2. Take [check_definitions_draft.md](check_definitions_draft.md) to the team for confirmation (it also covers Q1–Q6 and the check-3 symptom-onset question). Get answers to Q7–Q9.
-3. Config-hash PR: send Sonika the message above; merge only after her approval on GitHub. After Adhi's date-time fix is on dev, add `rfc3339-validator` to `pyproject.toml` in a small follow-up PR (her follow-up 3).
-4. Prototype checks 1 and 3 on the fixtures (TP week 1), emitting verdict records, then check 2 and the BARO-agreement filter (task 1.6). Every record lists check1–3 (rule 9).
-5. Multi-source BARO: send Pavani the message above; take D-1, D-2 and D-7 from mmbaro_inputs.md §6 to the sync. In PR #6, replace the five-name filter with `cases.services` membership (see Open issues, I10), once D-7 says what happens to `loadgenerator`. Then run upstream `mmbaro` once on re2-tt-004 (single case, no paid calls; needs approval to run the package) to confirm §2.4 and the option-A order check.
-6. BARO filter: send Sonika the ranker-format review and the team the Q7 message. The pilot (task 1.7) waits for the D4 sign-off and the reserved draw (V4). The multi-case BARO and filter CLIs (baro_filter_plan.md §7 step 5) also wait for Sonika's `load_reserved_case_ids()` on dev, and must call it first. Once Q7 and the ranker format are settled, build per baro_filter_plan.md §7 (flag the `pyproject.toml` extra in that PR) and write ranker output in her format.
+1. **BARO filter PR:** wait for Sonika's review and approval on GitHub before merging (rule 8). Send her and the team the messages above.
+2. Get Q7 confirmed by the team. Changing any answer means editing `configs/verifier.toml` and re-running the one case. The pilot (task 1.7) waits for D4 sign-off, then the reserved draw, then Sonika's `load_reserved_case_ids()` on dev. Only then add a multi-case BARO command, which calls it first and raises on any reserved case.
+3. No paid runs from Rohit (2026-11-08); per D3 they run on Pavani's machine. Get the Gate 0 run record for `re2-tt-004` from Pavani and run the filter on it (`--run`), next to the hand-made fixtures.
+4. Take [check_definitions_draft.md](check_definitions_draft.md) to the team for confirmation (Q1–Q6). Then prototype checks 1–3 (task 1.6); every record lists check1–3 (rule 9).
+5. Multi-source BARO: take D-1, D-2 and D-7 from mmbaro_inputs.md §6 to the sync. Its wrapper can reuse `[service_aliases]` and `[baro.valid_services]` from this PR.
+6. After Adhi's date-time fix is on dev, add `rfc3339-validator` to `pyproject.toml` (Sonika's follow-up 3).

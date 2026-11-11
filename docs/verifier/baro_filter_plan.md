@@ -1,8 +1,64 @@
 # BARO-agreement filter (task 1.6): plan
 
 **Owner:** Rohit. **Written:** 2026-11-09, on branch `rohit/baro-filter` (from `origin/dev` at `06089c1`).
-**Status: PLAN ONLY. No code yet.** The answers to Q7 below are a **DRAFT pending team
-confirmation**, proposed by Rohit on 2026-11-09. Nothing here is decided until the team confirms it.
+**Status (2026-11-10): BUILT for one case, on `rohit/baro-filter-impl`.** The answers to Q7 below
+are still a **DRAFT pending team confirmation**, proposed by Rohit on 2026-11-09. Nothing here is
+decided until the team confirms it. Every choice is in `configs/verifier.toml` (`[baro]`,
+`[baro.valid_services]`, `[service_aliases]`), so the team can change any of them with no code
+change. See §0 for what was built and where it departs from the rest of this page.
+
+## 0. What was built (2026-11-10)
+
+| Piece | Where |
+|---|---|
+| Settings (all PROVISIONAL, each with its source) | `configs/verifier.toml [baro]`, `[baro.valid_services]`, `[service_aliases]` |
+| BARO ranking for one case (§3), saved ranking (§6), ranker output in Sonika's format | `src/opspilot/verifier/baro.py` |
+| `baro_agreement` check and the `baro_filter` verdict record (§5) | `src/opspilot/verifier/baro_filter.py` |
+| CLI, one case per call | `python -m opspilot.verifier baro --case <dev case> [--run <agent run> \| --diagnosis <file> --run-id .. --model-id ..]` |
+| Tests | `tests/test_baro_filter.py` |
+| Dependency | `pyproject.toml` extra `baro` (`RCAEval==1.12.0`, `scikit-learn`, `requests`, `tqdm`) |
+
+**Run on `re2-tt-004` only** (dev; rule V4: nothing multi-case until D4 is signed off and Sonika's
+`load_reserved_case_ids()` is on dev). The CLI takes exactly one `--case`, and `run_baro` refuses a
+list. Outputs go to `data/baro/<config_sha256[:12]>/` (git-ignored). With the hand-made fixtures:
+BARO's top-1 valid service is `ts-order-service` (`ts-order-service_diskio`, score ≈ 535,239),
+so `re2-tt-004.correct.json` → `pass` / `accept` and `re2-tt-004.wrong_service.json`
+(`ts-route-service`, BARO rank 22) → `fail` / `reject`. These come from hand-made diagnoses, not agent
+output. 287 columns ranked, 600 + 600 window rows, 68 services, all 68 valid. A second run gives
+identical output apart from `produced_at`. About 1.2 s end to end, including imports.
+
+**Where the build departs from the rest of this page:**
+
+- **Valid services, not five hard-coded names.** §1 (a) and §5 say "remove `ts, front, session,
+  queue, loadgenerator`". The build uses `valid_services = cases.services − exclude[dataset] −
+  non_service_entities` (`[baro.valid_services]`). `exclude` copies Sonika's proposed
+  `configs/eval.toml [valid_services]` (D-7, on `sonika/harness` `663182e`, not on dev:
+  `RE2 = ["loadgenerator"]`, `RE3 = []`). `non_service_entities` is the deny list in her
+  `ranker_output.v1.json`. The filter's top-1 is the first BARO service in that set, which is rank 1
+  of the ranker output. Since store v1.1.0, `cases.services` already leaves out `network_group`
+  entities (I10).
+- **Ranker output in Sonika's format, unscored services as `score: null`.** Her
+  `schemas/ranker_output.v1.json` (`sonika/week1` `1f5d2e3`, last changed `9aa4707`, PR #4, not on
+  dev) requires every valid service in `ranked`, with unscored ones last in name order, and
+  `additionalProperties: false` leaves no room for a separate list. A separate `unscored` list with
+  `ranked` holding scored services only was discussed with Sonika; it is an **open point for her**.
+  Switching would change only `to_ranker_output`, because the saved ranking keeps everything.
+  The real output passes both of her schema versions and her `ranker_rows` adapter (checked from a
+  read-only export of `sonika/harness`; her code isn't imported here).
+- **No golden test against the raw zip.** §7 step 6 planned one. Finding the case's folder needs
+  `ingest.catalog.load_catalog()`, which parses every folder name in the zip, test cases included,
+  and folder names encode the root cause (CLAUDE.md rule 7.1). The equality was checked once on
+  2026-11-09 (§3); the store-backed test checks the same numbers instead.
+- **Tie groups.** `ties` lists groups of columns with exactly equal scores: **7** on `re2-tt-004`
+  (largest: 24 columns at 1.0). §3 below says 10; I can't reproduce 10 with exact equality and
+  haven't found what the 2026-11-09 count used. Separately, 12 pairs of scores differ only in
+  float rounding (e.g. `5.000000000001261` vs `4.999999999999685`). They are ordered by score,
+  not name, so a different numpy or sklearn build could swap them. That's a replay risk to keep in
+  mind: pin versions, compare replays.
+- **Non-submitted runs** get no record (`record_from_agent_run` refuses them). How the harness
+  counts them is still open for Sonika.
+- **Evidence IDs** are looked up when the ranking is made, not by the check: each service's peak
+  reading in its best column (`peak_evidence_id`, null when that reading was a forward-filled gap).
 
 What the plans say about the filter is collected in [verifier_interfaces.md §5](verifier_interfaces.md#5-definitions-from-the-plans):
 it is a Must-tier arm (PP §2), compared against OpsPilot in the core question (PP §1), built in
@@ -96,7 +152,7 @@ difference 0.0)**.
 
 **Tie order.** The column order differed from rank 135 onward. Cause: Python's `sorted` is
 stable, so tied scores keep the input column order, which differs between the raw CSV and our pivot.
-`re2-tt-004` has 10 tied-score groups (the largest has 24 columns at score 1.0). After step 6's
+`re2-tt-004` has 10 tied-score groups (the build finds 7 groups with exactly equal scores; see §0) (the largest has 24 columns at score 1.0). After step 6's
 tie-break, the two rankings are identical. Step 6 makes the ranking independent of column order,
 which replay (PP §8) needs.
 
@@ -133,7 +189,8 @@ Against verdict record **v1.0.0** (on dev, PR #2, [VERDICT_RECORD.md](VERDICT_RE
 `baro_filter` record holds exactly one check, `baro_agreement` (validator rule 6).
 
 Let `top1` = the first service in BARO's service ranking after removing `ts, front, session, queue,
-loadgenerator`.
+loadgenerator`. **As built (§0):** the first service in BARO's ranking that is a valid service of the
+case (`[baro.valid_services]`), i.e. rank 1 of the ranker output.
 
 | Situation | `status` | `verdict` (DRAFT) | `missing_evidence` |
 |---|---|---|---|
@@ -158,8 +215,8 @@ Other fields:
 | `diagnosis` | `run_id`, `attempt`, `model_id` from the agent run record. Only `status == "submitted"` runs have a diagnosis. **Open (for Sonika):** whether a non-submitted run gets no record or the harness counts it some other way |
 | `reason` | e.g. `"BARO top-1 service ts-order-service (column ts-order-service_diskio, score 535238.74); diagnosis root_cause.service ts-order-service"` |
 | `evidence_ids_used` | **DRAFT:** the `K` evidence ID of the peak reading (the max-z row) of BARO's top column, plus the same for the diagnosed service's best column when that's a different service. Found by looking up `(entity, metric, ts)` in `simple_metrics`; `_latency` maps back to `latency-90`. Small, replayable, and in the case (rule 2). Listing every `K` row BARO read (~500k) isn't practical |
-| `score` | `null` in v1.0.0. **v1.1.0 (on dev, merged in PR #3):** the pass count, so 1 for pass, 0 otherwise |
-| `retries` | `[]` (v1.0.0). In v1.1.0: `router = {"action": "final", "feedback": null}`. The filter has no retry loop |
+| `score` | v1.1.0 (on dev, PR #3): the pass count, so 1 for pass, 0 otherwise |
+| `router` | v1.1.0: `{"action": "final", "feedback": null}`. The filter has no retry loop |
 | `versions` | `current_versions(diagnosis_schema_version)`. See below for the BARO version |
 
 **BARO's version in the record.** The verdict record has no field for the RCAEval version or the
@@ -170,7 +227,7 @@ rule 0.3): `implementation = "RCAEval.e2e.baro.baro"`, `rcaeval_version = "1.12.
 `window_minutes = 20` (RCAEval `STANDARD_LENGTH`), `network_only_entities` (STORE_SCHEMA, I10),
 `tie_break = "score_desc_column_asc"`. No tuned thresholds: the filter has none.
 
-**Example (not a result, one dev case).** On `re2-tt-004`, BARO's top-1 is `ts-order-service`
+**Example (not a result, one dev case; confirmed by the build, §0).** On `re2-tt-004`, BARO's top-1 is `ts-order-service`
 (column `ts-order-service_diskio`, score ≈ 535,239; next is `ts-contacts-service_latency` at
 ≈ 95.5). No network-only entity is in this case's `simple_metrics` at all. The hand-made fixture
 `re2-tt-004.correct.json` would `pass` and `re2-tt-004.wrong_service.json` (`ts-route-service`)
@@ -213,7 +270,7 @@ differ; we wait for hers.
 
 ---
 
-## 7. Build plan (task 1.6, after the team confirms Q7)
+## 7. Build plan (task 1.6; built 2026-11-10 with provisional Q7 answers, see §0)
 
 1. `pyproject.toml`: optional extra `baro = ["RCAEval==1.12.0", "scikit-learn", "requests", "tqdm"]`
    (shared file: flag in the PR). CI installs the extra.
