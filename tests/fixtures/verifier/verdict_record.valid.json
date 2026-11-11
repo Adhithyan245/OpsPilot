@@ -56,7 +56,7 @@
   "versions": {
     "verifier_version": "0.1.0",
     "verifier_config_sha256": "b45e825975be72f04842521374cf86a0dde0809570c1bba649de1ea079fd8ef8",
-    "store_schema_version": "1.0.0",
+    "store_schema_version": "1.2.0",
     "diagnosis_schema_version": "1.0.0"
   },
   "produced_at": "2026-11-08T12:00:00+00:00"
