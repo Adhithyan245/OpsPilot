@@ -94,6 +94,46 @@ record's "missing evidence" field (TP §3).
 | **Open** | Q4: (a) the per-hop anomaly test; (b) whether `entry_call` counts (Train Ticket's untraced gateway); (c) shared-host exclusion; (d) Sock Shop handling. Also: should the verifier only judge the agent's path, or search for its own when none is claimed? This draft only judges the claimed path. |
 | **Fixtures** | `correct`: path `[ts-order-service, ts-ui-dashboard]`; `E/64` is `entry_call` `ts-ui-dashboard → ts-order-service`, so the result depends on Q4(b) and on whether `ts-ui-dashboard` is anomalous. `wrong_service`: path `[ts-route-service, ts-travel-service, ts-ui-dashboard]` has real edges (`E/46` call, `E/67` entry_call), so it should fail on the every-hop-anomalous part (ts-route-service), not on the edges. This is the case the random-service control is for. |
 
+### Check 4 as built (2026-11-11, PRE-GATE-1 PROTOTYPE, provisional)
+
+Built on `rohit/check4`: `src/opspilot/verifier/check4.py`, tests in `tests/test_check4.py`, rules in
+`configs/verifier.toml [check4]` and the shared `[onset]` table. **Task 2.1 is Stage 2, after Gate 1
+in the plan; this is an early prototype built at Rohit's request, and rule G1c may reorder or change
+it.** The definition above is still a DRAFT. Provisional choices (Rohit, 2026-11-11):
+
+| Rule | As built |
+|---|---|
+| Applicability | **abstain, not applicable** (no missing evidence) when `cases.has_traces = false` (all Sock Shop), or when the root cause **is** the symptom service (`same_service`; Adhi's PR #16 review, point 1; same as check 3). A case missing from the store **abstains** with missing evidence (point 4) |
+| Which paths | only **full** path claims are judged: `path[0]` = `root_cause.service` and `path[-1]` = `cases.symptom_service`. A partial path (another start or end) is **context**: noted in the reason, never a failure on its own; several full paths are each judged (Adhi's point 5). No full path → **abstain** with missing evidence. Whether a path claim is *required* (point 2) is open, for the sync |
+| Direction | each hop (a, b) needs a `call_graph` edge `src = b`, `dst = a` (I1: the path walks dst → src), else **fail** |
+| Edge types | `call` and `entry_call` count (Q4b answered provisionally: yes); `shared_host` never counts (Q4c), and the config refuses it |
+| Every hop anomalous | each service on the path must show an onset on one of its **latency or error** signals (`[check4] hop_signals`, the same idea as check 3's `symptom_signals`; names as observed on Train Ticket RE2). The root-cause hop may also use the signals named in the diagnosis's anomaly claims about it (`root_cause_claimed_signals = true`). Data for those signals but no onset → **fail**; no baselined series of them → **abstain**. Changed 2026-11-11 from "any baselined metric", on principle (a propagating fault shows as latency/errors along the call path), not tuned on any case |
+| Anomaly rule | the shared `[onset]` settings of checks 2–3: robust z > 3.5 (MAD × 1.4826); if MAD = 0, the p05–p95 band ± 0.5 × width; if the band is empty, any change from the median; 5 consecutive points; searched from **`onset_search_start = "alert_ts - 15 s"`** (alert_ts is the injection time, so nothing before it can be the fault; changed 2026-11-11 from `baseline_end` = alert − 30 s) to `alert_ts` + 600 s. Run by a **stand-in** (`check4_onset_standin.py`) behind `check4.hop_onset`, **aligned on 2026-11-11 with `onset.py`'s PR #15 fixes**: a run that starts at the window's first point is **cut off** and counts as missing evidence, not an onset; points are taken in (ts, seq) order; a NULL or non-finite baseline statistic is missing evidence; `mad_scale` and `robust_z_k` must be > 0. A hop with no real onset but a cut-off or unusable signal **abstains** instead of failing. **Follow-up after PR #15 merges:** point `hop_onset` at `onset.scan_signals` and delete the stand-in (Adhi's point 3). The `[onset]` block is identical to the one on `rohit/check2-3`, and on `re2-tt-004` the stand-in gives the same onsets, signals and evidence IDs as the shared detector for the four services on the fixture paths (checked 2026-11-11, after both changes) |
+
+**Results on `re2-tt-004` (hand-made fixtures; nothing tuned on this case), after the two changes:**
+`correct` → pass (`ts-order-service` and `ts-ui-dashboard`, `istio-latency-99` onsets at 04:47:46).
+`wrong_service` → **still pass**: its edges `E/46`, `E/67` and endpoints are real, and every service
+on its path shows a latency onset (`ts-route-service` `istio-latency-50` at 04:48:52,
+`ts-travel-service` `istio-latency-99` at 04:48:49).
+
+**Re-run 2026-11-11 after the PR #16 review fixes (cut-off rule etc.; nothing tuned):** both
+fixtures **still pass**. On the correct path, `istio-latency-99` is now **cut off** for
+`ts-order-service` and `ts-ui-dashboard` (anomalous from the window's first point, 04:47:46), so it no
+longer counts; other judged signals have real onsets: `ts-order-service`'s claimed
+`container-fs-writes-bytes-total` at 04:48:06, `ts-ui-dashboard`'s `istio-latency-95` at 04:49:42.
+wrong_service is unchanged (`ts-route-service` `istio-latency-50` at 04:48:52, `ts-travel-service`
+`istio-latency-99` at 04:48:49, `ts-ui-dashboard` as above). PR #15's `onset.py` gives identical onsets,
+evidence IDs and cut-off signals for all four services.
+
+**Vacuous-path finding (for task 3.4, recorded 2026-11-11, not tuned further).** On this case
+the per-hop anomaly test does not separate the hand-made wrong path from the right one: during the
+fault, latency rises across many Train Ticket services, including services off the true path, so
+any real call path ending at the symptom tends to have an onset on every hop. This is the plan's
+"path check vacuous" risk (PP §7, trigger "random wrong services pass > `[NEEDS]`"); task 3.4's
+random-wrong-service control measures it on held-out data. One case, hand-made diagnoses: an
+observation, not a rate. Also noted: both services on the correct path have their onset at
+04:47:46, the first point of the search window, so their anomalous run may have started earlier.
+
 ## Check 5: fault signature match
 
 | | |

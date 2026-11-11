@@ -150,13 +150,13 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check3 | symptom_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | 15 | Symptom onset = earliest onset over these metrics of the symptom service |
 | verifier.toml | check3 | clock_skew_margin_s | `15` | number | 15 | Pass if the root-cause onset is no later than the symptom onset plus this |
 | verifier.toml | check3 | same_service | `"abstain"` | behaviour | 15 | Root cause = symptom service: not applicable (abstain, no missing evidence) |
-| verifier.toml | check4 | edge_types | `["call", "entry_call"]` | behaviour | 16 | Edge types that count for a hop; shared_host never counts |
-| verifier.toml | check4 | direction | `"dst_to_src"` | behaviour | 16 | Path runs root cause to symptom, so hop (a, b) needs an edge from b to a |
-| verifier.toml | check4 | require_endpoints | `true` | behaviour | 16 | The path must start at the root cause and end at the symptom service |
-| verifier.toml | check4 | hop_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | 16 | A hop is anomalous if one of these metrics shows an onset |
-| verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | 16 | The root-cause hop may also use the signals in its anomaly claims |
-| verifier.toml | check4 | no_traces | `"abstain"` | behaviour | 16 | Cases without traces (Sock Shop): not applicable |
-| verifier.toml | check4 | same_service | `"abstain"` | behaviour | 16 | Root cause = symptom service: not applicable, as check 3 |
+| verifier.toml | check4 | edge_types | `["call", "entry_call"]` | behaviour | dev | Edge types that count for a hop; shared_host never counts |
+| verifier.toml | check4 | direction | `"dst_to_src"` | behaviour | dev | Path runs root cause to symptom, so hop (a, b) needs an edge from b to a |
+| verifier.toml | check4 | require_endpoints | `true` | behaviour | dev | The path must start at the root cause and end at the symptom service |
+| verifier.toml | check4 | hop_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | A hop is anomalous if one of these metrics shows an onset |
+| verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | dev | The root-cause hop may also use the signals in its anomaly claims |
+| verifier.toml | check4 | no_traces | `"abstain"` | behaviour | dev | Cases without traces (Sock Shop): not applicable |
+| verifier.toml | check4 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable, as check 3 |
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | 17 | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
 | verifier.toml | check5 | no_signature | `"abstain"` | behaviour | 17 | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
 | fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | 17 | Signatures are read from simple_metrics (K), the same series BARO ranks |
