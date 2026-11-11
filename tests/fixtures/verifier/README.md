@@ -17,8 +17,9 @@ Alert: `ts-ui-dashboard` at 2024-01-23T04:48:01Z.
 | `re2-tt-004.wrong_service.json` | Wrong root cause: `ts-route-service` / `cpu` | Every cited ID exists, but the claim overstates them: post-alert mean CPU is ≈4.73 against a baseline mean of ≈4.65 (`B/1161`, about 0.15 std above); the peak (`M/1540958`, ≈5.51) is only just above p95 (≈5.38). The path `ts-route-service → ts-travel-service → ts-ui-dashboard` is real (`E/46`, `E/67`). |
 | `re2-tt-004.nonexistent_evidence.json` | Same as `correct`, except claim `c1` cites `re2-tt-004/M/9999999` instead of `M/1159008` | That ID matches the evidence-ID pattern and the case, but no such row exists (max metrics `seq` in this case is 2264977). It is the only unresolved ID. |
 
-No expected verdicts are given here: the plans don't define checks 1, 2, 3, 5 and 7 or the router
-mapping yet (questions Q1–Q10 in `docs/verifier/verifier_interfaces.md`).
+No expected verdicts are given here: the plans don't define checks 1, 2, 3, 5 and 7 yet
+(questions Q1–Q7 in `docs/verifier/verifier_interfaces.md`). The router mapping is provisional
+(`docs/verifier/ROUTER.md`); `tests/test_router.py` feeds it hand-made check results.
 
 `tests/test_verifier_fixtures.py` checks all of the above. Its store-dependent tests skip unless
 `re2-tt-004` is ingested locally.
