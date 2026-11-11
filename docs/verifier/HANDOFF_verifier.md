@@ -1,6 +1,7 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-11. Branches:
+**Last updated:** 2026-11-11 (check 7 prototype). Branches:
+- `rohit/check7` (**new, 2026-11-11**): check 7 (second source), a **pre-Gate-1 prototype** of task 2.2, **stacked on `rohit/check2-3` (PR #15)** for the shared `onset.py`. PR into dev with **Sonika** requested; merge after #15 (then rebase on dev).
 - `rohit/check2-3`: checks 2 and 3 with a shared onset detector (task 1.6), from `origin/dev`; PR [Adhithyan245/OpsPilot#15](https://github.com/Adhithyan245/OpsPilot/pull/15) into dev, reviewer Sonika. Worktree `../OpsPilot-router`. Check 1 is on `rohit/check1` (another session; not touched).
 - `rohit/config-hash-followups`: Sonika's PR #5 follow-ups 1 and 3 (cached `config_hash()`, fixture-hash regeneration script), in PR [Adhithyan245/OpsPilot#8](https://github.com/Adhithyan245/OpsPilot/pull/8) into dev, Sonika requested as reviewer.
 - `rohit/verdict-config-hash`: merged into dev as PR [Adhithyan245/OpsPilot#5](https://github.com/Adhithyan245/OpsPilot/pull/5) (`5a74e9b`). Done.
@@ -29,7 +30,7 @@ verifier depends on is [verifier_interfaces.md](verifier_interfaces.md).
 | BARO-agreement filter (task 1.6) | **Planned, no code:** `docs/verifier/baro_filter_plan.md` on `rohit/baro-filter` (2026-11-09), in a **draft PR into dev** (plan doc, one README line, the Q7 row). Q7 has **DRAFT answers pending team confirmation**: agreement = BARO top-1 service equals `root_cause.service`; single-source BARO on `simple_metrics`; implementation `RCAEval.e2e.baro.baro` from PyPI `RCAEval==1.12.0`. Checked: runs offline with no paid calls, ~0.2 s per case on `re2-tt-004`, store-fed scores identical to the raw zip CSV. Full ranking saved per case. **Pilot (task 1.7) blocked until the team signs off D4** (reserved dev groups; rule V4) |
 | Sonika's BARO ranker format (`schemas/ranker_output.v1.json`, `sonika/week1`) | **Reviewed 2026-11-09, reply drafted, not sent yet.** Requests: provenance (RCAEval version, run ID), a rule for services BARO can't score, `onset_ts` always null for `baro` (fix the example), scores for `baro_multisource` (`mmbaro` returns none), optional error reason. Her files unchanged |
 | Multi-source BARO inputs (Must-tier arm; sync agenda item 43) | **Written up 2026-11-09:** [mmbaro_inputs.md](mmbaro_inputs.md), from reading RCAEval 1.12.0 (`baro.py`, plus `main.py` at tag 1.12.0) and inspecting `re2-tt-004` only. `mmbaro` reads `simple_metrics.csv`, `logts.csv`, `tracets_err.csv`, `tracets_lat.csv`. **RE3 has none of the three series files** (all 90 cases; our zips match Zenodo), so upstream `mmbaro` can't run on RE3 (decision D-1). **Store side done:** Pavani added the tables in store v1.1.0 (`b0a13c9`); on re2-tt-004 they rebuild all four inputs exactly (checked 2026-11-10). Option A (keep scores, verify against upstream order) proposed for the ranker output. **`mmbaro` itself not run** (running the downloaded package was blocked in the session) |
-| Checks 4, 5, 7, router, audit/replay (tasks 2.1–2.4) | Not started (Stage 2, after Gate 1) |
+| Checks 4, 5, 7, router, audit/replay (tasks 2.1–2.4) | **Check 7: pre-Gate-1 prototype, on `rohit/check7`** (2026-11-11): `src/opspilot/verifier/check7.py`, `[check7]` provisional; ≥ 2 of metrics (M) / spans / logs (trusted `log_rate`) must show an `[onset]` onset for the root cause. On `re2-tt-004`: correct → pass, **wrong_service → pass** (latency rises widely; with the task 3.4 finding). Summary: [check_definitions_draft.md, "Check 7 as built"](check_definitions_draft.md#check-7-as-built-2026-11-11-pre-gate-1-prototype-provisional). Check 4: PR #16 (pre-Gate-1). Check 5: not started |
 
 ## What's on dev
 
@@ -72,6 +73,8 @@ pip install -e ".[dev]" && pytest -q
 OPSPILOT_RAW_DIR=~/Downloads python -m opspilot.ingest ingest --case-id re2-tt-004 --workers 1
 # After editing configs/verifier.toml: refresh the config hash in the verdict-record fixtures
 python -m opspilot.verifier.fixture_hashes
+# Check 7 (pre-Gate-1 prototype) on ONE dev case (free)
+python -m opspilot.verifier.check7 --case re2-tt-004 --diagnosis tests/fixtures/verifier/re2-tt-004.correct.json
 ```
 
 Exploring the evidence (free) and getting a diagnosis (paid) are covered in sections 2 and 4 of
@@ -124,6 +127,9 @@ store or run with `OPSPILOT_STORE_DIR` pointing at an empty folder.
 
 Messages to send now:
 
+- **To Sonika (check-7 PR, reviewer):** "Check 7 (second source) is in the PR from rohit/check7, and you're requested as reviewer. It's a pre-Gate-1 prototype of task 2.2, stacked on PR #15 for the shared onset detector, so please merge #15 first. Three families: metrics (M only; K has no baselines yet), spans (latency, error rate) and logs (log_rate from trusted fields only). Two or more supporting → pass, one → abstain, none → fail, fewer than two families present → abstain. CheckResult only, re2-tt-004 only. Both hand-made fixtures pass: latency rises on many services during the fault, the same as the check 4 finding."
+- **To Pavani (K baselines):** Rohit is asking separately whether simple_metrics (K) should get baselines; check 7 uses M only until then.
+
 - **To Sonika (checks 2 and 3 PR, reviewer):** "Checks 2 and 3 are up for review (rohit/check2-3, task 1.6). They return CheckResults only. One shared onset detector ([onset] in configs/verifier.toml, all values provisional): robust z on Pavani's baselines, with a p05–p95 band fallback when MAD = 0 and a constant-baseline rule, 5-point persistence, window [alert_ts - 15 s, alert_ts + 600 s] (onset_search_start; check 4 / PR #16 should read the same key). Check 2 = the root cause's claimed anomaly signals show an onset; check 3 = that onset is no later than the symptom service's own latency/error onset + 15 s (not alert_ts). Honest result on re2-tt-004: check 3 fails the correct fixture because the symptom's p99 latency is already elevated when the window opens (20 s gap; 35 s before the window start moved to alert_ts - 15 s, a change made after seeing this case). It's in CHECKS_2_3.md as an open point; I haven't changed any value for it. The config change moves the hash, so the fixture hashes are regenerated; #10 and #12 also touch verifier.toml."
 
 - **To Sonika (PR #5 follow-ups):** "Your follow-ups 1 and 3 from PR #5 are in PR #8 (rohit/config-hash-followups), and you're requested as reviewer. (1) config_hash() is now cached by path and modification time, like configured_checks(). (3) python -m opspilot.verifier.fixture_hashes rewrites the config hash in every verdict-record fixture after configs/verifier.toml changes (--check just lists stale ones); the fixtures README says when to run it. A test also fails if the committed fixtures go stale. Item 2 (where old configs live for replay) stays with task 2.4. PR #6 is caught up with dev too, still a draft."
@@ -143,6 +149,8 @@ Messages to send now:
 - **To the team:** "Recorded decision: PROJECT_PLAN.md and TEAM_PLAN.md are the source of truth for the verifier's checks, the BARO-agreement filter and the router. The proposal PDF is background only. The plan only names checks 1, 2, 3, 5 and 7; we need definitions before task 1.6 (list in docs/verifier/verifier_interfaces.md §6A). Also, PROJECT_PLAN.md still lists OpenRCA 2.0 although D1 cut it."
 
 ## Open issues
+
+- **Check 7 (2026-11-11), open points:** (1) pre-Gate-1 (task 2.2, Stage 2). (2) Stacked on PR #15; rebase on dev after #15 merges. (3) K has no baselines: metrics family = M only (Rohit asking Pavani). (4) `metric_signals` are Train Ticket names. (5) Both fixtures pass on re2-tt-004: second-source confirmation isn't specific to the true root cause here (same pattern as check 4's vacuous-path finding). (6) Q6 answers are provisional: one family → abstain, none → fail.
 
 The questions for Rohit (Q1–Q11) and the plan-vs-code findings (I1–I12) are in
 [verifier_interfaces.md §6](verifier_interfaces.md#6-missing-unclear-or-inconsistent). The ones that block the next tasks:

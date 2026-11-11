@@ -123,6 +123,31 @@ record's "missing evidence" field (TP §3).
 
 ---
 
+### Check 7 as built (2026-11-11, PRE-GATE-1 PROTOTYPE, provisional)
+
+Built on `rohit/check7` (stacked on `rohit/check2-3`, PR #15, for the shared `[onset]` detector):
+`src/opspilot/verifier/check7.py`, tests in `tests/test_check7.py`, rules in
+`configs/verifier.toml [check7]`. **Task 2.2 is Stage 2, after Gate 1; this is an early prototype,
+and G1c may reorder or change it.** Q6 answered provisionally (Rohit, 2026-11-11):
+
+| Q6 part | As built |
+|---|---|
+| Sources | three signal **families**: metrics (M; simple_metrics K has **no baselines** in the store, so K isn't used until Pavani provides them; nothing is added to the store), spans (S), logs (L) |
+| Baselines | not a separate source: the reference each family is compared with |
+| Logs | only via trusted fields: `log_rate` (lines per 10 s bin from `ts`/`service`). `log_error_rate` is refused, since `level` is untrusted unless `level_source = 'structured'` |
+| Which signals | metrics: the root cause's latency/error metrics (`metric_signals`, same idea as check 4's `hop_signals`) plus its claimed signals; spans: `span_latency_us` (each span vs the per-span baseline) and `span_error_rate` (error spans per bin); logs: `log_rate` |
+| Who finds the second source | the verifier, in the store; the agent needn't have cited it |
+| Support | a family supports the root cause when one of its signals shows an `[onset]` onset (shared detector, search `alert_ts − 15 s` to `+600 s`). Rate bins use ingest's `RATE_BIN_S` (10 s), only bins fully inside the window |
+| Outcome | ≥ 2 families support → **pass**. Fewer than 2 families exist for the case/service (e.g. Sock Shop has no spans) → **abstain**, not applicable. Exactly one supports → **abstain** (`one_supporting`; no second confirmation, not a contradiction). Families exist but none supports → **fail** (`none_supporting`) |
+
+**Results on `re2-tt-004` (hand-made fixtures; nothing tuned):** `correct` → pass (metrics:
+`istio-latency-99` at 04:47:46 and the claimed `container-fs-writes-bytes-total` at 04:48:06;
+spans: `span_latency_us` at 04:49:31; logs quiet). `wrong_service` → **pass** (metrics:
+`istio-latency-50` at 04:48:52, while its claimed CPU signal stays quiet; spans: `span_latency_us`
+at 04:49:05; logs quiet). As for check 4, latency rises on many services during the fault, so a
+second source confirms the wrong root cause's latency too. Recorded with the vacuous-path finding
+for task 3.4; not tuned.
+
 ## Not covered here
 
 - **Check 6** (recent change) is out of scope this term (PP §2). RCAEval has no change events.
