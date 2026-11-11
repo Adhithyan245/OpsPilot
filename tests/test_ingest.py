@@ -230,3 +230,21 @@ def test_series_reproduce_raw_files():
             assert list(raw.columns) == order, fname
             assert np.array_equal(raw.index.values, wide.index.values), fname
             assert np.allclose(raw.astype(float).values, wide.values, equal_nan=True), fname
+
+
+# ---------------------------------------------------------------- store v1.2.0
+@needs_store
+def test_simple_metric_baselines_follow_the_other_rows():
+    """K baselines (signal_type='simple_metric') come after every other baselines row, so evidence
+    IDs from earlier store versions keep their seq; one row per (entity, signal)."""
+    from opspilot.ingest.store import connect
+    con = connect()
+    cid = _dev_case("TT", "RE2")
+    b = con.execute("SELECT seq, entity, signal_type, signal, window_start, window_end FROM baselines "
+                    "WHERE case_id=? ORDER BY seq", [cid]).df()
+    k = b[b.signal_type == "simple_metric"]
+    assert len(k) and k.seq.min() == (b.signal_type != "simple_metric").sum()
+    assert not b.duplicated(["entity", "signal_type", "signal"]).any()
+    assert b.window_start.nunique() == 1 and b.window_end.nunique() == 1
+    kn = set(con.execute("SELECT DISTINCT metric FROM simple_metrics WHERE case_id=?", [cid]).df().metric)
+    assert set(k.signal) <= kn
