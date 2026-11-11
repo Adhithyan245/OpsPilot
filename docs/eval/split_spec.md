@@ -125,6 +125,7 @@ once-only test run.
   test split, before M2.
 - A split case with no label row stops the harness (`metrics.md` §2). It is never dropped.
 - Group is the unit of the primary bootstrap (`metrics.md` §7).
+- **The valid-services metadata file and the test set.** Pavani's `valid_services` view (store v1.3.0) uses a committed metadata file that was computed once from all 360 cases, test cases included, from telemetry presence only: whether an entity appears as a pod, a log source or a span service. It uses no labels. This is not test-set leakage, because that telemetry is model input at test time too: the agent and the rankers see it for every test case, and nothing in the file says which service is the root cause. It does not touch the sealed labels or `splits/test.csv`, and it does not change the split or its hash.
 - Any change to the seed, the dev fraction, the key or the files changes the sealed hash and so needs
   team agreement and a new sign-off. The split is not regenerated to improve a result.
 
