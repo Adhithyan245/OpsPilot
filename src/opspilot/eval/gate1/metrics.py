@@ -22,7 +22,7 @@ from ..config import EvalConfig
 from ..correctness import accuracy, row_credit
 from ..cost import ArmCost, SpendReport, agent_spend, arm_costs, judge_spend
 from ..errors import CostError, JoinError
-from ..status import agent_status_counts, judge_status_counts
+from ..status import agent_status_counts, judge_status_counts, ranker_status_counts
 from .inputs import SweepInputs
 from .validity import BuiltSweep, Validity
 
@@ -37,12 +37,16 @@ class Num:
     note: str | None = None                          # why a value or an interval is missing
 
 
-def num(result: BootstrapResult | None, key: MetricKey) -> Num:
+def num(result: BootstrapResult | None, key: MetricKey, why: str = "not computed") -> Num:
     if result is None:
-        return Num(None, note="not computed")
+        return Num(None, note=why)
     est: Estimate | None = result.estimates.get(key)
     if est is None:
-        return Num(None, note="not computed")
+        return Num(None, note=why)
+    return num_from_estimate(est)
+
+
+def num_from_estimate(est: Estimate) -> Num:
     return Num(est.point,
                None if est.cluster is None else (est.cluster.lo, est.cluster.hi),
                None if est.case_level is None else (est.case_level.lo, est.case_level.hi),
@@ -84,9 +88,37 @@ class JudgeMetrics:
     matched_coverage_c_star: Num
     matched_precision_c_ops: Num                      # needs OpsPilot's arm for c_ops; None without it
     matched_coverage_c_ops: Num
+    gap_vs_opspilot_c_ops: Num                        # G1e: judge minus OpsPilot accepted precision at c_ops (percentage 0..1)
     judge_cost_usd: float | None                      # this judge's own spend on this model's diagnoses
     cost_per_case_with_judge: Num                     # agent plus judge, per case (metrics.md §12.4)
     cost_per_accepted_with_judge: Num
+
+
+@dataclass(frozen=True)
+class VerifierMetrics:
+    """OpsPilot or the BARO-agreement filter on a model's diagnoses (verdict records)."""
+    arm: str
+    coverage: Num                                     # accept coverage; for OpsPilot this is c_ops
+    accepted_precision: Num
+    false_rejection_rate: Num
+    not_sure_rate: Num
+    aurc: Num
+    aurc_sensitivity: Num
+    matched_precision_c_star: Num
+    matched_coverage_c_star: Num
+    matched_precision_c_ops: Num
+    matched_coverage_c_ops: Num
+
+
+@dataclass(frozen=True)
+class RankerMetrics:
+    """BARO, multi-source BARO or chance (model-independent)."""
+    arm: str
+    variant: str | None
+    status_counts: dict[str, int]
+    ac1: Num
+    ac3: Num
+    coverage: Num                                     # the share of cases with a usable ranking
 
 
 @dataclass(frozen=True)
@@ -107,6 +139,7 @@ class ModelMetrics:
     cost: CostMetrics
     g1b: G1bMetrics
     judges: dict[str, JudgeMetrics] = field(default_factory=dict)
+    verifiers: dict[str, VerifierMetrics] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -114,6 +147,7 @@ class SweepMetrics:
     models: tuple[ModelMetrics, ...]
     judge_spend: tuple[SpendReport, ...]              # per judge model, all diagnosed models together; never in G1d/G1f
     judge_spend_reason: str | None
+    rankers: tuple[RankerMetrics, ...]
     c_star: float
     judge_order: str
     bootstrap: dict                                   # B, seed, interpolation, groups, group sizes, whether CIs were reported
@@ -209,15 +243,40 @@ def compute_sweep_metrics(inputs: SweepInputs, built: BuiltSweep, valid: Mapping
                 num(boot, jm("not_sure_rate")), num(boot, jm("aurc")),
                 num(boot, jm("matched_precision_c_star")), num(boot, jm("matched_coverage_c_star")),
                 num(boot, jm("matched_precision_c_ops")), num(boot, jm("matched_coverage_c_ops")),
+                _gap(boot, jm("matched_precision_c_ops"), MetricKey(m, "opspilot", None, None, "matched_precision_c_ops")),
                 jcost, num(cost_boot, ck("cost_per_case", "llm_judge", jk)),
                 num(cost_boot, ck("cost_per_accepted", "llm_judge", jk)))
+        verifiers = {}
+        for arm_name in (built.verifier_arms if m in built.verdict_models else ()):
+            vm = lambda metric, a=arm_name: MetricKey(m, a, None, None, metric)       # noqa: E731
+            verifiers[arm_name] = VerifierMetrics(
+                arm_name, num(boot, vm("coverage")), num(boot, vm("accepted_precision")),
+                num(boot, vm("false_rejection_rate")), num(boot, vm("not_sure_rate")), num(boot, vm("aurc")),
+                num(boot, vm("aurc_sensitivity")), num(boot, vm("matched_precision_c_star")),
+                num(boot, vm("matched_coverage_c_star")), num(boot, vm("matched_precision_c_ops")),
+                num(boot, vm("matched_coverage_c_ops")))
         models.append(ModelMetrics(
             m, n, st.n_submitted, st.c_max, dict(st.counts), dict(st.refusal_categories), st.missing_cases,
             ac.non_service_answers, num(boot, k("ac1")), num(boot, k("ac3")), num(boot, k("ac1_strict")),
-            num(boot, k("ac3_strict")), num(boot, k("cond_ac1")), cost, g1b, judges))
-    return SweepMetrics(tuple(models), judge_spends, judge_spend_reason, config.coverage_target(),
+            num(boot, k("ac3_strict")), num(boot, k("cond_ac1")), cost, g1b, judges, verifiers))
+
+    rankers = []
+    rstat = {(r.arm, r.variant): r.counts for r in ranker_status_counts(table, cases)}
+    for arm_name, variant in sorted({(r.arm, r.variant) for r in table.primary()
+                                     if r.arm in ("baro", "baro_multisource", "chance")}, key=lambda t: (t[0], t[1] or "")):
+        rk = lambda metric: MetricKey("none", arm_name, variant, None, metric)        # noqa: E731
+        rankers.append(RankerMetrics(arm_name, variant, dict(rstat.get((arm_name, variant), {"ok": n})),
+                                     num(boot, rk("ac1")), num(boot, rk("ac3")), num(boot, rk("coverage"))))
+    return SweepMetrics(tuple(models), judge_spends, judge_spend_reason, tuple(rankers), config.coverage_target(),
                         config.judge_order(), _bootstrap_summary(boot), cost_reason,
                         True if validity is None else validity.valid_for_decisions)
+
+
+def _gap(res: BootstrapResult, a: MetricKey, b: MetricKey) -> Num:
+    """`a` minus `b` with the interval of the paired per-resample differences (the same resamples for both)."""
+    if a not in res.estimates or b not in res.estimates:
+        return Num(None, note="needs OpsPilot verdict records on the sweep cases")
+    return num_from_estimate(res.difference(a, b))
 
 
 def _cost_ci(res: BootstrapResult | None, key: MetricKey):

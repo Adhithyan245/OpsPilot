@@ -89,3 +89,84 @@ def make_sweep(root: Path, scenario=SCENARIO, cases=CASES, judge_key=JUDGE_KEY, 
                               "cost_usd": JUDGE_COST, "price_missing": False, "latency_s": .5})
         _log(judge_dir / "cost_log.jsonl", judge_log)
     return Sweep(root, sweep, judge_dir, cases_csv, labels_csv, runs, judges)
+
+
+# ---------------------------------------------------------------- store, config and verdicts for the end-to-end tests
+
+def make_store(root: Path, cases=CASES, services=("a", "b", "c"), version="1.2.0") -> Path:
+    """A throwaway evidence store holding only the `cases` table (the report reads valid services from it)."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from opspilot.ingest.schema import TABLES
+    arrow = {"VARCHAR": pa.string(), "VARCHAR[]": pa.list_(pa.string()), "BOOLEAN": pa.bool_(), "BIGINT": pa.int64(),
+             "INTEGER": pa.int32(), "DOUBLE": pa.float64(), "TIMESTAMPTZ": pa.timestamp("us", tz="UTC")}
+    store = root / "store"
+    cols = [(n, t) for n, t, *_ in TABLES["cases"]["columns"] if n != "case_id"]
+    for c in cases:
+        row = {"dataset": "RE2", "system": "OB", "schema_version": version, "services": list(services)}
+        d = store / "cases" / f"case_id={c}"
+        d.mkdir(parents=True)
+        pq.write_table(pa.table({n: pa.array([row.get(n)], type=arrow[t]) for n, t in cols}), d / "data.parquet")
+    return store
+
+
+EVAL_TOML = {
+    "store": {"schema_version": "1.2.0"},
+    "valid_services": {"exclude": {"RE2": [], "RE3": []}},
+    "ranking": {"judge_order": "tier_first"},
+    "coverage": {"target": 0.5, "match_tolerance": 0.05},
+    "bootstrap": {"n_resamples": 200, "seed": 1, "percentile_interpolation": "linear",
+                  "max_undefined_fraction": 1.0, "min_groups_for_cluster_ci": 3},
+    "chance": {"seed": 2},
+    "gate1": {"tau": 0.8, "delta_ac1_points": 5, "epsilon_points": 5, "g1a_agreement_threshold": 0.9,
+              "g1b_rate_threshold": 0.10, "g1e_margin_points": 5},
+    "success": {"precision_margin_vs_judge_points": 5},
+}
+
+
+def _toml_value(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, str):
+        return json.dumps(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{k} = {_toml_value(x)}" for k, x in v.items()) + " }"
+    return repr(v)
+
+
+def write_config(path: Path, **override) -> Path:
+    """Write an eval.toml for the tests; `override` replaces whole sections (None removes one)."""
+    data = {**EVAL_TOML, **override}
+    lines = []
+    for sect, body in data.items():
+        if body is None:
+            continue
+        lines.append(f"[{sect}]")
+        lines += [f"{k} = {_toml_value(v)}" for k, v in body.items()]
+        lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+def write_agent_toml(path: Path, signed_off=False, date="") -> Path:
+    path.write_text(f'[gate1]\nsigned_off = {"true" if signed_off else "false"}\nsigned_off_date = "{date}"\n', encoding="utf-8")
+    return path
+
+
+def write_verdicts(folder: Path, runs, spec) -> list:
+    """Verdict records for the given runs. `spec`: case -> {arm: (verdict, number of passed checks)}.
+    OpsPilot has 3 checks (the committed config), the BARO filter 1."""
+    from .eval_helpers import verdict
+    out = []
+    for case, arms in spec.items():
+        for arm, (v, passed) in arms.items():
+            n = 3 if arm == "opspilot" else 1
+            other = "abstain" if v in ("accept", "not_sure") else "fail"       # an accept has no failed check
+            checks = tuple("pass" if i < passed else other for i in range(n))
+            rec = verdict(runs[case], arm=arm, v=v, checks=checks)
+            _write(folder / f"{arm}.{case}.json", rec.data)
+            out.append(rec)
+    return out

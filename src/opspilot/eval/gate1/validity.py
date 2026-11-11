@@ -55,21 +55,57 @@ class BuiltSweep:
     run_inputs: RunInputs
     judge_included: bool
     checks: tuple[Check, ...]         # problems met while building the run table
+    verdict_included: bool = False    # OpsPilot / BARO-filter verdict records are in the table
+    verdict_models: tuple[str, ...] = ()
+    verifier_arms: tuple[str, ...] = ()
+    rankers_included: bool = False    # BARO / multi-source BARO ranker output
+    chance_included: bool = False
 
 
-def build_sweep(inputs: SweepInputs, config: EvalConfig) -> BuiltSweep:
-    """The run table for the sweep. If the judge pass is incomplete (a submitted diagnosis with no judge
-    run) the judge arm is left out and a failed check says so; any other input problem raises."""
+def build_sweep(inputs: SweepInputs, config: EvalConfig, valid=None, *, config_archive_dir=None,
+                verifier_config=None) -> BuiltSweep:
+    """The run table for the sweep. Optional sources that are incomplete are left out and a failed check says
+    so: a judge pass with a submitted diagnosis that has no judge run, or verdict records that do not cover
+    every submitted diagnosis of the models they are for. Any other input problem raises. `valid` (the valid
+    services per case) is needed for ranker output and the chance arm."""
     cases = list(inputs.cases)
-    judge = list(inputs.judge_records) if inputs.judge_records else None
-    try:
-        return BuiltSweep(build_run_table(cases, inputs.agent_records, config, judge_records=judge), judge is not None, ())
-    except MissingRecordError as e:
-        if judge is None or "judge run" not in str(e):
-            raise
-        check = Check("judge_complete", "Judge pass complete", "fail",
-                      f"{e} The judge arm is left out of this report.", ("judge",))
-        return BuiltSweep(build_run_table(cases, inputs.agent_records, config), False, (check,))
+    runs = ad.parse_agent_runs(inputs.agent_records)
+    by_run = {r.run_id: r for r in runs}
+    v_records = list(inputs.verdict_records) or None
+    v_models = tuple(sorted({by_run[v.data["diagnosis"]["run_id"]].model_key for v in (v_records or [])
+                             if v.data.get("diagnosis", {}).get("run_id") in by_run}))
+    arms = tuple(sorted({v.data["arm"] for v in (v_records or [])} & set(ad.VERIFIER_ARMS)))
+    use = {"judge": bool(inputs.judge_records), "verdict": v_records is not None}
+    rankers = list(inputs.ranker_records) or None
+    chance_seed = config.get("chance.seed") if valid is not None else None
+    extra = {} if verifier_config is None else {"verifier_config": verifier_config}
+    checks: list[Check] = []
+    for _ in range(3):
+        try:
+            built = build_run_table(
+                cases, inputs.agent_records, config,
+                judge_records=list(inputs.judge_records) if use["judge"] else None,
+                verdict_records=v_records if use["verdict"] else None,
+                ranker_records=rankers if valid is not None else None, valid_services=valid,
+                chance_seed=chance_seed, verifier_arms=arms or ad.VERIFIER_ARMS,
+                verdict_model_keys=v_models if use["verdict"] else None,
+                config_archive_dir=config_archive_dir, **extra)
+            return BuiltSweep(built, use["judge"], tuple(checks), use["verdict"], v_models if use["verdict"] else (),
+                              arms if use["verdict"] else (), rankers is not None and valid is not None,
+                              chance_seed is not None)
+        except MissingRecordError as e:
+            if use["judge"] and "judge run" in str(e):
+                use["judge"] = False
+                checks.append(Check("judge_complete", "Judge pass complete", "fail",
+                                    f"{e} The judge arm is left out of this report.", ("judge",)))
+            elif use["verdict"] and "verdict record" in str(e):
+                use["verdict"] = False
+                checks.append(Check("verdicts_complete", "Verdict records complete", "fail",
+                                    f"{e} The verdict arms are left out of this report (so no matched precision at "
+                                    "c_ops and no G1e).", ("verdicts",)))
+            else:
+                raise
+    raise AssertionError("unreachable")
 
 
 def _unpriced(entries, role: str) -> dict[str, int]:

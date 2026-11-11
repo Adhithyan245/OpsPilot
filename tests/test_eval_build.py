@@ -100,3 +100,14 @@ def test_cases_outside_the_dev_split_are_refused_before_anything_is_read():
     # the explicit final-test flag lifts only this guard (the rest of the checks still run)
     with pytest.raises(JoinError, match="not in the split"):
         build_run_table(["zz"], runs, CFG, final_test=True)
+
+
+def test_verdict_checks_can_be_limited_to_some_models():
+    a1, a2 = agent("c1", cost=.1, latency=1.0), agent("c1", model_key="m2", cost=.1, latency=1.0)
+    runs = [a1, a2]
+    vs = [verdict(a1, "opspilot", "accept"), verdict(a1, "baro_filter", "reject", checks=("fail",))]
+    with pytest.raises(Exception, match="no 'opspilot' verdict record"):               # m2 has no records
+        build_run_table(["c1"], runs, CFG, verdict_records=vs)
+    out = build_run_table(["c1"], runs, CFG, verdict_records=vs, verdict_model_keys=["m1"])
+    series = {(r.model_key, r.arm) for r in out.table}
+    assert series == {("m1", "agent_alone"), ("m2", "agent_alone"), ("m1", "opspilot"), ("m1", "baro_filter")}

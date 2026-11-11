@@ -18,8 +18,9 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..config import EvalConfig
 from ..cost import CostEntry, load_cost_log
-from ..errors import JoinError, RecordError
+from ..errors import ConfigUnsetError, JoinError, RecordError, ReservedFileError
 from ..guards import SealedPaths, assert_not_sealed, open_text
 from ..io import Label, Record, assert_dev_cases, assert_labels_cover, load_dev_labels, load_records, load_split
 
@@ -42,6 +43,33 @@ class SweepInputs:
     judge_records: tuple[Record, ...]
     agent_cost_entries: tuple[CostEntry, ...] | None    # None: the cost log was not found
     judge_cost_entries: tuple[CostEntry, ...] | None    # None: no judge folder, or no judge cost log
+    verdict_records: tuple[Record, ...] = ()            # optional: OpsPilot (and BARO-filter) records on the sweep cases
+    ranker_records: tuple[Record, ...] = ()             # optional: BARO / multi-source BARO ranker output
+    input_files: tuple[tuple[str, Path], ...] = ()      # (label, path) of every file read, for the provenance hashes
+
+
+@dataclass(frozen=True)
+class AgreementSetInputs:
+    """A G1a set: the pilot, or the re-measurement set (gate1_rules.md §2)."""
+    label: str
+    cases: tuple[str, ...]
+    verdict_records: tuple[Record, ...]
+    input_files: tuple[tuple[str, Path], ...]
+
+
+@dataclass(frozen=True)
+class ReservedInfo:
+    """Whether the D4 reserved groups could be identified (they may not be drawn yet)."""
+    available: bool
+    ids: frozenset[str]
+    reason: str | None
+
+
+def _rel(path, base: Path) -> str:
+    try:
+        return Path(path).relative_to(base).as_posix()
+    except ValueError:
+        return Path(path).as_posix()
 
 
 def _read_json(path: Path, sealed) -> dict:
@@ -64,7 +92,8 @@ def check_output_dir(out, sealed: SealedPaths | None = None) -> Path:
 
 
 def load_sweep_inputs(sweep_dir, *, cases_file, labels_file, judge_dir=None, cost_log=None,
-                      judge_cost_log=None, sealed: SealedPaths | None = None) -> SweepInputs:
+                      judge_cost_log=None, verdicts_dir=None, ranker_dir=None,
+                      sealed: SealedPaths | None = None) -> SweepInputs:
     sweep = assert_not_sealed(sweep_dir, sealed=sealed)
     if not sweep.is_dir():
         raise SweepLayoutError(f"{sweep}: sweep folder not found.")
@@ -110,12 +139,63 @@ def load_sweep_inputs(sweep_dir, *, cases_file, labels_file, judge_dir=None, cos
     if stray:
         raise JoinError(f"{len(stray)} record(s) are for cases outside the sweep list (e.g. {stray[:3]}).")
 
-    def entries(path, default):
+    files: list[tuple[str, Path]] = [("cases", Path(cases_file)), ("labels", Path(labels_file)),
+                                     ("sweep/manifest.json", sweep / "manifest.json")]
+    if summary is not None:
+        files.append(("sweep/summary.json", sweep / "summary.json"))
+
+    def entries(label, path, default):
         p = Path(path) if path is not None else default
         assert_not_sealed(p, sealed=sealed)
-        return tuple(load_cost_log(p)) if p.is_file() else None
+        if not p.is_file():
+            return None
+        files.append((label, p))
+        return tuple(load_cost_log(p))
+
+    agent_entries = entries("sweep/cost_log.jsonl", cost_log, sweep / "cost_log.jsonl")
+    judge_entries = entries("judge/cost_log.jsonl", judge_cost_log, judge / "cost_log.jsonl") if judge.is_dir() else None
+    files += [(f"sweep/{_rel(r.source, sweep)}", Path(r.source)) for r in agent_records]
+    files += [(f"judge/{_rel(r.source, judge)}", Path(r.source)) for r in judge_records]
+
+    verdict_records: list[Record] = []
+    if verdicts_dir is not None:
+        verdict_records = load_records(assert_not_sealed(verdicts_dir, sealed=sealed), sealed=sealed)
+        assert_dev_cases([r.data["case_id"] for r in verdict_records])
+        files += [(f"verdicts/{_rel(r.source, Path(verdicts_dir))}", Path(r.source)) for r in verdict_records]
+    ranker_records: list[Record] = []
+    if ranker_dir is not None:
+        ranker_records = load_records(assert_not_sealed(ranker_dir, sealed=sealed), sealed=sealed)
+        assert_dev_cases([r.data["case_id"] for r in ranker_records])
+        files += [(f"rankers/{_rel(r.source, Path(ranker_dir))}", Path(r.source)) for r in ranker_records]
 
     return SweepInputs(sweep, judge if judge.is_dir() else None, manifest, summary, model_keys, judge_keys, cases,
-                       labels, tuple(agent_records), tuple(judge_records),
-                       entries(cost_log, sweep / "cost_log.jsonl"),
-                       entries(judge_cost_log, judge / "cost_log.jsonl") if judge.is_dir() else None)
+                       labels, tuple(agent_records), tuple(judge_records), agent_entries, judge_entries,
+                       tuple(verdict_records), tuple(ranker_records), tuple(sorted(files, key=lambda t: t[0])))
+
+
+def load_agreement_set(label: str, verdicts_dir, cases_file, *, sweep_cases, sealed: SealedPaths | None = None
+                       ) -> AgreementSetInputs:
+    """A G1a set (pilot or re-measurement): its case list and the OpsPilot + BARO-filter verdict records.
+    The cases must be dev cases and must all be sweep cases (the diagnoses come from the sweep)."""
+    cases = tuple(load_split(cases_file, sealed=sealed))
+    outside = sorted(set(cases) - set(sweep_cases))
+    if outside:
+        raise JoinError(f"{label}: {len(outside)} case(s) are not in the sweep list, so there is no diagnosis to "
+                        f"verify for them (e.g. {outside[:3]}).")
+    records = load_records(assert_not_sealed(verdicts_dir, sealed=sealed), sealed=sealed)
+    assert_dev_cases([r.data["case_id"] for r in records])
+    files = [(f"{label}/cases", Path(cases_file))] + [
+        (f"{label}/{_rel(r.source, Path(verdicts_dir))}", Path(r.source)) for r in records]
+    return AgreementSetInputs(label, cases, tuple(records), tuple(sorted(files, key=lambda t: t[0])))
+
+
+def load_reserved(config: EvalConfig, sweep_cases, path=None) -> ReservedInfo:
+    """The D4 reserved case IDs, if the file exists and matches its recorded hash; else unavailable, with why.
+    The report states which, because the reserved groups count normally in measurements (D4) while
+    Rohit's V4 guard keeps verifier runs off them."""
+    from ..reserved import load_reserved_case_ids
+    try:
+        ids = load_reserved_case_ids(config, None if path is None else Path(path))
+    except (ReservedFileError, ConfigUnsetError) as e:
+        return ReservedInfo(False, frozenset(), str(e))
+    return ReservedInfo(True, ids, None)
