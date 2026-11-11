@@ -1,0 +1,154 @@
+"""Check 2: the root-cause service shows an anomaly onset (task 1.6, Stage 1 prototype; owner Rohit).
+
+Definition: DRAFT, docs/verifier/check_definitions_draft.md "Check 2", not confirmed by the team.
+Q2 answered provisionally (Rohit, 2026-11-11): the onset comes from the shared detector
+(opspilot.verifier.onset, configs/verifier.toml [onset]) on Pavani's baselines, independent of
+BARO (metric baselines B and series M; never simple_metrics K, BARO's input). Rules in [check2].
+
+Signals: the `signal` of every `anomaly` claim whose `service` is root_cause.service.
+
+pass     some claimed signal shows an onset in the search window.
+fail     every claimed signal has a baseline and points in the window, and none shows an onset.
+abstain  (missing evidence) no anomaly claim with a signal on the root-cause service; or a
+         claimed signal has no baseline or no points in the window and no other one shows an onset.
+
+Single case per call; dev cases only; read-only. Returns a CheckResult, not a verdict record.
+"""
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from .onset import (
+    OnsetConfig,
+    SignalData,
+    Window,
+    describe,
+    load_case_times,
+    load_signal,
+    parse_onset_config,
+    scan_signals,
+    search_window,
+)
+from .record import CONFIG_PATH, CheckResult
+
+_KEYS = ("signals", "signal_type")
+
+
+class Check2ConfigError(ValueError):
+    """configs/verifier.toml [check2] is missing or malformed."""
+
+
+@dataclass(frozen=True)
+class Check2Config:
+    signals: str
+    signal_type: str
+    onset: OnsetConfig
+
+
+def parse_check2_config(data: dict, path: Path | str = CONFIG_PATH) -> Check2Config:
+    section = data.get("check2")
+    if not isinstance(section, dict):
+        raise Check2ConfigError(f"{path}: missing [check2] table")
+    errs = []
+    if set(section) != set(_KEYS):
+        errs.append(f"[check2] must have exactly {list(_KEYS)}, got {sorted(section)}")
+    elif section["signals"] != "claimed":
+        errs.append(f"[check2].signals: only 'claimed' is implemented, got {section['signals']!r}")
+    elif section["signal_type"] != "metric":
+        errs.append(f"[check2].signal_type: only 'metric' is implemented, got {section['signal_type']!r}")
+    if errs:
+        raise Check2ConfigError(f"{path}: " + "; ".join(errs))
+    return Check2Config(section["signals"], section["signal_type"], parse_onset_config(data.get("onset"), path))
+
+
+def load_check2_config(path: Path | str = CONFIG_PATH) -> Check2Config:
+    with open(path, "rb") as fh:
+        return parse_check2_config(tomllib.load(fh), path)
+
+
+def claimed_signals(diagnosis: dict) -> tuple[str, list[str]]:
+    """(root-cause service, signals of its anomaly claims, in claim order, without duplicates)."""
+    rc = diagnosis["root_cause"]["service"]
+    out: list[str] = []
+    for c in diagnosis.get("claims", []):
+        if c.get("type") == "anomaly" and c.get("service") == rc and c.get("signal") and c["signal"] not in out:
+            out.append(c["signal"])
+    return rc, out
+
+
+def check2(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Check2Config) -> CheckResult:
+    """Pure check 2. `data` maps each claimed signal to its baseline and points (see run_check2)."""
+    rc, signals = claimed_signals(diagnosis)
+    if not signals:
+        return CheckResult(check_id="check2", status="abstain",
+                           reason=f"no anomaly claim with a signal on the root-cause service {rc}",
+                           evidence_ids_used=[],
+                           missing_evidence=[f"an anomaly claim with a signal on root-cause service {rc}"])
+    scan = scan_signals(rc, {s: data.get(s, SignalData(None)) for s in signals}, window, cfg.onset)
+    if scan.onsets:
+        first = scan.earliest
+        others = [describe(o) for o in scan.onsets if o is not first]
+        reason = (f"{rc}: {describe(first)} in {window}"
+                  + (f"; also {', '.join(others)}" if others else "")
+                  + (f"; no onset in {scan.quiet}" if scan.quiet else "")
+                  + (f"; missing {scan.missing}" if scan.missing else ""))
+        ids = [i for o in [first, *[o for o in scan.onsets if o is not first]] for i in o.evidence_ids]
+        return CheckResult(check_id="check2", status="pass", reason=reason,
+                           evidence_ids_used=list(dict.fromkeys(ids)), missing_evidence=[])
+    if scan.missing:
+        return CheckResult(check_id="check2", status="abstain",
+                           reason=f"{rc}: no onset in {scan.quiet or 'any signal with data'}, and "
+                                  f"{len(scan.missing)} claimed signal(s) lack a baseline or data in {window}",
+                           evidence_ids_used=scan.baseline_ids, missing_evidence=scan.missing)
+    return CheckResult(check_id="check2", status="fail",
+                       reason=f"{rc}: no run of {cfg.onset.persistence_points} anomalous points in {window} "
+                              f"for claimed signal(s) {scan.quiet}",
+                       evidence_ids_used=scan.baseline_ids, missing_evidence=[])
+
+
+def _con(tools):
+    from opspilot.tools.backend import EvidenceTools
+    return (tools or EvidenceTools(log_calls=False)).con
+
+
+def run_check2(case_id: str, diagnosis: dict, *, tools=None, cfg: Check2Config | None = None) -> CheckResult:
+    """Check 2 on ONE dev case, reading the store (read-only)."""
+    from opspilot.agent.guards import assert_dev_cases
+
+    if not isinstance(case_id, str):
+        raise TypeError("run_check2 takes one case_id")
+    assert_dev_cases([case_id])
+    if diagnosis.get("case_id") != case_id:
+        raise ValueError(f"diagnosis is for {diagnosis.get('case_id')!r}, not {case_id!r}")
+    cfg = cfg or load_check2_config()
+    con = _con(tools)
+    times = load_case_times(con, case_id)
+    if times is None:
+        return CheckResult(check_id="check2", status="abstain", reason=f"case {case_id} is not in the evidence store",
+                           evidence_ids_used=[], missing_evidence=[f"case {case_id} in the evidence store"])
+    window = search_window(times["alert_ts"], times["baseline_end"], cfg.onset)
+    rc, signals = claimed_signals(diagnosis)
+    data = {s: load_signal(con, case_id, rc, s, window, cfg.signal_type) for s in signals}
+    return check2(diagnosis, data, window, cfg)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """python -m opspilot.verifier.check2 --case <dev case> --diagnosis <file>. One case; no API calls."""
+    import argparse
+    import json
+
+    ap = argparse.ArgumentParser(description="Check 2 on one dev case (prints a CheckResult as JSON).")
+    ap.add_argument("--case", required=True, help="one dev case_id")
+    ap.add_argument("--diagnosis", required=True, help="a diagnosis JSON (or an agent run record)")
+    args = ap.parse_args(argv)
+    with open(args.diagnosis, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    diag = doc["diagnosis"] if doc.get("record_type") == "agent_run" else doc
+    print(json.dumps(run_check2(args.case, diag).model_dump(), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

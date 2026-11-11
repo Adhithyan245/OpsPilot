@@ -54,7 +54,7 @@ No v1.0.0 records were produced, so nothing needs migrating.
   ],
   "missing_evidence": [],
   "router": {"action": "final", "feedback": null},
-  "versions": {"verifier_version": "0.1.0", "verifier_config_sha256": "56fcc0fa...",
+  "versions": {"verifier_version": "0.1.0", "verifier_config_sha256": "b6e0a214...",
                "store_schema_version": "1.0.0", "diagnosis_schema_version": "1.0.0"},
   "produced_at": "2026-11-09T12:11:00+00:00"
 }

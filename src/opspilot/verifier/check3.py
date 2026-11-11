@@ -1,0 +1,160 @@
+"""Check 3: the root-cause onset comes before the symptom's onset (task 1.6, Stage 1 prototype; owner Rohit).
+
+Definition: DRAFT, docs/verifier/check_definitions_draft.md "Check 3", not confirmed by the team.
+Provisional answers (Rohit, 2026-11-11): the symptom time is the symptom service's OWN detected
+onset, not alert_ts (alert_ts is the RCAEval injection time, verifier_interfaces.md I6). Both
+onsets come from the shared detector (configs/verifier.toml [onset]); rules in [check3].
+
+  root-cause onset  earliest onset over the claimed signals of root_cause.service (as check 2)
+  symptom onset     earliest onset over [check3].symptom_signals of cases.symptom_service
+
+pass     root-cause onset <= symptom onset + clock_skew_margin_s.
+fail     root-cause onset is later than symptom onset + clock_skew_margin_s.
+abstain  not applicable (no missing evidence) when the root cause is the symptom service;
+         missing evidence when either onset can't be found.
+
+Single case per call; dev cases only; read-only. Returns a CheckResult, not a verdict record.
+"""
+from __future__ import annotations
+
+import math
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from .check2 import Check2Config, _con, claimed_signals, parse_check2_config
+from .onset import (
+    SignalData,
+    Window,
+    describe,
+    load_case_times,
+    load_signal,
+    scan_signals,
+    search_window,
+)
+from .record import CONFIG_PATH, CheckResult
+
+_KEYS = ("symptom_signals", "clock_skew_margin_s", "same_service")
+
+
+class Check3ConfigError(ValueError):
+    """configs/verifier.toml [check3] is missing or malformed."""
+
+
+@dataclass(frozen=True)
+class Check3Config:
+    symptom_signals: tuple[str, ...]
+    clock_skew_margin_s: float
+    same_service: str
+    check2: Check2Config  # root-cause signals and the shared [onset] detector
+
+
+def parse_check3_config(data: dict, path: Path | str = CONFIG_PATH) -> Check3Config:
+    section = data.get("check3")
+    if not isinstance(section, dict):
+        raise Check3ConfigError(f"{path}: missing [check3] table")
+    errs = []
+    if set(section) != set(_KEYS):
+        raise Check3ConfigError(f"{path}: [check3] must have exactly {list(_KEYS)}, got {sorted(section)}")
+    sig = section["symptom_signals"]
+    if not (isinstance(sig, list) and sig and all(isinstance(s, str) and s for s in sig) and len(sig) == len(set(sig))):
+        errs.append("[check3].symptom_signals must be a non-empty list of distinct metric names")
+    m = section["clock_skew_margin_s"]
+    if not (isinstance(m, int | float) and not isinstance(m, bool) and math.isfinite(m) and m >= 0):
+        errs.append("[check3].clock_skew_margin_s must be a number >= 0")
+    if section["same_service"] != "abstain":
+        errs.append(f"[check3].same_service: only 'abstain' is implemented, got {section['same_service']!r}")
+    if errs:
+        raise Check3ConfigError(f"{path}: " + "; ".join(errs))
+    return Check3Config(tuple(sig), m, section["same_service"], parse_check2_config(data, path))
+
+
+def load_check3_config(path: Path | str = CONFIG_PATH) -> Check3Config:
+    with open(path, "rb") as fh:
+        return parse_check3_config(tomllib.load(fh), path)
+
+
+def check3(diagnosis: dict, rc_data: dict[str, SignalData], symptom_service: str,
+           symptom_data: dict[str, SignalData], window: Window, cfg: Check3Config) -> CheckResult:
+    """Pure check 3. rc_data: the root cause's claimed signals; symptom_data: [check3].symptom_signals."""
+    rc, signals = claimed_signals(diagnosis)
+    if rc == symptom_service:
+        return CheckResult(check_id="check3", status="abstain",
+                           reason=f"not applicable: the root cause {rc} is the symptom service",
+                           evidence_ids_used=[], missing_evidence=[])
+    if not signals:
+        return CheckResult(check_id="check3", status="abstain",
+                           reason=f"no anomaly claim with a signal on the root-cause service {rc}",
+                           evidence_ids_used=[],
+                           missing_evidence=[f"an anomaly claim with a signal on root-cause service {rc}"])
+    onset_cfg = cfg.check2.onset
+    rcs = scan_signals(rc, {s: rc_data.get(s, SignalData(None)) for s in signals}, window, onset_cfg)
+    sym = scan_signals(symptom_service, {s: symptom_data.get(s, SignalData(None)) for s in cfg.symptom_signals},
+                       window, onset_cfg)
+    missing, used = [], rcs.baseline_ids + [i for i in sym.baseline_ids if i not in rcs.baseline_ids]
+    if rcs.earliest is None:
+        missing += [f"root-cause onset for {rc} (signals {signals}) in {window}", *rcs.missing]
+    if sym.earliest is None:
+        missing += [f"symptom onset for {symptom_service} (signals {list(cfg.symptom_signals)}) in {window}",
+                    *sym.missing]
+    if missing:
+        return CheckResult(check_id="check3", status="abstain",
+                           reason="cannot compare onsets: "
+                                  + "; ".join(x for x in [
+                                      f"root cause: {describe(rcs.earliest)}" if rcs.earliest else f"no onset for {rc}",
+                                      f"symptom: {describe(sym.earliest)}" if sym.earliest else
+                                      f"no onset for {symptom_service}"]),
+                           evidence_ids_used=used, missing_evidence=list(dict.fromkeys(missing)))
+    a, b = rcs.earliest, sym.earliest
+    gap = (a.ts - b.ts).total_seconds()
+    ok = gap <= cfg.clock_skew_margin_s
+    reason = (f"root cause {rc}: {describe(a)}; symptom {symptom_service}: {describe(b)}; root cause is "
+              f"{abs(gap):g} s {'after' if gap > 0 else 'before'} the symptom "
+              f"({'within' if ok else 'beyond'} the {cfg.clock_skew_margin_s:g} s margin)")
+    return CheckResult(check_id="check3", status="pass" if ok else "fail", reason=reason,
+                       evidence_ids_used=list(dict.fromkeys([*a.evidence_ids, *b.evidence_ids])),
+                       missing_evidence=[])
+
+
+def run_check3(case_id: str, diagnosis: dict, *, tools=None, cfg: Check3Config | None = None) -> CheckResult:
+    """Check 3 on ONE dev case, reading the store (read-only)."""
+    from opspilot.agent.guards import assert_dev_cases
+
+    if not isinstance(case_id, str):
+        raise TypeError("run_check3 takes one case_id")
+    assert_dev_cases([case_id])
+    if diagnosis.get("case_id") != case_id:
+        raise ValueError(f"diagnosis is for {diagnosis.get('case_id')!r}, not {case_id!r}")
+    cfg = cfg or load_check3_config()
+    con = _con(tools)
+    times = load_case_times(con, case_id)
+    if times is None:
+        return CheckResult(check_id="check3", status="abstain", reason=f"case {case_id} is not in the evidence store",
+                           evidence_ids_used=[], missing_evidence=[f"case {case_id} in the evidence store"])
+    window = search_window(times["alert_ts"], times["baseline_end"], cfg.check2.onset)
+    rc, signals = claimed_signals(diagnosis)
+    sym = times["symptom_service"]
+    st = cfg.check2.signal_type
+    rc_data = {s: load_signal(con, case_id, rc, s, window, st) for s in signals} if rc != sym else {}
+    sym_data = {s: load_signal(con, case_id, sym, s, window, st) for s in cfg.symptom_signals} if rc != sym else {}
+    return check3(diagnosis, rc_data, sym, sym_data, window, cfg)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """python -m opspilot.verifier.check3 --case <dev case> --diagnosis <file>. One case; no API calls."""
+    import argparse
+    import json
+
+    ap = argparse.ArgumentParser(description="Check 3 on one dev case (prints a CheckResult as JSON).")
+    ap.add_argument("--case", required=True, help="one dev case_id")
+    ap.add_argument("--diagnosis", required=True, help="a diagnosis JSON (or an agent run record)")
+    args = ap.parse_args(argv)
+    with open(args.diagnosis, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    diag = doc["diagnosis"] if doc.get("record_type") == "agent_run" else doc
+    print(json.dumps(run_check3(args.case, diag).model_dump(), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

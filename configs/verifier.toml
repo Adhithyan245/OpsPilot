@@ -17,3 +17,48 @@
 opspilot = ["check1", "check2", "check3"]
 # The BARO-agreement filter has one check (verdict record rule 6).
 baro_filter = ["baro_agreement"]
+
+# ---------------------------------------------------------------------------------------------
+# Onset detector (task 1.6), shared by check 2, check 3 and later check 4, so every onset is
+# measured the same way. Code: src/opspilot/verifier/onset.py. Doc: docs/verifier/CHECKS_2_3.md.
+# Every value is PROVISIONAL (Rohit, 2026-11-11): the plans mark thresholds [NEEDS]; they are
+# retuned on dev at task 2.9 and frozen at M2. Baselines are Pavani's B rows (window
+# [data_start, alert_ts - 30 s]). A point is anomalous by the first rule that applies:
+#   1. MAD > 0:              |x - median| / (mad_scale * MAD) > robust_z_k
+#   2. MAD = 0, p95 > p05:   x outside [p05 - band_margin * w, p95 + band_margin * w], w = p95 - p05
+#   3. MAD = 0, p95 = p05:   |x - median| > constant_min_abs_delta   (constant baseline)
+# A signal is never skipped. Onset = first point of the first run of persistence_points
+# consecutive anomalous points, searched in [baseline_end, alert_ts + search_end_after_alert_s].
+[onset]
+# Scales MAD to a standard deviation for normal data (the usual robust-z constant).
+mad_scale = 1.4826
+robust_z_k = 3.5
+band_margin = 0.5
+# 0 = any change from a constant baseline counts (guarded by persistence).
+constant_min_abs_delta = 0.0
+persistence_points = 5
+search_end_after_alert_s = 600
+
+# Check 2: the root-cause service shows an anomaly onset (task 1.6). Code: check2.py.
+# DRAFT definition (check_definitions_draft.md "Check 2"); Q2 answered provisionally by Rohit,
+# 2026-11-11: onset from the [onset] detector on Pavani's baselines, independent of BARO.
+[check2]
+# Only the signals named in anomaly claims about root_cause.service (Rohit, 2026-11-11).
+signals = "claimed"
+# Metric baselines and series only (B signal_type 'metric', M rows), not simple_metrics (K),
+# which is BARO's input (Rohit, 2026-11-11).
+signal_type = "metric"
+
+# Check 3: the root-cause onset comes before the symptom service's own detected onset, not
+# alert_ts (which is the injection time, verifier_interfaces.md I6). Code: check3.py.
+# DRAFT definition (check_definitions_draft.md "Check 3"); provisional, Rohit, 2026-11-11.
+[check3]
+# Symptom onset = earliest [onset] onset among these metrics of cases.symptom_service: its
+# latency and error metrics (Rohit, 2026-11-11). Names as observed for ts-ui-dashboard in
+# re2-tt-004 (Train Ticket, RE2) on 2026-11-11; other systems were not inspected.
+symptom_signals = ["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99",
+                   "istio-error-total"]
+# Pass if root-cause onset <= symptom onset + this margin (Rohit, 2026-11-11).
+clock_skew_margin_s = 15
+# Root cause == symptom service: "abstain" (not applicable, no missing evidence; Rohit, 2026-11-11).
+same_service = "abstain"

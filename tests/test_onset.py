@@ -1,0 +1,132 @@
+"""Shared onset detector (task 1.6). The series here are tiny HAND-WRITTEN test inputs for the
+detector's rules, not stand-ins for RCAEval data (CLAUDE.md rule 0.4); no store is read."""
+from __future__ import annotations
+
+import math
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from opspilot.verifier.onset import (
+    Baseline,
+    OnsetConfig,
+    OnsetConfigError,
+    Point,
+    SignalData,
+    Window,
+    anomaly_rule,
+    detect_onset,
+    is_anomalous,
+    load_onset_config,
+    scan_signals,
+    search_window,
+)
+from opspilot.verifier.record import CONFIG_PATH
+
+T0 = datetime(2030, 1, 1, tzinfo=UTC)
+CFG = OnsetConfig(mad_scale=1.4826, robust_z_k=3.5, band_margin=0.5, constant_min_abs_delta=0.0,
+                  persistence_points=5, search_end_after_alert_s=600)
+WIN = Window(T0, T0 + timedelta(seconds=60))
+
+
+def b(median=10.0, mad=1.0, p05=8.0, p95=12.0, signal="s") -> Baseline:
+    return Baseline("x-001/B/1", "svc", signal, median, mad, p05, p95)
+
+
+def pts(values, start=0) -> list[Point]:
+    return [Point(f"x-001/M/{start + i}", T0 + timedelta(seconds=start + i), v) for i, v in enumerate(values)]
+
+
+def test_committed_onset_config():
+    assert load_onset_config() == CFG
+
+
+@pytest.mark.parametrize("edit, fragment", [
+    ("robust_z_k = 3.5", "robust_z_k = 0"),
+    ("persistence_points = 5", "persistence_points = 0"),
+    ("persistence_points = 5", "persistence_points = 2.5"),
+    ("band_margin = 0.5", "band_margin = -1"),
+    ("mad_scale = 1.4826", "mad_scale = true"),
+    ("search_end_after_alert_s = 600", "search_end_after_alert_s = 600\nextra = 1"),
+    ("constant_min_abs_delta = 0.0\n", ""),
+])
+def test_bad_onset_config_refused(tmp_path: Path, edit, fragment):
+    text = CONFIG_PATH.read_text()
+    assert edit in text
+    p = tmp_path / "v.toml"
+    p.write_text(text.replace(edit, fragment))
+    with pytest.raises(OnsetConfigError):
+        load_onset_config(p)
+
+
+def test_rule_selection():
+    assert anomaly_rule(b(mad=1.0)) == "robust_z"
+    assert anomaly_rule(b(mad=0.0, p05=8, p95=12)) == "band"
+    assert anomaly_rule(b(mad=0.0, p05=10, p95=10)) == "constant"
+
+
+def test_robust_z_threshold():
+    base = b(median=10.0, mad=1.0)
+    edge = 10.0 + 3.5 * 1.4826
+    assert not is_anomalous(edge, base, CFG)          # equal to k: not above
+    assert is_anomalous(edge + 1e-6, base, CFG)
+    assert is_anomalous(10.0 - 3.5 * 1.4826 - 1e-6, base, CFG)  # two-sided
+
+
+def test_band_fallback_when_mad_is_zero():
+    base = b(median=10.0, mad=0.0, p05=8.0, p95=12.0)    # w = 4, margin 0.5 -> [6, 14]
+    assert not is_anomalous(14.0, base, CFG) and not is_anomalous(6.0, base, CFG)
+    assert is_anomalous(14.01, base, CFG) and is_anomalous(5.99, base, CFG)
+
+
+def test_constant_baseline_any_change_counts():
+    base = b(median=0.0, mad=0.0, p05=0.0, p95=0.0)
+    assert not is_anomalous(0.0, base, CFG)
+    assert is_anomalous(1e-9, base, CFG) and is_anomalous(-1e-9, base, CFG)
+
+
+@pytest.mark.parametrize("v", [None, math.nan, math.inf])
+def test_missing_values_are_not_anomalous(v):
+    assert not is_anomalous(v, b(), CFG)
+
+
+def test_persistence_four_points_do_not_count_five_do():
+    base = b()
+    assert detect_onset(pts([10, 50, 50, 50, 50, 10, 10]), base, WIN, CFG) is None
+    o = detect_onset(pts([10, 50, 50, 50, 50, 10, 50, 50, 50, 50, 50, 10]), base, WIN, CFG)
+    assert o is not None and o.ts == T0 + timedelta(seconds=6) and o.rule == "robust_z"
+    assert o.evidence_ids == ("x-001/B/1", *(f"x-001/M/{i}" for i in range(6, 11)))
+
+
+def test_missing_value_breaks_a_run():
+    assert detect_onset(pts([50, 50, None, 50, 50, 50, 50]), b(), WIN, CFG) is None
+
+
+def test_window_bounds_and_order():
+    base = b()
+    early = pts([50] * 5, start=-10)                           # before the window
+    assert detect_onset(early, base, WIN, CFG) is None
+    late = pts([50] * 5, start=61)                             # after the window
+    assert detect_onset(late, base, WIN, CFG) is None
+    shuffled = list(reversed(pts([50] * 5, start=56)))         # ends exactly at window end
+    assert detect_onset(shuffled, base, WIN, CFG).ts == T0 + timedelta(seconds=56)
+
+
+def test_search_window():
+    alert = T0 + timedelta(seconds=30)
+    w = search_window(alert, T0, CFG)
+    assert w.start == T0 and w.end == alert + timedelta(seconds=600)
+
+
+def test_scan_never_skips_a_signal():
+    data = {
+        "hot": SignalData(b(signal="hot"), tuple(pts([50] * 5))),
+        "quiet": SignalData(b(signal="quiet"), tuple(pts([10] * 5))),
+        "no_baseline": SignalData(None, tuple(pts([50] * 5))),
+        "no_points": SignalData(b(signal="no_points"), ()),
+    }
+    s = scan_signals("svc", data, WIN, CFG)
+    assert [o.signal for o in s.onsets] == ["hot"] and s.quiet == ["quiet"]
+    assert s.missing == ["metric baseline for svc no_baseline", f"metric series for svc no_points in {WIN}"]
+    assert s.earliest.signal == "hot"

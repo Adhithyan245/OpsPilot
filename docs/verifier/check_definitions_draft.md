@@ -64,7 +64,7 @@ record's "missing evidence" field (TP §3).
 | **pass** (DRAFT) | The root-cause service's claimed signal, after the onset, deviates from that service's own baseline by more than a threshold `[NEEDS]`, with the deviation measure also `[NEEDS]` (e.g. against p95 or a MAD-based score; the store provides mean, std, median, MAD, p05, p95). |
 | **fail** (DRAFT) | Data and baseline exist for the claimed signal, and the signal does not exceed the threshold after onset. |
 | **abstain** (DRAFT) | No anomaly claim about the root-cause service; the claimed signal or its baseline isn't in the store; or the onset can't be determined. |
-| **Open** | Q2: onset source (agent's `onset_ts`, BARO, or the verifier's own detector) and what "decoupled" means. No BARO code exists in the repo (I11). |
+| **Open** | Q2: onset source (agent's `onset_ts`, BARO, or the verifier's own detector) and what "decoupled" means. No BARO code exists in the repo (I11). **Provisional answer (Rohit, 2026-11-11, decision V6):** the verifier's own detector on Pavani's baselines (`[onset]`), independent of BARO, over the signals of the root cause's anomaly claims. BARO onset stays the task 3.3 ablation. Built: [CHECKS_2_3.md](CHECKS_2_3.md). |
 | **Fixtures** | `correct`: fs write bytes ≈1.04e7 at 04:48:06 against a baseline p95 of ≈2.24e5, likely `pass`. `wrong_service`: CPU mean after the alert is ≈0.15 std above its baseline mean, peak just above p95, likely `fail` for most thresholds. That depends on the threshold chosen at task 2.9. |
 
 ## Check 3: cause precedes symptom
@@ -78,7 +78,7 @@ record's "missing evidence" field (TP §3).
 | **pass** (DRAFT) | Root-cause onset ≤ symptom onset + clock-skew margin `[NEEDS]`. |
 | **fail** (DRAFT) | Root-cause onset is later than symptom onset by more than the margin. |
 | **abstain** (DRAFT) | Either onset can't be determined: no root-cause onset, or the symptom service shows no detectable onset. |
-| **Open** | Q3, plus **what the "symptom onset" is.** `alert_ts` is the RCAEval **injection time** (I6), so the fault starts at `alert_ts` and its anomaly appears at or after it. Using `alert_ts` as the symptom time would make almost every correct diagnosis `fail`. This draft measures the symptom onset on the symptom service's own signals instead. **Team to confirm.** Also: if the root cause *is* the symptom service, check 3 should probably `abstain` (not applicable). |
+| **Open** | Q3, plus **what the "symptom onset" is.** `alert_ts` is the RCAEval **injection time** (I6), so the fault starts at `alert_ts` and its anomaly appears at or after it. Using `alert_ts` as the symptom time would make almost every correct diagnosis `fail`. This draft measures the symptom onset on the symptom service's own signals instead. **Team to confirm.** Also: if the root cause *is* the symptom service, check 3 should probably `abstain` (not applicable). **Provisional answer (Rohit, 2026-11-11, V6):** symptom onset = the symptom service's own detected onset over its latency and error metrics (`[check3].symptom_signals`); 15 s margin; abstain (not applicable) when root cause = symptom. Built: [CHECKS_2_3.md](CHECKS_2_3.md). Observed on `re2-tt-004`: the correct fixture **fails** (symptom run already under way at window start; see that page). |
 
 ## Check 4: propagation path (directed)
 
