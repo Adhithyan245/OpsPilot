@@ -18,6 +18,9 @@ verifier can build records in code, and add the rules JSON Schema cannot express
    in that order, with status 'abstain' for a check that could not run (Sonika's rule, so the
    pass-count score is comparable across records). Validate a record against the config it was
    produced with (`config_path`); its hash is in versions.verifier_config_sha256.
+10. versions.verifier_config_sha256 equals config_hash() of the config the record is validated
+   against, so a placeholder (e.g. all zeros) or a record made with another config fails
+   (Sonika's follow-up 1 on PR #3).
 
 Deliberately NOT enforced (undecided, see docs/verifier/VERDICT_RECORD.md): how check statuses
 map to the verdict (Q8) and the retry cap (Q9).
@@ -125,7 +128,13 @@ class VerdictRecord(_Strict):
             errs.append("check_id values must be unique")
 
         ctx = info.context or {}
-        configured = ctx.get("configured_checks") or configured_checks(ctx.get("config_path", CONFIG_PATH))
+        cfg_path = ctx.get("config_path", CONFIG_PATH)
+        configured = ctx.get("configured_checks") or configured_checks(cfg_path)
+        want_hash = config_hash(cfg_path)
+        if self.versions.verifier_config_sha256 != want_hash:
+            errs.append(f"versions.verifier_config_sha256 {self.versions.verifier_config_sha256} does not match "
+                        f"the hash of the verifier config it is validated against ({want_hash}); validate a "
+                        f"record against the config it was produced with")
         want = configured[self.arm]
         if ids != want:
             missing = [c for c in want if c not in ids]
@@ -280,7 +289,8 @@ def validate_verdict_record(rec: dict, config_path: Path = CONFIG_PATH) -> list[
     """All problems with a verdict record, as readable strings. Empty list = valid.
     JSON Schema first (shape and types), then the Pydantic model (semantic rules).
     `config_path` is the verifier config the record was produced with (rule 9: the checks each arm
-    lists); it defaults to the committed configs/verifier.toml."""
+    lists; rule 10: its hash must equal versions.verifier_config_sha256); it defaults to the
+    committed configs/verifier.toml."""
     errs = schema_errors(rec)
     if not errs:
         errs = semantic_errors(rec, config_path)

@@ -326,6 +326,7 @@ def test_validate_against_the_config_a_record_was_made_with(valid, tmp_path):
     later = _cfg(tmp_path, '[checks]\nopspilot = ["check1", "check2", "check3", "check4"]\n'
                            'baro_filter = ["baro_agreement"]\n')
     assert any("missing ['check4']" in e for e in validate_verdict_record(valid, config_path=later))
+    valid["versions"]["verifier_config_sha256"] = config_hash(later)
     valid["checks"].append({"check_id": "check4", "status": "abstain", "reason": "Stage 2 check not run.",
                             "evidence_ids_used": [], "missing_evidence": []})
     assert validate_verdict_record(valid, config_path=later) == []
@@ -346,3 +347,31 @@ def test_bad_checks_config_is_refused(tmp_path, body, fragment):
     with pytest.raises(ValueError, match=None) as e:
         configured_checks(_cfg(tmp_path, body))
     assert fragment in str(e.value)
+
+
+# ---------------------------------------------------------------- rule 10: the config hash matches the config
+
+
+def test_fixtures_carry_the_committed_config_hash(valid, joinable):
+    for rec in [valid, *joinable["verdicts"]]:
+        assert rec["versions"]["verifier_config_sha256"] == config_hash(CONFIG_PATH)
+
+
+def test_all_zero_config_hash_fails(valid):
+    valid["versions"]["verifier_config_sha256"] = "0" * 64
+    assert schema_errors(valid) == []  # well-formed hex; only the semantic layer catches it
+    errs = validate_verdict_record(valid)
+    assert any("verifier_config_sha256" in e and "does not match" in e for e in errs), errs
+
+
+def test_mismatched_config_hash_fails(valid, tmp_path):
+    # Same [checks] lists, different contents: rule 9 passes, rule 10 must still fail.
+    other = _cfg(tmp_path, '[checks]\nopspilot = ["check1", "check2", "check3"]\n'
+                           'baro_filter = ["baro_agreement"]\n[unrelated]\nk = 1\n')
+    assert configured_checks(other) == configured_checks(CONFIG_PATH)
+    assert config_hash(other) != config_hash(CONFIG_PATH)
+    errs = validate_verdict_record(valid, config_path=other)
+    assert len(errs) == 1 and "does not match" in errs[0] and config_hash(other) in errs[0], errs
+    valid["versions"]["verifier_config_sha256"] = config_hash(other)
+    assert validate_verdict_record(valid, config_path=other) == []
+    assert any("does not match" in e for e in validate_verdict_record(valid))  # committed config now mismatches

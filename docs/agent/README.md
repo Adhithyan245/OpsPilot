@@ -42,6 +42,25 @@ Outputs go to `data/runs/<sweep_id>/` (git-ignored): one JSON run record per mod
 `manifest.json`, `summary.json`, `cost_log.jsonl`, and `judge/<model>/...` for judge runs.
 Pavani's backend also writes every tool call to `data/store/tool_calls/<run_id>.jsonl`.
 
+```
+data/runs/<sweep_id>/
+  manifest.json, summary.json        # sweep metadata (not run records)
+  cost_log.jsonl                     # agent spend, one line per model request
+  <model_key>/<case_id>.json         # agent_run, repeat 1
+  <model_key>/<case_id>.r<N>.json    # agent_run, repeat N (attempt stays 1)
+  judge/cost_log.jsonl               # judge spend
+  judge/<judge_key>/<judged run_id>.json   # judge_run
+```
+
+### Feeding the evaluation harness
+
+Point the harness at the record folders, **not** the sweep folder: agent runs from
+`<sweep>/<model_key>/` and judge runs from `<sweep>/judge/<judge_key>/`. Loading the whole sweep
+folder mixes agent and judge records (and the manifest), and the harness stops on the first
+record of the wrong type. This was checked end to end on 2026-11-10: runner output (3 dev cases,
+2 repeats, one case that never submits, one judge model; scripted model turns, no API calls) went
+through `sonika/harness` adapters A (agent alone) and B (LLM judge) without errors.
+
 ## Safety rails in the runner
 
 - Runs only cases listed in `splits/dev.csv` (allowlist; refuses everything if the file is
