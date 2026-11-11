@@ -172,7 +172,8 @@ Rules:
 4. **No agent record.** The sweep does not save `cost_limit` runs (docs/agent/README.md), and a resumed
    sweep re-runs them. **This applies to sweep runs only, which are all that G1d and G1f use.** The retry
    loop (task 2.3) is different: it saves its attempts 2 and up even when they end in `cost_limit`, because
-   R3(c) needs those records, and the spend of those attempts is not part of G1d or G1f. Sweep spend is not lost: Adhi confirms the agent cost log includes `cost_limit` runs.
+   R3(c) needs those records, and the spend of those attempts is **not part of G1d or G1f**: it is reported
+   separately as `retry_usd` (the fourth part of the spend split, §12.4). Sweep spend is not lost: Adhi confirms the agent cost log includes `cost_limit` runs.
    It is reported separately and is not in the G1d/G1f cost per case, which counts only log lines whose
    `run_id` has a saved run record (gate1_rules.md, G1d). A split case with no `agent_run` record is counted as non-submitted, status
    `missing`, and listed in the report. For a frozen dev or held-out result, `missing` should be zero; a
@@ -695,7 +696,7 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
   spent, divided by what was accepted. Undefined if `|A| = 0`.
 - Runs the sweep does not save (`cost_limit`) have no `agent_run.cost_usd`; their spend is in the cost log
   only (this is true of sweep runs only: the retry loop saves attempts 2 and up even at `cost_limit`, and
-  their spend is not part of G1d/G1f, §3 rule 4) and is reported separately, as in gate1_rules.md §2 (G1d); it is not in any cost per case. The G1d/G1f
+  their spend is reported as `retry_usd`, not in G1d/G1f, §3 rule 4) and is reported separately, as in gate1_rules.md §2 (G1d); it is not in any cost per case. The G1d/G1f
   cost per case is spend from agent-log lines whose `run_id` has a saved run record, divided by `N`;
   `CostLog.summary()["cost_per_case_usd"]` is not used as is. If no run is cut off, the separate figure is
   zero and the rule is moot, but it still applies. This definition and §12.4 should agree on saved runs;
@@ -705,11 +706,14 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
   for latency in the per-case figure and in the totals, and is counted in `n_without_record` so the
   figure is not read as complete. Its spend, if any, is in the cost log and, with no saved record, in
   the "unsaved" part of the G1d split below.
-- **The G1d spend is split three ways, per model:** *main* (log lines whose `run_id` has a saved record with
-  `repeat = 1`; this is the figure divided by `N`), *repeats* (lines of saved records with `repeat > 1`)
-  and *unsaved* (lines with no saved record, chiefly sweep `cost_limit` runs). Only *main* is in the G1d/G1f
-  cost per case; the other two are reported next to it. Judge spend is reported the same way, per judge
-  model, and is not part of G1d or G1f.
+- **The G1d spend is split four ways, per model:** *main* (log lines whose `run_id` has a saved record with
+  `attempt = 1` and `repeat = 1`, the sweep's runs; this is the figure divided by `N`), *repeats* (lines of
+  saved attempt-1 records with `repeat > 1`), *unsaved* (lines with no saved record, chiefly sweep
+  `cost_limit` runs) and *retries* (lines of saved retry-loop attempts, `attempt > 1`, whatever their
+  `repeat`; `retry_usd`). A retry attempt is never in *main*, so the G1d/G1f cost per case is the same
+  whether or not retry-loop runs are passed in. Only *main* is in the G1d/G1f cost per case; the other three
+  are reported next to it. Judge spend is reported the same way, per judge model (a judge run on a retry
+  attempt is *retries*), and is not part of G1d or G1f.
 - **Checks.** The harness stops on an unpriced call, on a saved run with no `cost_usd`, and on a saved run
   whose `cost_usd` differs from the sum of its cost-log lines by more than rounding (half a millionth of a
   dollar per request).
