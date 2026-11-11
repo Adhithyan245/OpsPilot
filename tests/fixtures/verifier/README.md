@@ -32,5 +32,23 @@ router action are made up, not expected outputs of any check. Schema version 1.1
 `arm` is missing, `verdict` is `accepted`, and `check_id` is `check6`.
 `tests/test_verdict_record.py` checks both.
 
+### When `configs/verifier.toml` changes: regenerate the config hashes
+
+Every verdict-record fixture here (the two above and the three in `joinable/re2-tt-004/`) carries
+`versions.verifier_config_sha256` = `config_hash(configs/verifier.toml)`, and validator rule 10
+fails them once the config's parsed content changes. Comment-only edits keep the hash. **Run this
+after any other edit to `configs/verifier.toml`, then commit the fixtures with the config change:**
+
+```bash
+python -m opspilot.verifier.fixture_hashes          # rewrite stale hashes in place
+python -m opspilot.verifier.fixture_hashes --check  # list stale files only; exit 1 if any
+```
+
+It replaces only the hash value, so formatting is kept. It does not fix anything else the change
+needs: if `[checks]` changed, edit each record's `checks[]` (and `score`, `missing_evidence`) by
+hand to match rule 9. `tests/test_verdict_record.py::test_committed_fixtures_are_not_stale` fails
+until the hashes are regenerated. The truncated example hash in `docs/verifier/VERDICT_RECORD.md`
+is illustrative and not updated by the script.
+
 `joinable/re2-tt-004/` holds a hand-made, mutually consistent agent run + judge run + verdict records
 set for testing the evaluation harness end to end; see its README.

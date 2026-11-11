@@ -5,6 +5,7 @@ All fixtures here are hand-made and illustrative: their check results and verdic
 outputs of any check (tests/fixtures/verifier/README.md)."""
 import copy
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -15,11 +16,13 @@ from opspilot.agent.guards import assert_dev_cases
 from opspilot.agent.judge import validate_verdict
 from opspilot.ingest import config as ingest_config
 from opspilot.verifier import VERIFIER_VERSION
+from opspilot.verifier.fixture_hashes import main, regenerate, stale_fixtures
 from opspilot.verifier.record import (
     SCHEMA_PATH,
     SCHEMA_VERSION,
     CONFIG_PATH,
     VerdictRecord,
+    _hash_cached,
     config_hash,
     configured_checks,
     current_versions,
@@ -375,3 +378,42 @@ def test_mismatched_config_hash_fails(valid, tmp_path):
     valid["versions"]["verifier_config_sha256"] = config_hash(other)
     assert validate_verdict_record(valid, config_path=other) == []
     assert any("does not match" in e for e in validate_verdict_record(valid))  # committed config now mismatches
+
+
+# ---------------------------------------------------------------- config_hash cache and fixture regeneration
+
+
+def test_config_hash_is_cached_by_mtime(tmp_path):
+    p = _cfg(tmp_path, "[x]\nk = 1\n")
+    first = config_hash(p)
+    before = _hash_cached.cache_info().hits
+    assert config_hash(p) == first and _hash_cached.cache_info().hits == before + 1  # not re-parsed
+    st = p.stat()
+    p.write_text("[x]\nk = 2\n", encoding="utf-8")
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))  # guarantee a new mtime
+    assert config_hash(p) != first  # the edit is picked up
+
+
+def test_committed_fixtures_are_not_stale():
+    assert stale_fixtures() == []
+
+
+def test_fixture_hash_regeneration(tmp_path):
+    root = tmp_path / "fx"
+    (root / "sub").mkdir(parents=True)
+    for src in (FIXTURES / "verdict_record.valid.json", JOIN / "verdict_record.baro_filter.a1.json"):
+        (root / "sub" / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    (root / "no_hash.json").write_text('{"a": 1}\n', encoding="utf-8")
+    cfg = _cfg(tmp_path, '[checks]\nopspilot = ["check1", "check2", "check3"]\n'
+                         'baro_filter = ["baro_agreement"]\n[unrelated]\nk = 1\n')
+    want = config_hash(cfg)
+    assert len(stale_fixtures(root, cfg)) == 2
+    assert main(["--check", "--root", str(root), "--config", str(cfg)]) == 1
+    before = (root / "sub" / "verdict_record.valid.json").read_text(encoding="utf-8")
+    assert len(regenerate(root, cfg)) == 2
+    after = (root / "sub" / "verdict_record.valid.json").read_text(encoding="utf-8")
+    assert after == before.replace(config_hash(CONFIG_PATH), want)  # only the hash changed
+    assert stale_fixtures(root, cfg) == [] and regenerate(root, cfg) == []
+    assert main(["--check", "--root", str(root), "--config", str(cfg)]) == 0
+    rec = json.loads(after)
+    assert validate_verdict_record(rec, config_path=cfg) == []

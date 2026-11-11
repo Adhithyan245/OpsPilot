@@ -120,7 +120,13 @@ chain is linked by `diagnosis.previous_run_id`.
 **after parsing**, serialised as sorted, compact JSON (`config_hash()`). Comment-only edits don't
 change it; any change to a value does. Today the file holds only `[checks]` (the checks each arm
 lists). Thresholds are `[NEEDS]` and set at task 2.9. The validator checks the stored hash
-against the config it validates with (rule 10).
+against the config it validates with (rule 10). `config_hash()` is cached by path and file
+modification time, like `configured_checks()`, so validating many records parses the file once.
+
+**After any non-comment edit to `configs/verifier.toml`**, the hand-made fixtures under
+`tests/fixtures/verifier/` carry the old hash and fail rule 10. Regenerate them:
+`python -m opspilot.verifier.fixture_hashes` (`--check` only lists stale files and exits 1). See
+[tests/fixtures/verifier/README.md](../../tests/fixtures/verifier/README.md).
 
 ## Ordering for the risk–coverage curve (decision V3)
 

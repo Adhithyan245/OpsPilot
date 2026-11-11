@@ -1,9 +1,10 @@
 # Handoff: verifier and router workstream (Rohit)
 
 **Last updated:** 2026-11-10. Branches:
+- `rohit/config-hash-followups`: Sonika's PR #5 follow-ups 1 and 3 (cached `config_hash()`, fixture-hash regeneration script), in a PR into dev with Sonika requested as reviewer.
 - `rohit/verdict-config-hash`: merged into dev as PR [Adhithyan245/OpsPilot#5](https://github.com/Adhithyan245/OpsPilot/pull/5) (`5a74e9b`). Done.
-- `rohit/baro-filter`: the BARO-agreement filter plan, `docs/verifier/baro_filter_plan.md`. Rebased on `origin/dev` (after PR #3) and in a **draft** PR into dev.
-- `rohit/mmbaro-inputs`: `docs/verifier/mmbaro_inputs.md`, in **draft** PR [Adhithyan245/OpsPilot#7](https://github.com/Adhithyan245/OpsPilot/pull/7) into dev. Its README row conflicts with PR #6's; whichever merges second keeps both rows.
+- `rohit/baro-filter`: the BARO-agreement filter plan, `docs/verifier/baro_filter_plan.md`, in **draft** PR [Adhithyan245/OpsPilot#6](https://github.com/Adhithyan245/OpsPilot/pull/6) into dev. 2026-11-10: merged `origin/dev` (after PR #7) into it; the README conflict is resolved by keeping both rows (BARO filter plan and mmbaro inputs). Empty store: 130 passed, 17 skipped. Still a draft.
+- `rohit/mmbaro-inputs`: merged into dev as PR [Adhithyan245/OpsPilot#7](https://github.com/Adhithyan245/OpsPilot/pull/7) (`79c45c3`). Done.
 - `rohit/verdict-schema-v1.1`: merged into dev as PR [Adhithyan245/OpsPilot#3](https://github.com/Adhithyan245/OpsPilot/pull/3). Done.
 
 Read this first if you are picking up the verifier work. The technical map of everything the
@@ -20,6 +21,7 @@ verifier depends on is [verifier_interfaces.md](verifier_interfaces.md).
 | Test fixtures for the verifier | **Done, hand-made:** three diagnoses for `re2-tt-004` in `tests/fixtures/verifier/` (correct, wrong service, nonexistent evidence ID), checked by `tests/test_verifier_fixtures.py`. **They are hand-written, not agent output. Replace them with real run records once the Gate 0 run exists (task 0.6, on Pavani's machine per D3).** |
 | Verdict-record schema v1.0.0 (task 0.4) | **On dev** (PR [#2](https://github.com/Adhithyan245/OpsPilot/pull/2), approved by Sonika on GitHub, merge `06089c1`) |
 | Verdict-record schema v1.1.0 (Sonika's PR #2 follow-ups) | **On dev** (PR [#3](https://github.com/Adhithyan245/OpsPilot/pull/3), merge `1fb9587`, 2026-11-09 23:41 UTC). **Merged before Sonika's review; she approved after the merge** (23:47 UTC), with follow-ups 1–3 (see Open issues). `score` = pass count (V3, answers Q10); `retries` replaced by `router` + `diagnosis.previous_run_id` (one record per attempt); joinable fixture set `tests/fixtures/verifier/joinable/re2-tt-004/`; **`checks[]` lists every check configured for the arm** (rule 9, Sonika's rule; `configs/verifier.toml [checks]`). `tests/test_verdict_record.py`: 62 passing. **`rfc3339-validator` not added yet** (see Open issues) |
+| Config-hash follow-ups (Sonika's PR #5 items 1 and 3) | **In a PR from `rohit/config-hash-followups`, Sonika requested.** (1) `config_hash()` is cached by resolved path and `st_mtime_ns` (`_hash_cached`, same pattern as `configured_checks()`). (3) `python -m opspilot.verifier.fixture_hashes` rewrites the hash in every fixture under `tests/fixtures/verifier/` (`--check` lists stale files, exit 1); note on when to run it in `tests/fixtures/verifier/README.md` and VERDICT_RECORD.md. New tests: cache hit/invalidation, committed fixtures not stale, regeneration on a temp copy. Empty store: 133 passed, 17 skipped |
 | Config-hash check (Sonika's PR #3 follow-up 1) | **On dev:** PR #5, approved by Sonika, merged 2026-11-10 (`5a74e9b`). Her three non-blocking follow-ups are under Open issues. Validator rule 10: `versions.verifier_config_sha256` must equal `config_hash()` of the config the record is validated against; an all-zero or mismatched hash fails. Tests in `tests/test_verdict_record.py` (all-zero, mismatched, fixtures carry the committed hash). No schema change: the JSON Schema already required 64 hex chars, so v1.1.0 stays |
 | Joinable fixture set for the harness | **Done, hand-made:** two agent runs, one judge run and three verdict records for `re2-tt-004`, consistent with each other and checked by tests. Placeholder IDs; illustrative results |
 | Checks 1–3 prototype (task 1.6) | Not started. Blocked on the definitions (Q1–Q3) |
@@ -39,8 +41,9 @@ verifier depends on is [verifier_interfaces.md](verifier_interfaces.md).
   verdict-record v1.1.0, merged 2026-11-09 23:41 UTC (`1fb9587`) by RohitAradhya247. **It was merged
   before any approving review**; Sonika approved on GitHub afterwards (23:47 UTC). Her approval is on
   record, but for rule 8 future PRs wait for the approval before merging.
-- **Not on dev yet:** the BARO filter plan (draft PR #6 from `rohit/baro-filter`) and the mmbaro
-  inputs doc (draft PR #7 from `rohit/mmbaro-inputs`). The config-hash check is on dev (PR #5). `router/` and `audit/` are still empty `__init__.py` files.
+- **PR [#7](https://github.com/Adhithyan245/OpsPilot/pull/7)** (`rohit/mmbaro-inputs`): `docs/verifier/mmbaro_inputs.md`, merged 2026-11-10 (`79c45c3`).
+- **Not on dev yet:** the BARO filter plan (draft PR #6 from `rohit/baro-filter`) and the config-hash
+  follow-ups (PR from `rohit/config-hash-followups`). The config-hash check is on dev (PR #5). `router/` and `audit/` are still empty `__init__.py` files.
 
 **Review process.** CLAUDE.md §7 rule 8: every merge is reviewed by one other team member. Rohit's
 working agreement with Adhi (2026-11-09): Adhi approves Rohit's PRs into `dev`, and reviews every
@@ -66,6 +69,8 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]" && pytest -q
 # Ingest one dev case from the RCAEval zips (free, ~10 s). Zips are in ~/Downloads on Rohit's machine.
 OPSPILOT_RAW_DIR=~/Downloads python -m opspilot.ingest ingest --case-id re2-tt-004 --workers 1
+# After editing configs/verifier.toml: refresh the config hash in the verdict-record fixtures
+python -m opspilot.verifier.fixture_hashes
 ```
 
 Exploring the evidence (free) and getting a diagnosis (paid) are covered in sections 2 and 4 of
@@ -105,18 +110,20 @@ With only `re2-tt-004` ingested, `pytest -q` gives **2 failures in Pavani's test
 (`test_ingest.py::test_trace_path_from_symptom_reaches_services`,
 `test_poison.py::test_every_variant_poisons_every_case`). They skip when no store exists, but once a
 store exists they assume the full one: they pick the first dev OB/SS case, which isn't ingested
-here. That's not a code bug. With no store (as in CI): 128 passed, 14 skipped (2026-11-09, `rohit/verdict-config-hash`). With the full store
+here. That's not a code bug. With no store (as in CI): 133 passed, 17 skipped (2026-11-10, `rohit/config-hash-followups`). With the full store
 built per docs/data/DATA_SETUP.md, they should pass. Before opening a PR, either build the full
 store or run with `OPSPILOT_STORE_DIR` pointing at an empty folder.
 
 ## Who's unblocked
 
 - **Sonika** can build the harness's reader against verdict record v1.1.0 (on dev since PR #3), test
-  it end to end on the joinable set and use `score` for ordering. Once the config-hash PR merges,
+  it end to end on the joinable set and use `score` for ordering. Since PR #5,
   `validate_verdict_record` also rejects a record whose config hash doesn't match.
 - **Adhi and Pavani** can read the verifier's interface map and check-definitions draft on dev.
 
 Messages to send now:
+
+- **To Sonika (PR #5 follow-ups):** "Your follow-ups 1 and 3 from PR #5 are in the PR from rohit/config-hash-followups, and you're requested as reviewer. (1) config_hash() is now cached by path and modification time, like configured_checks(). (3) python -m opspilot.verifier.fixture_hashes rewrites the config hash in every verdict-record fixture after configs/verifier.toml changes (--check just lists stale ones); the fixtures README says when to run it. A test also fails if the committed fixtures go stale. Item 2 (where old configs live for replay) stays with task 2.4. PR #6 is caught up with dev too, still a draft."
 
 - **To Sonika (config-hash PR):** "Follow-up 1 is in the PR from rohit/verdict-config-hash, and you're requested as reviewer. validate_verdict_record now checks versions.verifier_config_sha256 against config_hash() of the config it validates with (rule 10), so an all-zero or mismatched hash fails, even when the [checks] lists match. Tests cover both cases. 2 (replay directory) goes in with task 2.4; 3 (rfc3339-validator) once Adhi's test fix is on dev. Also: PR #3 was merged before your review; sorry, I'll wait for your approval next time."
 
@@ -145,9 +152,9 @@ The questions for Rohit (Q1–Q11) and the plan-vs-code findings (I1–I12) are 
 - **Q10: answered** (V3, 2026-11-09).
 - **Sonika's PR #3 follow-ups (approval 2026-11-09):** (1) config hash checked against the config: **done**, PR from `rohit/verdict-config-hash` (rule 10). (2) **Replay directory, task 2.4:** the replay location (her R4) is only documented; name the directory when replay is built (see "Notes for later tasks"). (3) **`rfc3339-validator`:** add it to `pyproject.toml` once Adhi's test fix is on dev; her ranker schema relies on it too (see the date-time item below). (4) the catch-up merge with dev's sweep-guard commit `e36b1f6` was already in PR #3's merge.
 - **Sonika's PR #5 follow-ups (approved 2026-11-10; non-blocking):**
-  1. **Cache `config_hash()` by file modification time**, as `configured_checks()` already does (`_checks_cached`, keyed on path and `st_mtime_ns`, in `src/opspilot/verifier/record.py`). Today `config_hash()` re-reads and re-parses the file on every call.
+  1. **Cache `config_hash()` by file modification time: done** in the PR from `rohit/config-hash-followups` (`_hash_cached`, keyed on resolved path and `st_mtime_ns`, like `_checks_cached`).
   2. **Record where old config versions are kept for replay** (part of her R4, task 2.4). A record's `verifier_config_sha256` only helps a replay if the config that produced it can still be found.
-  3. **Add a script or README note for regenerating the fixture hashes** when `configs/verifier.toml` changes. The fixtures carry the committed hash, and rule 10 fails them after any config change.
+  3. **Fixture-hash regeneration: done** in the same PR. `python -m opspilot.verifier.fixture_hashes` (`--check` to list only); when to run it is in `tests/fixtures/verifier/README.md`. It rewrites only the hash; a `[checks]` change still needs the records' `checks[]` edited by hand (rule 9).
 - **Stray revert branch: deleted 2026-11-09.** `origin/revert-3-rohit/verdict-schema-v1.1` (commit `03d0e4a`, a GitHub Revert-button branch for PR #3, created 23:47 UTC under RohitAradhya247) had no PR and was not merged. Rohit confirmed it was unintended and deleted it. dev still has v1.1.0.
 - **Date-time format checking is off** until Adhi's fix lands. jsonschema checks `format: date-time` only if `rfc3339-validator` is installed, and it isn't a dependency. Adding it makes `tests/test_agent.py::test_review_fixes_semantic_rules[<lambda>-timezone]` fail: a missing timezone in `onset_ts` is then caught by the schema layer, `validate_diagnosis` stops before its semantic check, and the error no longer says "timezone" (the agent also gets that vaguer message). Adhi's tests were not silently skipping date-time validation: his semantic layer (`_is_utc_iso`) covers it. `produced_at` in verdict records is checked by Pydantic regardless. **Add `rfc3339-validator` to `pyproject.toml` once Adhi's fix is on dev** (Sonika's item 4), then rerun the suite: `test_produced_at_must_be_utc` already accepts either layer's message.
 - **Reserved dev groups (D4, rule V4):** no BARO pilot runs until the team signs off D4 (docs/eval/sync_agenda.md on `sonika/week1`). Once drawn (proposed file `splits/reserved_remeasure.json`, case IDs only, not created yet), nothing is run, inspected or tuned on those groups when building or strengthening checks, and every multi-case run is checked against the file first. **How, once available:** after the sync on Wednesday 2026-11-11, Sonika adds `load_reserved_case_ids()` in `src/opspilot/eval/`, reading `splits/reserved_remeasure.json` with a hash check. Every verifier or BARO script that runs on more than one case calls it first and raises if any of its cases is in the list. **Not written yet, on purpose:** that call waits until her helper is on dev (checked 2026-11-09: not on dev or `sonika/week1`). Until then, no multi-case verifier or BARO script is written or run. **Risk:** `re2-tt-004` (fixtures, BARO probes) is in a sweep group, so it can only be reserved through the seeded draw of ~4 extra groups. If it is, the fixtures move to another dev case.
@@ -180,7 +187,7 @@ team agreement.
 
 1. No paid runs from Rohit (2026-11-08); per D3 they run on Pavani's machine. Get the Gate 0 run record for `re2-tt-004` from Pavani and add it next to the hand-made fixtures.
 2. Take [check_definitions_draft.md](check_definitions_draft.md) to the team for confirmation (it also covers Q1–Q6 and the check-3 symptom-onset question). Get answers to Q7–Q9.
-3. Config-hash PR: send Sonika the message above; merge only after her approval on GitHub. After Adhi's date-time fix is on dev, add `rfc3339-validator` to `pyproject.toml` in a small follow-up PR (her follow-up 3).
+3. Config-hash follow-ups PR: send Sonika the message above; merge only after her approval on GitHub. After Adhi's date-time fix is on dev, add `rfc3339-validator` to `pyproject.toml` in a small follow-up PR (her follow-up 3).
 4. Prototype checks 1 and 3 on the fixtures (TP week 1), emitting verdict records, then check 2 and the BARO-agreement filter (task 1.6). Every record lists check1–3 (rule 9).
 5. Multi-source BARO: send Pavani the message above; take D-1, D-2 and D-7 from mmbaro_inputs.md §6 to the sync. In PR #6, replace the five-name filter with `cases.services` membership (see Open issues, I10), once D-7 says what happens to `loadgenerator`. Then run upstream `mmbaro` once on re2-tt-004 (single case, no paid calls; needs approval to run the package) to confirm §2.4 and the option-A order check.
 6. BARO filter: send Sonika the ranker-format review and the team the Q7 message. The pilot (task 1.7) waits for the D4 sign-off and the reserved draw (V4). The multi-case BARO and filter CLIs (baro_filter_plan.md §7 step 5) also wait for Sonika's `load_reserved_case_ids()` on dev, and must call it first. Once Q7 and the ranker format are settled, build per baro_filter_plan.md §7 (flag the `pyproject.toml` extra in that PR) and write ranker output in her format.
