@@ -116,6 +116,7 @@ class AttemptReplay:
     original_path: str | None = None
     replay_path: str | None = None
     diffs: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)  # checks that were skipped, never failures
 
 
 @dataclass
@@ -195,9 +196,18 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
         run_versions.append(run.get("store_schema_version"))
         res = AttemptReplay(attempt=attempt, run_id=run.get("run_id"))
         results.append(res)
-        # The run record saved by the loop must equal the log's copy (Adhi's PR #12 point 5).
-        saved = runs_dir(root) / case_id / f"{run.get('run_id')}.json"
-        if not saved.exists():
+        # The saved run record must equal the log's copy (Adhi's PR #12 point 5). A sweep-owned
+        # attempt 1 (R5) isn't in runs/: compare with the sweep's file when the log names it.
+        att = ev["attempt"]
+        if att.get("saved_by", "loop") == "sweep":
+            saved = Path(att["run_record_path"]) if att.get("run_record_path") else None
+            if saved is None:
+                res.notes.append("run record check skipped: sweep-owned attempt 1 passed without its file path")
+        else:
+            saved = runs_dir(root) / case_id / f"{run.get('run_id')}.json"
+        if saved is None:
+            pass
+        elif not saved.exists():
             res.diffs.append(f"no saved run record {saved}")
         else:
             with open(saved, encoding="utf-8") as fh:

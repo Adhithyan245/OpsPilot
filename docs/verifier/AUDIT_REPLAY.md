@@ -33,7 +33,7 @@ event. Every line has `seq` (0, 1, ...), `ts` (UTC), `event`, `case_id`, `loop_i
 | Event | Extra fields |
 |---|---|
 | `loop_start` | `router_config` (the `[router]` values used). The config file is archived under its hash at this point |
-| `attempt` | `attempt`, `run_record` (the full agent run record), `previous_run_id`, `feedback_in` |
+| `attempt` | `attempt`, `run_record` (the full agent run record), `previous_run_id`, `feedback_in`, `saved_by` (`loop`, or `sweep` for a sweep-owned attempt 1; R5), `run_record_path` |
 | `checks` | `attempt`, `checks` (every check result, in order) |
 | `verdict` | `attempt`, `key` (R5 key), `record` (the full verdict record), `record_path` (original in `records/`) |
 | `retry` | `next_attempt`, `feedback` (only when the attempt was sent back) |
@@ -84,7 +84,10 @@ verified attempt the replay:
 5. compares the rebuilt record with the original, field by field, **ignoring only `produced_at`**,
    and checks the log's copy of the record against the original file;
 5a. compares each attempt's `run_record` in the log with the saved `runs/<case_id>/<run_id>.json`
-   (Adhi's point 5). A missing file or any difference counts as a mismatch;
+   (Adhi's point 5). A missing file or any difference counts as a mismatch. For a **sweep-owned
+   attempt 1** (`saved_by = "sweep"`, R5), which isn't in `runs/`, it compares with the sweep's file
+   at `run_record_path`. If the loop was given the sweep run as a dict (no path), the check is
+   reported as skipped in that attempt's `notes`, never as a mismatch;
 5b. compares the runs' `store_schema_version` with the store's current `cases.schema_version` for the
    case (Adhi's point 3). A difference counts as a mismatch; it's `skipped` if the case isn't ingested;
 6. writes the replayed records and `replay_report.json` to a directory that must not be, contain,

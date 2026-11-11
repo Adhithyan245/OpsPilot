@@ -376,3 +376,57 @@ def test_script_exit_code_3_for_an_incomplete_log(tmp_path, store):
     assert r.returncode == 3, r.stderr
     out = json.loads(r.stdout)
     assert out["matches"] is True and out["complete"] is False and out["exit_code"] == 3
+
+
+# ---------------------------------------------------------------- R5: the sweep owns attempt 1
+
+
+def _checks_by_run():
+    a1, a2 = _run("a1"), _run("a2")
+    return a1, a2, {a1["run_id"]: _read(JOIN / "verdict_record.opspilot.a1.json")["checks"],
+                    a2["run_id"]: _read(JOIN / "verdict_record.opspilot.a2.json")["checks"]}
+
+
+def test_without_sweep_run_the_loop_saves_attempt_1(tmp_path):
+    a1, a2, checks = _checks_by_run()
+    agent = FakeAgent([a1, a2])
+    run_retry_loop(CASE, agent, lambda r: checks[r["run_id"]], audit=AuditLog(CASE, root=tmp_path))
+    assert [c[0] for c in agent.calls] == [1, 2]  # diagnose ran attempt 1 itself
+    assert sorted(p.name for p in (tmp_path / "runs" / CASE).iterdir()) == sorted(
+        [f"{a1['run_id']}.json", f"{a2['run_id']}.json"])
+
+
+def test_with_sweep_run_attempt_1_is_not_saved_again(tmp_path, store):
+    a1, a2, checks = _checks_by_run()
+    agent = FakeAgent([a1, a2])
+    audit = AuditLog(CASE, root=tmp_path)
+    recs = run_retry_loop(CASE, agent, lambda r: checks[r["run_id"]], audit=audit, sweep_run=a1)
+    assert [c[0] for c in agent.calls] == [2]                     # attempt 1 came from the sweep
+    assert [r.diagnosis.attempt for r in recs] == [1, 2]          # but it was still verified
+    assert [p.name for p in (tmp_path / "runs" / CASE).iterdir()] == [f"{a2['run_id']}.json"]
+    att1 = next(e for e in read_audit(audit.path) if e["event"] == "attempt")
+    assert att1["saved_by"] == "sweep" and att1["run_record_path"] is None and "repeat" not in att1["run_record"]
+    report = replay_audit(audit.path, root=tmp_path, store=store)
+    assert report.matches and report.exit_code == 0
+    assert report.attempts[0].notes and report.attempts[1].notes == []
+
+
+def test_sweep_run_file_is_what_replay_compares_against(tmp_path, store):
+    a1, a2, checks = _checks_by_run()
+    sweep_file = tmp_path / "sweep" / "example" / f"{CASE}.json"
+    sweep_file.parent.mkdir(parents=True)
+    sweep_file.write_text(json.dumps(a1))
+    audit = AuditLog(CASE, root=tmp_path)
+    run_retry_loop(CASE, FakeAgent([a1, a2]), lambda r: checks[r["run_id"]], audit=audit, sweep_run=sweep_file)
+    assert replay_audit(audit.path, root=tmp_path, store=store).exit_code == 0
+    tampered = dict(a1, cost_usd=123.0)
+    sweep_file.write_text(json.dumps(tampered))
+    report = replay_audit(audit.path, root=tmp_path, store=store)
+    assert report.exit_code == 1
+    assert any("saved run record differs from the audit log: cost_usd" in d for d in report.attempts[0].diffs)
+
+
+def test_sweep_run_must_be_attempt_1(tmp_path):
+    with pytest.raises(ValueError, match="attempt-1 run record"):
+        run_retry_loop(CASE, FakeAgent([]), lambda r: [], audit=AuditLog(CASE, root=tmp_path),
+                       sweep_run=dict(_run("a2")))

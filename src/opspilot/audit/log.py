@@ -8,7 +8,8 @@ seq (0, 1, 2, ...), ts (UTC), event, case_id, loop_id and versions (verifier_ver
 store_schema_version, verifier_config_sha256). Events, in order:
 
     loop_start   router config; the config file is archived under its hash
-    attempt      the full agent run record, previous_run_id, feedback_in   (one per attempt)
+    attempt      the full agent run record, previous_run_id, feedback_in, saved_by ('loop' or
+                 'sweep'), run_record_path                                   (one per attempt)
     checks       every check result for that attempt, in order
     verdict      the full verdict record and the path of the original written to <root>/records
     retry        next_attempt and the feedback sent (only when the attempt was sent back)
@@ -93,10 +94,17 @@ class AuditLog:
                              f"store schema {code!r}; re-run against a store built by this code (rule 7.6)")
         return got
 
-    def attempt(self, run_record: dict, previous_run_id: str | None, feedback_in: str | None) -> None:
+    def attempt(self, run_record: dict, previous_run_id: str | None, feedback_in: str | None, *,
+                saved_by: str = "loop", run_record_path: str | None = None) -> None:
+        """saved_by: 'loop' (saved to <root>/runs/ by the retry loop) or 'sweep' (attempt 1 from a
+        sweep run, not saved again; R5). run_record_path: where the run record is (None if a sweep
+        run was passed as a dict)."""
+        if saved_by not in ("loop", "sweep"):
+            raise ValueError(f"saved_by must be 'loop' or 'sweep', got {saved_by!r}")
         self._store_version = self.check_run(run_record)
         self._emit("attempt", attempt=run_record.get("attempt"), run_record=run_record,
-                   previous_run_id=previous_run_id, feedback_in=feedback_in)
+                   previous_run_id=previous_run_id, feedback_in=feedback_in,
+                   saved_by=saved_by, run_record_path=run_record_path)
 
     def checks(self, attempt: int, checks: list[CheckResult] | list[dict]) -> None:
         self._emit("checks", attempt=attempt,

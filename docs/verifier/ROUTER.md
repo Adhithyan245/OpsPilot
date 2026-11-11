@@ -50,7 +50,8 @@ cfg = load_router_config()                       # configs/verifier.toml [router
 decide_verdict(checks, cfg)                      # -> "accept" | "reject" | "not_sure"
 route(checks, attempt, cfg)                      # -> RouteDecision(verdict, Router(action, feedback))
 make_record(run_record, checks, previous_run_id=None, config_path=CONFIG_PATH)  # -> VerdictRecord v1.1.0
-run_retry_loop(case_id, diagnose, verify, audit=None, root=None, repeat=1)    # -> [VerdictRecord, ...]
+run_retry_loop(case_id, diagnose, verify, audit=None, root=None, repeat=1,
+               sweep_run=None)                                                # -> [VerdictRecord, ...]
 ```
 
 - `checks` are `CheckResult`s or plain dicts, one per configured check (rule 9 is checked when
@@ -71,6 +72,19 @@ run_retry_loop(case_id, diagnose, verify, audit=None, root=None, repeat=1)    # 
   `<root>/runs/<case_id>/<run_id>.json` right after `diagnose` returns, before any check runs.
   The harness needs it: after a `sent_back` attempt *k*, a non-submitted attempt *k + 1* ends the
   chain as abstain (her amended R3(c)), and a missing run record stays a harness error.
+- **The sweep owns attempt 1** (Sonika's R5, first-pass sharing, task 2.6). Two cases:
+  - **Starting from a sweep run:** `run_retry_loop(..., sweep_run=<the sweep's attempt-1 run
+    record, as a dict or the path of its file>)`. Attempt 1 *is* that run: `diagnose` isn't called
+    for it, and its run record is **not** saved to `<root>/runs/` again, since a second attempt-1
+    record for the same case, model and repeat would be a harness duplicate. It is still
+    verified, logged and given a verdict record. Only attempts 2 and up are saved to `runs/`.
+    `repeat` is not stamped on the sweep's record; if the record carries a `repeat`, it must
+    match. A `sweep_run` whose `attempt` isn't 1 is refused.
+  - **No sweep run:** the loop runs attempt 1 itself through `diagnose` and saves it to `runs/`
+    like every other attempt.
+
+  The audit log marks each attempt `saved_by` `"loop"` or `"sweep"` with its `run_record_path`. Passing
+  the sweep run as a path lets replay compare against the sweep's file.
 - **Written as they are made:** each verdict record goes to `<root>/records` as soon as it is
   built (through the audit log when there is one), so a crash on attempt 2 keeps attempt 1's
   run and verdict records (her point 3). `root` defaults to `data/verifier`
