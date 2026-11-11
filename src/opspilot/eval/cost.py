@@ -9,9 +9,12 @@ Two things are computed here, from different sources:
   Per accepted diagnosis = everything the arm spent over all N, divided by |A|; undefined if |A| = 0.
 * `agent_spend` / `judge_spend`: the G1d/G1f figure, from the cost log. Cost per case = spend from log
   lines whose `run_id` has a saved run record with `repeat = 1`, divided by N (the number of cases in
-  the list, not the number submitted). Spend with no saved record (chiefly `cost_limit` runs, which the
-  runner does not save) and spend of saved repeats are reported separately and are not in that figure.
-  `CostLog.summary()["cost_per_case_usd"]` is never used.
+  the list, not the number submitted). Spend with no saved record (chiefly sweep `cost_limit` runs, which
+  the sweep does not save) and spend of saved repeats are reported separately and are not in that figure.
+  "No saved record at cost_limit" is true of **sweep runs only**, which are all that G1d and G1f use: the
+  retry loop saves its attempts 2 and up even at cost_limit (R3(c) needs them), and their spend is not
+  part of G1d or G1f. So `agent_spend` is meant to be given the sweep's runs (attempt 1); the function
+  itself does not filter on `attempt`. `CostLog.summary()["cost_per_case_usd"]` is never used.
 
 The harness stops (CostError) on an unpriced call, on a saved run with no cost, and on a saved run
 whose `cost_usd` disagrees with the sum of its cost-log lines. Nothing here reads a label.
@@ -130,7 +133,7 @@ class SpendReport:
     cost_per_case: float            # main_usd / N
     repeats_usd: float              # lines joined to a saved record with repeat > 1
     repeats_entries: int
-    unsaved_usd: float              # lines with no saved record (chiefly cost_limit runs)
+    unsaved_usd: float              # lines with no saved record (chiefly sweep cost_limit runs)
     unsaved_entries: int
 
     @property

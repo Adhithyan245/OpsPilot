@@ -170,7 +170,9 @@ Rules:
 3. **`invalid_submission` is not scored** even though `agent_run.rejected_submission` holds content;
    the field is never read by the harness.
 4. **No agent record.** The sweep does not save `cost_limit` runs (docs/agent/README.md), and a resumed
-   sweep re-runs them. Their spend is not lost: Adhi confirms the agent cost log includes `cost_limit` runs.
+   sweep re-runs them. **This applies to sweep runs only, which are all that G1d and G1f use.** The retry
+   loop (task 2.3) is different: it saves its attempts 2 and up even when they end in `cost_limit`, because
+   R3(c) needs those records, and the spend of those attempts is not part of G1d or G1f. Sweep spend is not lost: Adhi confirms the agent cost log includes `cost_limit` runs.
    It is reported separately and is not in the G1d/G1f cost per case, which counts only log lines whose
    `run_id` has a saved run record (gate1_rules.md, G1d). A split case with no `agent_run` record is counted as non-submitted, status
    `missing`, and listed in the report. For a frozen dev or held-out result, `missing` should be zero; a
@@ -180,7 +182,7 @@ Rules:
    **This is different from a missing verifier record** for a diagnosis that *was* submitted, which is a
    harness error (§9, R5).
 5. **`api_error` and `cost_limit` are not model behaviour.** They count as above (Sonika's proposal). Re-runs
-   follow the runner: a `cost_limit` run is **not saved** and is re-run when the sweep is resumed, so
+   follow the runner: a sweep `cost_limit` run is **not saved** and is re-run when the sweep is resumed, so
    that needs no decision; an `api_error` run **is saved** and a resume skips it, so re-running it means
    deleting its record first, and whether to do that is `[TBD: team]`. Any re-run policy is decided
    before the result is seen and applies to all models.
@@ -692,7 +694,8 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
 - **Per accepted diagnosis** = (sum of the arm's cost, or latency, over all `N` cases) / `|A|`: everything
   spent, divided by what was accepted. Undefined if `|A| = 0`.
 - Runs the sweep does not save (`cost_limit`) have no `agent_run.cost_usd`; their spend is in the cost log
-  only and is reported separately, as in gate1_rules.md §2 (G1d); it is not in any cost per case. The G1d/G1f
+  only (this is true of sweep runs only: the retry loop saves attempts 2 and up even at `cost_limit`, and
+  their spend is not part of G1d/G1f, §3 rule 4) and is reported separately, as in gate1_rules.md §2 (G1d); it is not in any cost per case. The G1d/G1f
   cost per case is spend from agent-log lines whose `run_id` has a saved run record, divided by `N`;
   `CostLog.summary()["cost_per_case_usd"]` is not used as is. If no run is cut off, the separate figure is
   zero and the rule is moot, but it still applies. This definition and §12.4 should agree on saved runs;
@@ -704,7 +707,7 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
   the "unsaved" part of the G1d split below.
 - **The G1d spend is split three ways, per model:** *main* (log lines whose `run_id` has a saved record with
   `repeat = 1`; this is the figure divided by `N`), *repeats* (lines of saved records with `repeat > 1`)
-  and *unsaved* (lines with no saved record, chiefly `cost_limit` runs). Only *main* is in the G1d/G1f
+  and *unsaved* (lines with no saved record, chiefly sweep `cost_limit` runs). Only *main* is in the G1d/G1f
   cost per case; the other two are reported next to it. Judge spend is reported the same way, per judge
   model, and is not part of G1d or G1f.
 - **Checks.** The harness stops on an unpriced call, on a saved run with no `cost_usd`, and on a saved run
