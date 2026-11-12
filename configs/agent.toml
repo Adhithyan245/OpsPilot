@@ -68,6 +68,29 @@ cache_read_per_mtok = 0.0
 cache_write_per_mtok = 0.0
 
 [[roster.models]]
+# Free-tier fallbacks for the Gate 0 pipeline check, in case gemini-3.8-flash is overloaded
+# (503 "high demand", issue #23). Not roster candidates. Source: aistudio.google.com/docs/models
+# ("Stable", function calling supported) and aistudio.google.com/docs/pricing ("Free of charge"
+# input and output), both read 2026-11-11. Same free-tier terms as above: use a key from a project
+# without billing; Google may use free-tier prompts to improve its products.
+key = "gemini-3.6-flash-free"
+provider = "google"
+model_id = "gemini-3.6-flash"
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+
+[[roster.models]]
+key = "gemini-3.5-flash-lite-free"
+provider = "google"
+model_id = "gemini-3.5-flash-lite"
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+
+[[roster.models]]
 # Local open-weights model served by Ollama on the machine that runs the agent (Gate 0 pipeline
 # check, and a candidate for the roster's "one open-weights model" slot, which is [NEEDS]).
 # model_id is the Ollama model name, e.g. from `ollama list`; empty until someone picks and pulls
@@ -103,7 +126,14 @@ record = "docs/eval/gate1_rules.md"
 timeout_s = 300
 # Attempts per request, including the first (SDK HttpRetryOptions.attempts). The SDK retries on
 # 408, 429 and 5xx, and on timeouts / connection errors, with exponential backoff. 1 = no retries.
-retry_attempts = 3
+# Raised from 3 after the free tier returned 503 "high demand" on every retry (issue #23,
+# attempts 4 and 5): with the SDK's default 1 s first wait, 3 attempts were all spent within a few
+# seconds of one busy spike. Adhi's proposal.
+retry_attempts = 6
+# Backoff (seconds): first wait, doubling up to max_delay_s (SDK HttpRetryOptions initial_delay /
+# max_delay). 5, 10, 20, 40, 60 s between the 6 attempts, about 2 minutes of waiting in total.
+retry_initial_delay_s = 5
+retry_max_delay_s = 60
 
 [ollama]
 # Ollama server (Ollama docs use http://localhost:11434 in every example). Override with the
