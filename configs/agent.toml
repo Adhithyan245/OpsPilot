@@ -111,8 +111,14 @@ retry_attempts = 3
 base_url = "http://localhost:11434"
 # Context window requested from Ollama (options.num_ctx). Ollama models default to a small window;
 # too small silently drops the start of a long investigation. Adhi's proposal; it must be at most
-# what the chosen model supports, and larger values need more RAM.
-num_ctx = 32768
+# what the chosen model supports, and larger values need more RAM. Was 32768: on Adhi's 14 GB
+# laptop that reserved a 4.6 GB KV cache and generation fell to ~0.27 tokens/s (Gate 0 attempt
+# agent-ollama-local-20261111T211624Z-2cedd7 timed out after 3h17m with 0 turns).
+num_ctx = 16384
+# Ollama's `think` request field (docs: true/false, or a level for some models). false = answer
+# without a separate thinking phase, which on a CPU can run to thousands of tokens. Adhi's
+# proposal, 2026-11-11. Remove the key to use the model's default.
+think = false
 # Seconds to wait for one local response. CPU-only inference is slow. Adhi's proposal.
 timeout_s = 900
 
