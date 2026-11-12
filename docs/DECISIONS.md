@@ -171,13 +171,13 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | fault_signatures.toml | signatures.f3 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f3 (code-level): errors up |
 | fault_signatures.toml | signatures.f4 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f4 (code-level): errors up |
 | fault_signatures.toml | signatures.f5 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f5 (code-level): errors up |
-| verifier.toml | check7 | metric_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | 18 | Metrics family: these root-cause metrics can support the diagnosis |
-| verifier.toml | check7 | root_cause_claimed_signals | `true` | behaviour | 18 | The metrics family also uses the signals in the root cause's anomaly claims |
-| verifier.toml | check7 | span_signals | `["span_latency_us", "span_error_rate"]` | behaviour | 18 | Spans family: span duration and error-span rate |
-| verifier.toml | check7 | log_signals | `["log_rate"]` | behaviour | 18 | Logs family: log line rate from trusted fields only |
-| verifier.toml | check7 | min_families | `2` | number | 18 | Families that must support the root cause for a pass |
-| verifier.toml | check7 | one_supporting | `"abstain"` | behaviour | 18 | Only one family supports: abstain, not fail |
-| verifier.toml | check7 | none_supporting | `"fail"` | behaviour | 18 | Enough families exist but none supports: fail |
+| verifier.toml | check7 | metric_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | Metrics family: these root-cause metrics can support the diagnosis |
+| verifier.toml | check7 | root_cause_claimed_signals | `true` | behaviour | dev | The metrics family also uses the signals in the root cause's anomaly claims |
+| verifier.toml | check7 | span_signals | `["span_latency_us", "span_error_rate"]` | behaviour | dev | Spans family: span duration and error-span rate |
+| verifier.toml | check7 | log_signals | `["log_rate"]` | behaviour | dev | Logs family: log line rate from trusted fields only |
+| verifier.toml | check7 | min_families | `2` | number | dev | Families that must support the root cause for a pass |
+| verifier.toml | check7 | one_supporting | `"abstain"` | behaviour | dev | Only one family supports: abstain, not fail |
+| verifier.toml | check7 | none_supporting | `"fail"` | behaviour | dev | Enough families exist but none supports: fail |
 <!-- provisional-values:end -->
 
 ---
