@@ -649,3 +649,15 @@ def test_sweep_turns_stale_store_into_a_refusal(tmp_path, monkeypatch):
         run_sweep(case_ids=[CID], model_keys=["fake"], out_dir=tmp_path, max_cost_usd=1.0,
                   allow_unfrozen=True, backend_factory=lambda rid: OldStore(),
                   session_factory=scripted([])[0], log=lambda m: None)
+
+
+def test_unknown_service_rejection_names_the_valid_ones():
+    """Gate 0 (Rohit, qwen3:4b): the model wrote 'travelservice' for 'ts-travel-service' and repeated
+    it on every retry. The rejection now names the closest valid service and the full list."""
+    d = good_diag()
+    for c in [d["root_cause"], d["ranked_candidates"][0]]:
+        c["service"] = "cartsvc"
+    errs = validate_diagnosis(d, case_id=CID, known_services=["frontend", "cartservice", "redis-cart"])
+    assert any("'cartsvc' is not observed" in e and "closest valid names: cartservice" in e for e in errs), errs
+    assert errs[-1] == "Use service names exactly as written in this case's list: cartservice, frontend, redis-cart"
+    assert validate_diagnosis(good_diag(), case_id=CID, known_services=["frontend", "cartservice", "redis-cart"]) == []
