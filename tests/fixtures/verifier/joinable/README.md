@@ -17,6 +17,8 @@ One dev case, `re2-tt-004`, with a two-attempt story:
 | `verdict_record.opspilot.a2.json` | same | OpsPilot on attempt 2: `accept`, `final`, `previous_run_id` = attempt 1 |
 | `verdict_record.baro_filter.a1.json` | same | BARO-agreement filter on attempt 1: one `baro_agreement` check, `final` |
 
+All three run records (`agent_run.a1`, `agent_run.a2`, `judge_run`) carry `store_schema_version` `"1.3.0"`, as `run_agent`/`run_judge` write it and as Sonika's `build_run_table` requires (added 2026-11-11, PR #12).
+
 Join keys: `agent_run.run_id` = `verdict_record.diagnosis.run_id` = `judge_run.judged_run_id`;
 `agent_run.attempt` = `verdict_record.diagnosis.attempt`. The harness de-duplicates verdict records
 on `(case_id, arm, variant, diagnosis.run_id, diagnosis.attempt)`; all three are unique.

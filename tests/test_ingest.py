@@ -230,3 +230,51 @@ def test_series_reproduce_raw_files():
             assert list(raw.columns) == order, fname
             assert np.array_equal(raw.index.values, wide.index.values), fname
             assert np.allclose(raw.astype(float).values, wide.values, equal_nan=True), fname
+
+
+# ---------------------------------------------------------------- store v1.2.0
+@needs_store
+def test_simple_metric_baselines_follow_the_other_rows():
+    """K baselines (signal_type='simple_metric') come after every other baselines row, so evidence
+    IDs from earlier store versions keep their seq; one row per (entity, signal)."""
+    from opspilot.ingest.store import connect
+    con = connect()
+    cid = _dev_case("TT", "RE2")
+    b = con.execute("SELECT seq, entity, signal_type, signal, window_start, window_end FROM baselines "
+                    "WHERE case_id=? ORDER BY seq", [cid]).df()
+    k = b[b.signal_type == "simple_metric"]
+    assert len(k) and k.seq.min() == (b.signal_type != "simple_metric").sum()
+    assert not b.duplicated(["entity", "signal_type", "signal"]).any()
+    assert b.window_start.nunique() == 1 and b.window_end.nunique() == 1
+    kn = set(con.execute("SELECT DISTINCT metric FROM simple_metrics WHERE case_id=?", [cid]).df().metric)
+    assert set(k.signal) <= kn
+
+
+# ---------------------------------------------------------------- store v1.3.0
+def test_valid_services_view_uses_the_committed_file(tmp_path):
+    """The view joins cases.services with docs/data/observed_services.json, so it needs no
+    cross-case computation and works on any store, partial or full."""
+    from opspilot.ingest.valid_services import load
+    data = load()
+    assert data is not None and set(data["systems"]) == set(config.SYSTEMS)
+    assert all(data["systems"][s] for s in config.SYSTEMS)
+    assert data["schema_version"] == config.SCHEMA_VERSION
+
+
+@needs_store
+def test_valid_services_drop_only_unobserved_entities():
+    from opspilot.ingest.store import connect
+    con = connect()
+    for system in ("OB", "SS", "TT"):
+        cid = _dev_case(system)
+        services = set(con.execute("SELECT services FROM cases WHERE case_id=?", [cid]).fetchone()[0])
+        valid = set(con.execute("SELECT service FROM valid_services WHERE case_id=?", [cid]).df().service)
+        assert valid and valid <= services, system
+        assert config.ENTRY_SERVICE[system] in valid, system
+    labels = pd.read_csv(config.LABELS_DIR / "dev_labels.csv")
+    vs = con.execute("SELECT case_id, service FROM valid_services").df()
+    have = set(zip(vs.case_id, vs.service))
+    stored = _stored_cases()
+    for cid, rc in zip(labels.case_id, labels.root_cause_service):
+        if cid in stored:
+            assert (cid, rc) in have, cid

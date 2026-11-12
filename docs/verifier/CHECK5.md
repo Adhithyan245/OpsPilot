@@ -3,14 +3,14 @@
 Owner: Rohit. Code: `src/opspilot/verifier/check5.py`. Library:
 [configs/fault_signatures.toml](../../configs/fault_signatures.toml). Rules:
 [configs/verifier.toml](../../configs/verifier.toml) `[check5]`. Onsets: the shared `[onset]` detector
-([CHECKS_2_3.md](CHECKS_2_3.md)). Tests: `tests/test_check5.py`. Depends on PR #15 (`onset.py`); #15's review fixes (commit
-`7db60c3`) are cherry-picked onto this branch, as on #18.
+([CHECKS_2_3.md](CHECKS_2_3.md)). Tests: `tests/test_check5.py`. Uses the shared `onset.py` from PR #15 (merged); this PR adds only
+the optional `direction` and the `simple_metrics` table to it.
 
 > **DRAFT definition, PROVISIONAL library and values** (Rohit, 2026-11-11), for team confirmation.
 > Confirmed or revised on dev at task 2.9, frozen at M2. Built before Gate 1, although G1c sets the
 > check build order after Gate 1; nothing here is tuned.
 
-> **K baselines:** in the store from **v1.2.0** (Pavani, `40c6406`): rows in `baselines` with
+> **K baselines:** in the store from **v1.2.0** (Pavani, `40c6406`; still there in v1.3.0): rows in `baselines` with
 > `signal_type = 'simple_metric'`, matching `[check5].baseline_signal_type`, with the same window as
 > the other baselines. **185 K series across the 360 cases have no baseline** (166 `error`, 17
 > `diskio`, 2 `workload`), because they have no data in the baseline window. Check 5 abstains on
@@ -91,6 +91,11 @@ disk fault, but it means checks 2 and 5 aren't independent evidence on this case
 was written before this case was inspected under check 5, but `re2-tt-004` had been looked at
 before (check 2, and the draft definitions' fs/block I/O note), so this one case isn't an
 independent test of the library. That needs other dev cases (task 2.9).
+
+**Run 3** (2026-11-12, store **v1.3.0**, after merging origin/dev with #15; no library or config
+value changed): identical to run 2. `correct` **pass** (`diskio` up, onset 04:48:06, same evidence
+IDs `re2-tt-004/B/1900`, `re2-tt-004/K/261651`, ...), `wrong_service` **fail**, `nonexistent_evidence`
+**pass**. The case has 370 `simple_metric` baseline rows in v1.3.0, as in v1.2.0.
 
 ## Open points
 

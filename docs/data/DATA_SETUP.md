@@ -42,6 +42,20 @@ Optional: run `python -m opspilot.ingest poison` (about 2 minutes) to build the 
 
 The store is written to `data/store/`. Set `OPSPILOT_RAW_DIR` or `OPSPILOT_STORE_DIR` to use other locations.
 
+### Upgrading to store v1.3.0
+
+v1.3.0 adds the `valid_services` view: the services of each case that appear as a pod, a log source or a
+span service in at least one case of the same system (`STORE_SCHEMA.md`). No stored data changes, but
+`cases.schema_version` moves to 1.3.0, so rebuild every case as below. `verify-store` now also checks
+`docs/data/observed_services.json` against your store, on a full store.
+
+### Upgrading to store v1.2.0
+
+v1.2.0 adds baselines for `simple_metrics` (K) to the `baselines` table (`signal_type = 'simple_metric'`),
+with the same window as the other baselines. They come after the existing rows, so every evidence ID from
+v1.1.0, including `baselines` IDs, is unchanged. A K series with no data inside the baseline window gets no
+row; for example, an `error` series that only starts after the fault. Rebuild every case as below.
+
 ### Upgrading from store v1.0.0 to v1.1.0
 
 v1.1.0 adds three tables (`log_template_counts`, `trace_op_series`, `simple_metrics_columns`) and two case

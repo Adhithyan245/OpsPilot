@@ -1,0 +1,56 @@
+# Evaluation-harness settings (owner: Sonika). CLAUDE.md rule 0.3: no hidden numbers.
+#
+# Every tunable value the metrics layer reads goes here, with a comment saying where it came from.
+# A value that is still [TBD: team] in docs/eval/metrics.md is NOT set in this file: its line is
+# commented out, and the harness stops with a message naming the key if it is asked to use it.
+# Nothing here is a result.
+
+[store]
+# docs/data/STORE_SCHEMA.md (title: "evidence store schema (v1.2.0)"), docs/data/store_fingerprint.json
+# and Pavani's commit 40c6406. The harness derives valid_services from cases.services, which only means
+# "no network_group entities" from v1.1.0 on, so it refuses any case whose cases.schema_version differs.
+# v1.2.0 only adds simple_metric rows to `baselines`; cases.services, dataset and the network_group
+# rule are unchanged from v1.1.0 (her commit message and the code diff), so nothing the harness reads moved.
+# The same value is required of every agent and judge record's store_schema_version.
+schema_version = "1.3.0"
+
+[ranking]
+# docs/eval/metrics.md section 5 ("Asymmetry to confirm") and docs/eval/sync_agenda.md item 20.
+# Sonika's proposal, pending team sign-off; matches OpsPilot's ordering so the two verifier arms
+# are compared under the same rule.
+# How the LLM-judge arm's risk-coverage curve is ordered:
+#   "confidence_only": by judge confidence alone
+#   "tier_first":      by verdict tier (accept > not_sure > reject), then judge confidence
+judge_order = "tier_first"
+
+[valid_services]
+# docs/eval/deviations.md D-7; docs/eval/metrics.md section 2.
+# valid_services(case) = cases.services (store v1.1.0, which already leaves out network_group
+# entities) minus the names listed here for the case's dataset.
+#
+# Sonika's proposal, pending Pavani and team sign-off (D-7).
+# loadgenerator is a network_group entity in RE3 OB and SS only. In RE2 it is a real pod and stays
+# in cases.services, so it is excluded here. Left out of this list for now, and open for Pavani
+# (docs/eval/sync_agenda.md item 50): frontend-external, PassthroughCluster,
+# InboundPassthroughClusterIpv4, istio-init and the cross-system containers.
+exclude = { RE2 = ["loadgenerator"], RE3 = [] }
+
+# Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:
+#
+# [bootstrap]
+# n_resamples = ...                # metrics.md section 7 proposes 10,000, sign-off pending
+# seed = ...                       # [TBD: team]
+# percentile_interpolation = ...   # metrics.md section 7 proposes numpy's default (linear), sign-off pending
+# max_undefined_fraction = ...    # [TBD: team]; a fraction of the B resamples (sync_agenda.md item 17 proposes 5%)
+# min_groups_for_cluster_ci = ...  # [TBD: team]
+#
+# [reserved]
+# sha256 = ...                     # SHA-256 of splits/reserved_remeasure.json, recorded when the D4 draw is
+#                                  # made and signed off (sync_agenda.md, proposal for D4)
+#
+# [chance]
+# seed = ...                       # [TBD: team], separate from the bootstrap seed
+#
+# [coverage]
+# target = ...                     # c*, plan section 1 [NEEDS]; the plan's "e.g. 50%" is not a decision
+# match_tolerance = ...            # [TBD: team]

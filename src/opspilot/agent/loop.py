@@ -37,7 +37,7 @@ from .diagnosis import (
     model_facing_schema,
     validate_diagnosis,
 )
-from .guards import assert_dev_cases
+from .guards import assert_dev_cases, assert_store_version
 from .models import ModelSession, ToolResult, Usage, open_session
 
 SessionFactory = Callable[[ModelSpec, str, list[dict], int], ModelSession]
@@ -164,6 +164,7 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
     cost_log = cost_log or CostLog()
     tools = CaseTools(backend, case_id)
     alert = tools.alert()
+    assert_store_version(alert)
     services = list(alert.get("case", {}).get("services") or [])
 
     session = session_factory(spec, prompts.AGENT_SYSTEM, TOOL_SPECS + [SUBMIT_DIAGNOSIS_SPEC], caps.max_tokens)
@@ -199,6 +200,7 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
         "caps": caps.__dict__, "usage": res.usage.as_dict(), "cost_usd": res.cost_usd,
         "latency_s": res.latency_s,
         "tool_calls": [c.__dict__ for c in tools.calls],
+        "shown_evidence_ids": sorted(tools.shown_evidence_ids),   # e.g. the alert, shown in the first message
         # For claim-consistency (Sonika) and check 1 (Rohit): cited IDs no tool ever returned.
         "cited_but_unseen_evidence_ids": [e for e in cited if e not in seen],
         "finished_at": datetime.now(UTC).isoformat(),
