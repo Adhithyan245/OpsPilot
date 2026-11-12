@@ -38,7 +38,7 @@ class Backend(Protocol):
     def get_alert(self, case_id: str) -> dict: ...
     def list_metrics(self, case_id: str, entity: str | None = None) -> dict: ...
     def query_metrics(self, case_id: str, service: str, metric: str | None = None,
-                      start=None, end=None, max_points: int = 300) -> dict: ...
+                      start=None, end=None, max_points: int = TOOL_LIMITS["max_points_default"]) -> dict: ...
     def search_logs(self, case_id: str, query: str | None = None, service: str | None = None,
                     level: str | None = None, start=None, end=None, limit: int = 50,
                     group_by_template: bool = False) -> dict: ...
@@ -68,7 +68,7 @@ TOOL_SPECS: list[dict] = [
                 "start": _TIME, "end": _TIME,
                 "max_points": {"type": "integer", "minimum": TOOL_LIMITS["max_points_min"],
                                "maximum": TOOL_LIMITS["max_points_max"],
-                               "description": "Max readings per series (default 300)."},
+                               "description": f"Max readings per series (default {TOOL_LIMITS['max_points_default']})."},
             },
         },
     },
@@ -183,7 +183,7 @@ class CaseTools:
             if not a.get("metric"):
                 return b.list_metrics(cid, entity=a["service"])
             res = b.query_metrics(cid, a["service"], metric=a["metric"], start=a.get("start"),
-                                  end=a.get("end"), max_points=a.get("max_points", 300))
+                                  end=a.get("end"), max_points=a.get("max_points", TOOL_LIMITS["max_points_default"]))
             if not res.get("points"):
                 res["hint"] = self._metric_hint(a["service"], a["metric"])
             return res
