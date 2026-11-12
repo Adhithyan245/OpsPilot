@@ -670,3 +670,40 @@ def test_duplicate_candidate_rejection_names_the_repeat():
     errs = validate_diagnosis(d, case_id=CID)
     msg = next(e for e in errs if "repeats the same" in e)
     assert "cartservice/cpu" in msg and "1 to 3 distinct candidates" in msg
+
+
+def test_resume_with_fewer_models_keeps_the_manifest(tmp_path, monkeypatch):
+    """PR #24 review: resuming with --models fake2 only used to overwrite manifest.json with fake2,
+    so the Gate 1 report refused the sweep folder (an unexpected 'fake' folder)."""
+    from dataclasses import replace as _r
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+    monkeypatch.setitem(config.MODELS, "fake2", _r(SPEC, key="fake2", model_id="fake-model-2"))
+    out = tmp_path / "sw"
+
+    def go(keys):
+        def f(spec, system, tools, max_tokens):
+            return ScriptedSession(spec, [turn([("submit_diagnosis", good_diag())])])
+        run_sweep(case_ids=[CID], model_keys=keys, out_dir=out, max_cost_usd=1.0, allow_unfrozen=True,
+                  backend_factory=lambda rid: FakeBackend(), session_factory=f, log=lambda m: None)
+    go(["fake", "fake2"])
+    go(["fake2"])
+    m = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert sorted(x["key"] for x in m["models"]) == ["fake", "fake2"] and len(m["resumed_at"]) == 1
+
+
+def test_resume_refuses_a_changed_setup(tmp_path, monkeypatch):
+    from dataclasses import replace as _r
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+    out = tmp_path / "sw"
+    f = lambda spec, system, tools, max_tokens: ScriptedSession(spec, [turn([("submit_diagnosis", good_diag())])])
+    kw = {"case_ids": [CID], "out_dir": out, "max_cost_usd": 1.0, "allow_unfrozen": True,
+              "backend_factory": lambda rid: FakeBackend(), "session_factory": f, "log": lambda m: None}
+    run_sweep(model_keys=["fake"], **kw)
+    monkeypatch.setitem(config.MODELS, "fake", _r(SPEC, effort="low"))
+    with pytest.raises(GuardError, match="different settings"):
+        run_sweep(model_keys=["fake"], **kw)
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+    monkeypatch.setattr(config, "AGENT_VERSION", "9.9.9")
+    with pytest.raises(GuardError, match="agent_version"):
+        run_sweep(model_keys=["fake"], **kw)
