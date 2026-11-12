@@ -282,3 +282,32 @@ baseline_signal_type = "simple_metric"
 # A fault type without a library entry (e.g. "unknown", or one removed for the hidden-fault test,
 # task 4.2): abstain with missing evidence, so the router gives not_sure.
 no_signature = "abstain"
+
+# Check 7: second source agrees (task 2.2). Code: src/opspilot/verifier/check7.py.
+# PRE-GATE-1 PROTOTYPE: the plan puts task 2.2 after Gate 1 (Stage 2); rule G1c may reorder or
+# change it. Built early at Rohit's request (2026-11-11). DRAFT definition (check_definitions_draft.md
+# "Check 7"); Q6 answered provisionally by Rohit, 2026-11-11. Every value is PROVISIONAL.
+# A signal family "supports" the root cause when one of its signals below shows an [onset] onset for
+# root_cause.service. Families: metrics (M; simple_metrics K has no baselines in the store, so it is
+# not used until Pavani provides K baselines), spans (S), logs (L, trusted fields only). Baselines
+# (B) are not a separate source: they are the reference each family is compared with.
+[check7]
+# Metrics family: the root cause's latency and error metrics (same list idea as check 4's
+# hop_signals and check 3's symptom_signals; names as observed on Train Ticket RE2), plus the
+# signals named in its anomaly claims (root_cause_claimed_signals). Rohit, 2026-11-11.
+metric_signals = ["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99",
+                  "istio-error-total"]
+root_cause_claimed_signals = true
+# Spans family: per-span duration (B span_latency_us, a per-span baseline) and error spans per
+# rate bin (B span_error_rate; is_error is derived from the trusted status code).
+span_signals = ["span_latency_us", "span_error_rate"]
+# Logs family: log lines per rate bin (B log_rate), from trusted ts/service only. log_error_rate
+# is not allowed: it uses `level`, which is untrusted unless level_source = 'structured'.
+log_signals = ["log_rate"]
+# At least this many families must support the root cause to pass.
+min_families = 2
+# Families exist, but only one supports: "abstain" (no second confirmation; not a contradiction,
+# since some faults legitimately show in one family only). Rohit, 2026-11-11.
+one_supporting = "abstain"
+# Families exist (at least min_families), but none supports: "fail". Rohit, 2026-11-11.
+none_supporting = "fail"

@@ -13,6 +13,7 @@ the verifier's job (Rohit), not this module's.
 """
 from __future__ import annotations
 
+import difflib
 import json
 from functools import lru_cache
 
@@ -95,16 +96,29 @@ def semantic_errors(diag: dict, case_id: str | None = None,
 
     if known_services:
         ks = set(known_services)
+        unknown: list[str] = []
+
+        def bad(where: str, s: str) -> str:
+            unknown.append(s)
+            near = difflib.get_close_matches(s, sorted(ks), n=3, cutoff=0.5)
+            hint = f" (closest valid names: {', '.join(near)})" if near else ""
+            return f"{where}service {s!r} is not observed in this case{hint}"
+
         for c in [rc] + cands:
             s = c.get("service")
             if s and s not in ks:
-                errs.append(f"service {s!r} is not observed in this case")
+                errs.append(bad("", s))
         for c in diag.get("claims") or []:
             if c.get("service") and c["service"] not in ks:
-                errs.append(f"claim {c.get('claim_id')}: service {c['service']!r} is not observed in this case")
+                errs.append(bad(f"claim {c.get('claim_id')}: ", c["service"]))
             for s in c.get("path") or []:
                 if s not in ks:
-                    errs.append(f"claim {c.get('claim_id')}: path service {s!r} is not observed in this case")
+                    errs.append(bad(f"claim {c.get('claim_id')}: path ", s))
+        if unknown:
+            # Same list the agent already got in the case metadata; repeated here because a model that
+            # misnames a service (e.g. 'travelservice' for 'ts-travel-service', Gate 0 on Rohit's
+            # machine) tends to repeat the same name when told only that it is wrong.
+            errs.append("Use service names exactly as written in this case's list: " + ", ".join(sorted(ks)))
     return errs
 
 
