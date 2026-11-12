@@ -117,7 +117,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | router | on_abstain_not_applicable | `"neutral"` | behaviour | dev | An abstain with no missing evidence is ignored; the other checks decide (rule 3) |
 | verifier.toml | router | on_all_pass | `"accept"` | behaviour | dev | Every remaining check passes: accept (rule 4) |
 | verifier.toml | router | accept_requires_pass | `true` | behaviour | dev | Accept needs at least one passing check; all not-applicable abstains (score 0) give not_sure |
-| verifier_pilot.toml | router | max_retries | `0` | number | dev | Pilot (task 1.7) only: no retries, so a rejected attempt 1 is final and R3 holds (Sonika, 2026-11-12) |
+| verifier_pilot.toml | router | max_retries | `0` | number | 30 | Pilot (task 1.7) only: no retries, so a rejected attempt 1 is final and R3 holds (Sonika, 2026-11-12) |
 | verifier.toml | baro | source_table | `"simple_metrics"` | behaviour | dev | Single-source BARO reads the store's simple_metrics (K) table (Q7b) |
 | verifier.toml | baro | package | `"RCAEval"` | behaviour | dev | BARO comes from the RCAEval package on PyPI (Q7c) |
 | verifier.toml | baro | rcaeval_version | `"1.12.0"` | behaviour | dev | Refuses to run with any other installed RCAEval version (Q7c) |

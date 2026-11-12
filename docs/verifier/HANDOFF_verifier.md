@@ -1,7 +1,7 @@
 # Handoff: verifier and router workstream (Rohit)
 
 **Last updated:** 2026-11-12 (task 1.7: pilot runner on `rohit/pilot-runner`). Branches:
-- `rohit/pilot-runner` (**new, 2026-11-12**): the BARO-agreement pilot runner (task 1.7), branched from `origin/dev` `06d0199`. PR into dev with **Sonika** requested. **Built and tested on fixtures only; never run on real pilot cases.** Doc [PILOT.md](PILOT.md).
+- `rohit/pilot-runner` (**new, 2026-11-12**): the BARO-agreement pilot runner (task 1.7), branched from `origin/dev` `06d0199`. PR [Adhithyan245/OpsPilot#30](https://github.com/Adhithyan245/OpsPilot/pull/30) into dev with **Sonika** requested. **Built and tested on fixtures only; never run on real pilot cases.** Doc [PILOT.md](PILOT.md).
 - `rohit/check5`: check 5 and the fault signature library (task 2.2, pre-Gate-1 prototype); PR [Adhithyan245/OpsPilot#17](https://github.com/Adhithyan245/OpsPilot/pull/17) into dev. **#15 and #18 are merged; origin/dev merged in again 2026-11-12 (after #18), so the diff is check 5 only.** Waiting for Adhi's re-review.
 - `rohit/check7` (**new, 2026-11-11**): check 7 (second source), a **pre-Gate-1 prototype** of task 2.2, **stacked on `rohit/check2-3` (PR #15)** for the shared `onset.py`. PR [Adhithyan245/OpsPilot#18](https://github.com/Adhithyan245/OpsPilot/pull/18) into dev with **Sonika** requested; merge after #15 (then rebase on dev).
 - `rohit/check2-3`: checks 2 and 3 with a shared onset detector (task 1.6); PR [Adhithyan245/OpsPilot#15](https://github.com/Adhithyan245/OpsPilot/pull/15) into dev, reviewer Sonika. **Adhi's and Sonika's review points addressed and origin/dev merged in (2026-11-11);** waiting for their re-review. Worktree `../OpsPilot-router`. Check 1 is on `rohit/check1` (PR #13, another session; not touched).
@@ -222,8 +222,8 @@ Messages to send now:
 
 - **Pilot runner (2026-11-12):** (1) The `pilot_cases.json` format is assumed (a JSON array of
   case IDs) until Sonika confirms it. (2) `configs/verifier_pilot.toml` must be re-copied after
-  any verifier.toml change; a test enforces this. (3) D5 has a new row and scope entries for the
-  pilot file. Its `pr` column says `dev`, to be replaced by the PR number. (4) **dev's store
+  any verifier.toml change; a test enforces this. (3) D5 has a new row (`pr` 30) and scope entries for the
+  pilot file; switch `pr` to `dev` once #30 merges. (4) **dev's store
   connect is broken on duckdb 1.5.6** (Pavani's `ingest/store.py`; see Who's unblocked). On
   2026-11-12 the full suite had 23 failures, the same 23 as clean `origin/dev`, all from that
   error. So the real re2-tt-004 pilot end-to-end test couldn't run.
