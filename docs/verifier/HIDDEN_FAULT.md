@@ -1,7 +1,7 @@
 # Hidden-fault test (task 4.2, prototype)
 
 Owner: Rohit. Code: `src/opspilot/verifier/hidden_fault.py`, CLI `scripts/hidden_fault.py`.
-Tests: `tests/test_hidden_fault.py`. Depends on check 5 (PR #17, which depends on #15).
+Tests: `tests/test_hidden_fault.py`. Uses check 5 (PR #17, merged).
 
 > **Prototype only.** The plan's hidden-fault test (task 4.2, Stage 4) runs after M2 on the frozen
 > verifier. This is the mechanism, run on one dev case (`re2-tt-004`). It runs one case per call;
@@ -42,7 +42,7 @@ python scripts/hidden_fault.py --case re2-tt-004 --remove disk \
 It prints a JSON report (control, reduced, the verdict on check 5 alone, expected, ok). Exit codes:
 0 the expectation holds, 1 it doesn't, 2 it could not run (unknown type, a run without a diagnosis).
 
-## Observed on `re2-tt-004` (2026-11-11, one dev case, read-only, store v1.2.0)
+## Observed on `re2-tt-004` (one dev case, read-only; store v1.2.0 on 2026-11-11, rerun on v1.3.0 on 2026-11-12 with the same result)
 
 | Fixture (fault type) | Removed | Control | Reduced | Verdict | ok |
 |---|---|---|---|---|---|

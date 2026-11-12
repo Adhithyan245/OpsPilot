@@ -80,6 +80,19 @@ def build_report() -> str:
            OR has_trace_series <> EXISTS (SELECT 1 FROM trace_op_series o WHERE o.case_id = c.case_id)""").fetchone()[0]
     checks.append(("`has_log_series` / `has_trace_series` match the series tables", flag_bad == 0, f"{flag_bad} case(s)"))
 
+    # Store v1.3.0: valid_services view.
+    from .valid_services import verify as verify_vs
+    vs_ok, vs_msg = verify_vs(con)
+    checks.append(("`observed_services.json` matches the store", vs_ok, vs_msg))
+    not_sub = con.execute("""SELECT count(*) FROM valid_services v JOIN cases c USING (case_id)
+                             WHERE NOT list_contains(c.services, v.service)""").fetchone()[0]
+    checks.append(("`valid_services` is a subset of `cases.services`", not_sub == 0, f"{not_sub} row(s)"))
+    vs = con.execute("SELECT case_id, service FROM valid_services").df()
+    vs_set = set(zip(vs.case_id, vs.service))
+    missing_vs = [cid for cid, rc in zip(dev_labels.case_id, dev_labels.root_cause_service) if (cid, rc) not in vs_set]
+    checks.append(("Root-cause service is in `valid_services` for each DEV case", not missing_vs,
+                   f"{len(missing_vs)}/{len(dev_labels)} missing: {missing_vs[:5]}"))
+
     tz = con.execute("SELECT typeof(ts) FROM metrics LIMIT 1").fetchone()[0]
     checks.append(("Timestamps are TIMESTAMPTZ (UTC)", tz == "TIMESTAMP WITH TIME ZONE", tz))
 

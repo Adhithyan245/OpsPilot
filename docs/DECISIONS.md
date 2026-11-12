@@ -63,10 +63,15 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   check 4's stand-in detector on #16 is to get the same rule. It is covered by this decision the
   same way. Other code-level rules are not listed here; they are documented per check in
   `docs/verifier/`.
-- **Open behaviour choices, not decided by this entry:** whether a K series with no data before
-  the fault (so no K baseline; 185 series across the 360 cases, mostly `error`) should count as
-  zero. Today check 5 abstains with missing evidence on it (Pavani's PR #17 comment left it to the
-  verifier). This needs a team decision before it can become a value.
+- **Open behaviour choices, not decided by this entry** (each needs a team decision before it can
+  become a value):
+  - whether a K series with no data before the fault (so no K baseline; 185 series across the 360
+    cases, mostly `error`) should count as zero. Today check 5 abstains with missing evidence on it
+    (Pavani's PR #17 comment left it to the verifier);
+  - which signal the RE3 code-level faults f1–f5 should use. Their library entries key on the K
+    `error` metric (as hypotheses), but RCAEval (arXiv 2412.17015, section 3.2) says these root
+    causes are found from stack traces in the service's logs, which points to logs instead. Kept
+    open for task 2.9 (Adhi's PR #17 review).
 - **Format for the harness:** the table between the `provisional-values` markers is one row per
   value, with a fixed header. `value` is the TOML literal in backticks, `kind` is `number` or
   `behaviour` (a string rule such as `"alert_ts - 15 s"` is `behaviour`), and `pr` is `dev` or
@@ -130,54 +135,54 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | baro | fold_db_containers | `false` | behaviour | dev | Database containers are not folded into their service (Q7d) |
 | verifier.toml | baro | top_tie | `"abstain"` | behaviour | dev | Two or more services tied on the top score: the filter abstains (Q7f) |
 | verifier.toml | baro | verdict_map | `{ pass = "accept", fail = "reject", abstain = "not_sure" }` | behaviour | dev | Status to verdict for the one-check baro_filter record |
-| verifier.toml | check1 | onset_tolerance_s | `15` | number | 13 | A claim's onset_ts must lie within this many seconds of its cited records' times |
-| verifier.toml | check1 | unseen_evidence | `"fail"` | behaviour | 13 | Cited IDs that exist but no tool call returned make check 1 fail (not abstain) |
-| verifier.toml | check1 | service_rule_claim_types | `["anomaly", "fault_signature"]` | behaviour | 13 | Claim types the service rule applies to (path claims are check 4's job) |
-| verifier.toml | check1 | match_rule | `"at_least_one"` | behaviour | 13 | One cited record with the claimed service/signal is enough; none matching fails; none with the field abstains |
-| verifier.toml | check1 | edge_service_rule | `"at_least_one"` | behaviour | 13 | For an edge, the service matches if it is either endpoint; any edge type counts |
-| verifier.toml | check1.time_field | (table) | `{ A = "alert_ts", C = "ts", G = "ts", K = "ts", L = "ts", M = "ts", O = "ts", S = "ts" }` | behaviour | 13 | Observation-time field per evidence kind; B, E and H never count for the onset |
-| verifier.toml | check1.service_field | (table) | `{ A = "symptom_service", B = "entity", C = "service", G = "service", H = "service", K = "entity", L = "service", M = "entity", O = "service", S = "service" }` | behaviour | 13 | Service field per evidence kind; untrusted fields are refused |
-| verifier.toml | check1.signal_field | (table) | `{ B = "signal", K = "metric", M = "metric" }` | behaviour | 13 | Signal field per kind; other kinds can't confirm a signal (abstain) |
-| verifier.toml | onset | mad_scale | `1.4826` | number | 15 | Scales MAD to a standard deviation in the robust z rule |
-| verifier.toml | onset | robust_z_k | `3.5` | number | 15 | A point is anomalous when its robust z exceeds this (MAD > 0) |
-| verifier.toml | onset | band_margin | `0.5` | number | 15 | MAD = 0: anomalous outside p05–p95 widened by this fraction of its width |
-| verifier.toml | onset | constant_min_abs_delta | `0.0` | number | 15 | Constant baseline: any change larger than this counts (0 = any change) |
-| verifier.toml | onset | persistence_points | `5` | number | 15 | Consecutive anomalous points needed for an onset |
-| verifier.toml | onset | onset_search_start | `"alert_ts - 15 s"` | behaviour | 15 | Where the onset search starts, relative to the injection time |
-| verifier.toml | onset | search_end_after_alert_s | `600` | number | 15 | Where the onset search ends, seconds after alert_ts |
-| verifier.toml | check2 | signals | `"claimed"` | behaviour | 15 | Check 2 scans only the signals named in anomaly claims about the root cause |
-| verifier.toml | check2 | signal_type | `"metric"` | behaviour | 15 | Metric baselines and series only, never simple_metrics (BARO's input) |
-| verifier.toml | check3 | symptom_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | 15 | Symptom onset = earliest onset over these metrics of the symptom service |
-| verifier.toml | check3 | clock_skew_margin_s | `15` | number | 15 | Pass if the root-cause onset is no later than the symptom onset plus this |
-| verifier.toml | check3 | same_service | `"abstain"` | behaviour | 15 | Root cause = symptom service: not applicable (abstain, no missing evidence) |
-| verifier.toml | check4 | edge_types | `["call", "entry_call"]` | behaviour | 16 | Edge types that count for a hop; shared_host never counts |
-| verifier.toml | check4 | direction | `"dst_to_src"` | behaviour | 16 | Path runs root cause to symptom, so hop (a, b) needs an edge from b to a |
-| verifier.toml | check4 | require_endpoints | `true` | behaviour | 16 | The path must start at the root cause and end at the symptom service |
-| verifier.toml | check4 | hop_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | 16 | A hop is anomalous if one of these metrics shows an onset |
-| verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | 16 | The root-cause hop may also use the signals in its anomaly claims |
-| verifier.toml | check4 | no_traces | `"abstain"` | behaviour | 16 | Cases without traces (Sock Shop): not applicable |
-| verifier.toml | check4 | same_service | `"abstain"` | behaviour | 16 | Root cause = symptom service: not applicable, as check 3 |
-| verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | 17 | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
-| verifier.toml | check5 | no_signature | `"abstain"` | behaviour | 17 | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
-| fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | 17 | Signatures are read from simple_metrics (K), the same series BARO ranks |
-| fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | 17 | cpu fault: CPU usage up on the root cause |
-| fault_signatures.toml | signatures.mem | metrics | `[{ signal = "mem", direction = "up" }]` | behaviour | 17 | mem fault: memory up on the root cause |
-| fault_signatures.toml | signatures.disk | metrics | `[{ signal = "diskio", direction = "up" }]` | behaviour | 17 | disk fault: disk I/O up on the root cause |
-| fault_signatures.toml | signatures.socket | metrics | `[{ signal = "socket", direction = "up" }]` | behaviour | 17 | socket fault: socket count up on the root cause |
-| fault_signatures.toml | signatures.delay | metrics | `[{ signal = "latency-90", direction = "up" }]` | behaviour | 17 | delay fault: latency-90 up on the root cause |
-| fault_signatures.toml | signatures.loss | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | loss fault: errors up on the root cause |
-| fault_signatures.toml | signatures.f1 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f1 (code-level): errors up; f1–f5 share one signature |
-| fault_signatures.toml | signatures.f2 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f2 (code-level): errors up |
-| fault_signatures.toml | signatures.f3 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f3 (code-level): errors up |
-| fault_signatures.toml | signatures.f4 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f4 (code-level): errors up |
-| fault_signatures.toml | signatures.f5 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f5 (code-level): errors up |
-| verifier.toml | check7 | metric_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | 18 | Metrics family: these root-cause metrics can support the diagnosis |
-| verifier.toml | check7 | root_cause_claimed_signals | `true` | behaviour | 18 | The metrics family also uses the signals in the root cause's anomaly claims |
-| verifier.toml | check7 | span_signals | `["span_latency_us", "span_error_rate"]` | behaviour | 18 | Spans family: span duration and error-span rate |
-| verifier.toml | check7 | log_signals | `["log_rate"]` | behaviour | 18 | Logs family: log line rate from trusted fields only |
-| verifier.toml | check7 | min_families | `2` | number | 18 | Families that must support the root cause for a pass |
-| verifier.toml | check7 | one_supporting | `"abstain"` | behaviour | 18 | Only one family supports: abstain, not fail |
-| verifier.toml | check7 | none_supporting | `"fail"` | behaviour | 18 | Enough families exist but none supports: fail |
+| verifier.toml | check1 | onset_tolerance_s | `15` | number | dev | A claim's onset_ts must lie within this many seconds of its cited records' times |
+| verifier.toml | check1 | unseen_evidence | `"fail"` | behaviour | dev | Cited IDs that exist but no tool call returned make check 1 fail (not abstain) |
+| verifier.toml | check1 | service_rule_claim_types | `["anomaly", "fault_signature"]` | behaviour | dev | Claim types the service rule applies to (path claims are check 4's job) |
+| verifier.toml | check1 | match_rule | `"at_least_one"` | behaviour | dev | One cited record with the claimed service/signal is enough; none matching fails; none with the field abstains |
+| verifier.toml | check1 | edge_service_rule | `"at_least_one"` | behaviour | dev | For an edge, the service matches if it is either endpoint; any edge type counts |
+| verifier.toml | check1.time_field | (table) | `{ A = "alert_ts", C = "ts", G = "ts", K = "ts", L = "ts", M = "ts", O = "ts", S = "ts" }` | behaviour | dev | Observation-time field per evidence kind; B, E and H never count for the onset |
+| verifier.toml | check1.service_field | (table) | `{ A = "symptom_service", B = "entity", C = "service", G = "service", H = "service", K = "entity", L = "service", M = "entity", O = "service", S = "service" }` | behaviour | dev | Service field per evidence kind; untrusted fields are refused |
+| verifier.toml | check1.signal_field | (table) | `{ B = "signal", K = "metric", M = "metric" }` | behaviour | dev | Signal field per kind; other kinds can't confirm a signal (abstain) |
+| verifier.toml | onset | mad_scale | `1.4826` | number | dev | Scales MAD to a standard deviation in the robust z rule |
+| verifier.toml | onset | robust_z_k | `3.5` | number | dev | A point is anomalous when its robust z exceeds this (MAD > 0) |
+| verifier.toml | onset | band_margin | `0.5` | number | dev | MAD = 0: anomalous outside p05–p95 widened by this fraction of its width |
+| verifier.toml | onset | constant_min_abs_delta | `0.0` | number | dev | Constant baseline: any change larger than this counts (0 = any change) |
+| verifier.toml | onset | persistence_points | `5` | number | dev | Consecutive anomalous points needed for an onset |
+| verifier.toml | onset | onset_search_start | `"alert_ts - 15 s"` | behaviour | dev | Where the onset search starts, relative to the injection time |
+| verifier.toml | onset | search_end_after_alert_s | `600` | number | dev | Where the onset search ends, seconds after alert_ts |
+| verifier.toml | check2 | signals | `"claimed"` | behaviour | dev | Check 2 scans only the signals named in anomaly claims about the root cause |
+| verifier.toml | check2 | signal_type | `"metric"` | behaviour | dev | Metric baselines and series only, never simple_metrics (BARO's input) |
+| verifier.toml | check3 | symptom_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | Symptom onset = earliest onset over these metrics of the symptom service |
+| verifier.toml | check3 | clock_skew_margin_s | `15` | number | dev | Pass if the root-cause onset is no later than the symptom onset plus this |
+| verifier.toml | check3 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable (abstain, no missing evidence) |
+| verifier.toml | check4 | edge_types | `["call", "entry_call"]` | behaviour | dev | Edge types that count for a hop; shared_host never counts |
+| verifier.toml | check4 | direction | `"dst_to_src"` | behaviour | dev | Path runs root cause to symptom, so hop (a, b) needs an edge from b to a |
+| verifier.toml | check4 | require_endpoints | `true` | behaviour | dev | The path must start at the root cause and end at the symptom service |
+| verifier.toml | check4 | hop_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | A hop is anomalous if one of these metrics shows an onset |
+| verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | dev | The root-cause hop may also use the signals in its anomaly claims |
+| verifier.toml | check4 | no_traces | `"abstain"` | behaviour | dev | Cases without traces (Sock Shop): not applicable |
+| verifier.toml | check4 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable, as check 3 |
+| verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
+| verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
+| fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | dev | Signatures are read from simple_metrics (K), the same series BARO ranks |
+| fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | dev | cpu fault: CPU usage up on the root cause |
+| fault_signatures.toml | signatures.mem | metrics | `[{ signal = "mem", direction = "up" }]` | behaviour | dev | mem fault: memory up on the root cause |
+| fault_signatures.toml | signatures.disk | metrics | `[{ signal = "diskio", direction = "up" }]` | behaviour | dev | disk fault: disk I/O up on the root cause |
+| fault_signatures.toml | signatures.socket | metrics | `[{ signal = "socket", direction = "up" }]` | behaviour | dev | socket fault: socket count up on the root cause |
+| fault_signatures.toml | signatures.delay | metrics | `[{ signal = "latency-90", direction = "up" }]` | behaviour | dev | delay fault: latency-90 up on the root cause |
+| fault_signatures.toml | signatures.loss | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | loss fault: errors up on the root cause |
+| fault_signatures.toml | signatures.f1 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f1 (code-level): errors up; f1–f5 share one signature |
+| fault_signatures.toml | signatures.f2 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f2 (code-level): errors up |
+| fault_signatures.toml | signatures.f3 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f3 (code-level): errors up |
+| fault_signatures.toml | signatures.f4 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f4 (code-level): errors up |
+| fault_signatures.toml | signatures.f5 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f5 (code-level): errors up |
+| verifier.toml | check7 | metric_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | Metrics family: these root-cause metrics can support the diagnosis |
+| verifier.toml | check7 | root_cause_claimed_signals | `true` | behaviour | dev | The metrics family also uses the signals in the root cause's anomaly claims |
+| verifier.toml | check7 | span_signals | `["span_latency_us", "span_error_rate"]` | behaviour | dev | Spans family: span duration and error-span rate |
+| verifier.toml | check7 | log_signals | `["log_rate"]` | behaviour | dev | Logs family: log line rate from trusted fields only |
+| verifier.toml | check7 | min_families | `2` | number | dev | Families that must support the root cause for a pass |
+| verifier.toml | check7 | one_supporting | `"abstain"` | behaviour | dev | Only one family supports: abstain, not fail |
+| verifier.toml | check7 | none_supporting | `"fail"` | behaviour | dev | Enough families exist but none supports: fail |
 <!-- provisional-values:end -->
 
 ---

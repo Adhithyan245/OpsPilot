@@ -19,6 +19,131 @@ opspilot = ["check1", "check2", "check3"]
 baro_filter = ["baro_agreement"]
 
 # ---------------------------------------------------------------------------------------------
+# Check 1: evidence exists (task 1.6, Stage 1 prototype). Code: src/opspilot/verifier/check1.py.
+# Definition: DRAFT in docs/verifier/check_definitions_draft.md ("Check 1"), not confirmed by the
+# team. Every value below is PROVISIONAL (Rohit, 2026-11-11); thresholds are retuned on dev at
+# task 2.9 and frozen at M2. Only the values the code implements are accepted (fail closed).
+[check1]
+# A claim's onset_ts must lie within [earliest - tol, latest + tol] of the timestamps of its cited
+# observation records. 15 s: Rohit's provisional choice, 2026-11-11 (the draft says [NEEDS]).
+# Pending a team decision in docs/DECISIONS.md covering all provisional verifier values until
+# task 2.9 (Adhi's PR #13 review, point 5).
+onset_tolerance_s = 15
+# Cited IDs that exist but were never returned by the agent's tool calls (the run record's
+# cited_but_unseen_evidence_ids): "fail" or "abstain". Rohit, 2026-11-11 (the draft proposed
+# abstain and left it to the team). Applied only when a run record is given. Pending the same
+# team decision.
+unseen_evidence = "fail"
+# Which claims the service rule applies to. Only anomaly and fault_signature claims are about one
+# service's own records; propagation_path claims cite downstream hops (check 4's job) and any
+# claim may cite the alert, whose symptom_service is the entry service (Adhi's PR #13 review,
+# point 3). Rohit, 2026-11-11, provisional.
+service_rule_claim_types = ["anomaly", "fault_signature"]
+# Service and signal rules: "at_least_one" cited record must carry the claimed service (or, for an
+# edge, have it as an endpoint) / the claimed signal; the others are context, not contradictions.
+# A claim citing records with a service/signal field but none matching fails; one citing none
+# abstains. B rate baselines (signal = 'all') are not signals. Adhi's points 3-4; provisional.
+match_rule = "at_least_one"
+# For call-graph edges (E) inside a checked claim: the service counts as matched if it is an
+# endpoint (src or dst) of a cited edge. Any edge_type counts, shared_host included (whether the
+# edges form a directed path is check 4's job). Rohit, 2026-11-11.
+edge_service_rule = "at_least_one"
+
+# The observation time of a record, per kind, for the onset rule (docs/data/STORE_SCHEMA.md).
+# Baseline windows (B), edge first/last_seen (E) and hosts (H) are not observations, so they are
+# not listed and never count for the onset.
+[check1.time_field]
+A = "alert_ts"
+C = "ts"
+G = "ts"
+K = "ts"
+L = "ts"
+M = "ts"
+O = "ts"
+S = "ts"
+
+# The field that holds a record's service, per evidence kind (docs/data/STORE_SCHEMA.md). The code
+# refuses any field the store tags untrusted: "untrusted fields never count as proof"
+# (check_definitions_draft.md, shared conventions). E (src/dst) is handled by edge_service_rule.
+[check1.service_field]
+A = "symptom_service"
+B = "entity"
+C = "service"
+G = "service"
+H = "service"
+K = "entity"
+L = "service"
+M = "entity"
+O = "service"
+S = "service"
+
+# The field that holds a record's signal, per kind; claim.signal must equal it exactly. Kinds not
+# listed have no trusted signal field (e.g. log templates are untrusted), so they can't confirm a
+# signal. A claim with a signal but no cited record that has one -> abstain.
+[check1.signal_field]
+B = "signal"
+K = "metric"
+M = "metric"
+# Onset detector (task 1.6), shared by check 2, check 3 and later check 4, so every onset is
+# measured the same way. Code: src/opspilot/verifier/onset.py. Doc: docs/verifier/CHECKS_2_3.md.
+# Every value is PROVISIONAL (Rohit, 2026-11-11), pending team confirmation (V6). The plans
+# don't set these values: tuning thresholds on dev is task 2.9, and all parameters freeze at M2
+# (corrected per Adhi's PR #15 review, point 6). Baselines are Pavani's B rows (window
+# [data_start, alert_ts - 30 s]). A point is anomalous by the first rule that applies:
+#   1. MAD > 0:              |x - median| / (mad_scale * MAD) > robust_z_k
+#   2. MAD = 0, p95 > p05:   x outside [p05 - band_margin * w, p95 + band_margin * w], w = p95 - p05
+#   3. MAD = 0, p95 = p05:   |x - median| > constant_min_abs_delta   (constant baseline)
+# A signal is never skipped. Onset = first point of the first run of persistence_points
+# consecutive anomalous points, searched in [onset_search_start, alert_ts + search_end_after_alert_s].
+# An onset whose run starts at the window's first point is cut off (true onset unknown) and
+# counts as missing evidence, not as an onset (a logic rule from Adhi's PR #15 review, point 3;
+# not a value).
+[onset]
+# Scales MAD to a standard deviation for normal data (the usual robust-z constant).
+mad_scale = 1.4826
+robust_z_k = 3.5
+band_margin = 0.5
+# 0 = any change from a constant baseline counts (guarded by persistence).
+constant_min_abs_delta = 0.0
+persistence_points = 5
+# Where the search starts, as "alert_ts - <seconds> s" or "alert_ts + <seconds> s". alert_ts is the
+# RCAEval injection time, so an onset well before it can't be the fault; 15 s allows for clock skew
+# (Rohit, 2026-11-11, provisional; replaces the earlier start at baseline_end). Check 4 reads the
+# same key.
+onset_search_start = "alert_ts - 15 s"
+search_end_after_alert_s = 600
+
+# Check 4: propagation path, directed (task 2.1). Code: src/opspilot/verifier/check4.py.
+# PRE-GATE-1 PROTOTYPE: the plan puts task 2.1 after Gate 1 (Stage 2), and rule G1c may reorder or
+# change it. Built early at Rohit's request (2026-11-11). DRAFT definition
+# (check_definitions_draft.md "Check 4"); every value PROVISIONAL (Rohit, 2026-11-11).
+# Per-hop anomaly uses [onset] above through a stand-in detector (check4_onset_standin.py) until
+# the shared onset.py (checks 2-3, rohit/check2-3) is on dev; then the stand-in is deleted.
+[check4]
+# Edges that count. shared_host edges never count (plan: "using caller/callee direction from
+# spans"). entry_call is Train Ticket's untraced gateway call (Q4b, Rohit 2026-11-11: counts).
+edge_types = ["call", "entry_call"]
+# The claimed path runs root cause -> symptom, i.e. callee -> caller, so hop (a, b) needs an edge
+# src = b, dst = a (verifier_interfaces.md I1).
+direction = "dst_to_src"
+# path[0] must be root_cause.service and path[-1] must be cases.symptom_service (draft).
+require_endpoints = true
+# Which signals count for "the hop service shows an anomaly": its latency and error metrics only
+# (an onset on any one counts), the same idea as [check3] symptom_signals. Rohit, 2026-11-11,
+# chosen on principle (a propagating fault shows up as latency/errors along the call path), not
+# tuned on any case. Names as in [check3] symptom_signals (observed on Train Ticket RE2; other
+# systems not inspected). Only signals that also have a metric baseline (B) are used.
+hop_signals = ["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99",
+               "istio-error-total"]
+# The root-cause hop may also use the signals named in the diagnosis's anomaly claims about
+# root_cause.service (a resource fault such as disk or memory starts there). Rohit, 2026-11-11.
+root_cause_claimed_signals = true
+# Cases without traces (cases.has_traces = false, all Sock Shop): not applicable.
+no_traces = "abstain"
+# Root cause = symptom service: not applicable (no path to judge; the agent prompt, v0.3.0, says
+# to give no path claim then). Same as check 3. Adhi's PR #16 review, point 1; Rohit, 2026-11-11.
+same_service = "abstain"
+
 # BARO-agreement filter (task 1.6) and the single-source BARO ranking it reads.
 # Plan: docs/verifier/baro_filter_plan.md. Code: src/opspilot/verifier/baro.py, baro_filter.py.
 #
@@ -116,32 +241,6 @@ on_all_pass = "accept"
 # every check abstains as not applicable (score 0) is not_sure, not accept.
 accept_requires_pass = true
 
-# ---------------------------------------------------------------------------------------------
-# Onset detector (task 1.6), shared by check 2, check 3 and later check 4, so every onset is
-# measured the same way. Code: src/opspilot/verifier/onset.py. Doc: docs/verifier/CHECKS_2_3.md.
-# Every value is PROVISIONAL (Rohit, 2026-11-11): the plans mark thresholds [NEEDS]; they are
-# retuned on dev at task 2.9 and frozen at M2. Baselines are Pavani's B rows (window
-# [data_start, alert_ts - 30 s]). A point is anomalous by the first rule that applies:
-#   1. MAD > 0:              |x - median| / (mad_scale * MAD) > robust_z_k
-#   2. MAD = 0, p95 > p05:   x outside [p05 - band_margin * w, p95 + band_margin * w], w = p95 - p05
-#   3. MAD = 0, p95 = p05:   |x - median| > constant_min_abs_delta   (constant baseline)
-# A signal is never skipped. Onset = first point of the first run of persistence_points
-# consecutive anomalous points, searched in [onset_search_start, alert_ts + search_end_after_alert_s].
-[onset]
-# Scales MAD to a standard deviation for normal data (the usual robust-z constant).
-mad_scale = 1.4826
-robust_z_k = 3.5
-band_margin = 0.5
-# 0 = any change from a constant baseline counts (guarded by persistence).
-constant_min_abs_delta = 0.0
-persistence_points = 5
-# Where the search starts, as "alert_ts - <seconds> s" or "alert_ts + <seconds> s". alert_ts is the
-# RCAEval injection time, so an onset well before it can't be the fault; 15 s allows for clock skew
-# (Rohit, 2026-11-11, provisional; replaces the earlier start at baseline_end). Check 4 reads the
-# same key.
-onset_search_start = "alert_ts - 15 s"
-search_end_after_alert_s = 600
-
 # Check 2: the root-cause service shows an anomaly onset (task 1.6). Code: check2.py.
 # DRAFT definition (check_definitions_draft.md "Check 2"); Q2 answered provisionally by Rohit,
 # 2026-11-11: onset from the [onset] detector on Pavani's baselines, independent of BARO.
@@ -176,10 +275,39 @@ same_service = "abstain"
 # the library; the loader refuses a library whose hash differs. Update both together.
 library = "configs/fault_signatures.toml"
 library_sha256 = "3f720a5ed19209d3d8428593d51e950b9c4fb07a01270405616edca16584f86e"
-# The baselines.signal_type of K baselines: matches Pavani's rows in store v1.2.0 (40c6406). A K
+# The baselines.signal_type of K baselines: matches Pavani's rows from store v1.2.0 (40c6406). A K
 # series with no data in the baseline window has no row, and check 5 abstains with "no K baseline"
 # for it. Never computed here.
 baseline_signal_type = "simple_metric"
 # A fault type without a library entry (e.g. "unknown", or one removed for the hidden-fault test,
 # task 4.2): abstain with missing evidence, so the router gives not_sure.
 no_signature = "abstain"
+
+# Check 7: second source agrees (task 2.2). Code: src/opspilot/verifier/check7.py.
+# PRE-GATE-1 PROTOTYPE: the plan puts task 2.2 after Gate 1 (Stage 2); rule G1c may reorder or
+# change it. Built early at Rohit's request (2026-11-11). DRAFT definition (check_definitions_draft.md
+# "Check 7"); Q6 answered provisionally by Rohit, 2026-11-11. Every value is PROVISIONAL.
+# A signal family "supports" the root cause when one of its signals below shows an [onset] onset for
+# root_cause.service. Families: metrics (M; simple_metrics K has no baselines in the store, so it is
+# not used until Pavani provides K baselines), spans (S), logs (L, trusted fields only). Baselines
+# (B) are not a separate source: they are the reference each family is compared with.
+[check7]
+# Metrics family: the root cause's latency and error metrics (same list idea as check 4's
+# hop_signals and check 3's symptom_signals; names as observed on Train Ticket RE2), plus the
+# signals named in its anomaly claims (root_cause_claimed_signals). Rohit, 2026-11-11.
+metric_signals = ["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99",
+                  "istio-error-total"]
+root_cause_claimed_signals = true
+# Spans family: per-span duration (B span_latency_us, a per-span baseline) and error spans per
+# rate bin (B span_error_rate; is_error is derived from the trusted status code).
+span_signals = ["span_latency_us", "span_error_rate"]
+# Logs family: log lines per rate bin (B log_rate), from trusted ts/service only. log_error_rate
+# is not allowed: it uses `level`, which is untrusted unless level_source = 'structured'.
+log_signals = ["log_rate"]
+# At least this many families must support the root cause to pass.
+min_families = 2
+# Families exist, but only one supports: "abstain" (no second confirmation; not a contradiction,
+# since some faults legitimately show in one family only). Rohit, 2026-11-11.
+one_supporting = "abstain"
+# Families exist (at least min_families), but none supports: "fail". Rohit, 2026-11-11.
+none_supporting = "fail"

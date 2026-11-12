@@ -4,6 +4,7 @@ Paths follow the repo scaffold: datasets and the built store live under data/ (g
 Every path can be overridden with an environment variable."""
 from __future__ import annotations
 
+import json
 import os
 import tomllib
 from pathlib import Path
@@ -18,13 +19,16 @@ LABELS_DIR = PROJECT_ROOT / "labels"          # dev labels only (team may use)
 SEALED_DIR = Path(os.environ.get("OPSPILOT_SEALED_DIR", PROJECT_ROOT / "data" / "sealed"))  # test labels: Sonika only, never committed
 DOCS_DIR = PROJECT_ROOT / "docs" / "data"
 FINGERPRINT = DOCS_DIR / "store_fingerprint.json"
+# Store v1.3.0: per-system services observed as a pod, log source or span service, computed once from
+# the full store (opspilot.ingest.valid_services) and committed. Feeds the `valid_services` view.
+OBSERVED_SERVICES = DOCS_DIR / "observed_services.json"
 
 # Tunable values live in configs/ingest.toml (CLAUDE.md rule 0.3), each with its source.
 CONFIG_FILE = Path(os.environ.get("OPSPILOT_INGEST_CONFIG", PROJECT_ROOT / "configs" / "ingest.toml"))
 with open(CONFIG_FILE, "rb") as _fh:
     _CFG = tomllib.load(_fh)
 
-SCHEMA_VERSION = "1.2.0"
+SCHEMA_VERSION = "1.3.0"
 
 # Opaque case IDs: ordering is a salted hash of the raw folder name, so a case ID
 # never reveals the root-cause service or fault type (raw folder names do).
@@ -52,6 +56,9 @@ RATE_BIN_S = int(_CFG["baseline"]["rate_bin_s"])
 SPLIT_DEV_FRAC = float(_CFG["split"]["dev_frac"])
 SPLIT_SEED = int(_CFG["split"]["seed"])
 SWEEP_N = int(_CFG["split"]["sweep_n"])
+# Number of cases in a full store, from the committed split manifest (splits/split_manifest.json).
+_MANIFEST = SPLITS_DIR / "split_manifest.json"
+EXPECTED_CASES = int(json.loads(_MANIFEST.read_text())["n_cases"]) if _MANIFEST.exists() else None
 
 # Poisoned-log variant, task 2.7 (see configs/ingest.toml). Output is git-ignored under data/.
 POISON_DIR = Path(os.environ.get("OPSPILOT_POISON_DIR", PROJECT_ROOT / "data" / "poisoned"))

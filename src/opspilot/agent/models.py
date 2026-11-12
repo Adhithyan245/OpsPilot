@@ -201,7 +201,17 @@ class GeminiSession:
         from google.genai import types
         self.types = types
         self.spec = spec
-        self.client = client or genai.Client()
+        if client is None:
+            from . import config as _cfg
+            g = _cfg.GEMINI
+            client = genai.Client(http_options=types.HttpOptions(
+                timeout=int(float(g.get("timeout_s", 300)) * 1000),   # the SDK takes milliseconds
+                retry_options=types.HttpRetryOptions(
+                    attempts=int(g.get("retry_attempts", 3)),
+                    initial_delay=float(g.get("retry_initial_delay_s", 1.0)),
+                    max_delay=float(g.get("retry_max_delay_s", 60.0)),
+                    http_status_codes=[int(c) for c in g.get("retry_status_codes", [408, 500, 502, 503, 504])])))
+        self.client = client
         decls = [types.FunctionDeclaration(name=t["name"], description=t.get("description", ""),
                                            parameters_json_schema=_inline_refs(t["input_schema"]))
                  for t in tools]
@@ -308,7 +318,9 @@ class OllamaSession:
         self.tools = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
                                                         "parameters": _inline_refs(t["input_schema"])}}
                       for t in tools]
-        self.options = {"num_predict": max_tokens, "num_ctx": num_ctx or o.get("num_ctx", 32768)}
+        self.options = {"num_predict": max_tokens, "num_ctx": num_ctx or o.get("num_ctx", 16384)}
+        self.think = o.get("think")   # None = key absent = the model's default
+        self.timeout_s = float(timeout_s or o.get("timeout_s", 900))
         self.messages: list[dict] = [{"role": "system", "content": system}]
         self._calls: dict[str, str] = {}   # our id -> tool name
         self._n = 0
@@ -324,9 +336,23 @@ class OllamaSession:
             self.messages.append({"role": "user", "content": user_text})
 
         t0 = time.perf_counter()
-        r = self.client.post(f"{self.base_url}/api/chat", json={
-            "model": self.spec.model_id, "messages": self.messages, "tools": self.tools,
-            "stream": False, "options": self.options})
+        body = {"model": self.spec.model_id, "messages": self.messages, "tools": self.tools,
+                "stream": False, "options": self.options, **({"think": self.think} if self.think is not None else {})}
+        # Hard limit on the WHOLE response. httpx's timeout only bounds the gap between bytes, and
+        # a Gate 0 request ran 3h17m past a 900 s setting. On timeout the run ends as api_error.
+        import concurrent.futures as cf
+        pool = cf.ThreadPoolExecutor(max_workers=1)
+        fut = pool.submit(self.client.post, f"{self.base_url}/api/chat", json=body)
+        try:
+            r = fut.result(timeout=self.timeout_s)
+        except cf.TimeoutError:
+            close = getattr(self.client, "close", None)
+            if close:   # abort the in-flight request so the process doesn't wait for it at exit
+                close()
+            raise TimeoutError(f"Ollama gave no complete response within {self.timeout_s:.0f} s "
+                               "([ollama] timeout_s)") from None
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
         latency = time.perf_counter() - t0
         r.raise_for_status()
         data = r.json()

@@ -9,7 +9,7 @@ from opspilot.eval.errors import JoinError, MixedVersionError, SealedAccessError
 
 CASES = ["c1", "c2"]
 VALID = {c: frozenset("abc") for c in CASES}
-CFG = EvalConfig({"store": {"schema_version": "1.2.0"}}, "test-config")
+CFG = EvalConfig({"store": {"schema_version": "1.3.0"}}, "test-config")
 
 
 @pytest.fixture(autouse=True)
@@ -65,9 +65,9 @@ def test_rankers_and_chance_need_valid_services():
 
 def test_every_agent_and_judge_record_must_carry_the_configured_store_version():
     runs, js, _, _ = records()
-    build_run_table(CASES, runs, CFG, judge_records=js)                       # all 1.2.0: fine
+    build_run_table(CASES, runs, CFG, judge_records=js)                       # all 1.3.0: fine
     old = [runs[0], agent("c2", status="turn_limit", cost=.1, latency=1.0, store="1.1.0")]
-    with pytest.raises(MixedVersionError, match=r"\['1\.1\.0', '1\.2\.0'\].*'1\.2\.0'"):
+    with pytest.raises(MixedVersionError, match=r"\['1\.1\.0', '1\.3\.0'\].*'1\.3\.0'"):
         build_run_table(CASES, old, CFG, judge_records=js)                    # an agent record on another version
     with pytest.raises(MixedVersionError, match="1.1.0"):
         build_run_table(CASES, runs, CFG, judge_records=[judge(runs[0], cost=.01, latency=.5, store="1.1.0")])
@@ -83,8 +83,8 @@ def test_every_agent_and_judge_record_must_carry_the_configured_store_version():
 
 def test_the_expected_version_comes_from_the_config():
     runs, _, _, _ = records()
-    other = EvalConfig({"store": {"schema_version": "1.3.0"}}, "other-config")
-    with pytest.raises(MixedVersionError, match="1.3.0"):
+    other = EvalConfig({"store": {"schema_version": "1.4.0"}}, "other-config")
+    with pytest.raises(MixedVersionError, match="1.4.0"):
         build_run_table(CASES, runs, other)
 
 
