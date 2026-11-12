@@ -154,6 +154,8 @@ def test_real_client_gets_timeout_and_retries(monkeypatch):
     assert ho.retry_options.attempts == config.GEMINI["retry_attempts"]
     assert ho.retry_options.initial_delay == config.GEMINI["retry_initial_delay_s"]
     assert ho.retry_options.max_delay == config.GEMINI["retry_max_delay_s"]
+    assert 429 not in ho.retry_options.http_status_codes   # free-tier daily cap: retrying only burns quota
+    assert 503 in ho.retry_options.http_status_codes
 
 
 @pytest.mark.parametrize("key,model", [("gemini-3.8-flash-free", "gemini-3.8-flash"),

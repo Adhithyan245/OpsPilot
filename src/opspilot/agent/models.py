@@ -209,7 +209,8 @@ class GeminiSession:
                 retry_options=types.HttpRetryOptions(
                     attempts=int(g.get("retry_attempts", 3)),
                     initial_delay=float(g.get("retry_initial_delay_s", 1.0)),
-                    max_delay=float(g.get("retry_max_delay_s", 60.0)))))
+                    max_delay=float(g.get("retry_max_delay_s", 60.0)),
+                    http_status_codes=[int(c) for c in g.get("retry_status_codes", [408, 500, 502, 503, 504])])))
         self.client = client
         decls = [types.FunctionDeclaration(name=t["name"], description=t.get("description", ""),
                                            parameters_json_schema=_inline_refs(t["input_schema"]))

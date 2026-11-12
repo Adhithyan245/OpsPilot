@@ -134,6 +134,11 @@ retry_attempts = 6
 # max_delay). 5, 10, 20, 40, 60 s between the 6 attempts, about 2 minutes of waiting in total.
 retry_initial_delay_s = 5
 retry_max_delay_s = 60
+# HTTP codes that are retried (SDK HttpRetryOptions.http_status_codes; timeouts and connection
+# errors are retried regardless). 429 is NOT retried: on the free tier it means the daily cap of
+# 20 requests per model is used up (GenerateRequestsPerDayPerProjectPerModel-FreeTier, Pavani's
+# overnight run, issue #23), and every retry counts against that cap. Adhi's proposal.
+retry_status_codes = [408, 500, 502, 503, 504]
 
 [ollama]
 # Ollama server (Ollama docs use http://localhost:11434 in every example). Override with the
