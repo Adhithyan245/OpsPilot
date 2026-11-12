@@ -20,8 +20,10 @@ def _valid_services_view(con) -> None:
     data = load()
     rows = [(s, svc) for s, svcs in (data or {}).get("systems", {}).items() for svc in svcs]
     con.register("_observed_df", pd.DataFrame(rows, columns=["system", "service"]))
-    con.execute("CREATE TABLE observed_services AS SELECT CAST(system AS VARCHAR) system, "
-                "CAST(service AS VARCHAR) service FROM _observed_df")
+    # `system` is quoted and aliased with AS: DuckDB 1.5.6 rejects a bare `system` as an implicit
+    # alias (ParserException), while 2.0 accepts both. The quoted form works on every version.
+    con.execute('CREATE TABLE observed_services AS SELECT CAST("system" AS VARCHAR) AS "system", '
+                "CAST(service AS VARCHAR) AS service FROM _observed_df")
     con.unregister("_observed_df")
     con.execute("""CREATE VIEW valid_services AS
         SELECT c.case_id, c.dataset, c.system, c.service
