@@ -22,7 +22,7 @@ from opspilot.tools.interface import INTERFACE_VERSION, TOOL_SPECS, CaseTools
 from . import config, prompts
 from .config import Caps, ModelSpec
 from .cost import CostLog
-from .guards import assert_dev_cases
+from .guards import assert_dev_cases, assert_store_version
 from .loop import SessionFactory, new_run_id, tool_loop
 from .models import open_session
 
@@ -56,6 +56,7 @@ def run_judge(diagnosis: dict, *, backend: Any, spec: ModelSpec, run_id: str | N
     cost_log = cost_log or CostLog()
     tools = CaseTools(backend, case_id)
     alert = tools.alert()
+    assert_store_version(alert)
     session = session_factory(spec, prompts.JUDGE_SYSTEM, TOOL_SPECS + [_submit_spec()], caps.max_tokens)
     res = tool_loop(
         session=session, tools=tools, submit_name="submit_verdict", validate=validate_verdict,
