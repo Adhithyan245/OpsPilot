@@ -661,3 +661,12 @@ def test_unknown_service_rejection_names_the_valid_ones():
     assert any("'cartsvc' is not observed" in e and "closest valid names: cartservice" in e for e in errs), errs
     assert errs[-1] == "Use service names exactly as written in this case's list: cartservice, frontend, redis-cart"
     assert validate_diagnosis(good_diag(), case_id=CID, known_services=["frontend", "cartservice", "redis-cart"]) == []
+
+
+def test_duplicate_candidate_rejection_names_the_repeat():
+    """Gate 0 (Rohit, qwen3:14b): ts-ui-dashboard/unknown twice in ranked_candidates, on every retry."""
+    d = good_diag()
+    d["ranked_candidates"][1] = dict(d["ranked_candidates"][0])
+    errs = validate_diagnosis(d, case_id=CID)
+    msg = next(e for e in errs if "repeats the same" in e)
+    assert "cartservice/cpu" in msg and "1 to 3 distinct candidates" in msg

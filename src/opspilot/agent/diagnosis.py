@@ -72,7 +72,12 @@ def semantic_errors(diag: dict, case_id: str | None = None,
         errs.append("ranked_candidates must be ordered by confidence, highest first")
     seen_c = [(c.get("service"), c.get("fault_type")) for c in cands]
     if len(seen_c) != len(set(seen_c)):
-        errs.append("ranked_candidates contains duplicates")
+        # Gate 0 on Rohit's machine (qwen3:14b) repeated the same pair on all 3 attempts when told
+        # only "contains duplicates". Name the repeated pair and say what is allowed.
+        dups = sorted({f"{s}/{f}" for s, f in seen_c if seen_c.count((s, f)) > 1})
+        errs.append(f"ranked_candidates repeats the same (service, fault_type): {', '.join(dups)}. "
+                    "Each candidate must be a different (service, fault_type) pair. Give 1 to 3 "
+                    "distinct candidates; a single candidate (the same as root_cause) is fine.")
 
     for c in [rc] + cands:
         ft = c.get("fault_type")
