@@ -1,0 +1,279 @@
+"""Onset detector shared by check 2, check 3 and later check 4 (task 1.6, owner Rohit).
+
+Settings: configs/verifier.toml [onset], all PROVISIONAL (Rohit, 2026-11-11). Doc:
+docs/verifier/CHECKS_2_3.md.
+
+A point x of one signal is compared with that signal's baseline row (Pavani's `baselines`, B, window
+[data_start, alert_ts - 30 s]) by the first rule that applies:
+
+  robust_z   MAD > 0:             |x - median| / (mad_scale * MAD) > robust_z_k
+  band       MAD = 0, p95 > p05:  x < p05 - band_margin * w  or  x > p95 + band_margin * w,  w = p95 - p05
+  constant   MAD = 0, p95 = p05:  |x - median| > constant_min_abs_delta
+
+A signal is never skipped. The onset is the timestamp of the first point of the first run of
+`persistence_points` consecutive anomalous points (in time order, missing values break a run),
+searched in [onset_search_start, alert_ts + search_end_after_alert_s]. onset_search_start is
+"alert_ts - 15 s" (provisional): alert_ts is the injection time, so onsets well before it can't be
+the fault.
+
+Cut-off onsets (Adhi's PR #15 review, point 3): if the first run starts at the first point in the
+window, the series was already anomalous when the window opened, so the true onset may be earlier
+and is unknown. That signal is recorded as missing evidence ("onset cut off at window start"), not
+as an onset. Not a tuned value: a logic rule, adopted from review.
+
+A baseline row with a NULL or non-finite statistic is unusable and is recorded as missing evidence
+(point 5). Points are read in (ts, seq) order, so ties at one timestamp are deterministic (point 4).
+Only trusted/derived store fields
+are read (M ts/entity/metric/value, B statistics), so no untrusted text can count as proof.
+"""
+from __future__ import annotations
+
+import math
+import re
+import tomllib
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .record import CONFIG_PATH
+
+ONSET_KEYS = ("mad_scale", "robust_z_k", "band_margin", "constant_min_abs_delta",
+              "persistence_points", "onset_search_start", "search_end_after_alert_s")
+# "alert_ts - 15 s", "alert_ts + 0 s": the only form accepted (fail closed).
+_START = re.compile(r"^alert_ts ([+-]) ([0-9]+(?:\.[0-9]+)?) s$")
+
+
+class OnsetConfigError(ValueError):
+    """configs/verifier.toml [onset] is missing or malformed."""
+
+
+@dataclass(frozen=True)
+class OnsetConfig:
+    mad_scale: float
+    robust_z_k: float
+    band_margin: float
+    constant_min_abs_delta: float
+    persistence_points: int
+    onset_search_start: str
+    search_end_after_alert_s: float
+
+    @property
+    def search_start_offset_s(self) -> float:
+        """onset_search_start as seconds relative to alert_ts (negative = before)."""
+        sign, n = _START.match(self.onset_search_start).groups()
+        return -float(n) if sign == "-" else float(n)
+
+
+def _num(v) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def parse_onset_config(section: object, path: Path | str = CONFIG_PATH) -> OnsetConfig:
+    if not isinstance(section, dict):
+        raise OnsetConfigError(f"{path}: missing [onset] table")
+    errs: list[str] = []
+    if missing := [k for k in ONSET_KEYS if k not in section]:
+        errs.append(f"[onset] is missing {missing}")
+    if extra := sorted(set(section) - set(ONSET_KEYS)):
+        errs.append(f"[onset] has unknown keys {extra}")
+    if errs:
+        raise OnsetConfigError(f"{path}: " + "; ".join(errs))
+    for k in ("mad_scale", "robust_z_k"):
+        if not (_num(section[k]) and section[k] > 0):
+            errs.append(f"[onset].{k} must be a number > 0")
+    for k in ("band_margin", "constant_min_abs_delta", "search_end_after_alert_s"):
+        if not (_num(section[k]) and section[k] >= 0):
+            errs.append(f"[onset].{k} must be a number >= 0")
+    pp = section["persistence_points"]
+    if not (isinstance(pp, int) and not isinstance(pp, bool) and pp >= 1):
+        errs.append("[onset].persistence_points must be an integer >= 1")
+    st = section["onset_search_start"]
+    if not (isinstance(st, str) and _START.match(st)):
+        errs.append(f'[onset].onset_search_start must look like "alert_ts - 15 s", got {st!r}')
+    elif _num(section["search_end_after_alert_s"]):
+        sign, n = _START.match(st).groups()
+        if (-float(n) if sign == "-" else float(n)) >= section["search_end_after_alert_s"]:
+            errs.append("[onset].onset_search_start must be before alert_ts + search_end_after_alert_s")
+    if errs:
+        raise OnsetConfigError(f"{path}: " + "; ".join(errs))
+    return OnsetConfig(**{k: section[k] for k in ONSET_KEYS})
+
+
+def load_onset_config(path: Path | str = CONFIG_PATH) -> OnsetConfig:
+    with open(path, "rb") as fh:
+        return parse_onset_config(tomllib.load(fh).get("onset"), path)
+
+
+# ---------------------------------------------------------------- data
+
+
+@dataclass(frozen=True)
+class Baseline:
+    evidence_id: str
+    entity: str
+    signal: str
+    median: float
+    mad: float
+    p05: float
+    p95: float
+
+
+@dataclass(frozen=True)
+class Point:
+    evidence_id: str
+    ts: datetime
+    value: float | None
+
+
+@dataclass(frozen=True)
+class Window:
+    start: datetime
+    end: datetime
+
+    def __str__(self) -> str:
+        return f"[{self.start.isoformat()}, {self.end.isoformat()}]"
+
+
+@dataclass(frozen=True)
+class SignalData:
+    """One signal of one service: its baseline row (None if missing) and its points in the window.
+    baseline_problem: why the baseline is None when a row exists but is unusable (NULL statistic)."""
+    baseline: Baseline | None
+    points: tuple[Point, ...] = ()
+    baseline_problem: str | None = None
+
+
+@dataclass(frozen=True)
+class Onset:
+    entity: str
+    signal: str
+    ts: datetime
+    rule: str
+    evidence_ids: tuple[str, ...]  # baseline row, then the run's points
+    cut_off: bool = False          # the run starts at the window's first point (true onset unknown)
+
+
+def search_window(alert_ts: datetime, cfg: OnsetConfig) -> Window:
+    """[alert_ts + search_start_offset_s, alert_ts + search_end_after_alert_s]."""
+    return Window(alert_ts + timedelta(seconds=cfg.search_start_offset_s),
+                  alert_ts + timedelta(seconds=cfg.search_end_after_alert_s))
+
+
+# ---------------------------------------------------------------- detection
+
+
+def anomaly_rule(b: Baseline) -> str:
+    if b.mad > 0:
+        return "robust_z"
+    return "band" if b.p95 > b.p05 else "constant"
+
+
+def is_anomalous(x: float | None, b: Baseline, cfg: OnsetConfig) -> bool:
+    if x is None or not math.isfinite(x):
+        return False
+    rule = anomaly_rule(b)
+    if rule == "robust_z":
+        return abs(x - b.median) / (cfg.mad_scale * b.mad) > cfg.robust_z_k
+    if rule == "band":
+        w = b.p95 - b.p05
+        return x < b.p05 - cfg.band_margin * w or x > b.p95 + cfg.band_margin * w
+    return abs(x - b.median) > cfg.constant_min_abs_delta
+
+
+def detect_onset(points: tuple[Point, ...] | list[Point], baseline: Baseline, window: Window,
+                 cfg: OnsetConfig) -> Onset | None:
+    """First run of persistence_points consecutive anomalous points inside the window. cut_off is
+    True when that run starts at the window's first point. The sort is stable, so points with the
+    same ts keep the order they were read in (ts, seq)."""
+    pts = sorted((p for p in points if window.start <= p.ts <= window.end), key=lambda p: p.ts)
+    run: list[Point] = []
+    for p in pts:
+        if is_anomalous(p.value, baseline, cfg):
+            run.append(p)
+            if len(run) == cfg.persistence_points:
+                return Onset(baseline.entity, baseline.signal, run[0].ts, anomaly_rule(baseline),
+                             (baseline.evidence_id, *(q.evidence_id for q in run)),
+                             cut_off=run[0] is pts[0])
+        else:
+            run = []
+    return None
+
+
+@dataclass
+class Scan:
+    """Onsets over several signals of one service, plus what was missing or quiet."""
+    entity: str
+    onsets: list[Onset] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)
+    quiet: list[str] = field(default_factory=list)       # data present, no onset
+    cut_off: list[str] = field(default_factory=list)     # signals anomalous from the window's first point
+    baseline_ids: list[str] = field(default_factory=list)
+
+    @property
+    def earliest(self) -> Onset | None:
+        return min(self.onsets, key=lambda o: (o.ts, o.signal)) if self.onsets else None
+
+
+def scan_signals(entity: str, data: dict[str, SignalData], window: Window, cfg: OnsetConfig) -> Scan:
+    """Run detect_onset on each signal (in the given order). A signal without a usable baseline, without
+    points in the window, or whose onset is cut off by the window start is recorded as missing,
+    never skipped silently."""
+    s = Scan(entity)
+    for signal, d in data.items():
+        if d.baseline is None:
+            s.missing.append(f"metric baseline for {entity} {signal}"
+                             + (f" ({d.baseline_problem})" if d.baseline_problem else ""))
+            continue
+        s.baseline_ids.append(d.baseline.evidence_id)
+        if not any(window.start <= p.ts <= window.end for p in d.points):
+            s.missing.append(f"metric series for {entity} {signal} in {window}")
+            continue
+        onset = detect_onset(d.points, d.baseline, window, cfg)
+        if onset is None:
+            s.quiet.append(signal)
+        elif onset.cut_off:
+            s.cut_off.append(signal)
+            s.missing.append(f"onset for {entity} {signal}: cut off at window start (anomalous from the "
+                             f"first point in {window}; the true onset may be earlier)")
+        else:
+            s.onsets.append(onset)
+    return s
+
+
+def describe(o: Onset) -> str:
+    return f"{o.signal} onset at {o.ts.isoformat()} ({o.rule} rule)"
+
+
+# ---------------------------------------------------------------- store (read-only)
+
+
+def load_case_times(con, case_id: str) -> dict | None:
+    row = con.execute("SELECT alert_ts, baseline_end, symptom_service FROM cases WHERE case_id = ?",
+                      [case_id]).fetchone()
+    return None if row is None else {"alert_ts": row[0], "baseline_end": row[1], "symptom_service": row[2]}
+
+
+def load_signal(con, case_id: str, entity: str, signal: str, window: Window,
+                signal_type: str = "metric") -> SignalData:
+    """Baseline row (B) and metric points (M, entity_type 'service') of one signal, read-only."""
+    rows = con.execute(
+        "SELECT evidence_id, median, mad, p05, p95 FROM baselines "
+        "WHERE case_id = ? AND entity = ? AND signal_type = ? AND signal = ?",
+        [case_id, entity, signal_type, signal]).fetchall()
+    if len(rows) > 1:
+        raise ValueError(f"{case_id}: {len(rows)} baseline rows for {entity} {signal_type} {signal}")
+    baseline, problem = None, None
+    if rows:
+        eid, *stats = rows[0]
+        bad = [n for n, v in zip(("median", "mad", "p05", "p95"), stats, strict=True)
+               if v is None or not math.isfinite(float(v))]
+        if bad:
+            problem = f"baseline row {eid} has NULL or non-finite {bad}"
+        else:
+            baseline = Baseline(eid, entity, signal, *(float(v) for v in stats))
+    pts = con.execute(
+        "SELECT evidence_id, ts, value FROM metrics WHERE case_id = ? AND entity = ? "
+        "AND entity_type = 'service' AND metric = ? AND ts BETWEEN ? AND ? ORDER BY ts, seq",
+        [case_id, entity, signal, window.start, window.end]).fetchall()
+    return SignalData(baseline, tuple(Point(e, t, None if v is None else float(v)) for e, t, v in pts),
+                      problem)

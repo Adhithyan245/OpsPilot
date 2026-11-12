@@ -138,18 +138,18 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check1.time_field | (table) | `{ A = "alert_ts", C = "ts", G = "ts", K = "ts", L = "ts", M = "ts", O = "ts", S = "ts" }` | behaviour | dev | Observation-time field per evidence kind; B, E and H never count for the onset |
 | verifier.toml | check1.service_field | (table) | `{ A = "symptom_service", B = "entity", C = "service", G = "service", H = "service", K = "entity", L = "service", M = "entity", O = "service", S = "service" }` | behaviour | dev | Service field per evidence kind; untrusted fields are refused |
 | verifier.toml | check1.signal_field | (table) | `{ B = "signal", K = "metric", M = "metric" }` | behaviour | dev | Signal field per kind; other kinds can't confirm a signal (abstain) |
-| verifier.toml | onset | mad_scale | `1.4826` | number | 15 | Scales MAD to a standard deviation in the robust z rule |
-| verifier.toml | onset | robust_z_k | `3.5` | number | 15 | A point is anomalous when its robust z exceeds this (MAD > 0) |
-| verifier.toml | onset | band_margin | `0.5` | number | 15 | MAD = 0: anomalous outside p05–p95 widened by this fraction of its width |
-| verifier.toml | onset | constant_min_abs_delta | `0.0` | number | 15 | Constant baseline: any change larger than this counts (0 = any change) |
-| verifier.toml | onset | persistence_points | `5` | number | 15 | Consecutive anomalous points needed for an onset |
-| verifier.toml | onset | onset_search_start | `"alert_ts - 15 s"` | behaviour | 15 | Where the onset search starts, relative to the injection time |
-| verifier.toml | onset | search_end_after_alert_s | `600` | number | 15 | Where the onset search ends, seconds after alert_ts |
-| verifier.toml | check2 | signals | `"claimed"` | behaviour | 15 | Check 2 scans only the signals named in anomaly claims about the root cause |
-| verifier.toml | check2 | signal_type | `"metric"` | behaviour | 15 | Metric baselines and series only, never simple_metrics (BARO's input) |
-| verifier.toml | check3 | symptom_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | 15 | Symptom onset = earliest onset over these metrics of the symptom service |
-| verifier.toml | check3 | clock_skew_margin_s | `15` | number | 15 | Pass if the root-cause onset is no later than the symptom onset plus this |
-| verifier.toml | check3 | same_service | `"abstain"` | behaviour | 15 | Root cause = symptom service: not applicable (abstain, no missing evidence) |
+| verifier.toml | onset | mad_scale | `1.4826` | number | dev | Scales MAD to a standard deviation in the robust z rule |
+| verifier.toml | onset | robust_z_k | `3.5` | number | dev | A point is anomalous when its robust z exceeds this (MAD > 0) |
+| verifier.toml | onset | band_margin | `0.5` | number | dev | MAD = 0: anomalous outside p05–p95 widened by this fraction of its width |
+| verifier.toml | onset | constant_min_abs_delta | `0.0` | number | dev | Constant baseline: any change larger than this counts (0 = any change) |
+| verifier.toml | onset | persistence_points | `5` | number | dev | Consecutive anomalous points needed for an onset |
+| verifier.toml | onset | onset_search_start | `"alert_ts - 15 s"` | behaviour | dev | Where the onset search starts, relative to the injection time |
+| verifier.toml | onset | search_end_after_alert_s | `600` | number | dev | Where the onset search ends, seconds after alert_ts |
+| verifier.toml | check2 | signals | `"claimed"` | behaviour | dev | Check 2 scans only the signals named in anomaly claims about the root cause |
+| verifier.toml | check2 | signal_type | `"metric"` | behaviour | dev | Metric baselines and series only, never simple_metrics (BARO's input) |
+| verifier.toml | check3 | symptom_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | Symptom onset = earliest onset over these metrics of the symptom service |
+| verifier.toml | check3 | clock_skew_margin_s | `15` | number | dev | Pass if the root-cause onset is no later than the symptom onset plus this |
+| verifier.toml | check3 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable (abstain, no missing evidence) |
 | verifier.toml | check4 | edge_types | `["call", "entry_call"]` | behaviour | dev | Edge types that count for a hop; shared_host never counts |
 | verifier.toml | check4 | direction | `"dst_to_src"` | behaviour | dev | Path runs root cause to symptom, so hop (a, b) needs an edge from b to a |
 | verifier.toml | check4 | require_endpoints | `true` | behaviour | dev | The path must start at the root cause and end at the symptom service |
