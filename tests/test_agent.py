@@ -649,3 +649,50 @@ def test_sweep_turns_stale_store_into_a_refusal(tmp_path, monkeypatch):
         run_sweep(case_ids=[CID], model_keys=["fake"], out_dir=tmp_path, max_cost_usd=1.0,
                   allow_unfrozen=True, backend_factory=lambda rid: OldStore(),
                   session_factory=scripted([])[0], log=lambda m: None)
+
+
+class _ViewBackend(FakeBackend):
+    """FakeBackend plus an in-memory DuckDB with a valid_services view, like store v1.3.0."""
+
+    def __init__(self, valid):
+        super().__init__()
+        import duckdb
+        self.con = duckdb.connect()
+        self.con.execute("CREATE TABLE valid_services (case_id VARCHAR, dataset VARCHAR, system VARCHAR, service VARCHAR)")
+        for s in valid:
+            self.con.execute("INSERT INTO valid_services VALUES (?, 'RE2', 'OB', ?)", [CID, s])
+
+
+def test_agent_sees_and_is_validated_against_valid_services(tmp_path):
+    """cases.services has frontend-external; valid_services doesn't. The agent must not see it, and
+    a diagnosis naming it is rejected."""
+    class Backend(_ViewBackend):
+        def get_alert(self, case_id):
+            a = super().get_alert(case_id)
+            a["case"]["services"] = a["case"]["services"] + ["frontend-external"]
+            return a
+    bad = good_diag()
+    bad["claims"][0]["service"] = "frontend-external"
+    factory, h = scripted([turn([("submit_diagnosis", bad)]), turn([("submit_diagnosis", good_diag())])])
+    rec = run_agent(CID, backend=Backend(["cartservice", "frontend", "redis-cart"]), spec=SPEC,
+                    cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    first = h["s"].sent[0]["user_text"]
+    assert "frontend-external" not in first and "cartservice" in first
+    assert rec["submit_attempts"] == 2 and rec["status"] == "submitted"
+    assert "not observed" in h["s"].sent[1]["tool_results"][0].content
+
+
+def test_empty_valid_services_is_refused():
+    t = CaseTools(_ViewBackend([]), CID)
+    with pytest.raises(RuntimeError, match="valid_services is empty"):
+        t.alert()
+
+
+def test_valid_services_on_the_real_store_if_present():
+    from opspilot.ingest import config as ingest_config
+    if not (ingest_config.STORE_DIR / "cases" / "case_id=re2-tt-004").exists():
+        pytest.skip("re2-tt-004 not in the local store")
+    from opspilot.tools.backend import EvidenceTools
+    t = CaseTools(EvidenceTools(log_calls=False), "re2-tt-004")
+    case = t.alert()["case"]
+    assert case["services_source"] == "valid_services" and case["services"] and "ts" not in case["services"]
