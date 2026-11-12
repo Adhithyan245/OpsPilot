@@ -4,6 +4,7 @@ CLAUDE.md rule 0.3: every tunable value lives in the TOML file with its source."
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,7 +53,10 @@ MODELS: dict[str, ModelSpec] = {
     for m in _CFG["roster"].get("models", [])
 }
 
-GATE1_SIGNED_OFF: bool = bool(_CFG["gate1"]["signed_off"])
+# Rule 7.2. Signed off only if signed_off = true AND signed_off_date is a real YYYY-MM-DD date:
+# a placeholder such as "PENDING" keeps the Gate 1 guard closed, even on a draft branch.
+GATE1_SIGNED_OFF: bool = bool(_CFG["gate1"]["signed_off"]) and bool(
+    re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(_CFG["gate1"].get("signed_off_date", ""))))
 GATE1_RECORD: str = _CFG["gate1"]["record"]
 
 AGENT_CAPS = Caps(**{k: int(_CFG["agent"][k]) for k in ("max_tool_calls", "max_turns", "max_tokens")})
@@ -65,4 +69,14 @@ JUDGE_VERSION: str = _CFG["judge"]["judge_version"]
 TOOL_LIMITS: dict[str, int] = {k: int(v) for k, v in _CFG["tools"].items()}
 
 FAULT_TYPES: tuple[str, ...] = tuple(_CFG["fault_types"]["allowed"])
+# The local Ollama model can be chosen per machine without editing the shared config:
+# OPSPILOT_OLLAMA_MODEL=<name from `ollama list`>. The run record stores the name used.
+if os.environ.get("OPSPILOT_OLLAMA_MODEL") and "ollama-local" in MODELS:
+    from dataclasses import replace as _replace
+    MODELS["ollama-local"] = _replace(MODELS["ollama-local"], model_id=os.environ["OPSPILOT_OLLAMA_MODEL"])
+
+GEMINI: dict = dict(_CFG.get("gemini", {}))
+OLLAMA: dict = dict(_CFG.get("ollama", {}))
+if os.environ.get("OPSPILOT_OLLAMA_URL"):
+    OLLAMA["base_url"] = os.environ["OPSPILOT_OLLAMA_URL"]
 RUNS_DIR = PROJECT_ROOT / os.environ.get("OPSPILOT_RUNS_DIR", _CFG["paths"]["runs_dir"])

@@ -1,7 +1,7 @@
 {
  "digest": "fdbeee25e46b818b84e45c3cd5e516f9bd66408ce3e8fb1593f129706593443c",
  "n_cases": 360,
- "schema_version": "1.2.0",
+ "schema_version": "1.3.0",
  "tables": {
   "alerts": {
    "re2-ob-001": {
