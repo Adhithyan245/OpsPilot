@@ -25,7 +25,7 @@
   },
   "versions": {
     "verifier_version": "0.1.0",
-    "verifier_config_sha256": "b70e8784d7fa39d2228f87100ae868b9495113d2ac40d3a6301bd022eddb4ece",
+    "verifier_config_sha256": "5055deac38abdb0b942ab4b02a76d2d59d78ec1353f678e3206f5e978370d5b3",
     "store_schema_version": "1.0.0",
     "diagnosis_schema_version": "1.0.0"
   },
