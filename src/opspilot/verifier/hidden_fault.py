@@ -88,6 +88,39 @@ def remove_signatures(text: str, remove: list[str] | tuple[str, ...]) -> str:
     return new
 
 
+_SECTION = re.compile(r"^\s*\[([^\[\]]+)\]\s*(#.*)?$")
+_KEY = re.compile(r"^(\s*)(library|library_sha256)(\s*=\s*)")
+
+
+def point_check5_at(text: str, library: str, library_sha256: str) -> str:
+    """verifier.toml text with [check5].library and [check5].library_sha256 replaced, and nothing else.
+    Only lines inside the [check5] table are touched (Adhi's PR #25 review, point 3). Both configs are
+    then parsed: anything outside those two keys that differs is an error."""
+    out, section, done = [], None, set()
+    for line in text.splitlines(keepends=True):
+        if m := _SECTION.match(line):
+            section = m.group(1).strip()
+        elif section == "check5" and (k := _KEY.match(line)):
+            key = k.group(2)
+            if key in done:
+                raise HiddenFaultError(f"[check5].{key} appears twice in verifier.toml")
+            value = f"'{library}'" if key == "library" else f'"{library_sha256}"'  # literal: no escapes
+            line = f"{k.group(1)}{key}{k.group(3)}{value}\n"
+            done.add(key)
+        out.append(line)
+    if missing := {"library", "library_sha256"} - done:
+        raise HiddenFaultError(f"[check5] has no {sorted(missing)} line to point at the reduced library")
+    new = "".join(out)
+    before, after = tomllib.loads(text), tomllib.loads(new)
+    if (after["check5"]["library"], after["check5"]["library_sha256"]) != (library, library_sha256):
+        raise HiddenFaultError("could not point the temporary verifier.toml at the reduced library")
+    rest = lambda d: {**d, "check5": {k: v for k, v in d["check5"].items()
+                                      if k not in ("library", "library_sha256")}}
+    if rest(before) != rest(after):
+        raise HiddenFaultError("editing [check5] changed something else in verifier.toml (refusing)")
+    return new
+
+
 def write_reduced_config(remove, directory: Path, *, config_path: Path = CONFIG_PATH,
                          library_path: Path = LIBRARY_PATH) -> Path:
     """Write <directory>/fault_signatures.toml (reduced) and <directory>/verifier.toml (pointing at it,
@@ -96,18 +129,8 @@ def write_reduced_config(remove, directory: Path, *, config_path: Path = CONFIG_
     lib = directory / "fault_signatures.toml"
     lib.write_text(remove_signatures(Path(library_path).read_text(encoding="utf-8"), remove), encoding="utf-8")
     text = Path(config_path).read_text(encoding="utf-8")
-    pin = tomllib.loads(text)["check5"]["library_sha256"]
-    lines = []
-    for line in text.splitlines(keepends=True):
-        if re.match(r"^\s*library\s*=", line):
-            line = f"library = '{lib.as_posix()}'\n"   # literal string: no escapes on Windows paths
-        lines.append(line)
-    new = "".join(lines).replace(pin, config_hash(lib))
     cfg = directory / "verifier.toml"
-    cfg.write_text(new, encoding="utf-8")
-    parsed = tomllib.loads(new)
-    if parsed["check5"]["library"] != lib.as_posix() or parsed["check5"]["library_sha256"] != config_hash(lib):
-        raise HiddenFaultError("could not point the temporary verifier.toml at the reduced library")
+    cfg.write_text(point_check5_at(text, lib.as_posix(), config_hash(lib)), encoding="utf-8")
     return cfg
 
 

@@ -150,6 +150,65 @@ def test_cli_refuses_unknown_type_and_run_without_diagnosis(tmp_path):
     r = _cli("--case", CASE, "--diagnosis", str(FIX / f"{CASE}.correct.json"), "--remove", "unknown")
     assert r.returncode == 2 and "not in the signature library" in r.stderr
     p = tmp_path / "run.json"
-    p.write_text(json.dumps({"record_type": "agent_run", "run_id": "r1", "status": "max_steps", "diagnosis": None}))
+    p.write_text(json.dumps({"record_type": "agent_run", "run_id": "r1", "case_id": CASE, "status": "max_steps",
+                             "diagnosis": None}))
     r = _cli("--case", CASE, "--diagnosis", str(p), "--remove", "disk")
     assert r.returncode == 2 and "no diagnosis" in r.stderr
+
+
+# ---------------------------------------------------------------- Adhi's PR #25 review, point 4
+
+
+def test_cli_refuses_a_record_for_another_case():
+    run = FIX / "joinable" / CASE / "agent_run.a1.json"
+    r = _cli("--case", "re2-tt-005", "--diagnosis", str(run), "--remove", "disk")
+    assert r.returncode == 2 and "not --case 're2-tt-005'" in r.stderr
+    r = _cli("--case", "re2-tt-005", "--diagnosis", str(FIX / f"{CASE}.correct.json"), "--remove", "disk")
+    assert r.returncode == 2 and "not --case" in r.stderr
+
+
+@pytest.mark.parametrize("status", ["max_steps", "error", "refused"])
+def test_cli_refuses_a_run_that_is_not_submitted(tmp_path, status):
+    doc = json.loads((FIX / "joinable" / CASE / "agent_run.a1.json").read_text())
+    doc["status"] = status          # the diagnosis is still there: status alone must refuse it
+    p = tmp_path / "run.json"
+    p.write_text(json.dumps(doc))
+    r = _cli("--case", CASE, "--diagnosis", str(p), "--remove", "disk")
+    assert r.returncode == 2 and "not 'submitted'" in r.stderr
+
+
+def test_cli_prints_the_run_store_schema_version():
+    run = FIX / "joinable" / CASE / "agent_run.a1.json"
+    want = json.loads(run.read_text())["store_schema_version"]
+    r = _cli("--case", CASE, "--diagnosis", str(run), "--remove", "disk")
+    assert f"store_schema_version {want!r}" in r.stderr
+    if r.returncode in (0, 1):       # it ran (with or without the store): the report carries it too
+        assert json.loads(r.stdout)["input"]["store_schema_version"] == want
+
+
+# ---------------------------------------------------------------- Adhi's PR #25 review, point 3
+
+
+def test_temp_config_edit_touches_only_check5():
+    from opspilot.verifier.hidden_fault import point_check5_at
+    text = CONFIG_PATH.read_text()
+    pin = tomllib.loads(text)["check5"]["library_sha256"]
+    # a decoy table with its own `library =` line and the same hash string
+    decoy = f'\n[zz_decoy]\nlibrary = "keep-me.toml"\nnote = "{pin}"\n'
+    new = tomllib.loads(point_check5_at(text + decoy, "/tmp/lib.toml", "0" * 64))
+    assert new["check5"]["library"] == "/tmp/lib.toml" and new["check5"]["library_sha256"] == "0" * 64
+    assert new["zz_decoy"] == {"library": "keep-me.toml", "note": pin}
+    old = tomllib.loads(text + decoy)
+    for k in old:
+        if k != "check5":
+            assert new[k] == old[k], k
+    assert {k: v for k, v in new["check5"].items() if k not in ("library", "library_sha256")} == \
+           {k: v for k, v in old["check5"].items() if k not in ("library", "library_sha256")}
+
+
+def test_temp_config_edit_refuses_when_check5_lacks_a_key():
+    from opspilot.verifier.hidden_fault import point_check5_at
+    text = "\n".join(line for line in CONFIG_PATH.read_text().splitlines()
+                     if not line.startswith("library_sha256")) + "\n"
+    with pytest.raises(HiddenFaultError, match="no \\['library_sha256'\\] line"):
+        point_check5_at(text, "/tmp/lib.toml", "0" * 64)
