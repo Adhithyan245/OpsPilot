@@ -1,6 +1,7 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-12 (PR #17: dev merged after #18, merge prep). Branches:
+**Last updated:** 2026-11-12 (task 1.7: pilot runner on `rohit/pilot-runner`). Branches:
+- `rohit/pilot-runner` (**new, 2026-11-12**): the BARO-agreement pilot runner (task 1.7), branched from `origin/dev` `06d0199`. PR into dev with **Sonika** requested. **Built and tested on fixtures only; never run on real pilot cases.** Doc [PILOT.md](PILOT.md).
 - `rohit/check5`: check 5 and the fault signature library (task 2.2, pre-Gate-1 prototype); PR [Adhithyan245/OpsPilot#17](https://github.com/Adhithyan245/OpsPilot/pull/17) into dev. **#15 and #18 are merged; origin/dev merged in again 2026-11-12 (after #18), so the diff is check 5 only.** Waiting for Adhi's re-review.
 - `rohit/check7` (**new, 2026-11-11**): check 7 (second source), a **pre-Gate-1 prototype** of task 2.2, **stacked on `rohit/check2-3` (PR #15)** for the shared `onset.py`. PR [Adhithyan245/OpsPilot#18](https://github.com/Adhithyan245/OpsPilot/pull/18) into dev with **Sonika** requested; merge after #15 (then rebase on dev).
 - `rohit/check2-3`: checks 2 and 3 with a shared onset detector (task 1.6); PR [Adhithyan245/OpsPilot#15](https://github.com/Adhithyan245/OpsPilot/pull/15) into dev, reviewer Sonika. **Adhi's and Sonika's review points addressed and origin/dev merged in (2026-11-11);** waiting for their re-review. Worktree `../OpsPilot-router`. Check 1 is on `rohit/check1` (PR #13, another session; not touched).
@@ -37,6 +38,7 @@ verifier depends on is [verifier_interfaces.md](verifier_interfaces.md).
 | Check 5 + fault signature library (task 2.2) | **PR #17 into dev, review fixes pushed 2026-11-11; waiting for Adhi's re-review.** DRAFT library `configs/fault_signatures.toml` (simple_metrics names, one metric + direction per fault), every entry `source = "hypothesis"` (no cited sources), pinned by `[check5].library_sha256`. Onsets via `[onset]` with a direction, plus #15's cut-off rule. **K baselines are in store v1.2.0.** **Observed on `re2-tt-004` (run 2):** passes `correct` (`diskio` up, 04:48:06), fails `wrong_service` (`cpu`), passes `nonexistent_evidence`; not tuned. Doc [CHECK5.md](CHECK5.md) |
 | Checks 2 and 3 + shared onset detector (task 1.6) | **PR #15 into dev, review fixes pushed 2026-11-11; waiting for Adhi's and Sonika's re-review (both had requested changes).** DRAFT definitions, provisional values (V6, pending today's team decision) in `[onset]`, `[check2]`, `[check3]`; doc [CHECKS_2_3.md](CHECKS_2_3.md). Return `CheckResult`s only. Review fixes: cut-off onsets are missing evidence (abstain); points read in `(ts, seq)` order; a NULL baseline statistic is missing evidence, not a crash; `validate_diagnosis` on entry; CLIs exit 2 on a run with no diagnosis; `missing_evidence` kept on every status, with a quiet root cause labelled a negative finding; `[onset]` comment no longer says the plans mark thresholds `[NEEDS]`. **Observed on `re2-tt-004` (run 3, after the fixes):** check 2 passes `correct` and fails `wrong_service` (unchanged); **check 3 now abstains on `correct` (was fail)**, because the symptom's `istio-latency-99` onset is cut off at the window start. |
 | Checks 1–3 prototype (task 1.6) | **Check 1 built (2026-11-11), on `rohit/check1`, provisional.** `src/opspilot/verifier/check1.py` returns a verdict-record `CheckResult` (pass / fail / abstain); rules in `configs/verifier.toml [check1]` (onset tolerance 15 s, unseen IDs → fail, edges: at least one endpoint, per-kind service/signal/time fields, untrusted fields refused). Summary: [check_definitions_draft.md, "Check 1 as built"](check_definitions_draft.md#check-1-as-built-2026-11-11-provisional). Run on `re2-tt-004` only: correct → pass, nonexistent_evidence → fail, wrong_service → pass. **No opspilot verdict record yet** (checks 2–3 not built; rule 9 needs all three). Checks 2 and 3: not started, definitions Q2–Q3 open |
+| BARO-agreement pilot runner (task 1.7) | **Built on `rohit/pilot-runner` (2026-11-12), PR into dev, reviewer Sonika. Not run for real.** `python -m opspilot.verifier.pilot --model-key <key> --sweep-dir <dir>`. Calls `load_reserved_case_ids()` first and again before every case. Reads Sonika's `splits/pilot_cases.json` (it never draws; refuses if the file is missing). Judges stored attempt-1 sweep runs only, with both arms on `configs/verifier_pilot.toml` (verifier.toml with `max_retries = 0`, so R3 holds; one archived hash for both arms). Verdicts and ranker outputs go to separate folders under `data/verifier/pilot/`. The agreement is reported as found, with no G1a threshold. Doc [PILOT.md](PILOT.md). Can't run until D4 is signed off and Sonika's reserved file, its hash and the pilot list are on dev |
 | BARO-agreement filter (task 1.6) | **Built for one case, in PR [Adhithyan245/OpsPilot#11](https://github.com/Adhithyan245/OpsPilot/pull/11)** (2026-11-10). `src/opspilot/verifier/baro.py` (BARO ranking, saved ranking, ranker output), `baro_filter.py` (`baro_agreement` check → `baro_filter` verdict record v1.1.0), CLI `python -m opspilot.verifier baro`, `tests/test_baro_filter.py`. **Every choice is PROVISIONAL and in `configs/verifier.toml`** (`[baro]`, `[baro.valid_services]`, `[service_aliases]`): Q7 (a)–(c), the window, tie-break, top-tie rule, DB folding, verdict map, the valid-service rule (pinned copy of Sonika's D-7 rule in `configs/eval.toml`; refuses to run if they differ), alias copy. Run on **`re2-tt-004` only**, with hand-made diagnoses: correct → pass/accept, wrong_service → fail/reject. Details and departures from the plan: [baro_filter_plan.md §0](baro_filter_plan.md#0-what-was-built-2026-11-10). **Pilot (task 1.7) and any multi-case run blocked until D4 is signed off** (rule V4) |
 | Sonika's BARO ranker format (`schemas/ranker_output.v1.json`, now in her PR #14, `sonika/harness`; PR #4 on `sonika/week1` is closed; **not on dev**) | **Produced** for `re2-tt-004` (`data/baro/<hash12>/re2-tt-004.ranker_output.json`). Follows her v1.0.0 exactly; validated against her schema on both `sonika/week1` and `sonika/harness` and through her `ranker_rows` adapter (from a read-only export in a scratch folder; nothing of hers is imported or committed here). The schema test in `tests/test_baro_filter.py` **skips on dev** until her schema is there. Unscored services are `score: null` at the end of `ranked`, because her schema requires it; **her preference for a separate `unscored` list is an open point for her** (see Open issues). My 2026-11-09 review reply: not sent yet |
 | Multi-source BARO inputs (Must-tier arm; sync agenda item 43) | **Written up 2026-11-09:** [mmbaro_inputs.md](mmbaro_inputs.md), from reading RCAEval 1.12.0 (`baro.py`, plus `main.py` at tag 1.12.0) and inspecting `re2-tt-004` only. `mmbaro` reads `simple_metrics.csv`, `logts.csv`, `tracets_err.csv`, `tracets_lat.csv`. **RE3 has none of the three series files** (all 90 cases; our zips match Zenodo), so upstream `mmbaro` can't run on RE3 (decision D-1). **Store side done:** Pavani added the tables in store v1.1.0 (`b0a13c9`); on re2-tt-004 they rebuild all four inputs exactly (checked 2026-11-10). Option A (keep scores, verify against upstream order) proposed for the ranker output. **`mmbaro` itself not run** (running the downloaded package was blocked in the session) |
@@ -103,6 +105,13 @@ python -m opspilot.verifier.check1 --case re2-tt-004 --run tests/fixtures/verifi
 python -m opspilot.verifier.check4 --case re2-tt-004 --diagnosis tests/fixtures/verifier/re2-tt-004.correct.json
 # Check 7 (pre-Gate-1 prototype) on ONE dev case (free)
 python -m opspilot.verifier.check7 --case re2-tt-004 --diagnosis tests/fixtures/verifier/re2-tt-004.correct.json
+```
+
+```bash
+# Pilot runner (task 1.7): refuses until splits/reserved_remeasure.json (+ reserved.sha256) and
+# splits/pilot_cases.json exist. No model calls. Outputs: data/verifier/pilot/<pilot12>-<config12>/
+python -m opspilot.verifier.pilot --model-key <sweep model key> --sweep-dir <sweep output folder>
+pytest -q tests/test_pilot.py        # fakes only, no store
 ```
 
 The BARO CLI takes exactly one `--case`. Don't loop it over cases: multi-case runs wait for D4 and
@@ -198,7 +207,26 @@ Messages to send now:
 - **To Pavani:** "Thanks for the network_group fix (I10). Once the Gate 0 run on re2-tt-004 is done (D3), can you share the run record with me (outside git) so I can replace my hand-made fixtures?"
 - **To the team:** "Recorded decision: PROJECT_PLAN.md and TEAM_PLAN.md are the source of truth for the verifier's checks, the BARO-agreement filter and the router. The proposal PDF is background only. The plan only names checks 1, 2, 3, 5 and 7; we need definitions before task 1.6 (list in docs/verifier/verifier_interfaces.md §6A). Also, PROJECT_PLAN.md still lists OpenRCA 2.0 although D1 cut it."
 
+- **Sonika** (pilot runner PR): can review the pilot output layout and summary against her G1a input
+  (`load_agreement_set` on `sonika/gate1-report`). She also needs to confirm the `pilot_cases.json` format.
+  Message: "Pilot runner (task 1.7) is in a PR into dev for your review. It reads splits/pilot_cases.json
+  as a plain JSON array of dev case IDs (same as reserved_remeasure.json). Is that your format? Both arms use
+  configs/verifier_pilot.toml (max_retries = 0) and share its hash, and the records are under
+  data/verifier/pilot/<id>/verdicts/ in the write_records layout. Nothing has run on real cases."
+- **Pavani**: the DuckDB error below blocks every store-backed test on dev. Message: "On duckdb 1.5.6,
+  connect() fails in _valid_services_view: ParserException near "system" in `CAST(system AS VARCHAR) system`.
+  It fails 23 tests on clean origin/dev with OPSPILOT_STORE_DIR empty (test_audit_replay, test_eval_services),
+  and every store test with the real store. Could you quote or rename the column?"
+
 ## Open issues
+
+- **Pilot runner (2026-11-12):** (1) The `pilot_cases.json` format is assumed (a JSON array of
+  case IDs) until Sonika confirms it. (2) `configs/verifier_pilot.toml` must be re-copied after
+  any verifier.toml change; a test enforces this. (3) D5 has a new row and scope entries for the
+  pilot file. Its `pr` column says `dev`, to be replaced by the PR number. (4) **dev's store
+  connect is broken on duckdb 1.5.6** (Pavani's `ingest/store.py`; see Who's unblocked). On
+  2026-11-12 the full suite had 23 failures, the same 23 as clean `origin/dev`, all from that
+  error. So the real re2-tt-004 pilot end-to-end test couldn't run.
 
 - **Check 7 (2026-11-11), open points (after Adhi's PR #18 review, approved with comments):** (1) pre-Gate-1 (task 2.2, Stage 2). (2) **Stacked on PR #15**; #15's `onset.py` fixes were picked up by **cherry-picking `7db60c3` only** (no dev merge: #15's branch also merges dev). Once #15 merges, merge dev into #18. (3) **Claimed signals count toward the metrics family** (`root_cause_claimed_signals = true`, Adhi's point 2): kept and documented; it's a behaviour choice in **D5 (PR #19)**, and task 2.9 can test both settings on dev. (4) K has no K-signal use yet in check 7 (M only). (5) `metric_signals` are Train Ticket names. (6) Both fixtures pass on re2-tt-004: second-source confirmation isn't specific to the true root cause here (vacuous-path pattern, task 3.4). (7) Q6 answers provisional: one family → abstain; none → fail only if every judged family is quiet.
 - **Check 1 (2026-11-11), open points (after the PR #13 reviews):** (1) definition and every `[check1]` value provisional; `onset_tolerance_s` and `unseen_evidence` **wait for the team decision** in docs/DECISIONS.md covering all provisional verifier values until task 2.9 (Adhi's point 5; Rohit asking the team). (2) Signal match is exact; K's `metric` is RCAEval's raw name (`latency-90`). (3) **Sonika's point 1 (blocking for the opspilot-records PR):** that PR must always pass the agent run record to check 1, so the unseen rule applies; the verdict record doesn't say which input was used. (4) Fixture results on re2-tt-004 need a store and skip in CI (her point 4); CI runs the `run_agent` record test after dev is merged. (5) Q1: cited values in `statement` aren't checked (no schema v2). (6) `claims[].path` is check 4's. (7) **Config hash:** PR #10 (`[router]`) and PR #11 (`[baro]`) already changed it on dev; #13 changes it again when it merges dev, and every PR merged after it re-runs `python -m opspilot.verifier.fixture_hashes` (Sonika's point 5).
@@ -277,6 +305,12 @@ record's consumer). If one should bind the whole team, it belongs in `docs/DECIS
 team agreement.
 
 ## Next step
+
+- **Pilot (task 1.7):** wait for Sonika's review of the pilot-runner PR and her answer on the
+  `pilot_cases.json` format. Once D4 is signed off and her reserved file, `reserved.sha256` and
+  pilot list are on dev, and the sweep exists (D3: on Pavani's machine), run
+  `python -m opspilot.verifier.pilot` with the model key the team picks (sync agenda item 33).
+  Before that, run the real re2-tt-004 end-to-end test once Pavani's store fix is on dev.
 
 0. **Check-1 PR [Adhithyan245/OpsPilot#13](https://github.com/Adhithyan245/OpsPilot/pull/13):** wait for Sonika's approval on GitHub; send her and the team the messages above. Then checks 2 and 3 (definitions Q2, Q3), and only then an opspilot verdict record listing check1–3.
 1. **BARO filter PR [Adhithyan245/OpsPilot#11](https://github.com/Adhithyan245/OpsPilot/pull/11):** wait for Sonika's review and approval on GitHub before merging (rule 8). Send her and the team the messages above.
