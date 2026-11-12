@@ -707,3 +707,32 @@ def test_resume_refuses_a_changed_setup(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "AGENT_VERSION", "9.9.9")
     with pytest.raises(GuardError, match="agent_version"):
         run_sweep(model_keys=["fake"], **kw)
+
+
+def test_missing_field_rejection_names_claim_and_field():
+    """Gate 0 (Rohit, gpt-oss:20b): claim c2 had no 'statement'; the old message was not fixed in 3 tries."""
+    d = good_diag()
+    del d["claims"][1]["statement"]
+    errs = validate_diagnosis(d, case_id=CID)
+    assert any(e.startswith("claim c2 (claims[1]) is missing the required field 'statement'") for e in errs), errs
+
+
+def test_empty_metric_query_returns_closest_names():
+    """Gate 0 (Rohit, gpt-oss:20b): most of 25 tool calls went on metric names that don't exist."""
+    class B(FakeBackend):
+        def query_metrics(self, case_id, service, metric=None, **kw):
+            return {"points": [], "baseline": [], "n_series": 0}
+
+        def list_metrics(self, case_id, entity=None):
+            return {"series": [{"entity": entity, "metric": m, "n": 3} for m in
+                               ("container-cpu-usage-seconds-total", "istio-latency-90", "istio-error-total")]}
+    text, err = CaseTools(B(), CID).call("query_metrics", {"service": "cartservice", "metric": "%latency_p90%"})
+    hint = json.loads(text)["hint"]
+    assert not err and "No series matched '%latency_p90%'" in hint and "istio-latency-90" in hint
+    text, _ = CaseTools(B(), CID).call("query_metrics", {"service": "cartservice", "metric": "%zzz%"})
+    assert "Some metric names" in json.loads(text)["hint"]   # nothing close: still lists real names
+
+
+def test_no_hint_when_the_query_matches():
+    text, _ = CaseTools(FakeBackend(), CID).call("query_metrics", {"service": "cartservice", "metric": "%cpu%"})
+    assert "hint" not in json.loads(text)

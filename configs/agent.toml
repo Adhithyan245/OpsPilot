@@ -172,11 +172,12 @@ max_tokens = 16000
 # How many times the agent may resubmit a diagnosis that fails schema validation.
 max_submit_attempts = 3
 # Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
-agent_version = "0.3.2"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
+agent_version = "0.3.3"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
                           # retries told to cite only evidence re-fetched in that attempt; path order
                           # and exact signal names spelled out (PR #15/#16 reviews)
                           # 0.3.1: an unknown-service rejection lists the closest and all valid names
                           # 0.3.2: a duplicate-candidate rejection names the repeated pair
+                          # 0.3.3: missing-field rejection names the claim and field; empty query_metrics gives metric-name hints
 
 [tools]
 # Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.
