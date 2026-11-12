@@ -75,6 +75,7 @@ if os.environ.get("OPSPILOT_OLLAMA_MODEL") and "ollama-local" in MODELS:
     from dataclasses import replace as _replace
     MODELS["ollama-local"] = _replace(MODELS["ollama-local"], model_id=os.environ["OPSPILOT_OLLAMA_MODEL"])
 
+GEMINI: dict = dict(_CFG.get("gemini", {}))
 OLLAMA: dict = dict(_CFG.get("ollama", {}))
 if os.environ.get("OPSPILOT_OLLAMA_URL"):
     OLLAMA["base_url"] = os.environ["OPSPILOT_OLLAMA_URL"]
