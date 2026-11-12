@@ -265,6 +265,24 @@ clock_skew_margin_s = 15
 # Root cause == symptom service: "abstain" (not applicable, no missing evidence; Rohit, 2026-11-11).
 same_service = "abstain"
 
+# Check 5: the claimed fault type's signature shows on the root-cause service (task 2.2,
+# pre-Gate-1 prototype). Code: check5.py. Doc: docs/verifier/CHECK5.md. DRAFT definition
+# (check_definitions_draft.md "Check 5"); every value PROVISIONAL (Rohit, 2026-11-11).
+# Onsets come from the shared [onset] detector, with the entry's direction.
+[check5]
+# The signature library (simple_metrics names) and the SHA-256 of its parsed content
+# (opspilot.verifier.record.config_hash). Pinned here so verifier_config_sha256 also identifies
+# the library; the loader refuses a library whose hash differs. Update both together.
+library = "configs/fault_signatures.toml"
+library_sha256 = "3f720a5ed19209d3d8428593d51e950b9c4fb07a01270405616edca16584f86e"
+# The baselines.signal_type of K baselines: matches Pavani's rows from store v1.2.0 (40c6406). A K
+# series with no data in the baseline window has no row, and check 5 abstains with "no K baseline"
+# for it. Never computed here.
+baseline_signal_type = "simple_metric"
+# A fault type without a library entry (e.g. "unknown", or one removed for the hidden-fault test,
+# task 4.2): abstain with missing evidence, so the router gives not_sure.
+no_signature = "abstain"
+
 # Check 7: second source agrees (task 2.2). Code: src/opspilot/verifier/check7.py.
 # PRE-GATE-1 PROTOTYPE: the plan puts task 2.2 after Gate 1 (Stage 2); rule G1c may reorder or
 # change it. Built early at Rohit's request (2026-11-11). DRAFT definition (check_definitions_draft.md

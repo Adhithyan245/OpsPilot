@@ -157,20 +157,20 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | dev | The root-cause hop may also use the signals in its anomaly claims |
 | verifier.toml | check4 | no_traces | `"abstain"` | behaviour | dev | Cases without traces (Sock Shop): not applicable |
 | verifier.toml | check4 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable, as check 3 |
-| verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | 17 | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
-| verifier.toml | check5 | no_signature | `"abstain"` | behaviour | 17 | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
-| fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | 17 | Signatures are read from simple_metrics (K), the same series BARO ranks |
-| fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | 17 | cpu fault: CPU usage up on the root cause |
-| fault_signatures.toml | signatures.mem | metrics | `[{ signal = "mem", direction = "up" }]` | behaviour | 17 | mem fault: memory up on the root cause |
-| fault_signatures.toml | signatures.disk | metrics | `[{ signal = "diskio", direction = "up" }]` | behaviour | 17 | disk fault: disk I/O up on the root cause |
-| fault_signatures.toml | signatures.socket | metrics | `[{ signal = "socket", direction = "up" }]` | behaviour | 17 | socket fault: socket count up on the root cause |
-| fault_signatures.toml | signatures.delay | metrics | `[{ signal = "latency-90", direction = "up" }]` | behaviour | 17 | delay fault: latency-90 up on the root cause |
-| fault_signatures.toml | signatures.loss | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | loss fault: errors up on the root cause |
-| fault_signatures.toml | signatures.f1 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f1 (code-level): errors up; f1–f5 share one signature |
-| fault_signatures.toml | signatures.f2 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f2 (code-level): errors up |
-| fault_signatures.toml | signatures.f3 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f3 (code-level): errors up |
-| fault_signatures.toml | signatures.f4 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f4 (code-level): errors up |
-| fault_signatures.toml | signatures.f5 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | 17 | f5 (code-level): errors up |
+| verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
+| verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
+| fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | dev | Signatures are read from simple_metrics (K), the same series BARO ranks |
+| fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | dev | cpu fault: CPU usage up on the root cause |
+| fault_signatures.toml | signatures.mem | metrics | `[{ signal = "mem", direction = "up" }]` | behaviour | dev | mem fault: memory up on the root cause |
+| fault_signatures.toml | signatures.disk | metrics | `[{ signal = "diskio", direction = "up" }]` | behaviour | dev | disk fault: disk I/O up on the root cause |
+| fault_signatures.toml | signatures.socket | metrics | `[{ signal = "socket", direction = "up" }]` | behaviour | dev | socket fault: socket count up on the root cause |
+| fault_signatures.toml | signatures.delay | metrics | `[{ signal = "latency-90", direction = "up" }]` | behaviour | dev | delay fault: latency-90 up on the root cause |
+| fault_signatures.toml | signatures.loss | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | loss fault: errors up on the root cause |
+| fault_signatures.toml | signatures.f1 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f1 (code-level): errors up; f1–f5 share one signature |
+| fault_signatures.toml | signatures.f2 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f2 (code-level): errors up |
+| fault_signatures.toml | signatures.f3 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f3 (code-level): errors up |
+| fault_signatures.toml | signatures.f4 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f4 (code-level): errors up |
+| fault_signatures.toml | signatures.f5 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f5 (code-level): errors up |
 | verifier.toml | check7 | metric_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | Metrics family: these root-cause metrics can support the diagnosis |
 | verifier.toml | check7 | root_cause_claimed_signals | `true` | behaviour | dev | The metrics family also uses the signals in the root cause's anomaly claims |
 | verifier.toml | check7 | span_signals | `["span_latency_us", "span_error_rate"]` | behaviour | dev | Spans family: span duration and error-span rate |
