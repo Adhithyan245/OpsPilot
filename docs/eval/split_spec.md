@@ -168,11 +168,13 @@ Output: `splits/reserved_remeasure.json`, a JSON array of distinct dev case IDs,
 SHA-256 is printed once at the real run and then recorded as `reserved.sha256` in `configs/eval.toml`.
 The hash is in `configs/eval.toml`; this document does not repeat it.
 
-Pilot list (same script, same run, after the reserved set): `splits/pilot_cases.json`, whole dev groups taken from
+Pilot list (same script, drawn after the reserved set): `splits/pilot_cases.json`. The pilot judges the sweep's
+first-pass diagnoses, so it lists only cases that are in `splits/dev_sweep60.csv`. Whole dev groups are taken from
 the groups that have a case in the sweep and no case in the reserved set, ranked like the reserved draw but with
-`pilot.seed` (`20261115`), added in rank order until at least `pilot.min_cases` (30) cases are held. It holds
-every dev case of each chosen group, so pilot cases outside the 60-case sweep have no sweep diagnosis yet. Pilot
-and reserved are disjoint by group. Its hash is `pilot.sha256`.
+`pilot.seed` (`20261115`), added in rank order until at least `pilot.min_cases` (30) sweep cases are held; each
+chosen group contributes only its sweep cases. Result: 22 groups, 32 cases. Pilot and reserved are disjoint by
+group. Its hash is `pilot.sha256`. A first pilot draw listed every dev case of the chosen groups, so it included
+cases with no sweep diagnosis; it was replaced (`--pilot-only`, reserved file unchanged) before any use or results.
 
 Rules once the file exists:
 
