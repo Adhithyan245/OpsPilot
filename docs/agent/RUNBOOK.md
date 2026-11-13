@@ -60,6 +60,26 @@ needs changing. Gemini's prices double on 2026-12-01 (see `configs/agent.toml`).
 
 Both adapters are unit-tested but have **not yet been run against the real service**.
 
+### Free Gate 0 routes, in order to try (2026-11-12)
+
+1. **Ollama on Pavani's Mac.** If it is an Apple Silicon Mac, Ollama runs the model on its GPU,
+   much faster than Adhi's CPU-only laptop (~4 tokens/s there, which timed out twice). She already
+   has the full store. No cost, nothing leaves the machine, no dependence on Google's load.
+   ```bash
+   # install Ollama for macOS from ollama.com, then:
+   ollama pull qwen3:4b                     # 2.5 GB, supports tools (ollama.com/library/qwen3)
+   export OPSPILOT_OLLAMA_MODEL=qwen3:4b
+   python -m opspilot.agent sweep --models ollama-local --case re2-tt-004 --max-cost-usd 1 --allow-unfrozen
+   ```
+   `[ollama]` in `configs/agent.toml` has num_ctx 16384, think = false and a 900 s limit per
+   response, chosen for the slow laptop. Leave them for the first attempt.
+2. **A less busy free Gemini model,** if 3.8 Flash keeps returning 503 "high demand":
+   `--models gemini-3.6-flash-free` or `--models gemini-3.5-flash-lite-free` (same key, same command
+   otherwise). Retries are now 6 attempts with 5 to 60 s waits.
+
+Whatever finishes first with a status is the Gate 0 run. A run that ends `api_error` before the
+model answers is not a model result, so trying the next route is not re-running for a better score.
+
 ### Ollama run on Adhi's machine (D3, amended)
 
 1. **Case data from Pavani.** She zips these folders from her store **at the current store version** (the value of
@@ -119,6 +139,16 @@ python -m opspilot.agent sweep --models <frozen roster keys> --max-cost-usd <bud
 
 If it stops partway (budget or an interruption), run the same command with `--out data/runs/<sweep_id>`
 to resume. Finished cases are skipped.
+
+### Reserved re-measurement cases inside the sweep
+
+Seven cases in `splits/dev_sweep60.csv` belong to reserved re-measurement groups (D4 in
+`docs/eval/sync_agenda.md`, drawn in Sonika's PR #33): re3-ob-005, re3-ss-006, re3-ss-018,
+re3-tt-004, re3-tt-013, re3-tt-019, re3-tt-027. **Keep them in the sweep and the judge runs**:
+reserved groups still count in G1b and G1d (`docs/eval/split_spec.md` §8), so all 60 cases run.
+But **don't use their diagnoses for any agent or prompt iteration** (Gate 0 debugging, prompt
+fixes, rejection-message changes), so the re-measurement stays clean. If PR #33's list changes
+before merging, update this list.
 
 ## 3. What to share, and how
 

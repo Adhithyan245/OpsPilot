@@ -1,0 +1,239 @@
+"""Check 5: the claimed fault type's signature shows on the root-cause service (task 2.2,
+pre-Gate-1 prototype; owner Rohit).
+
+Definition: DRAFT, docs/verifier/check_definitions_draft.md "Check 5", not confirmed by the team.
+Library: configs/fault_signatures.toml (DRAFT, provisional; simple_metrics (K) names). Every entry
+is a HYPOTHESIS (source = "hypothesis") written before any dev inspection, to be validated on dev
+at task 2.9 (Adhi's PR #17 review, point 2). Rules: configs/verifier.toml [check5]; onsets from the
+shared [onset] detector, in each signature metric's direction, with the same cut-off rule as
+checks 2 and 3 (an onset whose run starts at the window's first point is missing evidence).
+Doc: docs/verifier/CHECK5.md.
+
+Reads only root_cause.fault_type and root_cause.service. The agent's fault_signature claims are
+NOT read or verified (Adhi's point 4).
+
+pass     some metric of root_cause.fault_type's signature shows an onset on root_cause.service
+         in its direction (up/down).
+fail     every signature metric has a K baseline and points in the window, and none shows an
+         onset in its direction.
+abstain  (missing evidence) the fault type has no library entry ("unknown", or one removed for the
+         hidden-fault test); or a signature metric has no usable K baseline (store v1.2.0 has K
+         baselines, but not for series with no data in the baseline window; the verifier never
+         computes them), no points, or an onset cut off by the window start, and no other one
+         shows an onset.
+
+Single case per call; dev cases only; read-only. Returns a CheckResult, not a verdict record.
+"""
+from __future__ import annotations
+
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from .onset import (
+    DIRECTIONS,
+    OnsetConfig,
+    SignalData,
+    Window,
+    describe,
+    load_case_times,
+    load_signal,
+    parse_onset_config,
+    scan_signals,
+    search_window,
+)
+from .record import CONFIG_PATH, PROJECT_ROOT, CheckResult, config_hash
+
+_KEYS = ("library", "library_sha256", "baseline_signal_type", "no_signature")
+_ENTRY_KEYS = ("metrics", "reason", "source")
+# Where an entry comes from. Only "hypothesis" exists so far: written before any dev inspection,
+# not from a cited source (Adhi's PR #17 review, point 2). Anything else is refused (fail closed).
+SOURCES = ("hypothesis",)
+LIBRARY_SCHEMA = "fault_signatures/1"
+LIBRARY_TABLE = "simple_metrics"
+# simple_metrics (K) metric names, docs/data/STORE_SCHEMA.md / src/opspilot/ingest/schema.py.
+K_METRICS = ("cpu", "mem", "diskio", "socket", "latency-50", "latency-90", "error", "workload")
+MAX_METRICS = 2
+
+
+class Check5ConfigError(ValueError):
+    """[check5] or the fault signature library is missing, malformed, or doesn't match its pin."""
+
+
+@dataclass(frozen=True)
+class Signature:
+    fault_type: str
+    metrics: tuple[tuple[str, str], ...]  # (K metric, direction)
+    reason: str
+    source: str
+
+
+@dataclass(frozen=True)
+class Check5Config:
+    library: Path
+    library_sha256: str
+    baseline_signal_type: str
+    no_signature: str
+    signatures: dict[str, Signature]
+    onset: OnsetConfig
+
+
+def _fault_types() -> tuple[str, ...]:
+    from opspilot.agent import config as agent_config
+    return tuple(agent_config.FAULT_TYPES)
+
+
+def parse_library(data: dict, path: Path | str) -> dict[str, Signature]:
+    errs: list[str] = []
+    if data.get("schema") != LIBRARY_SCHEMA:
+        errs.append(f"schema must be {LIBRARY_SCHEMA!r}")
+    if data.get("table") != LIBRARY_TABLE:
+        errs.append(f"table must be {LIBRARY_TABLE!r}")
+    if extra := sorted(set(data) - {"schema", "table", "signatures"}):
+        errs.append(f"unknown top-level keys {extra}")
+    sigs = data.get("signatures")
+    if not isinstance(sigs, dict) or not sigs:
+        errs.append("[signatures] must be a non-empty table")
+        sigs = {}
+    allowed = set(_fault_types()) - {"unknown"}
+    out: dict[str, Signature] = {}
+    for ft, entry in sigs.items():
+        if ft not in allowed:
+            errs.append(f"signatures.{ft}: not a fault type with a signature (allowed {sorted(allowed)})")
+            continue
+        if not isinstance(entry, dict) or set(entry) != set(_ENTRY_KEYS):
+            errs.append(f"signatures.{ft} must have exactly {list(_ENTRY_KEYS)}")
+            continue
+        ms = entry["metrics"]
+        if not (isinstance(ms, list) and 1 <= len(ms) <= MAX_METRICS):
+            errs.append(f"signatures.{ft}.metrics must list 1 to {MAX_METRICS} metrics")
+            continue
+        pairs = []
+        for m in ms:
+            if not (isinstance(m, dict) and set(m) == {"signal", "direction"}):
+                errs.append(f"signatures.{ft}.metrics entries must have exactly signal and direction")
+            elif m["signal"] not in K_METRICS:
+                errs.append(f"signatures.{ft}: {m['signal']!r} is not a simple_metrics name {list(K_METRICS)}")
+            elif m["direction"] not in DIRECTIONS:
+                errs.append(f"signatures.{ft}: direction must be one of {list(DIRECTIONS)}")
+            else:
+                pairs.append((m["signal"], m["direction"]))
+        if len({s for s, _ in pairs}) != len(pairs):
+            errs.append(f"signatures.{ft}: a metric is listed twice")
+        if not (isinstance(entry["reason"], str) and entry["reason"]):
+            errs.append(f"signatures.{ft}.reason must be a non-empty string")
+        if entry["source"] not in SOURCES:
+            errs.append(f"signatures.{ft}.source must be one of {list(SOURCES)}, got {entry['source']!r}")
+        out[ft] = Signature(ft, tuple(pairs), entry["reason"] if isinstance(entry["reason"], str) else "",
+                            entry["source"])
+    if errs:
+        raise Check5ConfigError(f"{path}: " + "; ".join(errs))
+    return out
+
+
+def parse_check5_config(data: dict, path: Path | str = CONFIG_PATH, root: Path = PROJECT_ROOT) -> Check5Config:
+    section = data.get("check5")
+    if not isinstance(section, dict) or set(section) != set(_KEYS):
+        raise Check5ConfigError(f"{path}: [check5] must have exactly {list(_KEYS)}")
+    if section["no_signature"] != "abstain":
+        raise Check5ConfigError(f"{path}: [check5].no_signature: only 'abstain' is implemented")
+    if not (isinstance(section["baseline_signal_type"], str) and section["baseline_signal_type"]):
+        raise Check5ConfigError(f"{path}: [check5].baseline_signal_type must be a non-empty string")
+    lib = Path(section["library"])
+    lib = lib if lib.is_absolute() else root / lib
+    if not lib.exists():
+        raise Check5ConfigError(f"{path}: fault signature library {lib} not found")
+    if (got := config_hash(lib)) != section["library_sha256"]:
+        raise Check5ConfigError(f"{path}: library {lib} hashes to {got}, but [check5].library_sha256 is "
+                                f"{section['library_sha256']}; update both together")
+    with open(lib, "rb") as fh:
+        signatures = parse_library(tomllib.load(fh), lib)
+    return Check5Config(lib, section["library_sha256"], section["baseline_signal_type"],
+                        section["no_signature"], signatures, parse_onset_config(data.get("onset"), path))
+
+
+def load_check5_config(path: Path | str = CONFIG_PATH, root: Path = PROJECT_ROOT) -> Check5Config:
+    with open(path, "rb") as fh:
+        return parse_check5_config(tomllib.load(fh), path, root)
+
+
+def check5(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Check5Config) -> CheckResult:
+    """Pure check 5. `data` maps each signature metric to its K baseline (None if missing) and points."""
+    rc = diagnosis["root_cause"]["service"]
+    ft = diagnosis["root_cause"]["fault_type"]
+    sig = cfg.signatures.get(ft)
+    if sig is None:
+        return CheckResult(check_id="check5", status="abstain",
+                           reason=f"fault type {ft!r} has no entry in the signature library",
+                           evidence_ids_used=[], missing_evidence=[f"fault signature for {ft}"])
+    missing = [f"no K baseline for {rc} {s}" for s, _ in sig.metrics if data.get(s, SignalData(None)).baseline is None]
+    present = {s: data[s] for s, _ in sig.metrics if data.get(s, SignalData(None)).baseline is not None}
+    scan = scan_signals(rc, present, window, cfg.onset, dict(sig.metrics))
+    expected = ", ".join(f"{s} {d}" for s, d in sig.metrics)
+    if scan.onsets:
+        first = scan.earliest
+        ids = [i for o in [first, *[o for o in scan.onsets if o is not first]] for i in o.evidence_ids]
+        return CheckResult(check_id="check5", status="pass",
+                           reason=f"{ft} signature ({expected}) on {rc}: {describe(first)} in {window}",
+                           evidence_ids_used=list(dict.fromkeys(ids)), missing_evidence=[])
+    missing += scan.missing
+    if missing:
+        return CheckResult(check_id="check5", status="abstain",
+                           reason=f"{ft} signature ({expected}) on {rc} can't be judged: "
+                                  f"{len(missing)} signature metric(s) lack a usable K baseline or data, or "
+                                  f"have an onset cut off by the window start",
+                           evidence_ids_used=scan.baseline_ids, missing_evidence=missing)
+    return CheckResult(check_id="check5", status="fail",
+                       reason=f"{ft} signature ({expected}) on {rc}: no run of {cfg.onset.persistence_points} "
+                              f"anomalous points in the expected direction in {window}",
+                       evidence_ids_used=scan.baseline_ids, missing_evidence=[])
+
+
+def run_check5(case_id: str, diagnosis: dict, *, tools=None, cfg: Check5Config | None = None) -> CheckResult:
+    """Check 5 on ONE dev case, reading the store (read-only)."""
+    from opspilot.agent.guards import assert_dev_cases
+
+    from .check2 import _con, _validate
+
+    if not isinstance(case_id, str):
+        raise TypeError("run_check5 takes one case_id")
+    assert_dev_cases([case_id])
+    _validate(diagnosis, case_id)  # as checks 2 and 3 (Adhi's PR #15 review, point 5)
+    cfg = cfg or load_check5_config()
+    con = _con(tools)
+    times = load_case_times(con, case_id)
+    if times is None:
+        return CheckResult(check_id="check5", status="abstain", reason=f"case {case_id} is not in the evidence store",
+                           evidence_ids_used=[], missing_evidence=[f"case {case_id} in the evidence store"])
+    window = search_window(times["alert_ts"], cfg.onset)
+    rc, ft = diagnosis["root_cause"]["service"], diagnosis["root_cause"]["fault_type"]
+    sig = cfg.signatures.get(ft)
+    data = {s: load_signal(con, case_id, rc, s, window, cfg.baseline_signal_type, table=LIBRARY_TABLE)
+            for s, _ in (sig.metrics if sig else ())}
+    return check5(diagnosis, data, window, cfg)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """python -m opspilot.verifier.check5 --case <dev case> --diagnosis <file>. One case; no API calls."""
+    import argparse
+    import json
+
+    ap = argparse.ArgumentParser(description="Check 5 on one dev case (prints a CheckResult as JSON).")
+    ap.add_argument("--case", required=True, help="one dev case_id")
+    ap.add_argument("--diagnosis", required=True, help="a diagnosis JSON (or an agent run record)")
+    args = ap.parse_args(argv)
+    with open(args.diagnosis, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    diag = doc.get("diagnosis") if doc.get("record_type") == "agent_run" else doc
+    if not isinstance(diag, dict):
+        # A run that didn't submit has diagnosis null (same as checks 2 and 3).
+        print(f"run {doc.get('run_id')!r} has status {doc.get('status')!r} and no diagnosis; nothing to check",
+              file=sys.stderr)
+        return 2
+    print(json.dumps(run_check5(args.case, diag).model_dump(), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

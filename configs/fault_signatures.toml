@@ -1,0 +1,88 @@
+# Fault signature library for check 5 (task 2.2; owner Rohit). DRAFT, PROVISIONAL
+# (Rohit, 2026-11-11), for team confirmation; validated or confirmed on dev at task 2.9, frozen at M2.
+#
+# Each entry says which simple_metrics (K) metric(s) a fault is expected to move on the root-cause
+# service, and in which direction. Every entry is a HYPOTHESIS (source = "hypothesis"): written
+# before any dev inspection, from the fault type's name, and not taken from a cited source
+# (Adhi's PR #17 review, point 2). None has been checked against RCAEval's own fault descriptions
+# or against dev cases yet; that is task 2.9. K names are the same on every system
+# (docs/data/STORE_SCHEMA.md: cpu, mem, diskio, socket, latency-50, latency-90, error, workload).
+# At most two metrics per entry.
+#
+# Known limits and open questions:
+# - f1-f5 share one signature (error up), so check 5 cannot tell those fault types apart.
+# - Open for task 2.9 (Adhi's PR #17 review): RCAEval (arXiv 2412.17015, section 3.2) says the RE3
+#   code-level root causes are found from stack traces in the service's logs. That points to logs,
+#   not the K error metric, so the f1-f5 entries may be the wrong kind of signal.
+# - K is BARO's input (simple_metrics.csv). Check 2 avoids K to stay independent of BARO; check 5
+#   reads the same series BARO ranks, which matters when comparing with the BARO-agreement filter
+#   (Gate 1 rule G1a).
+# - K baselines are in the store from v1.2.0 (Pavani, 40c6406; baselines.signal_type =
+#   'simple_metric'). Series with no data in the baseline window have no baseline (185 across
+#   all 360 cases, mostly error), so check 5 abstains on them with "no K baseline". Whether "no
+#   series before the fault" should count as zero is an open behaviour choice (D5), not decided
+#   here. The verifier never computes baselines.
+# - "unknown" has no entry on purpose: check 5 abstains (missing evidence) on it.
+#
+# configs/verifier.toml [check5] pins this file's parsed-content SHA-256 (library_sha256), so the
+# verdict record's verifier_config_sha256 also identifies the library version.
+
+schema = "fault_signatures/1"
+table = "simple_metrics"
+
+# RE2 faults.
+[signatures.cpu]
+metrics = [{ signal = "cpu", direction = "up" }]
+reason = "hypothesis: a cpu fault raises the root cause's cpu metric"
+source = "hypothesis"
+
+[signatures.mem]
+metrics = [{ signal = "mem", direction = "up" }]
+reason = "hypothesis: a mem fault raises the root cause's mem metric"
+source = "hypothesis"
+
+[signatures.disk]
+metrics = [{ signal = "diskio", direction = "up" }]
+reason = "hypothesis: a disk fault raises the root cause's diskio metric"
+source = "hypothesis"
+
+[signatures.socket]
+metrics = [{ signal = "socket", direction = "up" }]
+reason = "hypothesis: a socket fault raises the root cause's socket metric (what that metric counts is not checked)"
+source = "hypothesis"
+
+[signatures.delay]
+metrics = [{ signal = "latency-90", direction = "up" }]
+reason = "hypothesis: a delay fault raises the root cause's latency-90 metric"
+source = "hypothesis"
+
+[signatures.loss]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "hypothesis: a loss fault raises the root cause's error metric"
+source = "hypothesis"
+
+# RE3 code-level faults. All five share this signature; see Known limits for the open question.
+[signatures.f1]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "hypothesis: an f1 (code-level) fault raises the root cause's error metric"
+source = "hypothesis"
+
+[signatures.f2]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "hypothesis: an f2 (code-level) fault raises the root cause's error metric"
+source = "hypothesis"
+
+[signatures.f3]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "hypothesis: an f3 (code-level) fault raises the root cause's error metric"
+source = "hypothesis"
+
+[signatures.f4]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "hypothesis: an f4 (code-level) fault raises the root cause's error metric"
+source = "hypothesis"
+
+[signatures.f5]
+metrics = [{ signal = "error", direction = "up" }]
+reason = "hypothesis: an f5 (code-level) fault raises the root cause's error metric"
+source = "hypothesis"

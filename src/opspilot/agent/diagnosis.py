@@ -13,6 +13,7 @@ the verifier's job (Rohit), not this module's.
 """
 from __future__ import annotations
 
+import difflib
 import json
 from functools import lru_cache
 
@@ -37,9 +38,42 @@ def _validator() -> Draft202012Validator:
     return Draft202012Validator(schema, format_checker=FormatChecker())
 
 
+def _where(diag: dict, path: list) -> str:
+    """Human label for a JSON path, e.g. ['claims', 1] -> "claim c2 (claims[1])"."""
+    if len(path) >= 2 and path[0] == "claims" and isinstance(path[1], int):
+        claims = diag.get("claims") if isinstance(diag, dict) else None
+        cid = claims[path[1]].get("claim_id") if isinstance(claims, list) and path[1] < len(claims) \
+            and isinstance(claims[path[1]], dict) else None
+        return f"claim {cid} (claims[{path[1]}])" if cid else f"claims[{path[1]}]"
+    return "/".join(map(str, path)) or "the diagnosis"
+
+
+def _field_help(field: str) -> str:
+    """The schema's own description of a field, if it has one, to say what to put there."""
+    s = diagnosis_schema()
+    for props in (s.get("properties", {}), s["$defs"]["claim"]["properties"], s["$defs"]["candidate"]["properties"]):
+        d = (props.get(field) or {}).get("description")
+        if d:
+            return f" ({d})"
+    return {"statement": " (the claim in one sentence)", "summary": " (a short plain-text summary)"}.get(field, "")
+
+
 def schema_errors(diag: dict) -> list[str]:
     errs = sorted(_validator().iter_errors(diag), key=lambda e: list(e.absolute_path))
-    return [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in errs]
+    out = []
+    for e in errs:
+        path = list(e.absolute_path)
+        if e.validator == "required":
+            # Gate 0 on Rohit's machine (gpt-oss:20b): "claims/1: 'statement' is a required property"
+            # was not fixed in 3 tries. Say which claim and exactly which field to add.
+            missing = [f for f in e.validator_value if isinstance(e.instance, dict) and f not in e.instance]
+            for f in missing:
+                out.append(f"{_where(diag, path)} is missing the required field {f!r}{_field_help(f)}. "
+                           "Add it and submit the whole diagnosis again.")
+            if missing:
+                continue
+        out.append(f"{'/'.join(map(str, path)) or '<root>'}: {e.message}")
+    return out
 
 
 def _is_utc_iso(v) -> bool:
@@ -71,7 +105,12 @@ def semantic_errors(diag: dict, case_id: str | None = None,
         errs.append("ranked_candidates must be ordered by confidence, highest first")
     seen_c = [(c.get("service"), c.get("fault_type")) for c in cands]
     if len(seen_c) != len(set(seen_c)):
-        errs.append("ranked_candidates contains duplicates")
+        # Gate 0 on Rohit's machine (qwen3:14b) repeated the same pair on all 3 attempts when told
+        # only "contains duplicates". Name the repeated pair and say what is allowed.
+        dups = sorted({f"{s}/{f}" for s, f in seen_c if seen_c.count((s, f)) > 1})
+        errs.append(f"ranked_candidates repeats the same (service, fault_type): {', '.join(dups)}. "
+                    "Each candidate must be a different (service, fault_type) pair. Give 1 to 3 "
+                    "distinct candidates; a single candidate (the same as root_cause) is fine.")
 
     for c in [rc] + cands:
         ft = c.get("fault_type")
@@ -95,16 +134,29 @@ def semantic_errors(diag: dict, case_id: str | None = None,
 
     if known_services:
         ks = set(known_services)
+        unknown: list[str] = []
+
+        def bad(where: str, s: str) -> str:
+            unknown.append(s)
+            near = difflib.get_close_matches(s, sorted(ks), n=3, cutoff=0.5)
+            hint = f" (closest valid names: {', '.join(near)})" if near else ""
+            return f"{where}service {s!r} is not observed in this case{hint}"
+
         for c in [rc] + cands:
             s = c.get("service")
             if s and s not in ks:
-                errs.append(f"service {s!r} is not observed in this case")
+                errs.append(bad("", s))
         for c in diag.get("claims") or []:
             if c.get("service") and c["service"] not in ks:
-                errs.append(f"claim {c.get('claim_id')}: service {c['service']!r} is not observed in this case")
+                errs.append(bad(f"claim {c.get('claim_id')}: ", c["service"]))
             for s in c.get("path") or []:
                 if s not in ks:
-                    errs.append(f"claim {c.get('claim_id')}: path service {s!r} is not observed in this case")
+                    errs.append(bad(f"claim {c.get('claim_id')}: path ", s))
+        if unknown:
+            # Same list the agent already got in the case metadata; repeated here because a model that
+            # misnames a service (e.g. 'travelservice' for 'ts-travel-service', Gate 0 on Rohit's
+            # machine) tends to repeat the same name when told only that it is wrong.
+            errs.append("Use service names exactly as written in this case's list: " + ", ".join(sorted(ks)))
     return errs
 
 

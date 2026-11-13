@@ -503,3 +503,12 @@ def test_s6_harness_reads_sweep_file_runs_and_records_without_duplicates(tmp_pat
     assert sorted((r.attempt, r.run_id) for r in out.runs) == [(1, a1["run_id"]), (2, a2["run_id"])]
     op = sorted((row.attempt, row.run_id, row.decision, row.router_action) for row in out.table.rows(arm="opspilot"))
     assert op == [(1, a1["run_id"], "reject", "sent_back"), (2, a2["run_id"], "accept", "final")]
+
+
+def test_replay_report_sits_beside_the_folder_as_documented(tmp_path):
+    """paths.py documents <root>/replays/<replay_id>.report.json, beside the folder (not inside)."""
+    from opspilot.audit import paths
+    from opspilot.audit.replay import report_path_for
+    out = paths.replays_dir(tmp_path) / "r1"
+    assert report_path_for(out) == paths.replays_dir(tmp_path) / "r1.report.json"
+    assert "<replay_id>.report.json" in paths.__doc__ and "replay_report.json" not in paths.__doc__

@@ -696,3 +696,99 @@ def test_valid_services_on_the_real_store_if_present():
     t = CaseTools(EvidenceTools(log_calls=False), "re2-tt-004")
     case = t.alert()["case"]
     assert case["services_source"] == "valid_services" and case["services"] and "ts" not in case["services"]
+
+
+def test_unknown_service_rejection_names_the_valid_ones():
+    """Gate 0 (Rohit, qwen3:4b): the model wrote 'travelservice' for 'ts-travel-service' and repeated
+    it on every retry. The rejection now names the closest valid service and the full list."""
+    d = good_diag()
+    for c in [d["root_cause"], d["ranked_candidates"][0]]:
+        c["service"] = "cartsvc"
+    errs = validate_diagnosis(d, case_id=CID, known_services=["frontend", "cartservice", "redis-cart"])
+    assert any("'cartsvc' is not observed" in e and "closest valid names: cartservice" in e for e in errs), errs
+    assert errs[-1] == "Use service names exactly as written in this case's list: cartservice, frontend, redis-cart"
+    assert validate_diagnosis(good_diag(), case_id=CID, known_services=["frontend", "cartservice", "redis-cart"]) == []
+
+
+def test_duplicate_candidate_rejection_names_the_repeat():
+    """Gate 0 (Rohit, qwen3:14b): ts-ui-dashboard/unknown twice in ranked_candidates, on every retry."""
+    d = good_diag()
+    d["ranked_candidates"][1] = dict(d["ranked_candidates"][0])
+    errs = validate_diagnosis(d, case_id=CID)
+    msg = next(e for e in errs if "repeats the same" in e)
+    assert "cartservice/cpu" in msg and "1 to 3 distinct candidates" in msg
+
+
+def test_resume_with_fewer_models_keeps_the_manifest(tmp_path, monkeypatch):
+    """PR #24 review: resuming with --models fake2 only used to overwrite manifest.json with fake2,
+    so the Gate 1 report refused the sweep folder (an unexpected 'fake' folder)."""
+    from dataclasses import replace as _r
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+    monkeypatch.setitem(config.MODELS, "fake2", _r(SPEC, key="fake2", model_id="fake-model-2"))
+    out = tmp_path / "sw"
+
+    def go(keys):
+        def f(spec, system, tools, max_tokens):
+            return ScriptedSession(spec, [turn([("submit_diagnosis", good_diag())])])
+        run_sweep(case_ids=[CID], model_keys=keys, out_dir=out, max_cost_usd=1.0, allow_unfrozen=True,
+                  backend_factory=lambda rid: FakeBackend(), session_factory=f, log=lambda m: None)
+    go(["fake", "fake2"])
+    go(["fake2"])
+    m = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert sorted(x["key"] for x in m["models"]) == ["fake", "fake2"] and len(m["resumed_at"]) == 1
+
+
+def test_resume_refuses_a_changed_setup(tmp_path, monkeypatch):
+    from dataclasses import replace as _r
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+    out = tmp_path / "sw"
+    f = lambda spec, system, tools, max_tokens: ScriptedSession(spec, [turn([("submit_diagnosis", good_diag())])])
+    kw = {"case_ids": [CID], "out_dir": out, "max_cost_usd": 1.0, "allow_unfrozen": True,
+              "backend_factory": lambda rid: FakeBackend(), "session_factory": f, "log": lambda m: None}
+    run_sweep(model_keys=["fake"], **kw)
+    monkeypatch.setitem(config.MODELS, "fake", _r(SPEC, effort="low"))
+    with pytest.raises(GuardError, match="different settings"):
+        run_sweep(model_keys=["fake"], **kw)
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+    monkeypatch.setattr(config, "AGENT_VERSION", "9.9.9")
+    with pytest.raises(GuardError, match="agent_version"):
+        run_sweep(model_keys=["fake"], **kw)
+
+
+def test_missing_field_rejection_names_claim_and_field():
+    """Gate 0 (Rohit, gpt-oss:20b): claim c2 had no 'statement'; the old message was not fixed in 3 tries."""
+    d = good_diag()
+    del d["claims"][1]["statement"]
+    errs = validate_diagnosis(d, case_id=CID)
+    assert any(e.startswith("claim c2 (claims[1]) is missing the required field 'statement'") for e in errs), errs
+
+
+def test_empty_metric_query_returns_closest_names():
+    """Gate 0 (Rohit, gpt-oss:20b): most of 25 tool calls went on metric names that don't exist."""
+    class B(FakeBackend):
+        def query_metrics(self, case_id, service, metric=None, **kw):
+            return {"points": [], "baseline": [], "n_series": 0}
+
+        def list_metrics(self, case_id, entity=None):
+            return {"series": [{"entity": entity, "metric": m, "n": 3} for m in
+                               ("container-cpu-usage-seconds-total", "istio-latency-90", "istio-error-total")]}
+    text, err = CaseTools(B(), CID).call("query_metrics", {"service": "cartservice", "metric": "%latency_p90%"})
+    hint = json.loads(text)["hint"]
+    assert not err and "No series matched '%latency_p90%'" in hint and "istio-latency-90" in hint
+    text, _ = CaseTools(B(), CID).call("query_metrics", {"service": "cartservice", "metric": "%zzz%"})
+    assert "Some metric names" in json.loads(text)["hint"]   # nothing close: still lists real names
+
+
+def test_no_hint_when_the_query_matches():
+    text, _ = CaseTools(FakeBackend(), CID).call("query_metrics", {"service": "cartservice", "metric": "%cpu%"})
+    assert "hint" not in json.loads(text)
+
+
+def test_agent_valid_services_apply_the_d7_exclusion():
+    """Same list as the harness (#34) and BARO: the view minus configs/eval.toml's D-7 exclusions."""
+    from opspilot.eval.config import EvalConfig
+    excl = EvalConfig.load().valid_services_exclusions("RE2")
+    assert "loadgenerator" in excl, "test assumes the committed D-7 rule excludes loadgenerator in RE2"
+    t = CaseTools(_ViewBackend(["cartservice", "frontend", "loadgenerator"]), CID)   # dataset RE2
+    assert t.alert()["case"]["services"] == ["cartservice", "frontend"]
