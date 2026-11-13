@@ -28,6 +28,9 @@ KEY_SOURCES = {
     "bootstrap.min_groups_for_cluster_ci": "docs/eval/metrics.md section 7 [TBD: team]",
     "reserved.seed": "docs/eval/sync_agenda.md, proposal for D4 (scripts/draw_reserved_groups.py)",
     "reserved.sha256": "docs/eval/sync_agenda.md, proposal for D4 (set when the draw is signed off)",
+    "pilot.seed": "docs/eval/sync_agenda.md, proposal for D4; PR #22 (scripts/draw_reserved_groups.py)",
+    "pilot.min_cases": "docs/eval/gate1_rules.md G1a (the 30-case BARO-agreement pilot, plan task 1.7)",
+    "pilot.sha256": "docs/eval/sync_agenda.md, proposal for D4 (set when the draw is made)",
     "chance.seed": "docs/eval/metrics.md section 7 [TBD: team]",
     "coverage.target": "docs/eval/metrics.md section 6 [TBD: team] (plan section 1, [NEEDS])",
     "coverage.match_tolerance": "docs/eval/metrics.md section 6 [TBD: team]",
@@ -129,6 +132,20 @@ class EvalConfig:
         v = self.require("reserved.seed")
         if isinstance(v, bool) or not isinstance(v, int):
             raise ConfigError(f"{self.source}: reserved.seed must be an integer, got {v!r}.")
+        return v
+
+    def pilot_seed(self) -> int:
+        """The seed of the draw of the pilot groups (scripts/draw_reserved_groups.py)."""
+        v = self.require("pilot.seed")
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ConfigError(f"{self.source}: pilot.seed must be an integer, got {v!r}.")
+        return v
+
+    def pilot_min_cases(self) -> int:
+        """The least number of cases the pilot holds (whole groups are added until it is reached)."""
+        v = self.require("pilot.min_cases")
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            raise ConfigError(f"{self.source}: pilot.min_cases must be an integer >= 1, got {v!r}.")
         return v
 
     def chance_seed(self) -> int:

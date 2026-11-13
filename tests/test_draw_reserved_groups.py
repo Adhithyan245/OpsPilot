@@ -43,8 +43,9 @@ def dev(monkeypatch):
     monkeypatch.setattr(io, "dev_case_ids", lambda: frozenset(ALL_IDS))
 
 
-def toml(path, seed=20261114):
-    path.write_text("[reserved]\n" + (f"seed = {seed}\n" if seed is not None else ""), encoding="utf-8")
+def toml(path, seed=20261114, pilot_seed=20261115, pilot_min=7):
+    path.write_text("[reserved]\n" + (f"seed = {seed}\n" if seed is not None else "")
+                    + f"[pilot]\nseed = {pilot_seed}\nmin_cases = {pilot_min}\n", encoding="utf-8")
     return path
 
 
@@ -53,6 +54,7 @@ class Env:
         self.root = root
         (root / "splits").mkdir()
         self.labels, self.dev, self.sweep = root / "labels.csv", root / "splits" / "dev.csv", root / "splits" / "sweep.csv"
+        self.pilot = root / "splits" / "pilot_cases.json"
         self.out, self.config = root / "splits" / "reserved_remeasure.json", toml(root / "eval.toml")
         self.labels.write_text("case_id,dataset,system,root_cause_service,fault_type\n" + "".join(
             f"{c},{g[0]},{g[1]},{g[2]},{g[3]}\n" for g in GROUPS.values() for c in g[4]))
@@ -64,9 +66,10 @@ class Env:
         from opspilot.eval.guards import SealedPaths
         return SealedPaths(self.root)
 
-    def argv(self, *extra, out=None):
+    def argv(self, *extra, out=None, pilot=None):
         return ["--labels", str(self.labels), "--dev-cases", str(self.dev), "--sweep-cases", str(self.sweep),
-                "--config", str(self.config), "--out", str(out or self.out), "--exclude-case", EXCLUDED_CASE, *extra]
+                "--config", str(self.config), "--out", str(out or self.out), "--pilot-out", str(pilot or self.pilot),
+                "--exclude-case", EXCLUDED_CASE, *extra]
 
     def run(self, *extra, **kw):
         return drg.main(self.argv(*extra, **kw), sealed=self.sealed())
@@ -160,10 +163,10 @@ def test_the_draw_depends_on_the_seed_and_not_on_python(env, tmp_path):
     assert env.run() == 0
     a = env.out.read_bytes()
     out2 = tmp_path / "splits" / "second.json"
-    assert drg.main(env.argv(out=out2), sealed=env.sealed()) == 0 and out2.read_bytes() == a   # same seed: identical file
+    assert drg.main(env.argv(out=out2, pilot=tmp_path / 'splits' / 'p2.json'), sealed=env.sealed()) == 0 and out2.read_bytes() == a   # same seed: identical file
     env.config = other
     out3 = tmp_path / "splits" / "third.json"
-    assert drg.main(env.argv(out=out3), sealed=env.sealed()) == 0
+    assert drg.main(env.argv(out=out3, pilot=tmp_path / 'splits' / 'p3.json'), sealed=env.sealed()) == 0
     assert json.loads(out3.read_text()) == ids_of(OUTSIDE + expected_draw(7))
     assert expected_draw(7) != expected_draw(20261114)                               # the seed matters here
 
@@ -193,9 +196,77 @@ def test_sealed_output_and_non_dev_inputs_are_refused(env, capsys):
     assert env.run() == 2 and "not in the dev split" in capsys.readouterr().err and not env.out.exists()
 
 
-def test_the_committed_config_has_the_proposed_seed():
+def expected_pilot(seed, reserved_groups, min_cases):
+    """The documented rule, written out independently."""
+    def rank(g):
+        return int.from_bytes(hashlib.sha256(json.dumps([seed, *GROUPS[g][:4]]).encode()).digest(), "big")
+    pool = [g for g, v in GROUPS.items() if v[5] and g not in reserved_groups]
+    out, n = [], 0
+    for g in sorted(pool, key=rank):
+        if n >= min_cases:
+            break
+        out.append(g)
+        n += len(GROUPS[g][4])
+    return out
+
+
+def test_the_pilot_is_whole_non_reserved_sweep_groups_disjoint_from_the_reserved_set(env, capsys):
+    assert env.run() == 0
+    reserved_groups = OUTSIDE + expected_draw(20261114)
+    pilot_groups = expected_pilot(20261115, reserved_groups, 7)
+    got = json.loads(env.pilot.read_text())
+    assert got == ids_of(pilot_groups) and got == sorted(set(got)) and len(got) >= 7
+    assert not set(got) & set(json.loads(env.out.read_text()))                         # disjoint, by case and so by group
+    for g in pilot_groups:
+        assert GROUPS[g][5] and not set(GROUPS[g][4]) - set(got)                       # a sweep case; whole group
+    out = capsys.readouterr().out
+    assert f"pilot sha256 {hashlib.sha256(env.pilot.read_bytes()).hexdigest()}" in out
+    assert "pilot: seed 20261115" in out and not any(c in out for c in ALL_IDS)
+
+
+def test_the_pilot_takes_groups_only_until_the_minimum_is_reached(env):
+    assert env.run() == 0
+    reserved_groups = OUTSIDE + expected_draw(20261114)
+    n = len(json.loads(env.pilot.read_text()))
+    assert n - 3 < 7 <= n                                    # dropping the last group would fall below the minimum
+
+
+def test_the_pilot_depends_on_its_own_seed_and_not_on_the_reserved_draw(env, tmp_path):
+    reserved_groups = OUTSIDE + expected_draw(20261114)
+    seeds = [s for s in range(1, 60) if expected_pilot(s, reserved_groups, 7) != expected_pilot(20261115, reserved_groups, 7)]
+    assert seeds                                              # the seed matters in this fixture
+    env.config = toml(tmp_path / "p.toml", pilot_seed=seeds[0])
+    assert env.run() == 0
+    assert json.loads(env.pilot.read_text()) == ids_of(expected_pilot(seeds[0], reserved_groups, 7))
+    assert json.loads(env.out.read_text()) == ids_of(reserved_groups)                 # reserved set unchanged
+
+
+def test_a_pilot_minimum_the_pool_cannot_meet_stops_and_writes_nothing(env, capsys):
+    env.config = toml(env.root / "big.toml", pilot_min=100)
+    assert env.run() == 2 and "the pilot needs at least 100" in capsys.readouterr().err
+    assert not env.out.exists() and not env.pilot.exists()
+
+
+def test_an_existing_pilot_file_stops_the_run_before_the_reserved_file_is_written(env, capsys):
+    env.pilot.write_text('["keep-me"]')
+    assert env.run() == 2 and "already exists; refusing to overwrite" in capsys.readouterr().err
+    assert env.pilot.read_text() == '["keep-me"]' and not env.out.exists()
+
+
+def test_the_pilot_output_may_not_be_sealed_and_a_dry_run_writes_no_pilot(env, capsys):
+    sealed = env.root / "splits" / "test_pilot.json"          # splits/test* is refused by name
+    assert env.run(pilot=sealed) == 2 and "SealedAccessError" in capsys.readouterr().err and not sealed.exists()
+    assert env.run("--dry-run") == 0
+    out = capsys.readouterr().out
+    assert not env.pilot.exists() and "pilot: seed 20261115" in out and "sha256" not in out
+
+
+def test_the_committed_config_and_files_agree(monkeypatch):
+    monkeypatch.undo()                                       # the real dev split, not the synthetic one (dev IDs only)
     cfg = EvalConfig.load(ROOT / "configs" / "eval.toml")
-    assert cfg.reserved_seed() == 20261114
-    with pytest.raises(ConfigUnsetError, match=r"reserved\.sha256"):                  # the hash waits for D4 agreement
-        cfg.require("reserved.sha256")
-    assert not (ROOT / "splits" / "reserved_remeasure.json").exists()               # and so does the file
+    assert cfg.reserved_seed() == 20261114 and cfg.pilot_seed() == 20261115 and cfg.pilot_min_cases() == 30
+    reserved, pilot = ROOT / "splits" / "reserved_remeasure.json", ROOT / "splits" / "pilot_cases.json"
+    assert hashlib.sha256(reserved.read_bytes()).hexdigest() == cfg.require("reserved.sha256")
+    assert hashlib.sha256(pilot.read_bytes()).hexdigest() == cfg.require("pilot.sha256")
+    r, p = json.loads(reserved.read_text()), json.loads(pilot.read_text())
+    assert load_reserved_case_ids(cfg) == frozenset(r) and len(p) >= 30 and not set(r) & set(p)

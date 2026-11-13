@@ -139,8 +139,9 @@ once-only test run.
 
 ## 8. Reserved re-measurement groups (D4)
 
-Status: **proposal, pending team sign-off** (`docs/eval/sync_agenda.md`, "Proposal for D4"). The file
-described here does not exist yet and the draw has not been run. Dev data only: the draw reads
+Status: **agreed by all four on PR #22; drawn 2026-11-12** (`docs/eval/sync_agenda.md`, "Proposal for D4"):
+10 groups, 32 cases, SHA-256 recorded as `reserved.sha256` in `configs/eval.toml`. The same run drew the pilot
+list `splits/pilot_cases.json` (below). Dev data only: the draw reads
 `labels/dev_labels.csv`, `splits/dev.csv` and `splits/dev_sweep60.csv` through the harness guards, which
 refuse `splits/test*` and `data/sealed/`. Nothing here depends on the test labels.
 
@@ -165,7 +166,13 @@ Procedure, as implemented in `scripts/draw_reserved_groups.py`:
 Output: `splits/reserved_remeasure.json`, a JSON array of distinct dev case IDs, sorted, and nothing else
 (no labels, no group keys). The script refuses to overwrite an existing file and never prints case IDs. Its
 SHA-256 is printed once at the real run and then recorded as `reserved.sha256` in `configs/eval.toml`.
-**The hash is not known yet** because the draw has not been made; no value is stated here.
+The hash is in `configs/eval.toml`; this document does not repeat it.
+
+Pilot list (same script, same run, after the reserved set): `splits/pilot_cases.json`, whole dev groups taken from
+the groups that have a case in the sweep and no case in the reserved set, ranked like the reserved draw but with
+`pilot.seed` (`20261115`), added in rank order until at least `pilot.min_cases` (30) cases are held. It holds
+every dev case of each chosen group, so pilot cases outside the 60-case sweep have no sweep diagnosis yet. Pilot
+and reserved are disjoint by group. Its hash is `pilot.sha256`.
 
 Rules once the file exists:
 

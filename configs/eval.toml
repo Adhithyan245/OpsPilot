@@ -36,13 +36,25 @@ judge_order = "tier_first"
 exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 
 [reserved]
-# Decision D4 (docs/eval/sync_agenda.md, "Proposal for D4"; scripts/draw_reserved_groups.py). Proposal,
-# pending sign-off. The seed of the draw of the extra reserved groups: fixed before any pilot results;
+# Decision D4 (docs/eval/sync_agenda.md, "Proposal for D4"; scripts/draw_reserved_groups.py). The seed of the draw of the extra reserved groups: fixed before any pilot results;
 # the value is arbitrary.
 seed = 20261114
-# sha256: NOT SET. The reserved file splits/reserved_remeasure.json does not exist until D4 is agreed and the
-# draw is made; the SHA-256 the script prints is recorded here then.
-# sha256 = ...
+# D4 was agreed by all four on PR #22 (Adhi, Rohit, Pavani). SHA-256 of splits/reserved_remeasure.json, printed by
+# scripts/draw_reserved_groups.py at the real run (2026-11-12): 10 groups, 32 cases. load_reserved_case_ids
+# refuses the file if its hash differs.
+sha256 = "286bd554f821e571ecabc9ff47a94ba89c85844ff6d7da12bbe8b19ca7fa8ddb"
+
+[pilot]
+# Decision D4 (agreed by all four on PR #22; docs/eval/sync_agenda.md, "Proposal for D4"). The seed of the draw of
+# the pilot list splits/pilot_cases.json (scripts/draw_reserved_groups.py): whole groups with a case in the sweep,
+# none of them reserved. Fixed before any pilot results; the value is arbitrary.
+seed = 20261115
+# docs/eval/gate1_rules.md G1a: "30-case BARO-agreement pilot" (plan task 1.7); the request for this draw says "at
+# least 30 cases". Whole groups are added in seeded rank order until this many cases are held.
+min_cases = 30
+# SHA-256 of splits/pilot_cases.json, printed by the same real run (D4, PR #22; 10 whole groups, 30 cases). No
+# loader reads it yet; it is the recorded value to check the file against.
+sha256 = "ef6579c8cbaf17875a137477727c9a0c378c96c17f25d3ce3750ec23f0e101bd"
 
 # Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:
 #
