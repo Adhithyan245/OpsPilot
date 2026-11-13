@@ -1,4 +1,4 @@
-# OpsPilot evidence store schema (v1.2.0)
+# OpsPilot evidence store schema (v1.3.0)
 
 Owner: Pavani. Consumers: Adhi (agent tools), Rohit (verifier). Do not change without telling everyone (team plan section 3).
 
@@ -254,6 +254,17 @@ Deployment / config change events. EMPTY for RCAEval (testbed stretch goal).
 | `change_type` | VARCHAR | trusted | deploy | config | scale |
 | `description` | VARCHAR | untrusted |  |
 
+## `valid_services` (view, since v1.3.0)
+
+One row per case and valid service: `cases.services` restricted to entities that appear as a pod (`hosts`), a log source (`logs.service`) or a span service (`spans.service`) in at least one case of the same system. The per-system observed set is computed once from the full store (`python -m opspilot.ingest valid-services`) and committed as `docs/data/observed_services.json`, so a partial store gives the same answer. **The file is computed from all 360 cases (dev and test) using telemetry presence only: pod placement, log sources and span services. It never reads labels, root-cause files or raw folder names, so it carries no test-set information.** `verify-store` checks that the file matches the data. Judgment exclusions (D-7, e.g. `loadgenerator` in RE2) are not applied here; they live in `configs/eval.toml`.
+
+| Column | Type | Trust | Notes |
+|---|---|---|---|
+| `case_id` | VARCHAR | meta |  |
+| `dataset` | VARCHAR | meta | RE2 \| RE3 |
+| `system` | VARCHAR | meta | OB \| SS \| TT |
+| `service` | VARCHAR | derived | A service of this case that passes the rule above |
+
 ## Source coverage
 
 | Dataset | System | Metrics | Logs | Traces | Hosts | Log series | Trace series |
@@ -281,7 +292,7 @@ Result over all 360 cases: `ts` in every TT case; `front`, `session` and `queue`
 
 ### Other non-service entities still in `cases.services`
 
-These are also observed only in `metrics.csv` (never as a pod, log source or span service). They stay in `services` because a rule broad enough to drop them would also drop real RE3 services, which have no pod-node file and don't all log. **The verifier should not treat every `services` entry as a valid answer.**
+These are also observed only in `metrics.csv`. They stay in `cases.services` (a per-case rule would also drop real RE3 services, which have no pod-node file and don't all log), but since v1.3.0 the `valid_services` view leaves them out: none of them appears as a pod, log source or span service in any case of its system. **Use `valid_services`, not `cases.services`, as the list of valid answers.**
 
 | System | Entity | Cases |
 |---|---|---|

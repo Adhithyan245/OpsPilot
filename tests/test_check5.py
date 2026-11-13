@@ -1,0 +1,237 @@
+"""Check 5 and the fault signature library (task 2.2). Pure-function tests use tiny HAND-WRITTEN
+series (not stand-ins for RCAEval data). The store-backed tests run on dev case re2-tt-004 with the
+hand-made diagnosis fixtures and skip unless it is ingested. Their outcomes are observations
+recorded in docs/verifier/CHECK5.md, not expected outputs, so they assert invariants only."""
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from opspilot.verifier.check5 import (
+    Check5ConfigError,
+    check5,
+    load_check5_config,
+    run_check5,
+)
+from opspilot.verifier.onset import SignalData, detect_onset, on_side
+from opspilot.verifier.record import CONFIG_PATH, PROJECT_ROOT, config_hash
+from tests.test_checks_2_3 import needs_store
+from tests.test_onset import CFG, WIN, b, pts
+
+LIB = PROJECT_ROOT / "configs" / "fault_signatures.toml"
+FIX = Path(__file__).parent / "fixtures" / "verifier"
+CASE = "re2-tt-004"
+C5 = load_check5_config()
+
+
+def _diag(rc="svc-a", ft="cpu") -> dict:
+    return {"case_id": "x-001", "root_cause": {"service": rc, "fault_type": ft, "confidence": 0.5}, "claims": []}
+
+
+def _k(signal: str, values, start=10) -> SignalData:
+    """Normal points (the baseline median, 10) from 0 to start - 1, then `values`, so the onset
+    isn't cut off by the window start (checks 2, 3 and 5 share the cut-off rule)."""
+    return SignalData(b(signal=signal), tuple(pts([10] * start) + pts(values, start=start)))
+
+
+# ---------------------------------------------------------------- library and config
+
+
+def test_committed_library():
+    assert sorted(C5.signatures) == ["cpu", "delay", "disk", "f1", "f2", "f3", "f4", "f5", "loss", "mem", "socket"]
+    want = {"cpu": "cpu", "mem": "mem", "disk": "diskio", "socket": "socket", "delay": "latency-90", "loss": "error",
+            **{f"f{i}": "error" for i in range(1, 6)}}
+    assert {ft: s.metrics for ft, s in C5.signatures.items()} == {ft: ((m, "up"),) for ft, m in want.items()}
+    assert "unknown" not in C5.signatures
+    assert C5.library_sha256 == config_hash(LIB) and C5.baseline_signal_type == "simple_metric"
+    # every entry is a hypothesis, and no entry cites a code file (Adhi's PR #17 review, point 2)
+    assert {s.source for s in C5.signatures.values()} == {"hypothesis"}
+    assert not any(".py" in s.reason for s in C5.signatures.values())
+    assert ".py" not in "".join(l for l in LIB.read_text().splitlines(True) if not l.startswith("#"))
+
+
+def _copy(tmp_path: Path, lib_edit=None, cfg_edit=None):
+    """A copy of verifier.toml + library under tmp_path (library path made absolute)."""
+    lib = tmp_path / "fault_signatures.toml"
+    shutil.copy(LIB, lib)
+    if lib_edit:
+        lib.write_text(lib_edit(lib.read_text()))
+    cfg = tmp_path / "verifier.toml"
+    # A TOML literal string with a POSIX path: a Windows path in a basic string would make "\U..."
+    # an invalid escape (Adhi's PR #17 review, point 1).
+    text = CONFIG_PATH.read_text().replace('library = "configs/fault_signatures.toml"',
+                                           f"library = '{lib.as_posix()}'")
+    text = text.replace(C5.library_sha256, config_hash(lib))
+    cfg.write_text(cfg_edit(text) if cfg_edit else text)
+    return cfg
+
+
+def test_library_copy_loads(tmp_path):
+    assert load_check5_config(_copy(tmp_path)).signatures == C5.signatures
+
+
+@pytest.mark.parametrize("lib_edit, fragment", [
+    (lambda t: t.replace("[signatures.cpu]", "[signatures.unknown]"), "not a fault type with a signature"),
+    (lambda t: t.replace('signal = "cpu"', 'signal = "container-cpu-usage-seconds-total"'), "not a simple_metrics name"),
+    (lambda t: t.replace('{ signal = "cpu", direction = "up" }', '{ signal = "cpu", direction = "sideways" }'), "direction"),
+    (lambda t: t.replace('metrics = [{ signal = "cpu", direction = "up" }]',
+                         'metrics = [{ signal = "cpu", direction = "up" }, { signal = "mem", direction = "up" }, '
+                         '{ signal = "socket", direction = "up" }]'), "1 to 2 metrics"),
+    (lambda t: t.replace('table = "simple_metrics"', 'table = "metrics"'), "table must be"),
+    (lambda t: t.replace('\nsource = "hypothesis"', '\nsource = "rcaeval_paper"', 1), "source must be one of"),
+    (lambda t: t.replace('\nsource = "hypothesis"\n', '\n', 1), "must have exactly"),
+])
+def test_bad_library_refused(tmp_path, lib_edit, fragment):
+    with pytest.raises(Check5ConfigError, match=fragment):
+        load_check5_config(_copy(tmp_path, lib_edit=lib_edit))
+
+
+def test_library_hash_pin_is_enforced(tmp_path):
+    cfg = _copy(tmp_path)
+    lib = tmp_path / "fault_signatures.toml"
+    lib.write_text(lib.read_text().replace('signal = "cpu"', 'signal = "workload"'))  # edited, pin not updated
+    with pytest.raises(Check5ConfigError, match="update both together"):
+        load_check5_config(cfg)
+
+
+def test_bad_check5_section_refused(tmp_path):
+    with pytest.raises(Check5ConfigError, match="no_signature"):
+        load_check5_config(_copy(tmp_path, cfg_edit=lambda t: t.replace('no_signature = "abstain"', 'no_signature = "pass"')))
+
+
+# ---------------------------------------------------------------- detector direction
+
+
+def test_direction():
+    base = b(median=10.0)
+    assert on_side(11, base, "up") and not on_side(9, base, "up")
+    assert on_side(9, base, "down") and on_side(9, base, None)
+    up = pts([50] * 5)
+    assert detect_onset(up, base, WIN, CFG, "up") is not None
+    assert detect_onset(up, base, WIN, CFG, "down") is None
+    assert detect_onset(pts([-50] * 5), base, WIN, CFG, "down") is not None
+    with pytest.raises(ValueError):
+        on_side(1, base, "sideways")
+
+
+def test_direction_and_cut_off_together():
+    """Check 5's direction and the shared cut-off rule apply at once."""
+    from opspilot.verifier.onset import scan_signals
+    base = b(median=10.0, signal="cpu")
+    # up from the window's first point: an onset in the right direction, but cut off
+    o = detect_onset(pts([50] * 5), base, WIN, CFG, "up")
+    assert o is not None and o.cut_off
+    # down from the first point, then up later: the down run doesn't count for "up", so the up
+    # onset at 6 is a real one, not cut off
+    o = detect_onset(pts([-50] * 6 + [50] * 5), base, WIN, CFG, "up")
+    assert o is not None and not o.cut_off and o.ts == WIN.start + (pts([0] * 7)[6].ts - WIN.start)
+    # and in a scan, the cut-off one is missing evidence, not an onset
+    s = scan_signals("svc-a", {"cpu": SignalData(base, tuple(pts([50] * 5)))}, WIN, CFG, {"cpu": "up"})
+    assert s.onsets == [] and s.cut_off == ["cpu"] and "cut off at window start" in s.missing[0]
+
+
+def test_load_signal_simple_metrics_orders_ties_by_seq():
+    duckdb = pytest.importorskip("duckdb")
+    from datetime import timedelta
+
+    from opspilot.verifier.onset import load_signal
+    con = duckdb.connect()
+    con.execute("CREATE TABLE baselines (case_id VARCHAR, entity VARCHAR, signal_type VARCHAR, signal VARCHAR, "
+                "evidence_id VARCHAR, median DOUBLE, mad DOUBLE, p05 DOUBLE, p95 DOUBLE)")
+    con.execute("CREATE TABLE simple_metrics (case_id VARCHAR, entity VARCHAR, metric VARCHAR, "
+                "evidence_id VARCHAR, ts TIMESTAMPTZ, seq BIGINT, value DOUBLE)")
+    con.execute("INSERT INTO baselines VALUES ('x-001', 'svc', 'simple_metric', 'cpu', 'x-001/B/1', 10, 1, 8, 12)")
+    t = WIN.start + timedelta(seconds=5)
+    for eid, seq in (("x-001/K/9", 9), ("x-001/K/3", 3), ("x-001/K/5", 5)):
+        con.execute("INSERT INTO simple_metrics VALUES ('x-001', 'svc', 'cpu', ?, ?, ?, 1.0)", [eid, t, seq])
+    got = load_signal(con, "x-001", "svc", "cpu", WIN, "simple_metric", table="simple_metrics")
+    assert [p.evidence_id for p in got.points] == ["x-001/K/3", "x-001/K/5", "x-001/K/9"]
+
+
+# ---------------------------------------------------------------- check 5 (pure)
+
+
+def test_check5_pass():
+    r = check5(_diag(ft="cpu"), {"cpu": _k("cpu", [50] * 5)}, WIN, C5)
+    assert r.status == "pass" and r.missing_evidence == [] and r.evidence_ids_used[0] == "x-001/B/1"
+
+
+def test_check5_wrong_direction_fails():
+    r = check5(_diag(ft="cpu"), {"cpu": _k("cpu", [-50] * 5)}, WIN, C5)  # cpu falls: not the signature
+    assert r.status == "fail"
+
+
+def test_check5_quiet_fails():
+    assert check5(_diag(ft="mem"), {"mem": _k("mem", [10] * 8)}, WIN, C5).status == "fail"
+
+
+@pytest.mark.parametrize("ft", ["unknown", "not-in-library"])
+def test_check5_no_signature_abstains_with_missing_evidence(ft):
+    r = check5(_diag(ft=ft), {}, WIN, C5)
+    assert r.status == "abstain" and r.missing_evidence == [f"fault signature for {ft}"]
+
+
+def test_check5_cut_off_onset_abstains():
+    r = check5(_diag(ft="cpu"), {"cpu": SignalData(b(signal="cpu"), tuple(pts([50] * 5)))}, WIN, C5)
+    assert r.status == "abstain" and "svc-a cpu: cut off at window start" in r.missing_evidence[0]
+
+
+def test_check5_no_k_baseline_abstains():
+    r = check5(_diag(ft="disk"), {"diskio": SignalData(None, tuple(pts([50] * 5)))}, WIN, C5)
+    assert r.status == "abstain" and r.missing_evidence == ["no K baseline for svc-a diskio"]
+
+
+def test_check5_f1_to_f5_share_a_signature():
+    data = {"error": _k("error", [50] * 5)}
+    assert {check5(_diag(ft=f"f{i}"), data, WIN, C5).status for i in range(1, 6)} == {"pass"}
+
+
+# ---------------------------------------------------------------- store-backed: re2-tt-004 (observations)
+
+
+@needs_store
+@pytest.mark.parametrize("fixture", ["correct", "wrong_service", "nonexistent_evidence"])
+def test_store_backed_invariants(fixture):
+    import copy
+
+    from opspilot.tools.backend import EvidenceTools
+    diag = json.loads((FIX / f"{CASE}.{fixture}.json").read_text())
+    r = run_check5(CASE, diag)
+    assert r.reason and all(e.startswith(f"{CASE}/") for e in r.evidence_ids_used)
+    if r.status == "abstain":
+        assert r.missing_evidence
+    assert run_check5(CASE, copy.deepcopy(diag)) == r  # deterministic
+    got = EvidenceTools(log_calls=False).get_evidence(r.evidence_ids_used)
+    assert all(v is not None for v in got.values())  # every ID it used resolves
+
+
+@pytest.mark.parametrize("bad", [None, "drop_root_cause"])
+def test_run_check5_refuses_invalid_diagnosis(bad):
+    diag = json.loads((FIX / f"{CASE}.correct.json").read_text())
+    if bad is None:
+        with pytest.raises(TypeError):
+            run_check5(CASE, None)  # type: ignore[arg-type]
+    else:
+        del diag["root_cause"]
+        with pytest.raises(ValueError, match="invalid diagnosis"):
+            run_check5(CASE, diag)
+
+
+def test_cli_run_without_diagnosis_exits_2(tmp_path, capsys):
+    from opspilot.verifier.check5 import main
+    p = tmp_path / "run.json"
+    p.write_text(json.dumps({"record_type": "agent_run", "run_id": "r1", "status": "max_steps", "diagnosis": None}))
+    assert main(["--case", CASE, "--diagnosis", str(p)]) == 2
+    assert "no diagnosis" in capsys.readouterr().err
+
+
+def test_run_check5_guards():
+    from opspilot.agent.guards import SplitGuardError
+    diag = json.loads((FIX / f"{CASE}.correct.json").read_text())
+    with pytest.raises(SplitGuardError):
+        run_check5("re2-tt-001", dict(diag, case_id="re2-tt-001"))
+    with pytest.raises(TypeError):
+        run_check5([CASE], diag)  # type: ignore[arg-type]

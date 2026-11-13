@@ -63,6 +63,7 @@ def test_request_shape():
     body = req["json"]
     assert body["model"] == "test-model" and body["stream"] is False
     assert body["options"] == {"num_predict": 1000, "num_ctx": config.OLLAMA["num_ctx"]}
+    assert body["think"] is config.OLLAMA["think"] is False   # no separate thinking phase on CPU
     assert body["messages"][:2] == [{"role": "system", "content": "sys"}, {"role": "user", "content": "alert"}]
     assert [t["function"]["name"] for t in body["tools"]][-1] == "submit_diagnosis"
     assert all(t["type"] == "function" for t in body["tools"])
@@ -114,3 +115,41 @@ def test_model_name_from_environment(monkeypatch):
         monkeypatch.delenv("OPSPILOT_OLLAMA_MODEL")
         importlib.reload(config)
     assert config.MODELS["ollama-local"].model_id == ""
+
+
+def test_whole_response_has_a_hard_time_limit(tmp_path):
+    """httpx only bounds gaps between bytes; a real request ran 3h17m. The adapter caps the total."""
+    import time as _t
+
+    class Slow(FakeHTTP):
+        def post(self, url, json):
+            _t.sleep(2)
+            return super().post(url, json)
+    h = Slow([reply("late")])
+    s = OllamaSession(SPEC, "sys", TOOL_SPECS, 100, client=h, timeout_s=0.3)
+    t0 = _t.perf_counter()
+    with pytest.raises(TimeoutError, match="timeout_s"):
+        s.send(user_text="a")
+    assert _t.perf_counter() - t0 < 1.5
+    # inside run_agent it becomes a normal api_error status
+    factory = lambda spec, system, tools, max_tokens: OllamaSession(spec, system, tools, max_tokens,
+                                                                  client=Slow([reply("x")]), timeout_s=0.3)
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "api_error" and "TimeoutError" in rec["error"]
+
+
+def test_num_ctx_from_environment_and_recorded(monkeypatch, tmp_path):
+    import importlib
+    monkeypatch.setenv("OPSPILOT_OLLAMA_NUM_CTX", "65536")
+    cfg = importlib.reload(config)
+    try:
+        assert cfg.OLLAMA["num_ctx"] == 65536
+        h = FakeHTTP([reply(calls=[("submit_diagnosis", good_diag())])])
+        factory = lambda spec, system, tools, max_tokens: OllamaSession(spec, system, tools, max_tokens, client=h)
+        rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+        assert h.requests[0]["json"]["options"]["num_ctx"] == 65536
+        assert rec["ollama"] == {"num_ctx": 65536, "think": False}   # the run record says what the model could see
+    finally:
+        monkeypatch.delenv("OPSPILOT_OLLAMA_NUM_CTX")
+        importlib.reload(config)
+    assert config.OLLAMA["num_ctx"] == 16384
