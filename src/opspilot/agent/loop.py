@@ -37,7 +37,7 @@ from .diagnosis import (
     model_facing_schema,
     validate_diagnosis,
 )
-from .guards import assert_dev_cases
+from .guards import assert_dev_cases, assert_store_version
 from .models import ModelSession, ToolResult, Usage, open_session
 
 SessionFactory = Callable[[ModelSpec, str, list[dict], int], ModelSession]
@@ -164,6 +164,7 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
     cost_log = cost_log or CostLog()
     tools = CaseTools(backend, case_id)
     alert = tools.alert()
+    assert_store_version(alert)
     services = list(alert.get("case", {}).get("services") or [])
 
     session = session_factory(spec, prompts.AGENT_SYSTEM, TOOL_SPECS + [SUBMIT_DIAGNOSIS_SPEC], caps.max_tokens)
@@ -191,6 +192,8 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
         "diagnosis_schema_version": SCHEMA_VERSION, "roster_frozen": config.ROSTER_FROZEN,
         # Store version of the case actually read (cases.schema_version), for replay (rule 7.6).
         "store_schema_version": alert.get("case", {}).get("schema_version"),
+        # Local-model settings that change what the model can see (e.g. a truncated context).
+        "ollama": ({k: config.OLLAMA.get(k) for k in ("num_ctx", "think")} if spec.provider == "ollama" else None),
         "status": res.status, "diagnosis": diagnosis,
         "rejected_submission": res.submission if res.status == "invalid_submission" else None,
         "validation_errors": res.validation_errors, "refusal_category": res.refusal_category,

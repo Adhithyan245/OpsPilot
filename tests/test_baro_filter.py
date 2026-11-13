@@ -147,7 +147,7 @@ def test_valid_services_copy_differs_from_eval_toml(tmp_path, line):
 
 
 def test_missing_eval_toml_is_refused(tmp_path):
-    with pytest.raises(B.BaroConfigError, match="not on dev yet; refusing to run"):
+    with pytest.raises(B.BaroConfigError, match="refusing to run without it"):
         B.load_baro_config(eval_config_path=tmp_path / "no-such-eval.toml")
 
 
@@ -364,7 +364,7 @@ def test_agent_run_status_and_attempts(cfg):
     with open(FIX / "joinable" / CASE / "agent_run.a2.json", encoding="utf-8") as fh:
         run = json.load(fh)
     r = _ranking(cfg, [("ts-order-service", "ts-order-service_diskio", 9.0)])
-    run["store_schema_version"] = r["versions"]["store_schema_version"]   # hand-made fixture predates the field
+    run["store_schema_version"] = r["versions"]["store_schema_version"]   # match the ranking's store version
     with pytest.raises(BaroFilterError, match="previous_run_id"):
         record_from_agent_run(run, r, cfg=cfg)
     rec = record_from_agent_run(run, r, previous_run_id="example-agent-run-a1", cfg=cfg)
@@ -502,7 +502,9 @@ def test_real_case_fixtures(cfg, real, diag, status):
 def _run_a1(store_schema_version):
     with open(FIX / "joinable" / CASE / "agent_run.a1.json", encoding="utf-8") as fh:
         run = json.load(fh)
-    if store_schema_version is not None:
+    if store_schema_version is None:
+        run.pop("store_schema_version", None)  # the fixture now carries it (Sonika, PR #14 / #12)
+    else:
         run["store_schema_version"] = store_schema_version
     return run
 
@@ -516,3 +518,16 @@ def test_agent_run_store_version_must_match_the_ranking(cfg):
         record_from_agent_run(_run_a1("0.9.0"), r, cfg=cfg)
     with pytest.raises(BaroFilterError, match="has no store_schema_version"):
         record_from_agent_run(_run_a1(None), r, cfg=cfg)
+
+
+def test_eval_config_text_is_current(tmp_path):
+    """configs/eval.toml is on dev (PR #14): no help text, error or comment says it isn't."""
+    import inspect
+
+    from opspilot.verifier import __main__ as cli
+    for text in (inspect.getsource(B), inspect.getsource(cli), CONFIG_PATH.read_text(encoding="utf-8")):
+        assert "not on dev yet" not in text and "until it lands" not in text and "once it lands" not in text
+    with pytest.raises(B.BaroConfigError) as e:
+        B.eval_valid_services_exclude(tmp_path / "missing.toml")
+    assert "refusing to run without it" in str(e.value) and "not on dev" not in str(e.value)
+    assert B.EVAL_CONFIG_PATH.is_file()

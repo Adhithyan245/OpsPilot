@@ -35,6 +35,13 @@ def _c(check_id: str, status: str, missing: list[str] | None = None) -> dict:
 
 
 P, F = "pass", "fail"
+
+
+@pytest.fixture(autouse=True)
+def _verifier_root(tmp_path, monkeypatch):
+    """The retry loop writes run and verdict records as it goes; keep them out of data/verifier."""
+    monkeypatch.setenv("OPSPILOT_VERIFIER_DIR", str(tmp_path / "verifier"))
+    return tmp_path / "verifier"
 MISSING = ["symptom onset for ts-ui-dashboard"]
 
 
@@ -299,3 +306,75 @@ def test_retry_loop_refuses_a_run_for_another_case():
     a1 = dict(_read(JOIN / "agent_run.a1.json"), case_id="re2-tt-005")
     with pytest.raises(ValueError, match="expected 're2-tt-004' attempt 1"):
         run_retry_loop("re2-tt-004", FakeAgent([a1]), lambda run: [])
+
+
+# ---------------------------------------------------------------- Sonika's PR #10 follow-ups
+
+
+def _runs(root: Path) -> dict[str, dict]:
+    return {p.stem: json.loads(p.read_text()) for p in sorted((root / "runs" / "re2-tt-004").glob("*.json"))}
+
+
+@pytest.mark.parametrize("status", ["cost_limit", "turn_limit", "invalid_submission"])
+def test_every_attempt_run_record_is_saved_even_without_a_diagnosis(_verifier_root, status):
+    a1 = _read(JOIN / "agent_run.a1.json")
+    attempt2 = dict(a1, run_id="example-agent-run-a1-try2", status=status, diagnosis=None)
+    agent = FakeAgent([a1, attempt2])
+    recs = run_retry_loop("re2-tt-004", agent, lambda run: [_c("check1", F), _c("check2", P), _c("check3", P)])
+    assert [(r.diagnosis.attempt, r.router.action) for r in recs] == [(1, "sent_back")]   # attempt 2: no record
+    saved = _runs(_verifier_root)
+    assert set(saved) == {a1["run_id"], "example-agent-run-a1-try2"}
+    assert saved["example-agent-run-a1-try2"]["status"] == status and saved["example-agent-run-a1-try2"]["attempt"] == 2
+
+
+def test_records_are_written_as_they_are_made(_verifier_root):
+    a1 = _read(JOIN / "agent_run.a1.json")
+
+    def crashing(attempt, feedback, previous):
+        if attempt == 2:
+            raise RuntimeError("agent crashed")
+        return copy.deepcopy(a1)
+    with pytest.raises(RuntimeError, match="agent crashed"):
+        run_retry_loop("re2-tt-004", crashing, lambda run: [_c("check1", F), _c("check2", P), _c("check3", P)])
+    assert set(_runs(_verifier_root)) == {a1["run_id"]}
+    (rec,) = list((_verifier_root / "records" / "re2-tt-004").glob("*.json"))
+    assert json.loads(rec.read_text())["router"]["action"] == "sent_back"
+
+
+def test_attempt_may_not_reuse_a_run_id():
+    a1 = _read(JOIN / "agent_run.a1.json")
+    with pytest.raises(ValueError, match="reuses run_id"):
+        run_retry_loop("re2-tt-004", lambda attempt, fb, prev: dict(copy.deepcopy(a1), attempt=attempt),
+                       lambda run: [_c("check1", F), _c("check2", P), _c("check3", P)])
+
+
+def test_model_key_must_not_change_across_attempts():
+    a1 = _read(JOIN / "agent_run.a1.json")
+    other = dict(a1, run_id="x-try2", model_key="another-model")
+    with pytest.raises(ValueError, match="model_key"):
+        run_retry_loop("re2-tt-004", FakeAgent([a1, other]), lambda run: [_c("check1", F), _c("check2", P), _c("check3", P)])
+
+
+def test_repeat_is_stamped_on_every_attempt_and_must_match(_verifier_root):
+    a1, a2 = _read(JOIN / "agent_run.a1.json"), _read(JOIN / "agent_run.a2.json")
+    checks = {a1["run_id"]: _read(JOIN / "verdict_record.opspilot.a1.json")["checks"],
+              a2["run_id"]: _read(JOIN / "verdict_record.opspilot.a2.json")["checks"]}
+    run_retry_loop("re2-tt-004", FakeAgent([a1, a2]), lambda run: checks[run["run_id"]], repeat=3)
+    assert {r["repeat"] for r in _runs(_verifier_root).values()} == {3}
+    with pytest.raises(ValueError, match="repeat"):
+        run_retry_loop("re2-tt-004", FakeAgent([dict(a1, run_id="r2-a1", repeat=2)]), lambda run: [], repeat=1)
+    with pytest.raises(ValueError, match="repeat must be"):
+        run_retry_loop("re2-tt-004", FakeAgent([a1]), lambda run: [], repeat=0)
+
+
+def test_make_record_reads_its_config_only_from_config_path(tmp_path):
+    a1, v = _read(JOIN / "agent_run.a1.json"), _read(JOIN / "verdict_record.opspilot.a1.json")
+    with pytest.raises(TypeError):
+        make_record(a1, v["checks"], previous_run_id=None, cfg=object())     # no separate routing config
+    # A config with a different router rule routes differently AND stamps its own hash.
+    text = CONFIG_PATH.read_text(encoding="utf-8")
+    other = tmp_path / "verifier.toml"
+    import re
+    other.write_text(re.sub(r"max_retries = \d+", "max_retries = 0", text, count=1), encoding="utf-8")
+    rec = make_record(a1, v["checks"], previous_run_id=None, config_path=other)
+    assert rec.router.action == "final" and rec.versions.verifier_config_sha256 == config_hash(other)
