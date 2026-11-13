@@ -92,7 +92,7 @@ def test_committed_config_loads(cfg):
     assert cfg.half_rows == 600            # 20 minutes, RCAEval STANDARD_LENGTH
     assert cfg.verdict_for("pass") == "accept" and cfg.verdict_for("fail") == "reject"
     assert cfg.excluded_for("RE2") == {"loadgenerator"} and cfg.excluded_for("RE3") == frozenset()
-    assert cfg.valid_services_source == "cases.services"
+    assert cfg.valid_services_source == "valid_services"
 
 
 @pytest.mark.parametrize("old, new, fragment", [
@@ -112,7 +112,8 @@ def test_unimplemented_config_values_are_refused(tmp_path, old, new, fragment):
 
 
 @pytest.mark.parametrize("old, new, fragment", [
-    ('source = "cases.services"', 'source = "metrics.entity"', "source"),
+    ('source = "valid_services"', 'source = "metrics.entity"', "source"),
+    ('source = "valid_services"', 'source = "cases.services"', "source"),   # the pre-view source is refused
     ('exclude = { RE2 = ["loadgenerator"], RE3 = [] }',
      'exclude = { RE2 = ["loadgenerator"], RE3 = [] }\nnon_service_entities = ["ts"]', "exactly `source` and `exclude`"),
 ])
@@ -245,7 +246,7 @@ def test_service_ranking_best_column_and_flag():
 
 
 def test_valid_services(cfg):
-    # D-7: cases.services minus the dataset's exclusions only; no hard-coded deny list.
+    # D-7: the case's valid_services view rows minus the dataset's exclusions only; no hard-coded deny list.
     assert B.valid_services(["b", "a", "loadgenerator"], "RE2", cfg) == ["a", "b"]
     assert B.valid_services(["b", "a", "loadgenerator"], "RE3", cfg) == ["a", "b", "loadgenerator"]
 
@@ -385,6 +386,37 @@ def test_run_baro_refuses_non_dev_case(cfg):
 def test_run_baro_takes_one_case(cfg):
     with pytest.raises(TypeError, match="one case_id"):
         B.run_baro([CASE], cfg=cfg)
+
+
+# ---------------------------------------------------------------- valid services from the store's view (v1.3.0)
+
+
+def _view_store(services, view):
+    """In-memory DuckDB with the columns run_baro reads: a `cases` row and a `valid_services` table
+    shaped like the store v1.3.0 view (hand-made names; a logic test, not benchmark data)."""
+    import duckdb
+    con = duckdb.connect()
+    con.execute("CREATE TABLE cases (case_id VARCHAR, dataset VARCHAR, system VARCHAR, alert_ts TIMESTAMPTZ, "
+                "services VARCHAR[], schema_version VARCHAR)")
+    con.execute("INSERT INTO cases VALUES (?, 'RE2', 'TT', NULL, ?, ?)", [CASE, services, ingest_config.SCHEMA_VERSION])
+    con.execute("CREATE TABLE valid_services (case_id VARCHAR, dataset VARCHAR, system VARCHAR, service VARCHAR)")
+    for s in view:
+        con.execute("INSERT INTO valid_services VALUES (?, 'RE2', 'TT', ?)", [CASE, s])
+    return con
+
+
+def test_run_baro_valid_services_come_from_the_view(cfg):
+    """An entity in cases.services but not in the view (e.g. frontend-external) is not a valid service;
+    the D-7 exclude (loadgenerator in RE2) still applies on top of the view."""
+    con = _view_store(["svc-a", "svc-b", "frontend-external", "loadgenerator"], ["svc-a", "svc-b", "loadgenerator"])
+    r = B.run_baro(CASE, con=con, cfg=cfg, baro_fn=lambda *a, **k: None)
+    assert r["valid_services"] == ["svc-a", "svc-b"]
+
+
+def test_run_baro_refuses_a_case_with_no_view_rows(cfg):
+    con = _view_store(["svc-a"], [])
+    with pytest.raises(B.BaroEnvironmentError, match="no rows in the store's valid_services view"):
+        B.run_baro(CASE, con=con, cfg=cfg, baro_fn=lambda *a, **k: None)
 
 
 # ---------------------------------------------------------------- Sonika's ranker output

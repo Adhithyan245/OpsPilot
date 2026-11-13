@@ -35,8 +35,10 @@ from .record import CONFIG_PATH, PROJECT_ROOT, config_hash, utc_now
 
 # Version of this wrapper (the code that prepares BARO's input and writes the ranking and the
 # ranker output). Not RCAEval's version, which is in the config. Bump on any behaviour change.
-RANKER_VERSION = "0.4.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort;
+RANKER_VERSION = "0.5.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort;
                            # 0.4.0: ranker output run_id = {ranker}-{variant or "main"}-{case_id}-{hash12}
+                           # 0.5.0: valid services = the store's valid_services view (v1.3.0) minus the
+                           #        D-7 exclude (was cases.services minus it); paired with #28 and #34
 RANKING_FORMAT_VERSION = "0.1.0"   # the format-neutral ranking file (plan §6)
 RANKER_OUTPUT_SCHEMA_VERSION = "1.0.0"   # Sonika's schemas/ranker_output.v1.json (on dev, PR #14)
 DEFAULT_OUT_ROOT = PROJECT_ROOT / "data" / "baro"
@@ -57,7 +59,8 @@ _IMPLEMENTED = {
     "fold_db_containers": {False},
     "top_tie": {"abstain"},
 }
-_VALID_SERVICES_SOURCES = {"cases.services"}
+# The store's `valid_services` view (v1.3.0, Pavani's PR #20), as the agent (#28) and the harness (#34) use.
+_VALID_SERVICES_SOURCES = {"valid_services"}
 _VERDICTS = {"accept", "reject", "not_sure"}
 
 
@@ -311,8 +314,10 @@ def service_ranking(column_ranking: list[dict], excluded: frozenset[str]) -> lis
     return [{"rank": i, **v} for i, v in enumerate(seen.values(), start=1)]
 
 
-def valid_services(case_services: list[str], dataset: str, cfg: BaroConfig) -> list[str]:
-    return sorted(set(case_services) - cfg.excluded_for(dataset))
+def valid_services(view_services: list[str], dataset: str, cfg: BaroConfig) -> list[str]:
+    """D-7: the case's services in the store's `valid_services` view, minus [baro.valid_services]
+    exclude[dataset] (the pinned copy of configs/eval.toml's; loadgenerator in RE2)."""
+    return sorted(set(view_services) - cfg.excluded_for(dataset))
 
 
 def rank_frame(wide: pd.DataFrame, inject_unix: int, baro_dataset: str, cfg: BaroConfig,
@@ -356,13 +361,17 @@ def rank_frame(wide: pd.DataFrame, inject_unix: int, baro_dataset: str, cfg: Bar
 
 
 def load_case(con, case_id: str) -> dict:
-    row = con.execute("SELECT dataset, system, alert_ts, services, schema_version FROM cases WHERE case_id = ?",
+    """The case row, plus its rows in the store's `valid_services` view (v1.3.0; read-only).
+    cases.services is not read: the view is its observed subset (store v1.3.0)."""
+    row = con.execute("SELECT dataset, system, alert_ts, schema_version FROM cases WHERE case_id = ?",
                       [case_id]).fetchone()
     if row is None:
         raise LookupError(f"case {case_id!r} is not in the evidence store")
-    dataset, system, alert_ts, services, version = row
-    return {"dataset": dataset, "system": system, "alert_ts": alert_ts, "services": list(services or []),
-            "store_schema_version": version}
+    dataset, system, alert_ts, version = row
+    view = [r[0] for r in con.execute("SELECT service FROM valid_services WHERE case_id = ? ORDER BY service",
+                                      [case_id]).fetchall()]
+    return {"dataset": dataset, "system": system, "alert_ts": alert_ts,
+            "view_services": view, "store_schema_version": version}
 
 
 def load_simple_metrics_wide(con, case_id: str) -> pd.DataFrame:
@@ -430,7 +439,13 @@ def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None
             raise BaroEnvironmentError(
                 f"case {case_id} has store schema {case['store_schema_version']}, the code expects "
                 f"{ingest_config.SCHEMA_VERSION}; re-ingest it")
-        valid = valid_services(case["services"], case["dataset"], cfg)
+        if not case["view_services"]:
+            # As the agent (#28) and the harness (#34): no view rows means a store or
+            # docs/data/observed_services.json problem, never an empty answer list.
+            raise BaroEnvironmentError(
+                f"case {case_id} has no rows in the store's valid_services view; check "
+                "docs/data/observed_services.json and run `python -m opspilot.ingest verify-store`")
+        valid = valid_services(case["view_services"], case["dataset"], cfg)
         base = {
             "format_version": RANKING_FORMAT_VERSION, "case_id": case_id, "dataset": case["dataset"],
             "system": case["system"], "implementation": cfg.implementation_block,
@@ -516,7 +531,7 @@ def ranker_run_id(ranker: str, variant: str | None, case_id: str, config_sha256:
 def to_ranker_output(ranking: dict) -> dict:
     """Sonika's ranker_output v1.0.0 (schemas/ranker_output.v1.json, on dev since PR #14).
 
-    `ranked` = exactly the case's valid services (D-7: cases.services minus [baro.valid_services]
+    `ranked` = exactly the case's valid services (D-7: the store's valid_services view minus [baro.valid_services]
     exclude), each once, checked before returning: scored services first by (score
     descending, name ascending); services BARO did not score after them, score null, by name.
     Her schema requires this (null scores in `ranked`); a separate `unscored` list was discussed
