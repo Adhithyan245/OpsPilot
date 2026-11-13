@@ -140,6 +140,16 @@ python -m opspilot.agent sweep --models <frozen roster keys> --max-cost-usd <bud
 If it stops partway (budget or an interruption), run the same command with `--out data/runs/<sweep_id>`
 to resume. Finished cases are skipped.
 
+### Reserved re-measurement cases inside the sweep
+
+Seven cases in `splits/dev_sweep60.csv` belong to reserved re-measurement groups (D4 in
+`docs/eval/sync_agenda.md`, drawn in Sonika's PR #33): re3-ob-005, re3-ss-006, re3-ss-018,
+re3-tt-004, re3-tt-013, re3-tt-019, re3-tt-027. **Keep them in the sweep and the judge runs**:
+reserved groups still count in G1b and G1d (`docs/eval/split_spec.md` §8), so all 60 cases run.
+But **don't use their diagnoses for any agent or prompt iteration** (Gate 0 debugging, prompt
+fixes, rejection-message changes), so the re-measurement stays clean. If PR #33's list changes
+before merging, update this list.
+
 ## 3. What to share, and how
 
 - Share the **run ID**, the **`summary.json`** and the **cost total** in the team channel.
