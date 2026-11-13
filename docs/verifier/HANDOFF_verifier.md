@@ -94,12 +94,20 @@ different model or setting, not a re-run of the same setup for a better result (
 | `agent-ollama-local-20261112T182649Z-409956` | gpt-oss:20b, `num_ctx` 65536 | `max_tokens` | 21 turns, 19 tool calls; first submit had claim fields outside the schema |
 | `agent-ollama-local-20261113T050848Z-37bd5e` | gpt-oss:20b, `num_ctx` 65536, agent 0.3.4 | **`submitted`** | 17 turns, 13 tool calls, 242 s, $0. Root cause `ts-travel-service`, fault `delay`, confidence 1. Cites one evidence ID that no tool call returned (`cited_but_unseen_evidence_ids`) |
 
-**Verifier on the submitted run:** the BARO-agreement filter ran on it (dev config, hash
-`04cbeb00…`): `baro_agreement` **fail**, verdict **reject** (BARO's top-1 service differs from
-`ts-travel-service`). Output in local `data/baro/04cbeb00045f/`. Check 1 has no saved result for
-this run. With `[check1] unseen_evidence = "fail"`, the cited-but-unseen ID should make it fail
-once it runs with `--run`. That is not verified yet. Checks 2–5 and 7 have not been run on it.
-Whether the diagnosis is correct was not checked here; that is the harness's job on dev labels.
+**Verifier on the submitted run** (`agent-ollama-local-20261113T050848Z-37bd5e`, dev config hash
+`04cbeb00…`, one case):
+
+| Step | Result |
+|---|---|
+| Check 1 (with `--run`) | **fail**: cites `re2-tt-004/M/2006472`, which no tool call returned. The claim's text matches `M/2006467`, which was returned |
+| Checks 2 and 3 | **abstain**: no anomaly claim with a signal on the root-cause service |
+| Router (`opspilot` arm, checks 1–3) | **reject**, score 0, `sent_back`; the feedback names the unseen ID and the missing signal |
+| BARO-agreement filter | **reject**: BARO's top-1 is `ts-order-service`; `ts-travel-service` ranks 11th. Output in local `data/baro/04cbeb00045f/` |
+| Audit replay | **matches** the originals; exit code 3, because the loop was deliberately stopped before attempt 2 (no model call) |
+| Outside the current arm (prototypes) | check 4 **abstain**, check 5 **fail**, check 7 **abstain** |
+
+Whether the diagnosis is correct needs labels; that is the harness's job on dev labels, not
+checked here.
 
 **So Gate 0 is met in shape**: one case went from raw data to a submitted diagnosis to a real
 verdict record. Ingestion time per case is known (`re2-tt-004`: 7.1 s on Rohit's machine).
@@ -174,8 +182,9 @@ Messages to send now:
   about check 4's stand-in detector is corrected. No code or config. Could you review?"
 - **To the team (Gate 0):** "Gate 0 on re2-tt-004 has a submitted diagnosis: local Ollama
   gpt-oss:20b with num_ctx 65536, run agent-ollama-local-20261113T050848Z-37bd5e, $0, 242 s. The
-  BARO filter rejects it (BARO's top-1 differs). It cites one evidence ID it never saw, so check 1
-  should fail it; not run yet. Five earlier local runs (qwen3:4b, qwen3:14b, three gpt-oss:20b
+  BARO filter rejects it (BARO's top-1 is ts-order-service; ts-travel-service is 11th). Check 1
+  fails it (it cites re2-tt-004/M/2006472, never returned by a tool), checks 2 and 3 abstain, and
+  the router rejects it (score 0, sent back); replay matches. Five earlier local runs (qwen3:4b, qwen3:14b, three gpt-oss:20b
   settings) ended invalid_submission, api_error or max_tokens. Details in
   docs/verifier/HANDOFF_verifier.md."
 
@@ -246,7 +255,5 @@ to update its table in the same PR.
    the 30-case pilot (task 1.7) from `splits/pilot_cases.json`, non-reserved groups only.
 5. **#35** with #28 and #34: merge the three back to back once reviewed.
 6. **#26:** address Adhi's requested changes; wait for Sonika.
-7. Run check 1 (with `--run`) and checks 2–5 and 7 on the submitted Gate 0 run, one case, and
-   record the results here.
-8. At the Gate 1 meeting, take the vacuous-path finding, Q7 and the check-definition questions.
+7. At the Gate 1 meeting, take the vacuous-path finding, Q7 and the check-definition questions.
    After Gate 1, add checks 4, 5, 7 to `[checks].opspilot` in the G1c order.
