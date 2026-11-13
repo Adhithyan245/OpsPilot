@@ -38,7 +38,8 @@ from .record import CONFIG_PATH, PROJECT_ROOT, config_hash, utc_now
 RANKER_VERSION = "0.5.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort;
                            # 0.4.0: ranker output run_id = {ranker}-{variant or "main"}-{case_id}-{hash12}
                            # 0.5.0: valid services = the store's valid_services view (v1.3.0) minus the
-                           #        D-7 exclude (was cases.services minus it); paired with #28 and #34
+                           #        D-7 exclude (was cases.services minus it); paired with #28 and #34.
+                           #        service_ranking's not_a_service = not a valid service (view or exclude)
 RANKING_FORMAT_VERSION = "0.1.0"   # the format-neutral ranking file (plan §6)
 RANKER_OUTPUT_SCHEMA_VERSION = "1.0.0"   # Sonika's schemas/ranker_output.v1.json (on dev, PR #14)
 DEFAULT_OUT_ROOT = PROJECT_ROOT / "data" / "baro"
@@ -303,14 +304,17 @@ def tie_groups(column_ranking: list[dict]) -> list[dict]:
     return [{"score": s, "columns": cols} for s, cols in groups.items() if len(cols) > 1]
 
 
-def service_ranking(column_ranking: list[dict], excluded: frozenset[str]) -> list[dict]:
-    """Every entity once, at its best (first) column. Unfiltered: `excluded` only sets the flag."""
+def service_ranking(column_ranking: list[dict], valid: frozenset[str]) -> list[dict]:
+    """Every entity once, at its best (first) column. Unfiltered: `valid` (the case's valid services)
+    only sets the flag. not_a_service = the entity is not a valid service: the D-7 exclude
+    (loadgenerator in RE2) or missing from the store's valid_services view (e.g. frontend-external
+    on Online Boutique). `ranked` and the filter's top-1 use valid_services, never this flag."""
     seen: dict[str, dict] = {}
     for r in column_ranking:
         if r["entity"] not in seen:
             seen[r["entity"]] = {"service": r["entity"], "best_column": r["column"], "score": r["score"],
                                  "peak_ts": r.get("peak_ts"), "peak_evidence_id": None,
-                                 "not_a_service": r["entity"] in excluded}
+                                 "not_a_service": r["entity"] not in valid}
     return [{"rank": i, **v} for i, v in enumerate(seen.values(), start=1)]
 
 
@@ -467,8 +471,7 @@ def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None
         for k in ("window_start_unix", "window_end_unix"):
             if k in res["input"]:
                 res["input"][k.replace("_unix", "_ts")] = _iso(res["input"][k])
-        excluded = cfg.excluded_for(case["dataset"])
-        services = service_ranking(res["column_ranking"], excluded)
+        services = service_ranking(res["column_ranking"], frozenset(valid))
         best_rows = [r for r in res["column_ranking"] if r["column"] in {s["best_column"] for s in services}]
         eids = peak_evidence_ids(con, case_id, best_rows, cfg) if best_rows else {}
         for s in services:
