@@ -43,7 +43,7 @@ def dev(monkeypatch):
     monkeypatch.setattr(io, "dev_case_ids", lambda: frozenset(ALL_IDS))
 
 
-def toml(path, seed=20261114, pilot_seed=20261115, pilot_min=7):
+def toml(path, seed=20261114, pilot_seed=20261115, pilot_min=3):
     path.write_text("[reserved]\n" + (f"seed = {seed}\n" if seed is not None else "")
                     + f"[pilot]\nseed = {pilot_seed}\nmin_cases = {pilot_min}\n", encoding="utf-8")
     return path
@@ -197,7 +197,8 @@ def test_sealed_output_and_non_dev_inputs_are_refused(env, capsys):
 
 
 def expected_pilot(seed, reserved_groups, min_cases):
-    """The documented rule, written out independently."""
+    """The documented rule, written out independently: rank the non-reserved sweep groups, add them until at least
+    `min_cases` sweep cases are held; each group contributes only its sweep cases."""
     def rank(g):
         return int.from_bytes(hashlib.sha256(json.dumps([seed, *GROUPS[g][:4]]).encode()).digest(), "big")
     pool = [g for g, v in GROUPS.items() if v[5] and g not in reserved_groups]
@@ -206,38 +207,46 @@ def expected_pilot(seed, reserved_groups, min_cases):
         if n >= min_cases:
             break
         out.append(g)
-        n += len(GROUPS[g][4])
+        n += len(GROUPS[g][5])
     return out
 
 
-def test_the_pilot_is_whole_non_reserved_sweep_groups_disjoint_from_the_reserved_set(env, capsys):
+def sweep_ids_of(groups):
+    return sorted(c for g in groups for c in GROUPS[g][5])
+
+
+def test_the_pilot_is_the_sweep_cases_of_whole_non_reserved_groups_disjoint_from_the_reserved_set(env, capsys):
     assert env.run() == 0
     reserved_groups = OUTSIDE + expected_draw(20261114)
-    pilot_groups = expected_pilot(20261115, reserved_groups, 7)
+    pilot_groups = expected_pilot(20261115, reserved_groups, 3)
     got = json.loads(env.pilot.read_text())
-    assert got == ids_of(pilot_groups) and got == sorted(set(got)) and len(got) >= 7
-    assert not set(got) & set(json.loads(env.out.read_text()))                         # disjoint, by case and so by group
-    for g in pilot_groups:
-        assert GROUPS[g][5] and not set(GROUPS[g][4]) - set(got)                       # a sweep case; whole group
+    assert got == sweep_ids_of(pilot_groups) and got == sorted(set(got)) and len(got) >= 3
+    assert set(got) <= set(SWEEP)                                                      # every pilot case is in the sweep
+    assert not set(got) & set(json.loads(env.out.read_text()))                         # disjoint by case ...
+    reserved_ids = set(json.loads(env.out.read_text()))
+    for g in GROUPS:                                                                   # ... and by group
+        assert not (set(GROUPS[g][4]) & reserved_ids and set(GROUPS[g][4]) & set(got))
     out = capsys.readouterr().out
     assert f"pilot sha256 {hashlib.sha256(env.pilot.read_bytes()).hexdigest()}" in out
     assert "pilot: seed 20261115" in out and not any(c in out for c in ALL_IDS)
 
 
-def test_the_pilot_takes_groups_only_until_the_minimum_is_reached(env):
+def test_a_chosen_group_lists_only_its_sweep_cases_and_groups_stop_at_the_minimum(env):
     assert env.run() == 0
     reserved_groups = OUTSIDE + expected_draw(20261114)
-    n = len(json.loads(env.pilot.read_text()))
-    assert n - 3 < 7 <= n                                    # dropping the last group would fall below the minimum
+    got = set(json.loads(env.pilot.read_text()))
+    chosen = expected_pilot(20261115, reserved_groups, 3)
+    assert any(set(GROUPS[g][4]) - got for g in chosen)                                # non-sweep members are left out
+    assert len(got) >= 3 and len(got) - len(GROUPS[chosen[-1]][5]) < 3                 # last group was needed
 
 
 def test_the_pilot_depends_on_its_own_seed_and_not_on_the_reserved_draw(env, tmp_path):
     reserved_groups = OUTSIDE + expected_draw(20261114)
-    seeds = [s for s in range(1, 60) if expected_pilot(s, reserved_groups, 7) != expected_pilot(20261115, reserved_groups, 7)]
+    seeds = [s for s in range(1, 60) if expected_pilot(s, reserved_groups, 3) != expected_pilot(20261115, reserved_groups, 3)]
     assert seeds                                              # the seed matters in this fixture
     env.config = toml(tmp_path / "p.toml", pilot_seed=seeds[0])
     assert env.run() == 0
-    assert json.loads(env.pilot.read_text()) == ids_of(expected_pilot(seeds[0], reserved_groups, 7))
+    assert json.loads(env.pilot.read_text()) == sweep_ids_of(expected_pilot(seeds[0], reserved_groups, 3))
     assert json.loads(env.out.read_text()) == ids_of(reserved_groups)                 # reserved set unchanged
 
 
@@ -251,6 +260,18 @@ def test_an_existing_pilot_file_stops_the_run_before_the_reserved_file_is_writte
     env.pilot.write_text('["keep-me"]')
     assert env.run() == 2 and "already exists; refusing to overwrite" in capsys.readouterr().err
     assert env.pilot.read_text() == '["keep-me"]' and not env.out.exists()
+
+
+def test_pilot_only_writes_just_the_pilot_and_needs_the_matching_reserved_file(env, capsys):
+    assert env.run("--pilot-only") == 2 and "missing or differs" in capsys.readouterr().err and not env.pilot.exists()
+    assert env.run() == 0
+    reserved = env.out.read_bytes()
+    env.pilot.unlink()
+    assert env.run("--pilot-only") == 0 and env.pilot.exists() and env.out.read_bytes() == reserved
+    assert "pilot sha256" in capsys.readouterr().out
+    env.pilot.unlink()
+    env.out.write_text('["other"]')
+    assert env.run("--pilot-only") == 2 and not env.pilot.exists() and env.out.read_text() == '["other"]'
 
 
 def test_the_pilot_output_may_not_be_sealed_and_a_dry_run_writes_no_pilot(env, capsys):
@@ -270,3 +291,5 @@ def test_the_committed_config_and_files_agree(monkeypatch):
     assert hashlib.sha256(pilot.read_bytes()).hexdigest() == cfg.require("pilot.sha256")
     r, p = json.loads(reserved.read_text()), json.loads(pilot.read_text())
     assert load_reserved_case_ids(cfg) == frozenset(r) and len(p) >= 30 and not set(r) & set(p)
+    sweep = set(io.load_split(ROOT / "splits" / "dev_sweep60.csv"))
+    assert set(p) <= sweep                                   # every pilot case has a sweep diagnosis

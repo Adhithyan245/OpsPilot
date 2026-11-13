@@ -47,14 +47,14 @@ sha256 = "286bd554f821e571ecabc9ff47a94ba89c85844ff6d7da12bbe8b19ca7fa8ddb"
 [pilot]
 # Decision D4 (agreed by all four on PR #22; docs/eval/sync_agenda.md, "Proposal for D4"). The seed of the draw of
 # the pilot list splits/pilot_cases.json (scripts/draw_reserved_groups.py): whole groups with a case in the sweep,
-# none of them reserved. Fixed before any pilot results; the value is arbitrary.
+# none of them reserved; only each group's cases that are in the sweep are listed. Fixed before any pilot results; the value is arbitrary.
 seed = 20261115
 # docs/eval/gate1_rules.md G1a: "30-case BARO-agreement pilot" (plan task 1.7); the request for this draw says "at
-# least 30 cases". Whole groups are added in seeded rank order until this many cases are held.
+# least 30 cases". Whole groups are added in seeded rank order until this many sweep cases are held.
 min_cases = 30
-# SHA-256 of splits/pilot_cases.json, printed by the same real run (D4, PR #22; 10 whole groups, 30 cases). No
+# SHA-256 of splits/pilot_cases.json, printed by the same real run (D4, PR #22; redrawn with the sweep-only rule: 22 whole groups, 32 sweep cases). No
 # loader reads it yet; it is the recorded value to check the file against.
-sha256 = "ef6579c8cbaf17875a137477727c9a0c378c96c17f25d3ce3750ec23f0e101bd"
+sha256 = "807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce"
 
 # Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:
 #
