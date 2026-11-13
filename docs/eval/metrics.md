@@ -120,14 +120,16 @@ The harness derives, per case, from the store and the config:
 `valid_services = cases.services − [valid_services] exclude[dataset]`
 
 where the exclusion list is in `configs/eval.toml`. There is no hard-coded name list. **D-7 (Sonika's
-proposal, pending Pavani and team sign-off, [deviations.md](deviations.md)):** `RE2 = ["loadgenerator"]`,
-`RE3 = []`, because in RE2 `loadgenerator` is a real pod and stays in `cases.services`. Pavani has
-answered (sync agenda item 50) with a per-system store rule, to be served as a store view she will add: an entity is
-dropped if it never appears as a pod, log source or span service in any case of its system. Until that view
-exists, `frontend-external`, `PassthroughCluster`, `InboundPassthroughClusterIpv4`, `istio-init` and the
-cross-system containers are **not** excluded, and the harness reads `cases.services`. The harness reads only the case IDs of
-the split, requires `cases.schema_version` to equal `[store] schema_version` (1.2.0 at the time of writing), and stops if a
-`network_group` entity is in the derived set. Store v1.2.0 (Pavani's commit `40c6406`) only adds
+proposal, team sign-off pending, [deviations.md](deviations.md)):** `RE2 = ["loadgenerator"]`,
+`RE3 = []`, because in RE2 `loadgenerator` is a real pod and stays in `cases.services`. Pavani's per-system store rule
+(sync agenda item 50) is now served by the `valid_services` view in store v1.3.0 (PR #20, merged): an entity is
+dropped if it never appears as a pod, log source or span service in any case of its system. The harness does
+**not** read that view yet: it still reads `cases.services` and applies the exclusion above, so
+`frontend-external`, `PassthroughCluster`, `InboundPassthroughClusterIpv4`, `istio-init` and the cross-system
+containers are still in the harness's derived set until a separate change switches it to the view (after which
+`exclude` keeps only `loadgenerator`). The harness reads only the case IDs of
+the split, requires `cases.schema_version` to equal `[store] schema_version` (1.3.0 at the time of writing), and stops if a
+`network_group` entity is in the derived set. Store v1.2.0 (Pavani's commit `40c6406`, before v1.3.0) only adds
 `simple_metric` rows to `baselines`; `cases.services`, `dataset` and the `network_group` rule are unchanged from
 v1.1.0, so nothing in this section changed but the version number (source: her commit message and the code
 diff; not re-run against the store here). Effects:
@@ -637,7 +639,7 @@ strict variants do not apply). For a record with `status = ok`, `s*` = `label.ro
 | Whether to keep the (tier, score)-only sensitivity curve (my addition) | §6 |
 | Score and curve for BARO and multi-source BARO | §5 |
 | Where BARO comes from (owner of the ranker output: Rohit); team sign-off on the `no_anomaly` / `error` rule | §10 |
-| D-7: Pavani's per-system store rule (sync agenda item 50) is answered but waits for her store view; whether to accept the small BARO/agent asymmetry that remains | §2 |
+| D-7: Pavani's per-system store rule (sync agenda item 50) is now the `valid_services` view in store v1.3.0 (PR #20, merged), which the harness does not read yet (a separate change); whether to accept the small BARO/agent asymmetry that remains | §2 |
 | Sign-off on service-only as the primary AC match | §2 |
 | Success thresholds: precision margin, poisoned false-accept ceiling, RQ3 margin | plan §1 |
 
@@ -727,7 +729,8 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
   cost per case is spend from agent-log lines whose `run_id` has a saved run record, divided by `N`;
   `CostLog.summary()["cost_per_case_usd"]` is not used as is. If no run is cut off, the separate figure is
   zero and the rule is moot, but it still applies. This definition and §12.4 should agree on saved runs;
-  the harness checks that.
+  the harness checks that. When retry records are passed, load the cost log the retry loop wrote to (the
+  sweep's own `<sweep>/cost_log.jsonl`), so retry spend sits next to its first pass.
 - Retry-loop analysis (§1) sums all attempts of a case; the primary analysis is attempt 1.
 - **A case with no saved run record** (status `missing`) has nothing recorded: it counts 0 for cost and 0
   for latency in the per-case figure and in the totals, and is counted in `n_without_record` so the
