@@ -14,7 +14,9 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   same question was raised on PR #15 (Adhi's point 6) and is answered by this entry.
 - **Decision:** The verifier, router and BARO-filter values listed in the table below
   may be used, marked `PROVISIONAL`, for dev work until M2. They come from `configs/verifier.toml`
-  and `configs/fault_signatures.toml` (owner Rohit, CLAUDE.md rule 0.3), under these conditions:
+  and `configs/fault_signatures.toml` (owner Rohit, CLAUDE.md rule 0.3), and, from PR #30, the
+  task 1.7 pilot copy `configs/verifier_pilot.toml` (see "What counts as covered"), under these
+  conditions:
   1. **Only values the plans don't mark `[NEEDS]`.** This decision never sets a `[NEEDS]` value.
      These stay open for the team and must never come from `verifier.toml`:
      - the false-rejection trigger ("Checks too strict": false rejection above `[NEEDS]` on dev,
@@ -47,8 +49,13 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   added to the scope table, as covered (with rows) or excluded (with a reason), in the same PR. A
   reviewer should refuse a PR that changes a provisional value without updating the tables.
 - **What counts as covered:** exactly the files and sections in the `provisional-scope` table
-  below: `configs/verifier.toml` and `configs/fault_signatures.toml`, every section listed there
-  as `covered`, minus the keys and sections listed as `excluded`. Excluded (not provisional
+  below: `configs/verifier.toml`, `configs/fault_signatures.toml` and `configs/verifier_pilot.toml`,
+  every section listed there as `covered`, minus the keys and sections listed as `excluded`.
+  *Amendment (PR #30, task 1.7; adds a third file, changes no value of the first two; in force only
+  once the team approves it on that PR, as D5's own PR #19 was approved):* `verifier_pilot.toml` is
+  a copy of `verifier.toml` whose only covered key is `[router] max_retries` (its own row). Every
+  other key is excluded because it must equal `verifier.toml`, which the pilot runner and
+  `tests/test_pilot.py` enforce. Excluded (not provisional
   verifier choices, or owned elsewhere):
   - `[checks]` arm lists, which follow the plan (task 1.6; checks 4, 5, 7 are added after Gate 1);
   - `[baro.valid_services]`, a pinned copy of Sonika's rule in `configs/eval.toml` (D-7, hers);
@@ -104,7 +111,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | fault_signatures.toml | signatures.* | reason | excluded | free text |
 | fault_signatures.toml | signatures.* | source | excluded | provenance label (every entry "hypothesis") |
 | verifier_pilot.toml | * | * | excluded | task 1.7 pilot copy of verifier.toml; the pilot runner refuses any difference other than the router max_retries row |
-| verifier_pilot.toml | router | max_retries | covered | the pilot's one change (Sonika, 2026-11-12) |
+| verifier_pilot.toml | router | max_retries | covered | the pilot's one change (Sonika's answer: https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702) |
 <!-- provisional-scope:end -->
 
 <!-- provisional-values:begin -->
@@ -117,7 +124,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | router | on_abstain_not_applicable | `"neutral"` | behaviour | dev | An abstain with no missing evidence is ignored; the other checks decide (rule 3) |
 | verifier.toml | router | on_all_pass | `"accept"` | behaviour | dev | Every remaining check passes: accept (rule 4) |
 | verifier.toml | router | accept_requires_pass | `true` | behaviour | dev | Accept needs at least one passing check; all not-applicable abstains (score 0) give not_sure |
-| verifier_pilot.toml | router | max_retries | `0` | number | 30 | Pilot (task 1.7) only: no retries, so a rejected attempt 1 is final and R3 holds (Sonika, 2026-11-12) |
+| verifier_pilot.toml | router | max_retries | `0` | number | 30 | Pilot (task 1.7) only: no retries, so a rejected attempt 1 is final and R3 holds (Sonika's answer: https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702) |
 | verifier.toml | baro | source_table | `"simple_metrics"` | behaviour | dev | Single-source BARO reads the store's simple_metrics (K) table (Q7b) |
 | verifier.toml | baro | package | `"RCAEval"` | behaviour | dev | BARO comes from the RCAEval package on PyPI (Q7c) |
 | verifier.toml | baro | rcaeval_version | `"1.12.0"` | behaviour | dev | Refuses to run with any other installed RCAEval version (Q7c) |

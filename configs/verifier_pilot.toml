@@ -1,6 +1,7 @@
 # PILOT CONFIG (task 1.7, the 30-case BARO-agreement pilot). Owner: Rohit.
 #
-# A copy of configs/verifier.toml with ONE change: [router] max_retries = 0 (Sonika, 2026-11-12).
+# A copy of configs/verifier.toml with ONE change: [router] max_retries = 0. Sonika's written answer,
+# review on PR #30 (2026-11-12): https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702
 # The pilot judges the sweep's stored attempt-1 diagnoses and makes no model calls, so there is
 # no attempt 2. With max_retries = 0 a rejected attempt 1 is final (router.action = "final"), so
 # Sonika's harness rule R3 (docs/eval/metrics.md §9) holds for every pilot record.
@@ -244,7 +245,7 @@ OB = { frontendservice = "frontend" }
 #   4. otherwise (every remaining check passes)           -> on_all_pass,
 #      unless accept_requires_pass and no check passed (score 0) -> "not_sure"
 [router]
-# PILOT: 0 retries (Sonika, 2026-11-12), so a rejected attempt 1 is final (R3). verifier.toml has 2 (Q9).
+# PILOT: 0 retries (Sonika's PR #30 review, linked at the top), so a rejected attempt 1 is final (R3). verifier.toml has 2 (Q9).
 max_retries = 0
 # Q8, provisional: only rejected attempts go back to the agent ("reject-and-retry loop",
 # PROJECT_PLAN §2 Should tier). not_sure and accept are always final.

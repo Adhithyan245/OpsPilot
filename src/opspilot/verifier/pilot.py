@@ -1,31 +1,44 @@
-"""BARO-agreement pilot runner (task 1.7, owner Rohit). Plan: docs/verifier/PILOT.md.
+"""BARO-agreement pilot runner (task 1.7, owner Rohit). Doc: docs/verifier/PILOT.md.
 
     python -m opspilot.verifier.pilot --model-key <key> --sweep-dir <dir> [--model-key <key2> ...]
 
-Judges the frontier sweep's STORED attempt-1 agent runs (task 1.4) of the pilot cases with both
-arms, the BARO-agreement filter and OpsPilot, and writes the G1a agreement input. No model calls.
+Judges the frontier sweep's STORED attempt-1, repeat-1 agent runs (task 1.4) of the pilot cases
+with both arms, the BARO-agreement filter and OpsPilot, and writes the G1a agreement input. It
+makes no model calls.
 
-Order (each step refuses, exit 2, if its input is missing or wrong):
-  1. `load_reserved_case_ids()` (Sonika, rule V4 / D4), before anything else. Fails closed.
-  2. The pilot case list, `splits/pilot_cases.json` (Sonika publishes it with the reserved groups;
-     the runner never draws). A JSON array of distinct dev case IDs, nothing else. Missing ->
-     refuse. Every case is checked against the reserved IDs; any overlap -> refuse.
-  3. The pilot config, `configs/verifier_pilot.toml`: verifier.toml with [router] max_retries = 0,
-     so a rejected attempt 1 is final (R3). Any other difference -> refuse. Archived once with
-     `archive_config`; its hash is the one hash on every output of both arms.
-  4. Per model key (a required parameter, never discovered) and per case, in the file's order:
-     the reserved list is re-loaded and the case re-checked; the sweep's attempt-1 run
-     `<sweep_dir>/<model_key>/<case_id>.json` (repeat r: `<case_id>.r<r>.json`) is read. A run for
-     another model or case -> refuse. attempt != 1, no run, or not submitted -> skipped and listed.
-     BARO ranks the case once (shared by all model keys); then the baro_filter record and the
-     OpsPilot record (checks = [checks].opspilot of the pilot config, as configured).
-  5. Outputs under `<verifier dir>/pilot/<pilot sha[:12]>-<config sha[:12]>/` (git-ignored, never
-     records/): `verdicts/` (harness layout, `write_records`) and `rankers/` kept apart, plus
-     `summary.json` (the per-(case, model) accept decisions of both arms and the agreement
-     rate, as found). No Gate 1
-     threshold is computed or applied here: G1a is applied by Sonika's decision record.
-     Nothing is written until every case is done and every output's hash is checked; files are
-     written once (an existing file -> refuse).
+Order. Each step refuses (exit 2) if its input is missing or wrong:
+  1. `load_reserved_case_ids()` (Sonika, rule V4 / D4) runs before anything else. Fails closed.
+  2. The pilot case list `splits/pilot_cases.json` (Sonika, PR #33). The runner never draws its
+     own list. The file is a JSON array of distinct dev case IDs, and its SHA-256 must equal
+     `[pilot] sha256` in configs/eval.toml (fails closed when that key is unset or differs).
+     Every case is checked against the reserved IDs; any overlap -> refuse.
+  3. The sweep's `manifest.json` must exist, be an agent sweep and list every requested model
+     key. Its hash, agent_version and roster_frozen go into the summary.
+  4. The pilot config `configs/verifier_pilot.toml` is verifier.toml with [router]
+     max_retries = 0, so a rejected attempt 1 is final (R3). Any other difference -> refuse.
+     It is archived with `archive_config`, and its hash is the one hash on every output of
+     both arms.
+  5. Per model key (a required parameter, never discovered) and per case, in file order:
+     - the reserved list is reloaded and the case checked again;
+     - the run `<sweep_dir>/<model_key>/<case_id>.json` is read. A malformed run (wrong type,
+       case, model key or agent_version; attempt or repeat missing or not 1; store version
+       not the code's) -> refuse;
+     - no stored run, or a run that didn't submit -> listed separately, not judged;
+     - BARO ranks each case once, shared by all model keys; then the baro_filter record and
+       the OpsPilot record (checks = [checks].opspilot of the pilot config, as configured).
+  6. Outputs go under `<verifier dir>/pilot/<pilot sha[:12]>-<config sha[:12]>/` (git-ignored,
+     never records/):
+       rankers/                       BARO rankings + ranker outputs, shared by all models
+       <model_key>/verdicts/          both arms' records for that model (write_records
+                                      layout); this folder is the Gate 1 report's pilot input
+       <model_key>/audit/, configs/   one audit log per case, so scripts/replay.py can replay
+                                      the opspilot records
+       <model_key>/summary.json       accept decisions per case and the agreement as found
+     There is ONE folder per model, so one model's verdicts never meet another model's agent
+     runs (Sonika's PR #30 blocker). No Gate 1 threshold is computed or applied here: G1a is
+     applied by Sonika's decision record. Nothing is written until every case is done and every
+     hash is checked. A model folder is written once (it must not exist yet); a ranker file that
+     already exists must match the new one, apart from produced_at.
 """
 from __future__ import annotations
 
@@ -33,6 +46,7 @@ import argparse
 import copy
 import hashlib
 import json
+import re
 import sys
 import tomllib
 from collections.abc import Callable
@@ -46,10 +60,15 @@ from opspilot.verifier.record import CONFIG_PATH, CheckResult, config_hash, conf
 ROOT = Path(__file__).resolve().parents[3]
 PILOT_CASES = ROOT / "splits" / "pilot_cases.json"
 PILOT_CONFIG = ROOT / "configs" / "verifier_pilot.toml"
-# The one key the pilot config changes, and its value (Sonika, 2026-11-12; D5 row).
+# The one key the pilot config changes, and its value. Sonika's answer on PR #30
+# (https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702); D5 row.
 PILOT_OVERRIDES = {("router", "max_retries"): 0}
-SUMMARY_FORMAT_VERSION = "1.0.0"
+SUMMARY_FORMAT_VERSION = "2.0.0"
 MARKER = "first pass, no retries"
+# G1a's denominator as decided in docs/eval/gate1_rules.md (G1a row) and opspilot.eval.agreement.
+DENOMINATOR = ("submitted attempt-1 diagnoses (repeat 1); non-submitted runs and pilot cases with no stored run "
+               "are not in the rate and are counted separately (docs/eval/gate1_rules.md, G1a row)")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 class PilotError(RuntimeError):
@@ -59,18 +78,30 @@ class PilotError(RuntimeError):
 # ---------------------------------------------------------------- inputs
 
 
-def load_pilot_cases(path: Path | str = PILOT_CASES, *, sealed=None) -> tuple[list[str], str]:
-    """The pilot case IDs (file order) and the file's SHA-256. A JSON array of distinct, non-empty
-    dev case ID strings, nothing else (the reserved file's convention); anything else -> refuse."""
+def load_eval_config(eval_config_path=None):
+    from opspilot.eval.config import EVAL_CONFIG, EvalConfig
+    return EvalConfig.load(eval_config_path or EVAL_CONFIG)
+
+
+def load_pilot_cases(path: Path | str = PILOT_CASES, eval_config=None) -> tuple[list[str], str]:
+    """The pilot case IDs (file order) and the file's SHA-256, after checking it against
+    `[pilot] sha256` in the eval config (fails closed: unset, malformed or different -> refuse).
+    The file is a non-empty JSON array of distinct dev case ID strings and nothing else."""
     from opspilot.eval.guards import assert_not_sealed
     from opspilot.eval.io import assert_dev_cases
 
-    path = Path(path)
-    assert_not_sealed(path, sealed=sealed)
+    path = assert_not_sealed(Path(path))
     if not path.is_file():
         raise PilotError(f"{path} does not exist: Sonika publishes the pilot case list with the D4 reserved "
-                         "groups. The runner never draws its own cases; refusing.")
+                         "groups (PR #33). The runner never draws its own cases; refusing.")
+    cfg = eval_config if eval_config is not None else load_eval_config()
+    expected = cfg.require("pilot.sha256")                    # ConfigUnsetError while unset (fail closed)
+    if not isinstance(expected, str) or not _SHA256.match(expected):
+        raise PilotError(f"{cfg.source}: pilot.sha256 must be 64 lowercase hex characters, got {expected!r}.")
     data = path.read_bytes()
+    if (actual := hashlib.sha256(data).hexdigest()) != expected:
+        raise PilotError(f"{path} has SHA-256 {actual}, but {cfg.source} records pilot.sha256 = {expected}; "
+                         "the list changed after it was recorded. Refusing (fail closed).")
     try:
         ids = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
@@ -79,21 +110,43 @@ def load_pilot_cases(path: Path | str = PILOT_CASES, *, sealed=None) -> tuple[li
             or len(set(ids)) != len(ids)):
         raise PilotError(f"{path}: expected a non-empty JSON array of distinct, non-empty case ID strings.")
     assert_dev_cases(ids)
-    return ids, hashlib.sha256(data).hexdigest()
+    return ids, actual
 
 
 def load_reserved(eval_config_path=None, reserved_path=None) -> frozenset[str]:
     """Sonika's load_reserved_case_ids (opspilot.eval.reserved), with the eval config loaded."""
-    from opspilot.eval.config import EVAL_CONFIG, EvalConfig
     from opspilot.eval.reserved import load_reserved_case_ids
 
-    return load_reserved_case_ids(EvalConfig.load(eval_config_path or EVAL_CONFIG), reserved_path)
+    return load_reserved_case_ids(load_eval_config(eval_config_path), reserved_path)
 
 
 def assert_not_reserved(case_ids, reserved: frozenset[str]) -> None:
     if hit := sorted(set(case_ids) & reserved):
         raise PilotError(f"{len(hit)} case(s) are in the reserved re-measurement groups (D4), e.g. {hit[:3]}. "
                          "Nothing is run, inspected or tuned on them; refusing.")
+
+
+def load_sweep_manifest(sweep_dir: Path, model_keys: list[str]) -> dict:
+    """The sweep's provenance (opspilot.agent.sweep manifest.json). Refuses a missing or foreign
+    manifest, or a model key the sweep didn't run."""
+    p = Path(sweep_dir) / "manifest.json"
+    if not p.is_file():
+        raise PilotError(f"{p} does not exist: not a sweep folder (opspilot.agent.sweep writes manifest.json); refusing")
+    data = p.read_bytes()
+    try:
+        m = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise PilotError(f"{p}: not valid JSON ({e})") from e
+    if not isinstance(m, dict) or m.get("kind") != "agent_sweep" or not isinstance(m.get("models"), list):
+        raise PilotError(f"{p} is not an agent sweep manifest (kind 'agent_sweep' with a models list)")
+    keys = [x.get("key") for x in m["models"] if isinstance(x, dict)]
+    if missing := [k for k in model_keys if k not in keys]:
+        raise PilotError(f"model key(s) {missing} are not in the sweep manifest {p} (it ran {keys}); refusing")
+    if not isinstance(m.get("agent_version"), str) or not m["agent_version"]:
+        raise PilotError(f"{p} has no agent_version")
+    return {"path": to_portable(p), "sha256": hashlib.sha256(data).hexdigest(),
+            "agent_version": m["agent_version"], "roster_frozen": m.get("roster_frozen"),
+            "started_at": m.get("started_at"), "resumed_at": m.get("resumed_at", [])}
 
 
 def _parsed(path: Path) -> dict:
@@ -196,54 +249,90 @@ def _real_baro(case_id, cfg, ctx):
 @dataclass
 class PilotResult:
     out_dir: Path
-    summary: dict
+    summaries: dict[str, dict]                       # per model key
     written: list[Path] = field(default_factory=list)
 
+    def model_dir(self, model_key: str) -> Path:
+        return self.out_dir / model_key
 
-def run_path(sweep_dir: Path, model_key: str, case_id: str, repeat: int) -> Path:
-    """The sweep's layout (opspilot.agent.sweep.run_sweep)."""
-    return Path(sweep_dir) / model_key / (f"{case_id}.json" if repeat == 1 else f"{case_id}.r{repeat}.json")
+
+def run_path(sweep_dir: Path, model_key: str, case_id: str) -> Path:
+    """The sweep's attempt-1, repeat-1 file (opspilot.agent.sweep.run_sweep layout)."""
+    return Path(sweep_dir) / model_key / f"{case_id}.json"
+
+
+def _dump(obj: dict) -> str:
+    return json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
 
 
 def _write_once(obj: dict, path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with open(path, "x", encoding="utf-8") as fh:
-            fh.write(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
+            fh.write(_dump(obj))
     except FileExistsError:
         raise PilotError(f"{path} already exists; pilot outputs are written once. Move the old run away "
                          "by hand if it must be redone.") from None
     return path
 
 
-def run_pilot(*, model_keys: list[str], sweep_dir: Path | str, repeat: int = 1,
+def _same_ranker_file(path: Path, obj: dict) -> bool:
+    with open(path, encoding="utf-8") as fh:
+        old = json.load(fh)
+    strip = lambda d: {k: v for k, v in d.items() if k != "produced_at"}  # noqa: E731
+    return strip(old) == strip(obj)
+
+
+def _check_run(run: object, p: Path, cid: str, mk: str, agent_version: str) -> dict:
+    """Refuse a malformed or foreign run file (Adhi's and Sonika's PR #30 points)."""
+    if not isinstance(run, dict) or run.get("record_type") != "agent_run":
+        raise PilotError(f"{p} is not an agent run record")
+    if run.get("case_id") != cid:
+        raise PilotError(f"{p} holds a run for case {run.get('case_id')!r}, not {cid!r}; refusing")
+    if run.get("model_key") != mk:
+        raise PilotError(f"{p} holds a run for model_key {run.get('model_key')!r}, not {mk!r}; refusing")
+    for k in ("attempt", "repeat"):
+        v = run.get(k)
+        if v is None:
+            raise PilotError(f"{p} has no {k!r} field; a malformed run record is refused, not guessed")
+        if v != 1 or isinstance(v, bool):
+            raise PilotError(f"{p} has {k} = {v!r}; the pilot judges the sweep's attempt-1, repeat-1 runs only")
+    if run.get("agent_version") != agent_version:
+        raise PilotError(f"{p} has agent_version {run.get('agent_version')!r}, but the sweep manifest says "
+                         f"{agent_version!r}; refusing")
+    return run
+
+
+def run_pilot(*, model_keys: list[str], sweep_dir: Path | str,
               pilot_cases_path: Path | str = PILOT_CASES, config_path: Path | str = PILOT_CONFIG,
               base_config_path: Path | str = CONFIG_PATH, eval_config_path=None, reserved_path=None,
               root: Path | str | None = None, checks: dict[str, CheckFn] | None = None,
               baro: Callable | None = None, store: StoreContext | None = None,
               baro_config=None) -> PilotResult:
     """The whole pilot. `checks`, `baro`, `store` and `baro_config` are injectable for tests only."""
-    from opspilot.audit.records import write_records
-    from opspilot.router.router import make_record
+    from opspilot.audit.log import AuditLog, check_store_version
+    from opspilot.audit.records import record_filename, record_key, write_records
+    from opspilot.router.router import load_router_config, make_record
     from opspilot.verifier.baro import load_baro_config, to_ranker_output
     from opspilot.verifier.baro_filter import record_from_agent_run
 
     # 1. Reserved groups first (rule V4). Fails closed.
     reserved = load_reserved(eval_config_path, reserved_path)
 
-    # 2. The pilot case list; none of its cases may be reserved.
-    cases, pilot_sha = load_pilot_cases(pilot_cases_path)
+    # 2. The pilot case list, pinned by [pilot] sha256; none of its cases may be reserved.
+    cases, pilot_sha = load_pilot_cases(pilot_cases_path, load_eval_config(eval_config_path))
     assert_not_reserved(cases, reserved)
 
     if not model_keys or not all(isinstance(k, str) and k for k in model_keys) or len(set(model_keys)) != len(model_keys):
         raise PilotError(f"model_keys must be a non-empty list of distinct model keys, got {model_keys!r}")
-    if not isinstance(repeat, int) or isinstance(repeat, bool) or repeat < 1:
-        raise PilotError(f"repeat must be an integer >= 1, got {repeat!r}")
     sweep_dir = Path(sweep_dir)
     if not sweep_dir.is_dir():
         raise PilotError(f"sweep directory {sweep_dir} does not exist")
 
-    # 3. The pilot config: checked, archived once, one hash for both arms.
+    # 3. The sweep's provenance.
+    manifest = load_sweep_manifest(sweep_dir, model_keys)
+
+    # 4. The pilot config: checked, archived once, one hash for both arms.
     config_path = Path(config_path)
     check_pilot_config(config_path, base_config_path)
     sha = archive_config(config_path, root)
@@ -255,11 +344,15 @@ def run_pilot(*, model_keys: list[str], sweep_dir: Path | str, repeat: int = 1,
     if bcfg.config_sha256 != sha:
         raise PilotError(f"the BARO config hash {bcfg.config_sha256[:12]} differs from the archived pilot config "
                          f"{sha[:12]}; refusing")
+    router_cfg = load_router_config(config_path)
     baro_fn = baro or _real_baro
     ctx = store or StoreContext()
 
     out = verifier_dir(root) / "pilot" / f"{pilot_sha[:12]}-{sha[:12]}"
-    verdicts_dir, rankers_dir = out / "verdicts", out / "rankers"
+    rankers_dir = out / "rankers"
+    if taken := [mk for mk in model_keys if (out / mk).exists()]:
+        raise PilotError(f"{out / taken[0]} already exists; each model's pilot folder is written once.")
+
     def same_config(what: str) -> None:
         if (now := config_hash(config_path)) != sha:
             raise PilotError(f"{config_path} changed during the run ({sha[:12]} -> {now[:12]}) before {what}; "
@@ -267,37 +360,28 @@ def run_pilot(*, model_keys: list[str], sweep_dir: Path | str, repeat: int = 1,
 
     rankings: dict[str, dict] = {}
     ranker_files: list[tuple[dict, Path]] = []
-    records: list[dict] = []
-    rows: list[dict] = []
-    skipped: list[dict] = []
+    per_model: dict[str, dict] = {mk: {"rows": [], "not_submitted": [], "no_stored_run": [], "bf": [], "ops": []}
+                                  for mk in model_keys}
 
-    # 4. Per model key, per case (single-case functions in a loop). Nothing is written until all
+    # 5. Per model key, per case (single-case functions in a loop). Nothing is written until all
     # cases are done and every output's config hash is checked.
     for mk in model_keys:
+        acc = per_model[mk]
         for cid in cases:
             assert_not_reserved([cid], load_reserved(eval_config_path, reserved_path))
-            p = run_path(sweep_dir, mk, cid, repeat)
+            p = run_path(sweep_dir, mk, cid)
             if not p.is_file():
-                skipped.append({"case_id": cid, "model_key": mk, "reason": "no stored run", "path": to_portable(p)})
+                acc["no_stored_run"].append({"case_id": cid, "path": to_portable(p)})
                 continue
             with open(p, encoding="utf-8") as fh:
-                run = json.load(fh)
-            if run.get("record_type") != "agent_run":
-                raise PilotError(f"{p} is not an agent run record")
-            if run.get("case_id") != cid:
-                raise PilotError(f"{p} holds a run for case {run.get('case_id')!r}, not {cid!r}; refusing")
-            if run.get("model_key") != mk:
-                raise PilotError(f"{p} holds a run for model_key {run.get('model_key')!r}, not {mk!r}; refusing")
-            if run.get("repeat", 1) != repeat:
-                raise PilotError(f"{p} holds repeat {run.get('repeat')!r}, not {repeat}; refusing")
-            if run.get("attempt") != 1:
-                skipped.append({"case_id": cid, "model_key": mk, "run_id": run.get("run_id"),
-                                "reason": f"attempt {run.get('attempt')!r} (the pilot judges attempt 1 only)"})
-                continue
+                run = _check_run(json.load(fh), p, cid, mk, manifest["agent_version"])
             if run.get("status") != "submitted" or not run.get("diagnosis"):
-                skipped.append({"case_id": cid, "model_key": mk, "run_id": run.get("run_id"),
-                                "reason": f"status {run.get('status')!r}, no diagnosis"})
+                acc["not_submitted"].append({"case_id": cid, "run_id": run.get("run_id"), "status": run.get("status")})
                 continue
+            try:
+                check_store_version(run)                   # rule 7.6; the audit log refuses it too
+            except ValueError as e:
+                raise PilotError(str(e)) from e
 
             if cid not in rankings:          # BARO ranks each case once, for every model key
                 ranking = baro_fn(cid, bcfg, ctx)
@@ -313,67 +397,93 @@ def run_pilot(*, model_keys: list[str], sweep_dir: Path | str, repeat: int = 1,
 
             bf = record_from_agent_run(run, rankings[cid], cfg=bcfg, config_path=config_path)
             results = [registry[c](cid, run, config_path, ctx) for c in check_ids]
-            ops = make_record(run, results, previous_run_id=None, config_path=config_path).model_dump()
-            for rec in (bf, ops):
-                if rec["versions"]["verifier_config_sha256"] != sha:
-                    raise PilotError(f"{rec['arm']} record for {cid} carries another config hash; refusing")
-                if rec["router"]["action"] != "final":
-                    raise PilotError(f"{rec['arm']} record for {cid} is {rec['router']['action']!r}, not final; "
+            ops = make_record(run, results, previous_run_id=None, config_path=config_path)
+            for arm, d in (("baro_filter", bf), ("opspilot", ops.model_dump())):
+                if d["versions"]["verifier_config_sha256"] != sha:
+                    raise PilotError(f"{arm} record for {cid} carries another config hash; refusing")
+                if d["router"]["action"] != "final":
+                    raise PilotError(f"{arm} record for {cid} is {d['router']['action']!r}, not final; "
                                      "the pilot config must have max_retries = 0 (R3)")
-            records += [bf, ops]
-            b_acc, o_acc = bf["verdict"] == "accept", ops["verdict"] == "accept"
-            rows.append({"case_id": cid, "model_key": mk, "run_id": run["run_id"], "model_id": run["model_id"],
-                         "baro_filter_verdict": bf["verdict"], "opspilot_verdict": ops["verdict"],
-                         "baro_filter_accept": b_acc, "opspilot_accept": o_acc, "same_accept_decision": b_acc == o_acc})
+            acc["bf"].append(bf)
+            acc["ops"].append((run, p, results, ops))
+            b_acc, o_acc = bf["verdict"] == "accept", ops.verdict == "accept"
+            acc["rows"].append({"case_id": cid, "run_id": run["run_id"], "model_id": run["model_id"],
+                                "baro_filter_verdict": bf["verdict"], "opspilot_verdict": ops.verdict,
+                                "baro_filter_accept": b_acc, "opspilot_accept": o_acc,
+                                "same_accept_decision": b_acc == o_acc})
 
-    by_model = {}
+    summaries = {}
     for mk in model_keys:
-        r = [x for x in rows if x["model_key"] == mk]
-        agree = sum(x["same_accept_decision"] for x in r)
-        by_model[mk] = {"n_judged": len(r), "n_same_accept_decision": agree,
-                        "agreement_rate": (agree / len(r)) if r else None,
-                        "n_skipped": sum(1 for s in skipped if s["model_key"] == mk)}
-    summary = {
-        "format_version": SUMMARY_FORMAT_VERSION, "task": "1.7", "marker": MARKER,
-        "note": "Agreement as found. No Gate 1 threshold is computed or applied here (G1a is applied by the "
-                "Gate 1 decision record).",
-        "pilot_cases_sha256": pilot_sha, "n_pilot_cases": len(cases), "reserved_checked": True,
-        "config": {"path": to_portable(config_path), "sha256": sha},
-        "checks": {"opspilot": check_ids, "baro_filter": configured_checks(config_path)["baro_filter"]},
-        "model_keys": model_keys, "repeat": repeat, "sweep_dir": to_portable(sweep_dir),
-        "verdicts_dir": to_portable(verdicts_dir), "rankers_dir": to_portable(rankers_dir),
-        "by_model": by_model, "rows": rows, "skipped": skipped,
-    }
+        acc = per_model[mk]
+        n, agree = len(acc["rows"]), sum(r["same_accept_decision"] for r in acc["rows"])
+        summaries[mk] = {
+            "format_version": SUMMARY_FORMAT_VERSION, "task": "1.7", "marker": MARKER, "model_key": mk,
+            "note": "Agreement as found. No Gate 1 threshold is computed or applied here (G1a is applied by the "
+                    "Gate 1 decision record).",
+            "denominator": DENOMINATOR,
+            "n_pilot_cases": len(cases), "n_judged": n, "n_same_accept_decision": agree,
+            "agreement_rate": (agree / n) if n else None,
+            "n_not_submitted": len(acc["not_submitted"]), "n_no_stored_run": len(acc["no_stored_run"]),
+            "pilot_cases_sha256": pilot_sha, "reserved_checked": True,
+            "config": {"path": to_portable(config_path), "sha256": sha},
+            "checks": {"opspilot": check_ids, "baro_filter": configured_checks(config_path)["baro_filter"]},
+            "sweep": {"dir": to_portable(sweep_dir), "manifest": manifest},
+            "verdicts_dir": to_portable(out / mk / "verdicts"), "rankers_dir": to_portable(rankers_dir),
+            "rows": acc["rows"], "not_submitted": acc["not_submitted"], "no_stored_run": acc["no_stored_run"],
+        }
 
-    # 5. Write: the config must not have changed, and no target may exist.
+    # 6. Write: the config must not have changed, and no target may exist (ranker files may, if equal).
     same_config("writing the outputs")
-    targets = [path for _, path in ranker_files] + [out / "summary.json"]
-    if clash := [t for t in targets if t.exists()]:
-        raise PilotError(f"{clash[0]} already exists; pilot outputs are written once.")
-    written = write_records(records, verdicts_dir)
-    written += [_write_once(obj, path) for obj, path in ranker_files]
-    written.append(_write_once(summary, out / "summary.json"))
-    return PilotResult(out_dir=out, summary=summary, written=written)
+    if taken := [mk for mk in model_keys if (out / mk).exists()]:
+        raise PilotError(f"{out / taken[0]} already exists; each model's pilot folder is written once.")
+    new_rankers = []
+    for obj, path in ranker_files:
+        if path.exists():
+            if not _same_ranker_file(path, obj):
+                raise PilotError(f"{path} exists and differs from this run's BARO output; refusing")
+        else:
+            new_rankers.append((obj, path))
+    written = [_write_once(obj, path) for obj, path in new_rankers]
+    for mk in model_keys:
+        acc, mdir = per_model[mk], out / mk
+        vdir = mdir / "verdicts"
+        written += write_records(acc["bf"], vdir)
+        for run, p, results, rec in acc["ops"]:
+            log = AuditLog(run["case_id"], root=mdir, config_path=config_path)
+            log.records_dir = vdir                   # originals go to the pilot verdicts, never records/
+            log.loop_start(router_cfg)
+            if log.config_sha256 != sha:
+                raise PilotError(f"the audit log archived config {log.config_sha256[:12]}, not {sha[:12]}")
+            log.attempt(run, None, None, saved_by="sweep", run_record_path=to_portable(p))
+            log.checks(1, results)
+            path = log.write_record(rec)
+            log.loop_end("final", 1)
+            written += [path, log.path]
+            if vdir / run["case_id"] / record_filename(rec) != path or record_key(rec)[4] != 1:
+                raise PilotError(f"unexpected record path {path}")
+        written.append(_write_once(summaries[mk], mdir / "summary.json"))
+    return PilotResult(out_dir=out, summaries=summaries, written=written)
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m opspilot.verifier.pilot", description=__doc__.split("\n\n")[0])
     ap.add_argument("--model-key", action="append", required=True, dest="model_keys",
-                    help="a sweep model key (required; repeat for an explicit list)")
+                    help="a sweep model key (required; repeat for an explicit list, one output folder each)")
     ap.add_argument("--sweep-dir", required=True, help="the frontier sweep's output folder (task 1.4)")
-    ap.add_argument("--repeat", type=int, default=1, help="which sweep repeat to judge (default 1)")
     ap.add_argument("--pilot-cases", default=str(PILOT_CASES))
     ap.add_argument("--config", default=str(PILOT_CONFIG))
     a = ap.parse_args(argv)
     from opspilot.eval.errors import HarnessError
     try:
-        res = run_pilot(model_keys=a.model_keys, sweep_dir=a.sweep_dir, repeat=a.repeat,
+        res = run_pilot(model_keys=a.model_keys, sweep_dir=a.sweep_dir,
                         pilot_cases_path=a.pilot_cases, config_path=a.config)
     except (PilotError, HarnessError, OSError, ValueError) as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
-    print(json.dumps({"out_dir": to_portable(res.out_dir), "by_model": res.summary["by_model"],
-                      "n_skipped": len(res.summary["skipped"])}, indent=2))
+    keys = ("n_pilot_cases", "n_judged", "n_same_accept_decision", "agreement_rate", "n_not_submitted",
+            "n_no_stored_run", "verdicts_dir")
+    print(json.dumps({"out_dir": to_portable(res.out_dir),
+                      "by_model": {mk: {k: s[k] for k in keys} for mk, s in res.summaries.items()}}, indent=2))
     return 0
 
 
