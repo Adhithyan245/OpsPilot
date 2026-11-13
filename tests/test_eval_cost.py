@@ -213,3 +213,46 @@ def test_latency_cross_check_warns_but_never_stops():
         warnings.simplefilter("error")                      # warn=False: nothing is emitted
         assert len(latency_cross_check(entries, runs, jcosts, warn=False)) == 2
         assert latency_cross_check([e for e in entries if e.run_id.startswith("ar-c1")], runs) == []
+
+
+# ---------------------------------------------------------------- retry-loop attempts are a fourth part
+
+def test_retry_attempts_are_reported_as_retry_usd_and_never_in_main():
+    entries, runs = spend_scenario()
+    sweep_only = {r.model_key: r for r in agent_spend(entries, runs, CASES)}
+    # retry-loop attempts: c2 attempt 2 (repeat 1) and c1 attempt 2 of repeat 2; each has its own log line
+    retry_recs = [agent("c2", attempt=2, cost=.30), agent("c1", repeat=2, attempt=2, cost=.02)]
+    # parse the retry attempts together with their attempt-1 runs (the parser requires them), keep the retries
+    all_runs = runs + ad.parse_agent_runs(
+        [agent("c1", cost=.10), agent("c2", cost=.20), agent("c1", repeat=2, cost=.07)] + retry_recs)[3:]
+    assert [r.attempt for r in all_runs[len(runs):]] == [2, 2]
+    mixed_entries = entries + [line("ar-c2-m1-r1-a2", .30, case="c2"), line("ar-c1-m1-r2-a2", .02)]
+    mixed = {r.model_key: r for r in agent_spend(mixed_entries, all_runs, CASES)}
+    a, b = sweep_only["m1"], mixed["m1"]
+    # the same main spend (and G1d cost per case) as the sweep runs alone; the retries are separate
+    assert (a.main_usd, a.main_entries, a.cost_per_case) == A((.50, 5, .10))
+    assert (b.main_usd, b.main_entries, b.cost_per_case) == A((a.main_usd, a.main_entries, a.cost_per_case))
+    assert (b.retry_usd, b.retry_entries) == A((.32, 2))                     # .30 + .02, whatever the repeat
+    assert (b.repeats_usd, b.repeats_entries) == (a.repeats_usd, a.repeats_entries) == A((.07, 1))
+    assert (b.unsaved_usd, b.unsaved_entries) == (a.unsaved_usd, a.unsaved_entries) == A((.40, 2))
+    assert (a.retry_usd, a.retry_entries) == (0.0, 0)
+    assert b.total_usd == A(a.total_usd + .32)                               # nothing is lost
+    assert mixed["m2"] == sweep_only["m2"]                                   # a model with no retries is unchanged
+
+
+def test_a_retry_attempt_is_not_main_even_when_it_is_the_only_saved_run_with_that_cost():
+    sweep = agent("c1", cost=.10)
+    retry = agent("c1", attempt=2, cost=.25)
+    runs = ad.parse_agent_runs([sweep, retry])
+    entries = [line("ar-c1-m1-r1-a1", .10), line("ar-c1-m1-r1-a2", .25)]
+    (rep,) = agent_spend(entries, runs, ["c1"])
+    assert (rep.main_usd, rep.retry_usd, rep.cost_per_case) == A((.10, .25, .10))
+
+
+def test_judge_spend_on_a_retry_attempt_is_retry_usd():
+    sweep, retry = agent("c1", cost=.1), agent("c1", attempt=2, cost=.1)
+    runs = ad.parse_agent_runs([sweep, retry])
+    jrecs = [judge(sweep, cost=.03, latency=1.0), judge(retry, cost=.05, latency=1.0)]
+    entries = [line(jrecs[0].data["run_id"], .03, "j1", role="judge"), line(jrecs[1].data["run_id"], .05, "j1", role="judge")]
+    (rep,) = judge_spend(entries, ad.parse_judge_costs(jrecs), runs, ["c1"])
+    assert (rep.main_usd, rep.retry_usd, rep.retry_entries) == A((.03, .05, 1))

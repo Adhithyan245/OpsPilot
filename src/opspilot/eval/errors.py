@@ -19,6 +19,11 @@ class RecordError(HarnessError):
     """A record that is unreadable, fails its schema, or lacks a field the harness needs."""
 
 
+class NotARecordError(RecordError):
+    """A JSON file in the input that is not a record (for example a replay report): the harness is
+    pointed at the wrong place, not at a record with a problem."""
+
+
 class DuplicateKeyError(HarnessError):
     """Two records with the same key (metrics.md §9 R5). Never 'keep first'."""
 
