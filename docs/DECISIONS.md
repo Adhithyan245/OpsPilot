@@ -60,7 +60,8 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 - **Behaviour rules in code, not in a config key:** the cut-off rule (from #15: an onset whose run
   starts at the window's first point is missing evidence, so the check abstains). It applies to
   checks 2 and 3 (#15) and, through #15's `onset.py` fixes, to check 5 (#17) and check 7 (#18);
-  check 4's stand-in detector on #16 is to get the same rule. It is covered by this decision the
+  check 4 (#16) applies the same rule through its stand-in detector `check4_onset_standin.py`
+  until PR #29 switches it to `onset.py` (docs pass, 2026-11-13). It is covered by this decision the
   same way. Other code-level rules are not listed here; they are documented per check in
   `docs/verifier/`.
 - **Open behaviour choices, not decided by this entry:** whether a K series with no data before
