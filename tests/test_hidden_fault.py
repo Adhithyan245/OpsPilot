@@ -1,0 +1,214 @@
+"""Hidden-fault test prototype (task 4.2). Pure tests use tiny HAND-WRITTEN series (not stand-ins for
+RCAEval data). The store-backed tests run on dev case re2-tt-004 with the hand-made diagnosis
+fixtures and skip unless it is ingested; they assert the expectation (abstain + not_sure), which is
+what task 4.2 tests, not a tuned outcome."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from opspilot.verifier.check5 import check5, load_check5_config
+from opspilot.verifier.hidden_fault import (
+    LIBRARY_PATH,
+    HiddenFaultError,
+    hidden_fault,
+    remove_signatures,
+    run_hidden_fault,
+    write_reduced_config,
+)
+from opspilot.verifier.record import CONFIG_PATH, PROJECT_ROOT
+from tests.test_check5 import _diag, _k
+from tests.test_checks_2_3 import needs_store
+from tests.test_onset import WIN
+
+FIX = Path(__file__).parent / "fixtures" / "verifier"
+CASE = "re2-tt-004"
+LIB_TEXT = LIBRARY_PATH.read_text(encoding="utf-8")
+
+
+def _sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+@pytest.fixture(autouse=True)
+def real_files_untouched():
+    before = {p: _sha(p) for p in (CONFIG_PATH, LIBRARY_PATH)}
+    yield
+    assert {p: _sha(p) for p in (CONFIG_PATH, LIBRARY_PATH)} == before
+
+
+# ---------------------------------------------------------------- library copy
+
+
+def test_remove_signatures_drops_only_the_named_tables():
+    new = tomllib.loads(remove_signatures(LIB_TEXT, ["disk", "f3"]))
+    old = tomllib.loads(LIB_TEXT)
+    assert set(new["signatures"]) == set(old["signatures"]) - {"disk", "f3"}
+    assert all(new["signatures"][k] == old["signatures"][k] for k in new["signatures"])
+    assert (new["schema"], new["table"]) == (old["schema"], old["table"])
+
+
+@pytest.mark.parametrize("remove, msg", [(["unknown"], "not in the signature library"),
+                                         (["disk", "nope"], "not in the signature library"),
+                                         ([], "at least one")])
+def test_bad_remove_lists_are_refused(remove, msg):
+    with pytest.raises(HiddenFaultError, match=msg):
+        remove_signatures(LIB_TEXT, remove)
+
+
+def test_reduced_config_loads_and_lacks_the_entry(tmp_path):
+    cfg = load_check5_config(write_reduced_config(["cpu"], tmp_path))
+    assert "cpu" not in cfg.signatures and "mem" in cfg.signatures
+    assert cfg.library == tmp_path / "fault_signatures.toml"
+    # everything else in the config is the real one
+    real = tomllib.loads(CONFIG_PATH.read_text())
+    copy = tomllib.loads((tmp_path / "verifier.toml").read_text())
+    assert {k: v for k, v in copy.items() if k != "check5"} == {k: v for k, v in real.items() if k != "check5"}
+
+
+# ---------------------------------------------------------------- pure (hand-written data)
+
+
+def test_removed_fault_type_abstains_and_routes_to_not_sure():
+    diag = _diag(ft="cpu")
+    data = {"cpu": _k("cpu", [50] * 5)}
+    r = hidden_fault(diag, ["cpu"], lambda cfg: check5(diag, data, WIN, cfg))
+    assert r.control.status == "pass"           # the real library: the signature shows
+    assert r.reduced.status == "abstain" and r.reduced.missing_evidence == ["fault signature for cpu"]
+    assert r.verdict == "not_sure" and r.ok and r.expected == "abstain + not_sure"
+
+
+def test_a_failing_diagnosis_also_becomes_not_sure():
+    diag = _diag(ft="mem")
+    data = {"mem": _k("mem", [10] * 8)}       # quiet: check 5 fails with the real library
+    r = hidden_fault(diag, ["mem"], lambda cfg: check5(diag, data, WIN, cfg))
+    assert r.control.status == "fail" and r.reduced.status == "abstain" and r.verdict == "not_sure" and r.ok
+
+
+def test_removing_another_type_changes_nothing():
+    diag = _diag(ft="cpu")
+    data = {"cpu": _k("cpu", [50] * 5)}
+    r = hidden_fault(diag, ["mem", "disk"], lambda cfg: check5(diag, data, WIN, cfg))
+    assert r.expected == "unchanged" and r.reduced == r.control and r.ok and r.verdict == "accept"
+
+
+def test_shared_signature_removed_for_one_type_only():
+    # f1-f5 share a signature; removing f2 must hide f2 only
+    data = {"error": _k("error", [50] * 5)}
+    r2 = hidden_fault(_diag(ft="f2"), ["f2"], lambda cfg: check5(_diag(ft="f2"), data, WIN, cfg))
+    r3 = hidden_fault(_diag(ft="f3"), ["f2"], lambda cfg: check5(_diag(ft="f3"), data, WIN, cfg))
+    assert r2.reduced.status == "abstain" and r2.ok
+    assert r3.reduced.status == "pass" and r3.ok
+
+
+# ---------------------------------------------------------------- store-backed: re2-tt-004
+
+
+@needs_store
+@pytest.mark.parametrize("fixture, remove", [("correct", ["disk"]), ("wrong_service", ["cpu"]),
+                                             ("nonexistent_evidence", ["disk", "cpu"])])
+def test_store_backed_removed_type_gives_not_sure(fixture, remove):
+    diag = json.loads((FIX / f"{CASE}.{fixture}.json").read_text())
+    r = run_hidden_fault(CASE, diag, remove)
+    assert r.ok, r.to_dict()
+    assert r.reduced.status == "abstain" and r.verdict == "not_sure"
+
+
+@needs_store
+def test_store_backed_unrelated_removal_is_unchanged():
+    diag = json.loads((FIX / f"{CASE}.correct.json").read_text())
+    r = run_hidden_fault(CASE, diag, ["cpu"])
+    assert r.expected == "unchanged" and r.reduced == r.control and r.ok
+
+
+def test_run_hidden_fault_is_dev_only():
+    from opspilot.agent.guards import SplitGuardError
+    diag = json.loads((FIX / f"{CASE}.correct.json").read_text())
+    with pytest.raises(SplitGuardError):
+        run_hidden_fault("re2-tt-001", dict(diag, case_id="re2-tt-001"), ["disk"])
+    with pytest.raises(TypeError):
+        run_hidden_fault([CASE], diag, ["disk"])  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------- CLI
+
+
+def _cli(*args) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "hidden_fault.py"), *args],
+                          check=False, capture_output=True, text=True, cwd=PROJECT_ROOT,
+                          env={**os.environ, "PYTHONPATH": str(PROJECT_ROOT / "src")})
+
+
+def test_cli_refuses_unknown_type_and_run_without_diagnosis(tmp_path):
+    r = _cli("--case", CASE, "--diagnosis", str(FIX / f"{CASE}.correct.json"), "--remove", "unknown")
+    assert r.returncode == 2 and "not in the signature library" in r.stderr
+    p = tmp_path / "run.json"
+    p.write_text(json.dumps({"record_type": "agent_run", "run_id": "r1", "case_id": CASE, "status": "max_steps",
+                             "diagnosis": None}))
+    r = _cli("--case", CASE, "--diagnosis", str(p), "--remove", "disk")
+    assert r.returncode == 2 and "no diagnosis" in r.stderr
+
+
+# ---------------------------------------------------------------- Adhi's PR #25 review, point 4
+
+
+def test_cli_refuses_a_record_for_another_case():
+    run = FIX / "joinable" / CASE / "agent_run.a1.json"
+    r = _cli("--case", "re2-tt-005", "--diagnosis", str(run), "--remove", "disk")
+    assert r.returncode == 2 and "not --case 're2-tt-005'" in r.stderr
+    r = _cli("--case", "re2-tt-005", "--diagnosis", str(FIX / f"{CASE}.correct.json"), "--remove", "disk")
+    assert r.returncode == 2 and "not --case" in r.stderr
+
+
+@pytest.mark.parametrize("status", ["max_steps", "error", "refused"])
+def test_cli_refuses_a_run_that_is_not_submitted(tmp_path, status):
+    doc = json.loads((FIX / "joinable" / CASE / "agent_run.a1.json").read_text())
+    doc["status"] = status          # the diagnosis is still there: status alone must refuse it
+    p = tmp_path / "run.json"
+    p.write_text(json.dumps(doc))
+    r = _cli("--case", CASE, "--diagnosis", str(p), "--remove", "disk")
+    assert r.returncode == 2 and "not 'submitted'" in r.stderr
+
+
+def test_cli_prints_the_run_store_schema_version():
+    run = FIX / "joinable" / CASE / "agent_run.a1.json"
+    want = json.loads(run.read_text())["store_schema_version"]
+    r = _cli("--case", CASE, "--diagnosis", str(run), "--remove", "disk")
+    assert f"store_schema_version {want!r}" in r.stderr
+    if r.returncode in (0, 1):       # it ran (with or without the store): the report carries it too
+        assert json.loads(r.stdout)["input"]["store_schema_version"] == want
+
+
+# ---------------------------------------------------------------- Adhi's PR #25 review, point 3
+
+
+def test_temp_config_edit_touches_only_check5():
+    from opspilot.verifier.hidden_fault import point_check5_at
+    text = CONFIG_PATH.read_text()
+    pin = tomllib.loads(text)["check5"]["library_sha256"]
+    # a decoy table with its own `library =` line and the same hash string
+    decoy = f'\n[zz_decoy]\nlibrary = "keep-me.toml"\nnote = "{pin}"\n'
+    new = tomllib.loads(point_check5_at(text + decoy, "/tmp/lib.toml", "0" * 64))
+    assert new["check5"]["library"] == "/tmp/lib.toml" and new["check5"]["library_sha256"] == "0" * 64
+    assert new["zz_decoy"] == {"library": "keep-me.toml", "note": pin}
+    old = tomllib.loads(text + decoy)
+    for k in old:
+        if k != "check5":
+            assert new[k] == old[k], k
+    assert {k: v for k, v in new["check5"].items() if k not in ("library", "library_sha256")} == \
+           {k: v for k, v in old["check5"].items() if k not in ("library", "library_sha256")}
+
+
+def test_temp_config_edit_refuses_when_check5_lacks_a_key():
+    from opspilot.verifier.hidden_fault import point_check5_at
+    text = "\n".join(line for line in CONFIG_PATH.read_text().splitlines()
+                     if not line.startswith("library_sha256")) + "\n"
+    with pytest.raises(HiddenFaultError, match="no \\['library_sha256'\\] line"):
+        point_check5_at(text, "/tmp/lib.toml", "0" * 64)
