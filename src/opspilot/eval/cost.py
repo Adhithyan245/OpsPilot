@@ -9,8 +9,15 @@ Two things are computed here, from different sources:
   Per accepted diagnosis = everything the arm spent over all N, divided by |A|; undefined if |A| = 0.
 * `agent_spend` / `judge_spend`: the G1d/G1f figure, from the cost log. Cost per case = spend from log
   lines whose `run_id` has a saved run record with `repeat = 1`, divided by N (the number of cases in
-  the list, not the number submitted). Spend with no saved record (chiefly `cost_limit` runs, which the
-  runner does not save) and spend of saved repeats are reported separately and are not in that figure.
+  the list, not the number submitted). The spend is split four ways per model: *main* (attempt 1, repeat 1:
+  the sweep's runs, the only part in the G1d/G1f figure), *repeats* (attempt 1, repeat > 1), *unsaved*
+  (no saved record, chiefly sweep `cost_limit` runs, which the sweep does not save) and *retries* (saved
+  retry-loop attempts, attempt > 1, whatever their repeat; `SpendReport.retry_usd`). The last three are
+  reported separately and are never in the G1d/G1f figure. "No saved record at cost_limit" is true of
+  **sweep runs only**, which are all that G1d and G1f use: the retry loop saves its attempts 2 and up even
+  at cost_limit (R3(c) needs them), so their spend is in *retries*, not *unsaved*. When retry records are
+  passed, load the cost log the retry loop wrote to (the sweep's own `<sweep>/cost_log.jsonl`), so retry
+  spend sits next to its first pass.
   `CostLog.summary()["cost_per_case_usd"]` is never used.
 
 The harness stops (CostError) on an unpriced call, on a saved run with no cost, and on a saved run
@@ -125,28 +132,34 @@ class SpendReport:
     role: str
     model_key: str                  # the model whose runs these are (the judge model for role 'judge')
     n_cases: int                    # N
-    main_usd: float                 # lines joined to a saved record with repeat = 1 (the G1d figure)
+    main_usd: float                 # lines joined to a saved record with attempt = 1 and repeat = 1 (the G1d figure)
     main_entries: int
     cost_per_case: float            # main_usd / N
-    repeats_usd: float              # lines joined to a saved record with repeat > 1
+    repeats_usd: float              # lines of saved attempt-1 records with repeat > 1
     repeats_entries: int
-    unsaved_usd: float              # lines with no saved record (chiefly cost_limit runs)
+    unsaved_usd: float              # lines with no saved record (chiefly sweep cost_limit runs)
     unsaved_entries: int
+    retry_usd: float = 0.0          # lines of saved retry-loop attempts (attempt > 1), whatever their repeat
+    retry_entries: int = 0
 
     @property
     def total_usd(self) -> float:
-        return self.main_usd + self.repeats_usd + self.unsaved_usd
+        return self.main_usd + self.repeats_usd + self.unsaved_usd + self.retry_usd
 
 
-def _spend_reports(role: str, entries: list[CostEntry], saved: Mapping[str, tuple[str, int]], n: int
+def _spend_reports(role: str, entries: list[CostEntry], saved: Mapping[str, tuple[str, int, int]], n: int
                    ) -> list[SpendReport]:
-    parts: dict[str, dict[str, list[float]]] = defaultdict(lambda: {"main": [], "repeats": [], "unsaved": []})
-    for model_key, _ in saved.values():
+    """Four-way split per model: *retries* (a saved attempt > 1, whatever its repeat), then *main*
+    (attempt 1, repeat 1), *repeats* (attempt 1, repeat > 1), and *unsaved* (no saved record)."""
+    parts: dict[str, dict[str, list[float]]] = defaultdict(
+        lambda: {"main": [], "repeats": [], "unsaved": [], "retries": []})
+    for model_key, _, _ in saved.values():
         parts[model_key]
     for e in entries:
         if e.run_id in saved:
-            model_key, repeat = saved[e.run_id]
-            parts[model_key]["main" if repeat == 1 else "repeats"].append(e.cost_usd)
+            model_key, repeat, attempt = saved[e.run_id]
+            kind = "retries" if attempt > 1 else ("main" if repeat == 1 else "repeats")
+            parts[model_key][kind].append(e.cost_usd)
         else:
             parts[e.model_key]["unsaved"].append(e.cost_usd)
     out = []
@@ -155,12 +168,17 @@ def _spend_reports(role: str, entries: list[CostEntry], saved: Mapping[str, tupl
         main = math.fsum(p["main"])
         out.append(SpendReport(role, model_key, n, main, len(p["main"]), main / n,
                                math.fsum(p["repeats"]), len(p["repeats"]),
-                               math.fsum(p["unsaved"]), len(p["unsaved"])))
+                               math.fsum(p["unsaved"]), len(p["unsaved"]),
+                               math.fsum(p["retries"]), len(p["retries"])))
     return out
 
 
 def agent_spend(entries: Iterable[CostEntry], runs: list[AgentRun], case_ids: Iterable[str]) -> list[SpendReport]:
-    """The G1d/G1f spend per agent model_key from the agent cost log (role 'agent')."""
+    """The G1d/G1f spend per agent model_key from the agent cost log (role 'agent').
+
+    `main_usd` counts only attempt-1, repeat-1 runs (the sweep's); spend on retry-loop attempts
+    (attempt > 1) is reported separately as `retry_usd` and is never in `main_usd`, the G1d/G1f cost
+    per case, or the repeats and unsaved parts."""
     cases = set(case_ids)
     log = [e for e in entries if e.role == "agent"]
     _check_priced(log)
@@ -168,13 +186,15 @@ def agent_spend(entries: Iterable[CostEntry], runs: list[AgentRun], case_ids: It
         if r.case_id not in cases:
             raise JoinError(f"{r.source}: case {r.case_id!r} is not in the split being evaluated.")
     _check_agreement(log, {r.run_id: (r.model_key, r.case_id, r.cost_usd) for r in runs})
-    return _spend_reports("agent", log, {r.run_id: (r.model_key, r.repeat) for r in runs}, len(cases))
+    return _spend_reports("agent", log, {r.run_id: (r.model_key, r.repeat, r.attempt) for r in runs},
+                          len(cases))
 
 
 def judge_spend(entries: Iterable[CostEntry], judge_costs: Mapping[tuple[str, str], JudgeCost],
                 runs: list[AgentRun], case_ids: Iterable[str]) -> list[SpendReport]:
     """Judge spend per judge model_key from the judge cost log (role 'judge'), for RQ3. Not part of
-    G1d or G1f. A judge run counts as 'repeat 1' when the diagnosis it judged is repeat 1."""
+    G1d or G1f. A judge run counts as 'repeat 1' when the diagnosis it judged is repeat 1, and as a
+    retry (`retry_usd`) when that diagnosis is a retry-loop attempt (attempt > 1)."""
     by_run = {r.run_id: r for r in runs}
     log = [e for e in entries if e.role == "judge"]
     _check_priced(log)
@@ -183,7 +203,7 @@ def judge_spend(entries: Iterable[CostEntry], judge_costs: Mapping[tuple[str, st
         judged = by_run.get(jc.judged_run_id)
         if judged is None:
             raise JoinError(f"{jc.source}: judged_run_id {jc.judged_run_id!r} matches no agent run.")
-        saved[jc.run_id] = (jc.judge_model_key, judged.repeat)
+        saved[jc.run_id] = (jc.judge_model_key, judged.repeat, judged.attempt)
     _check_agreement(log, {jc.run_id: (jc.judge_model_key, None, jc.cost_usd) for jc in judge_costs.values()})
     return _spend_reports("judge", log, saved, len(set(case_ids)))
 

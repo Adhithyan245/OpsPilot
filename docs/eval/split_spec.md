@@ -125,6 +125,7 @@ once-only test run.
   test split, before M2.
 - A split case with no label row stops the harness (`metrics.md` §2). It is never dropped.
 - Group is the unit of the primary bootstrap (`metrics.md` §7).
+- **The valid-services metadata file and the test set.** Pavani's `valid_services` view (store v1.3.0) uses a committed metadata file that was computed once from all 360 cases, test cases included, from telemetry presence only: whether an entity appears as a pod, a log source or a span service. It uses no labels. This is not test-set leakage, because that telemetry is model input at test time too: the agent and the rankers see it for every test case, and nothing in the file says which service is the root cause. It does not touch the sealed labels or `splits/test.csv`, and it does not change the split or its hash.
 - Any change to the seed, the dev fraction, the key or the files changes the sealed hash and so needs
   team agreement and a new sign-off. The split is not regenerated to improve a result.
 
@@ -137,9 +138,9 @@ once-only test run.
 | ~~Align `metrics.md` §1 and §7 with the group key above~~ (done) | Sonika |
 | Whether the Stage 3 hash re-check (§5) is adopted | team |
 
-## 8. Reserved re-measurement groups (D4)
+## 8. Reserved re-measurement groups (D6)
 
-Status: **agreed by all four on PR #22; drawn 2026-11-12** (`docs/eval/sync_agenda.md`, "Proposal for D4"):
+Status: **recorded as D6 in `docs/DECISIONS.md`; agreed on PR #22; drawn 2026-11-12** (proposal: `docs/eval/sync_agenda.md`, "Proposal for D4"). The RE3-only pool for the 4 extra groups (step 3) is **pending explicit team confirmation on PR #33**:
 10 groups, 32 cases, SHA-256 recorded as `reserved.sha256` in `configs/eval.toml`. The same run drew the pilot
 list `splits/pilot_cases.json` (below). Dev data only: the draw reads
 `labels/dev_labels.csv`, `splits/dev.csv` and `splits/dev_sweep60.csv` through the harness guards, which
@@ -172,9 +173,14 @@ Pilot list (same script, drawn after the reserved set): `splits/pilot_cases.json
 first-pass diagnoses, so it lists only cases that are in `splits/dev_sweep60.csv`. Whole dev groups are taken from
 the groups that have a case in the sweep and no case in the reserved set, ranked like the reserved draw but with
 `pilot.seed` (`20261115`), added in rank order until at least `pilot.min_cases` (30) sweep cases are held; each
-chosen group contributes only its sweep cases. Result: 22 groups, 32 cases. Pilot and reserved are disjoint by
+chosen group contributes only its sweep cases, so the pilot is **22 groups (sweep cases only)**, not whole groups. The
+stopping rule (add groups until at least 30 cases) is why it holds 32 cases and not 30. Result: 22 groups, 32 cases. Pilot and reserved are disjoint by
 group. Its hash is `pilot.sha256`. A first pilot draw listed every dev case of the chosen groups, so it included
-cases with no sweep diagnosis; it was replaced (`--pilot-only`, reserved file unchanged) before any use or results.
+cases with no sweep diagnosis; it was replaced once (`--pilot-only`, reserved file unchanged) before any use or results.
+`pilot.seed` was chosen on 2026-11-12 and first committed together with the draw result (commit 164e04f), not before it.
+
+`re2-tt-004`'s group (`re2-tt-019`, `re2-tt-060`) is in the pilot. That is deliberate and fine: the pilot tunes
+nothing, and `re2-tt-004` itself is not in the sweep, so it is not in the pilot.
 
 Rules once the file exists:
 

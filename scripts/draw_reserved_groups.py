@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None, sealed: SealedPaths | None = None) -> in
               f"groups in the sweep; {len(ids)} cases in all")
         for line in counts({"outside the sweep": outside, "drawn": drawn, "reserved": outside + drawn}):
             print(line)
-        print(f"pilot: seed {pilot_seed} (pilot.seed); {len(pilot)} whole group(s), {len(pilot_ids)} sweep cases "
+        print(f"pilot: seed {pilot_seed} (pilot.seed); {len(pilot)} group(s) (sweep cases only), {len(pilot_ids)} cases "
               f"(at least {pilot_min}, pilot.min_cases); disjoint from the reserved set by group")
         for line in counts({"pilot": pilot}):
             print(line)

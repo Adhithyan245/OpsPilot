@@ -6,11 +6,12 @@
 # Nothing here is a result.
 
 [store]
-# docs/data/STORE_SCHEMA.md (title: "evidence store schema (v1.2.0)"), docs/data/store_fingerprint.json
-# and Pavani's commit 40c6406. The harness derives valid_services from cases.services, which only means
-# "no network_group entities" from v1.1.0 on, so it refuses any case whose cases.schema_version differs.
-# v1.2.0 only adds simple_metric rows to `baselines`; cases.services, dataset and the network_group
-# rule are unchanged from v1.1.0 (her commit message and the code diff), so nothing the harness reads moved.
+# docs/data/STORE_SCHEMA.md (title: "evidence store schema (v1.3.0)"), docs/data/store_fingerprint.json
+# and Pavani's PR #20 (store v1.3.0, merged). The harness derives valid_services from cases.services, which
+# only means "no network_group entities" from v1.1.0 on, so it refuses any case whose cases.schema_version differs.
+# v1.2.0 only added simple_metric rows to `baselines`. v1.3.0 adds the `valid_services` view (STORE_SCHEMA.md);
+# cases.services, dataset and the network_group rule are unchanged. The harness now reads valid services from the
+# view (src/opspilot/eval/services.py) and still reads `cases` for schema_version, dataset and the missing-case check.
 # The same value is required of every agent and judge record's store_schema_version.
 schema_version = "1.3.0"
 
@@ -25,35 +26,39 @@ judge_order = "tier_first"
 
 [valid_services]
 # docs/eval/deviations.md D-7; docs/eval/metrics.md section 2.
-# valid_services(case) = cases.services (store v1.1.0, which already leaves out network_group
-# entities) minus the names listed here for the case's dataset.
+# valid_services(case) = the case's rows in the store's valid_services view (v1.3.0) minus the names
+# listed here for the case's dataset.
 #
-# Sonika's proposal, pending Pavani and team sign-off (D-7).
+# Sonika's proposal, team sign-off pending (D-7).
 # loadgenerator is a network_group entity in RE3 OB and SS only. In RE2 it is a real pod and stays
-# in cases.services, so it is excluded here. Left out of this list for now, and open for Pavani
-# (docs/eval/sync_agenda.md item 50): frontend-external, PassthroughCluster,
-# InboundPassthroughClusterIpv4, istio-init and the cross-system containers.
+# in cases.services, so it is excluded here. The other entities (frontend-external, PassthroughCluster,
+# InboundPassthroughClusterIpv4, istio-init, cross-system containers) are not in this list: Pavani's
+# per-system store rule is now the `valid_services` view in store v1.3.0 (PR #20, merged;
+# docs/eval/sync_agenda.md item 50). The harness now reads the view, so this list keeps only
+# loadgenerator, a separate judgment exclusion.
 exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 
 [reserved]
-# Decision D4 (docs/eval/sync_agenda.md, "Proposal for D4"; scripts/draw_reserved_groups.py). The seed of the draw of the extra reserved groups: fixed before any pilot results;
-# the value is arbitrary.
+# Decision D6 (docs/DECISIONS.md; proposal in docs/eval/sync_agenda.md; scripts/draw_reserved_groups.py). The seed of the draw of the
+# extra reserved groups: fixed before any pilot results; the value is arbitrary.
 seed = 20261114
-# D4 was agreed by all four on PR #22 (Adhi, Rohit, Pavani). SHA-256 of splits/reserved_remeasure.json, printed by
+# D6 was agreed on PR #22 by Adhi, Rohit and Pavani; the RE3-only pool for the 4 extra groups is pending explicit team
+# confirmation on PR #33. SHA-256 of splits/reserved_remeasure.json, printed by
 # scripts/draw_reserved_groups.py at the real run (2026-11-12): 10 groups, 32 cases. load_reserved_case_ids
 # refuses the file if its hash differs.
 sha256 = "286bd554f821e571ecabc9ff47a94ba89c85844ff6d7da12bbe8b19ca7fa8ddb"
 
 [pilot]
-# Decision D4 (agreed by all four on PR #22; docs/eval/sync_agenda.md, "Proposal for D4"). The seed of the draw of
-# the pilot list splits/pilot_cases.json (scripts/draw_reserved_groups.py): whole groups with a case in the sweep,
-# none of them reserved; only each group's cases that are in the sweep are listed. Fixed before any pilot results; the value is arbitrary.
+# Decision D6 (docs/DECISIONS.md; agreed on PR #22). The seed of the draw of the pilot list splits/pilot_cases.json
+# (scripts/draw_reserved_groups.py): 22 groups (sweep cases only): groups with a case in the sweep, none of them
+# reserved; only each group's cases that are in the sweep are listed. Fixed before any pilot results; the value is arbitrary.
 seed = 20261115
 # docs/eval/gate1_rules.md G1a: "30-case BARO-agreement pilot" (plan task 1.7); the request for this draw says "at
-# least 30 cases". Whole groups are added in seeded rank order until this many sweep cases are held.
+# least 30 cases". Groups are added in seeded rank order until at least this many sweep cases are held, so the last group can overshoot
+# (the pilot holds 32 cases, not 30).
 min_cases = 30
-# SHA-256 of splits/pilot_cases.json, printed by the same real run (D4, PR #22; redrawn with the sweep-only rule: 22 whole groups, 32 sweep cases). No
-# loader reads it yet; it is the recorded value to check the file against.
+# SHA-256 of splits/pilot_cases.json, printed by the same real run (D6, PR #22; redrawn once with the sweep-only rule: 22 groups (sweep cases only), 32 cases).
+# load_pilot_case_ids refuses the file if its hash differs.
 sha256 = "807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce"
 
 # Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:

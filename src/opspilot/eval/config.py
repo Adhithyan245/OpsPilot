@@ -26,11 +26,11 @@ KEY_SOURCES = {
     "bootstrap.percentile_interpolation": "docs/eval/metrics.md section 7",
     "bootstrap.max_undefined_fraction": "docs/eval/metrics.md section 7 [TBD: team]; sync_agenda.md item 17",
     "bootstrap.min_groups_for_cluster_ci": "docs/eval/metrics.md section 7 [TBD: team]",
-    "reserved.seed": "docs/eval/sync_agenda.md, proposal for D4 (scripts/draw_reserved_groups.py)",
-    "reserved.sha256": "docs/eval/sync_agenda.md, proposal for D4 (set when the draw is signed off)",
-    "pilot.seed": "docs/eval/sync_agenda.md, proposal for D4; PR #22 (scripts/draw_reserved_groups.py)",
+    "reserved.seed": "docs/DECISIONS.md D6 (scripts/draw_reserved_groups.py)",
+    "reserved.sha256": "docs/DECISIONS.md D6 (set: hash of splits/reserved_remeasure.json)",
+    "pilot.seed": "docs/DECISIONS.md D6; PR #22 (scripts/draw_reserved_groups.py)",
     "pilot.min_cases": "docs/eval/gate1_rules.md G1a (the 30-case BARO-agreement pilot, plan task 1.7)",
-    "pilot.sha256": "docs/eval/sync_agenda.md, proposal for D4 (set when the draw is made)",
+    "pilot.sha256": "docs/DECISIONS.md D6 (set: hash of splits/pilot_cases.json)",
     "chance.seed": "docs/eval/metrics.md section 7 [TBD: team]",
     "coverage.target": "docs/eval/metrics.md section 6 [TBD: team] (plan section 1, [NEEDS])",
     "coverage.match_tolerance": "docs/eval/metrics.md section 6 [TBD: team]",
@@ -128,7 +128,7 @@ class EvalConfig:
         return BootstrapSettings(b, seed, interp, float(frac), ming)
 
     def reserved_seed(self) -> int:
-        """The seed of the D4 draw of the extra reserved groups (scripts/draw_reserved_groups.py)."""
+        """The seed of the D6 draw of the extra reserved groups (scripts/draw_reserved_groups.py)."""
         v = self.require("reserved.seed")
         if isinstance(v, bool) or not isinstance(v, int):
             raise ConfigError(f"{self.source}: reserved.seed must be an integer, got {v!r}.")
