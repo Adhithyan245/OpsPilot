@@ -11,7 +11,7 @@ lead question or model and are ranked by nothing (§3, "Independent of the order
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..config import EvalConfig
 from .agreement_sets import AgreementSet
@@ -21,6 +21,7 @@ from .validity import BuiltSweep, Validity
 
 _EPS = 1e-12
 HOLDS, NOT_HOLD, APPLIES, NOT_YET = "holds", "does_not_hold", "applies", "not_yet_computable"
+PROPOSAL = "proposal"      # the outcome rests on a pending proposal value (Gate 1 is not signed off): not a decision
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,7 @@ class RuleResult:
     missing: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     tainted: bool = False                         # a failed validity check touches an input of this rule
+    proposal_outcome: str | None = None           # status="proposal": what the rule would give if the proposals were signed off
 
 
 @dataclass(frozen=True)
@@ -69,9 +71,11 @@ def _g1d(models: tuple[ModelMetrics, ...], config: EvalConfig, inputs: SweepInpu
     tainted = validity.tainted("cost")
     notes = ["Which number the rules compare (point estimate or CI bound) is [TBD: team] (§0): point estimates "
              "are used here and the intervals are shown in the model tables."]
-    if not inputs.manifest.get("roster_frozen", False):
-        notes.append("This sweep's roster is not frozen: only frozen-roster models are eligible (task 1.3), so the "
-                     "models below are not yet eligible.")
+    frozen = bool(inputs.manifest.get("roster_frozen", False))
+    if not frozen:
+        notes.append("This sweep's roster is not frozen: only frozen-roster models are eligible (task 1.3), so G1d, "
+                     "and G1b (whose best model is the G1d top model), are not yet computable. The would-be top and "
+                     "second models are shown as candidates only.")
     ac = {m.model_key: m.ac1.point for m in models}
     cost = {m.model_key: m.cost.cost_per_case.point for m in models}
     ins = {"ac1": ac, "cost_per_case_g1d": cost, "n_cases": len(inputs.cases)}
@@ -118,6 +122,16 @@ def _g1d(models: tuple[ModelMetrics, ...], config: EvalConfig, inputs: SweepInpu
     status = APPLIES if top is not None and not missing else NOT_YET
     says = (f"top model {top}" + (f", second model {second}" if second else
             ", no second model") if top else "no top model yet")
+    if not frozen:
+        # only frozen-roster models are eligible (task 1.3), so nothing is computable yet: the would-be models are
+        # shown as candidates, and nothing downstream (G1b's best model) may use them
+        ins.update({"top": None, "second": None, "candidate_top": top, "candidate_second": second})
+        missing.append("a frozen roster (task 1.3): manifest.roster_frozen is false, so no model of this sweep is "
+                       "eligible yet")
+        says = "nothing yet (not computable): the roster is not frozen"
+        return (RuleResult("G1d", "Main-study models (top model + cheapest model within delta)", NOT_YET, says, ins, thr,
+                           tuple(missing), tuple(notes), tainted),
+                {"status": NOT_YET, "top": None, "second": None})
     return (RuleResult("G1d", "Main-study models (top model + cheapest model within delta)", status, says, ins, thr,
                        tuple(missing), tuple(notes), tainted),
             {"status": status, "top": top, "second": second})
@@ -128,7 +142,8 @@ def _g1b(models, config, validity, top):
     tainted = validity.tainted("all")
     if top is None:
         return RuleResult("G1b", "Wrong-but-confident rate of the best model", NOT_YET, "nothing yet (not computable)", {}, thr,
-                          ("the G1d top model (G1b's best model is the G1d top model, §3 tier 3)",), (), tainted)
+                          ("the G1d top model (G1b's best model is the G1d top model, §3 tier 3), which needs a "
+                           "frozen roster and a computable G1d",), (), tainted)
     m = next(x for x in models if x.model_key == top)
     g = m.g1b
     ins = {"best_model": top, "tau": g.tau, "n_wrong_confident": g.n_wrong_confident, "n_submitted": g.n_submitted,
@@ -289,6 +304,15 @@ def _g1e(models, config, built, validity, inputs, reserved: ReservedInfo):
 
 # ---------------------------------------------------------------------------------------------------
 
+def _label_proposal(r: RuleResult) -> RuleResult:
+    """Without sign-off, a holds / does_not_hold / applies outcome that used a pending threshold is a proposal."""
+    if r.status in (HOLDS, NOT_HOLD, APPLIES) and any(v["value"] is not None for v in r.thresholds.values()):
+        return replace(r, status=PROPOSAL, proposal_outcome=r.status, tainted=True,
+                       says=f"PROPOSAL, not a decision (Gate 1 is not signed off). If the proposed thresholds were signed "
+                            f"off, the rule would give: {r.says}")
+    return r
+
+
 def evaluate_rules(inputs: SweepInputs, built: BuiltSweep, validity: Validity, metrics: SweepMetrics,
                    config: EvalConfig, *, pilot: AgreementSet | None = None, remeasure: AgreementSet | None = None,
                    pilot_model: str | None = None, reserved: ReservedInfo) -> RulesReport:
@@ -330,5 +354,11 @@ def evaluate_rules(inputs: SweepInputs, built: BuiltSweep, validity: Validity, m
         + "; ".join(c.title for c in validity.failed),
         {"checks": [{"id": c.id, "status": c.status, "title": c.title} for c in validity.checks]}, {}, (), (), False)
     results = (validity_result, g1a, g1b, g1d, g1f, _g1c(), g1e)
-    return RulesReport(results, lead, {"top": g1d_state.get("top"), "second": g1d_state.get("second"),
-                                       "status": g1d_state["status"]})
+    main = {"top": g1d_state.get("top"), "second": g1d_state.get("second"), "status": g1d_state["status"]}
+    if not validity.signed_off:
+        results = (results[0],) + tuple(_label_proposal(x) for x in results[1:])
+        lead = Lead(lead.value, True, "Gate 1 is not signed off, so every threshold is a proposal and this lead is a "
+                    "proposal, not a decision. " + lead.reason)
+        if main["status"] in (HOLDS, NOT_HOLD, APPLIES):
+            main = {**main, "status": PROPOSAL, "proposal_outcome": main["status"]}
+    return RulesReport(results, lead, main)

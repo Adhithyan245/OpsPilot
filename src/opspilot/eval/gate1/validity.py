@@ -7,6 +7,7 @@ non-submitted share and for the pilot size are `[TBD: team]`, so those are repor
 """
 from __future__ import annotations
 
+import datetime
 import re
 import tomllib
 from dataclasses import dataclass
@@ -40,6 +41,11 @@ class Validity:
     @property
     def failed(self) -> tuple[Check, ...]:
         return tuple(c for c in self.checks if c.status == "fail")
+
+    @property
+    def signed_off(self) -> bool:
+        """True only if the sign-off check ran and passed (a missing check counts as not signed off)."""
+        return any(c.id == "sign_off" and c.status == "pass" for c in self.checks)
 
     @property
     def valid_for_decisions(self) -> bool:
@@ -117,16 +123,26 @@ def _unpriced(entries, role: str) -> dict[str, int]:
 
 
 def sign_off_state(agent_toml: Path = AGENT_TOML) -> Check:
+    """Tier 0: Gate 1 is signed off with a real YYYY-MM-DD date (CLAUDE.md §7.2: rules and thresholds are written
+    and dated before Stage 1 runs). Without it every threshold is a proposal and the report is not valid for
+    decisions (it taints everything); the rules that use a proposal value are labelled "proposal"."""
     with open_text(agent_toml) as fh:
         g = tomllib.loads(fh.read()).get("gate1", {})
     date = g.get("signed_off_date", "")
     if not g.get("signed_off"):
-        return Check("sign_off", "Gate 1 sign-off", "info", "Not signed off: every threshold is a proposal.")
+        return Check("sign_off", "Gate 1 sign-off", "fail",
+                     "Not signed off (configs/agent.toml [gate1] signed_off is not true): every threshold is a "
+                     "proposal, so no rule outcome is a decision.", ("all",))
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(date)):
-        return Check("sign_off", "Gate 1 sign-off", "info", f"Signed off on {date}.")
-    return Check("sign_off", "Gate 1 sign-off", "info",
-                 f"signed_off is true but the date is {date!r}, not YYYY-MM-DD: the thresholds are proposals "
-                 "pending the team's agreement.")
+        try:
+            datetime.date.fromisoformat(str(date))
+        except ValueError:
+            pass
+        else:
+            return Check("sign_off", "Gate 1 sign-off", "pass", f"Signed off on {date}.")
+    return Check("sign_off", "Gate 1 sign-off", "fail",
+                 f"signed_off is true but signed_off_date is {date!r}, not a real YYYY-MM-DD date: the thresholds are "
+                 "proposals pending the team's agreement.", ("all",))
 
 
 def run_validity(inputs: SweepInputs, built: BuiltSweep, config: EvalConfig, *,

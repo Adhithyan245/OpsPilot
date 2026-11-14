@@ -173,16 +173,26 @@ def load_sweep_inputs(sweep_dir, *, cases_file, labels_file, judge_dir=None, cos
                        tuple(verdict_records), tuple(ranker_records), tuple(sorted(files, key=lambda t: t[0])))
 
 
-def load_agreement_set(label: str, verdicts_dir, cases_file, *, sweep_cases, sealed: SealedPaths | None = None
-                       ) -> AgreementSetInputs:
+def load_agreement_set(label: str, verdicts_dir, cases_file=None, *, sweep_cases, sealed: SealedPaths | None = None,
+                       case_ids=None, cases_source=None) -> AgreementSetInputs:
     """A G1a set (pilot or re-measurement): its case list and the OpsPilot + BARO-filter verdict records.
-    The cases must be dev cases and must all be sweep cases (the diagnoses come from the sweep)."""
-    cases = tuple(load_split(cases_file, sealed=sealed))
+    The case list is a CSV with a case_id column (`cases_file`), or `case_ids` already loaded and verified by the
+    caller (the pilot: `reserved.load_pilot_case_ids`, hash-checked; `cases_source` is then the file to hash into the
+    report's provenance). The cases must be dev cases and must all be sweep cases (the diagnoses come from the sweep)."""
+    if case_ids is not None:
+        cases, cases_file = tuple(sorted(case_ids)), cases_source
+    else:
+        cases = tuple(load_split(cases_file, sealed=sealed))
     outside = sorted(set(cases) - set(sweep_cases))
     if outside:
         raise JoinError(f"{label}: {len(outside)} case(s) are not in the sweep list, so there is no diagnosis to "
                         f"verify for them (e.g. {outside[:3]}).")
     records = load_records(assert_not_sealed(verdicts_dir, sealed=sealed), sealed=sealed)
+    no_case = [r.source for r in records if not isinstance(r.data.get("case_id"), str)]
+    if no_case:
+        raise RecordError(f"{label}: {len(no_case)} record(s) under {verdicts_dir} have no case_id (e.g. {no_case[0]}): "
+                          "point --{label}-verdicts at the folder of one model's verdict records, not at a root with "
+                          "other files.".replace("{label}", label))
     assert_dev_cases([r.data["case_id"] for r in records])
     files = [(f"{label}/cases", Path(cases_file))] + [
         (f"{label}/{_rel(r.source, Path(verdicts_dir))}", Path(r.source)) for r in records]

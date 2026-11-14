@@ -41,7 +41,7 @@ def file_hashes(files) -> dict[str, str]:
 
 
 def provenance(inputs: SweepInputs, config: EvalConfig, validity: Validity, extra_files=(), commit: str | None = None,
-               config_path=None) -> dict:
+               config_path=None, store_cases_schema_versions=None) -> dict:
     files = list(inputs.input_files) + list(extra_files)
     if config_path is not None:
         files.append(("config/eval.toml", config_path))
@@ -49,6 +49,8 @@ def provenance(inputs: SweepInputs, config: EvalConfig, validity: Validity, extr
         "tool": "python -m opspilot.eval.gate1_report", "report_schema": REPORT_SCHEMA,
         "git_commit": git_commit() if commit is None else commit,
         "config": config.data, "store_schema_version": config.store_schema_version(),
+        # `cases.schema_version` read from the store that was actually opened (--store), beside the config value
+        "store_cases_schema_versions": None if store_cases_schema_versions is None else sorted(store_cases_schema_versions),
         "manifest": inputs.manifest, "summary": inputs.summary,
         "n_cases": len(inputs.cases), "models": list(inputs.model_keys), "judge_models": list(inputs.judge_keys),
         "input_files": file_hashes(files),
@@ -137,7 +139,8 @@ def render_markdown(prov: dict, validity: Validity, metrics: SweepMetrics, rules
     L += [f"Generated from `{prov['report_schema']}` inputs at commit `{prov['git_commit']}`. {sign}",
           "This report states what the rules give. It takes no decision (the team does, at the Gate 1 meeting).",
           f"Every threshold is read from `configs/eval.toml`; a threshold that is unset says so. Store schema version "
-          f"{prov['store_schema_version']}; {prov['n_cases']} cases; models {prov['models']}; judges {prov['judge_models']}.",
+          f"{prov['store_schema_version']} (config); `cases.schema_version` in the store opened: "
+          f"{prov.get('store_cases_schema_versions')}; {prov['n_cases']} cases; models {prov['models']}; judges {prov['judge_models']}.",
           f"Intervals are 95% cluster-bootstrap (groups of dataset × system × service × fault type), B = "
           f"{metrics.bootstrap['n_resamples']}, seed {metrics.bootstrap['seed']}, {metrics.bootstrap['n_groups']} groups"
           + ("" if metrics.bootstrap["cluster_ci_reported"] else " (too few for an interval: point estimates only)") + ".", ""]
@@ -207,7 +210,9 @@ def render_markdown(prov: dict, validity: Validity, metrics: SweepMetrics, rules
                     [(r.arm, r.variant or "—", r.status_counts, c(r.ac1), c(r.ac3), c(r.coverage)) for r in metrics.rankers])
 
     L += ["## 3. The rules, in the §3 precedence order", "",
-          "Status is one of holds, does_not_hold, applies (a rule that says \"always\"), or not_yet_computable. "
+          "Status is one of holds, does_not_hold, applies (a rule that says \"always\"), or not_yet_computable; "
+          "`proposal` replaces holds / does_not_hold / applies while Gate 1 is not signed off, because the outcome then "
+          "rests on a pending proposal value (the would-be outcome is given in the text). "
           "\"the rules give\" is what the rule says; it is not a decision.", ""]
     for r in rules.results:
         lead_in = "Result" if r.rule == "Tier 0/1" else "The rules give"

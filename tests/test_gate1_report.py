@@ -5,9 +5,11 @@ import json
 
 import pytest
 
-from .gate1_helpers import CASES, make_store, make_sweep, write_agent_toml, write_config, write_verdicts
+from .gate1_helpers import CASES, make_store, make_sweep, write_agent_toml, write_config, write_observed_services, write_verdicts
+from opspilot.ingest import config as ingest_config
+from opspilot.ingest.config import SCHEMA_VERSION
 from opspilot.eval import io
-from opspilot.eval.errors import SealedAccessError
+from opspilot.eval.errors import RecordError, ReservedFileError, SealedAccessError
 from opspilot.eval.gate1.inputs import SweepLayoutError
 from opspilot.eval.gate1_report import OUT_FILES, main, run_report
 from opspilot.eval.guards import SealedPaths
@@ -17,8 +19,10 @@ NOW = "2026-01-01T00:00:00+00:00"
 
 
 @pytest.fixture(autouse=True)
-def dev(monkeypatch):
+def dev(monkeypatch, tmp_path):
     monkeypatch.setattr(io, "dev_case_ids", lambda: frozenset(CASES))
+    # the store's valid_services view (v1.3.0) reads fixture metadata, never docs/data/observed_services.json
+    monkeypatch.setattr(ingest_config, "OBSERVED_SERVICES", write_observed_services(tmp_path / "observed_services.json"))
 
 
 class Env:
@@ -26,7 +30,7 @@ class Env:
         self.root = root
         self.sw = make_sweep(root, **sweep_kw)
         self.store = make_store(root)
-        self.agent_toml = write_agent_toml(root / "agent.toml")
+        self.agent_toml = write_agent_toml(root / "agent.toml", signed_off=True, date="2026-01-02")
         self.config = write_config(root / "eval.toml")
         self.n = 0
 
@@ -109,7 +113,8 @@ def test_json_has_provenance_and_round_trips(env):
     from opspilot.eval.gate1.render import dumps_json
     assert dumps_json(rep) == text                                    # a stable round trip
     prov = rep["provenance"]
-    assert prov["git_commit"] == "test-commit" and prov["store_schema_version"] == "1.2.0"
+    assert prov["git_commit"] == "test-commit" and prov["store_schema_version"] == SCHEMA_VERSION
+    assert prov["store_cases_schema_versions"] == [SCHEMA_VERSION]       # from the store actually opened
     assert prov["config"]["gate1"]["tau"] == 0.8 and prov["config"]["bootstrap"]["seed"] == 1
     assert prov["manifest"]["kind"] == "agent_sweep" and prov["n_cases"] == 6 and prov["models"] == ["m1", "m2"]
     hashes = prov["input_files"]
@@ -165,6 +170,12 @@ def pilot_files(env, both_agree: bool, name="pilot"):
     folder = env.root / f"{name}_verdicts"
     runs = {c: env.sw.runs["m2", c] for c in CASES}
     write_verdicts(folder, runs, spec)
+    if name == "pilot":      # the pilot list is a JSON array, hash-checked against [pilot] sha256 in the config (D6)
+        cases = env.root / "pilot_cases.json"
+        cases.write_text(json.dumps(list(CASES)))
+        env.config = write_config(env.root / "eval.toml",
+                                  pilot={"sha256": hashlib.sha256(cases.read_bytes()).hexdigest()})
+        return folder, cases
     cases = env.root / f"{name}_cases.csv"
     cases.write_text("case_id\n" + "".join(f"{c}\n" for c in CASES))
     return folder, cases
@@ -224,7 +235,7 @@ def test_pilot_verdicts_that_do_not_cover_the_pilot_make_g1a_not_computable(env)
 
 def test_the_pilot_model_must_be_named_and_a_sweep_model(env):
     folder, cases = pilot_files(env, both_agree=True)
-    with pytest.raises(SweepLayoutError, match="needs --pilot-cases and --pilot-model"):
+    with pytest.raises(SweepLayoutError, match="needs --pilot-model"):
         env.go(pilot_verdicts=folder)
     with pytest.raises(SweepLayoutError, match="not a model of this sweep"):
         env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m9")
@@ -349,3 +360,127 @@ def test_the_cli_writes_the_files_and_returns_the_exit_codes(env, capsys):
                  "--cases", str(env.sw.cases_csv), "--labels", str(env.sw.labels_csv), "--config", str(env.config),
                  "--store", str(env.store)]) == 2
     assert "REFUSED: SealedAccessError" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- sign-off: proposals are not decisions (Adhi's point 2)
+
+DECIDED = {"holds", "does_not_hold", "applies"}
+
+
+@pytest.mark.parametrize("signed, date", [(False, ""), (True, "PENDING")])
+def test_without_a_dated_sign_off_the_report_is_not_valid_and_rules_are_proposals(env, signed, date):
+    folder = sweep_verdicts(env)
+    toml = write_agent_toml(env.root / "unsigned.toml", signed_off=signed, date=date)
+    code, out = env.go(agent_toml=toml, sweep_verdicts=folder)
+    rep = env.report(out)
+    assert code == 1 and rep["valid_for_decisions"] is False
+    assert any(c["id"] == "sign_off" and c["status"] == "fail" for c in rep["validity"]["checks"])
+    by = {r["rule"]: r for r in rep["rules"]}
+    assert by["Tier 0/1"]["status"] == "does_not_hold" and "NOT VALID FOR DECISIONS" in by["Tier 0/1"]["says"]
+    # every rule that used a proposal value says "proposal", with the would-be outcome kept apart
+    assert by["G1d"]["status"] == "proposal" and by["G1d"]["proposal_outcome"] == "applies"
+    assert by["G1b"]["status"] == "proposal" and by["G1b"]["proposal_outcome"] in DECIDED
+    assert by["G1e"]["status"] == "proposal" and by["G1e"]["proposal_outcome"] == "applies"
+    assert all(by[k]["tainted"] for k in ("G1b", "G1d", "G1e"))
+    assert all(r["status"] not in DECIDED for r in rep["rules"] if r["rule"] != "Tier 0/1")
+    assert rep["main_study_models"]["status"] == "proposal" and rep["lead_question"]["provisional"] is True
+    assert "proposal, not a decision" in rep["lead_question"]["reason"]
+    md = (out / "gate1_report.md").read_text()
+    assert md.startswith("# Gate 1 report\n\n> **NOT VALID FOR DECISIONS.**") and "Gate 1 sign-off" in md
+    assert "**proposal**" in md and "PROPOSAL, not a decision" in md and "**applies**" not in md
+
+
+def test_a_dated_sign_off_leaves_the_rules_as_computed(env):
+    code, out = env.go(sweep_verdicts=sweep_verdicts(env))
+    rep = env.report(out)
+    assert code == 0 and rep["valid_for_decisions"] is True
+    by = {r["rule"]: r for r in rep["rules"]}
+    assert by["G1d"]["status"] == "applies" and by["G1e"]["status"] == "applies"
+    assert all(r["proposal_outcome"] is None for r in rep["rules"])
+
+
+def test_a_rule_with_no_proposal_value_behind_it_is_not_relabelled(env):
+    toml = write_agent_toml(env.root / "unsigned.toml")
+    _, out = env.go(agent_toml=toml)                       # no verdicts: G1e needs them, G1c needs the coding scheme
+    by = {r["rule"]: r for r in env.report(out)["rules"]}
+    assert by["G1c"]["status"] == "not_yet_computable" and by["G1e"]["status"] == "not_yet_computable"
+
+
+# ---------------------------------------------------------------- an unfrozen roster (Adhi's point 3)
+
+def test_an_unfrozen_roster_makes_g1d_and_g1b_not_yet_computable(tmp_path):
+    env = Env(tmp_path, roster_frozen=False)
+    code, out = env.go()
+    rep = env.report(out)
+    by = {r["rule"]: r for r in rep["rules"]}
+    g1d, g1b = by["G1d"], by["G1b"]
+    assert code == 0 and g1d["status"] == "not_yet_computable" and "roster is not frozen" in g1d["says"]
+    assert any("frozen roster" in m for m in g1d["missing"])
+    # the would-be models are candidates only; nothing downstream may use them
+    assert g1d["inputs"]["top"] is None and g1d["inputs"]["second"] is None
+    assert g1d["inputs"]["candidate_top"] == "m2"
+    assert g1b["status"] == "not_yet_computable" and any("frozen roster" in m for m in g1b["missing"])
+    assert rep["main_study_models"] == {"top": None, "second": None, "status": "not_yet_computable"}
+    md = (out / "gate1_report.md").read_text()
+    assert "### G1d: Main-study models (top model + cheapest model within delta): **not_yet_computable**" in md
+    assert "### G1b: Wrong-but-confident rate of the best model: **not_yet_computable**" in md
+
+
+def test_a_frozen_roster_still_gives_the_g1d_models(env):
+    by = {r["rule"]: r for r in env.report(env.go()[1])["rules"]}
+    assert by["G1d"]["status"] == "applies" and by["G1d"]["inputs"]["top"] == "m2"
+    assert by["G1b"]["status"] in ("holds", "does_not_hold")
+
+
+# ---------------------------------------------------------------- the pilot list: JSON, hash-checked, fail closed
+
+def test_the_pilot_list_is_read_through_the_hash_checked_loader(env):
+    folder, cases = pilot_files(env, both_agree=True)
+    cases.write_text(json.dumps(list(CASES)[:-1]))          # changed after its hash was recorded in the config
+    with pytest.raises(ReservedFileError, match="changed after it was recorded"):
+        env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m2")
+
+
+def test_a_csv_is_not_accepted_as_the_pilot_list(env):
+    folder, _ = pilot_files(env, both_agree=True)
+    csv_list = env.root / "pilot.csv"
+    csv_list.write_text("case_id\n" + "".join(f"{c}\n" for c in CASES))
+    with pytest.raises(ReservedFileError):                  # its hash is not [pilot] sha256
+        env.go(pilot_verdicts=folder, pilot_cases=csv_list, pilot_model="m2")
+
+
+def test_the_pilot_list_defaults_to_splits_pilot_cases_json(env, monkeypatch):
+    from opspilot.eval import gate1_report
+    folder, cases = pilot_files(env, both_agree=True)
+    monkeypatch.setattr(gate1_report, "PILOT_FILE", cases)
+    code, out = env.go(pilot_verdicts=folder, pilot_model="m2")          # no pilot_cases given
+    rep = env.report(out)
+    assert code == 0 and rule(rep, "G1a")["inputs"]["pilot_cases"] == 6
+    assert any(k.startswith("pilot/cases") for k in rep["provenance"]["input_files"])
+
+
+def test_a_missing_pilot_file_fails_closed(env, monkeypatch):
+    from opspilot.eval import gate1_report
+    folder, _ = pilot_files(env, both_agree=True)
+    monkeypatch.setattr(gate1_report, "PILOT_FILE", env.root / "nope.json")
+    with pytest.raises(ReservedFileError, match="fail closed"):
+        env.go(pilot_verdicts=folder, pilot_model="m2")
+
+
+def test_the_g1a_set_keeps_only_the_pilot_models_verdicts(env):
+    """A pilot folder holding another model's verdict records must not raise JoinError (Rohit's #30 note)."""
+    folder, cases = pilot_files(env, both_agree=True)
+    m1 = {c: r for (m, c), r in env.sw.runs.items() if m == "m1" and r.data["status"] == "submitted"}
+    spec = {c: {"opspilot": ("reject", 0), "baro_filter": ("accept", 1)} for c in m1}   # would change G1a if counted
+    write_verdicts(folder / "m1", m1, spec)
+    code, out = env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m2")
+    ins = rule(env.report(out), "G1a")["inputs"]
+    assert code == 0 and (ins["n_submitted"], ins["n_agree"], ins["rate"]) == (6, 6, 1.0)
+
+
+def test_a_folder_that_is_not_verdict_records_is_refused_cleanly(env):
+    folder, cases = pilot_files(env, both_agree=True)
+    from .gate1_helpers import _write
+    _write(folder / "stray.json", {"record_type": "agent_run", "model_key": "m2"})
+    with pytest.raises(RecordError, match="no case_id"):
+        env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m2")

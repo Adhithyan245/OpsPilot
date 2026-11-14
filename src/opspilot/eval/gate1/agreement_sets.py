@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 
+from .. import adapters as ad
 from ..agreement import Agreement, g1a_agreement
 from ..bootstrap import MetricKey, bootstrap_metrics
 from ..build import build_run_table
@@ -37,8 +38,11 @@ def compute_agreement_set(aset: AgreementSetInputs, inputs: SweepInputs, model_k
     in_set = set(cases)
     records = [r for r in inputs.agent_records
                if r.data.get("model_key") == model_key and r.data.get("case_id") in in_set]
+    # keep only the verdict records on this model's diagnoses: a folder may hold several models' records
+    run_ids = {r.run_id for r in ad.parse_agent_runs(records)}
+    verdicts = [v for v in aset.verdict_records if v.data.get("diagnosis", {}).get("run_id") in run_ids]
     try:
-        built = build_run_table(cases, records, config, verdict_records=aset.verdict_records,
+        built = build_run_table(cases, records, config, verdict_records=verdicts,
                                 verifier_arms=("opspilot", "baro_filter"))
     except MissingRecordError as e:
         return AgreementSet(aset.label, model_key, len(cases), None, None, str(e))

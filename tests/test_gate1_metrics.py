@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from .gate1_helpers import CASES, JUDGE_COST, make_sweep
+from .gate1_helpers import CASES, JUDGE_COST, make_sweep, write_agent_toml
+from opspilot.ingest.config import SCHEMA_VERSION
 from opspilot.eval import io
 from opspilot.eval.config import EvalConfig
 from opspilot.eval.errors import ConfigUnsetError
@@ -14,7 +15,7 @@ from opspilot.eval.gate1.validity import build_sweep, run_validity
 from opspilot.eval.guards import SealedPaths
 
 A = pytest.approx
-CFG = {"store": {"schema_version": "1.2.0"}, "ranking": {"judge_order": "tier_first"}, "coverage": {"target": 0.5},
+CFG = {"store": {"schema_version": SCHEMA_VERSION}, "ranking": {"judge_order": "tier_first"}, "coverage": {"target": 0.5},
        "gate1": {"tau": 0.8},
        "bootstrap": {"n_resamples": 200, "seed": 1, "percentile_interpolation": "linear",
                      "max_undefined_fraction": 1.0, "min_groups_for_cluster_ci": 3}}
@@ -33,8 +34,7 @@ def run(tmp_path, mutate=None, cfg=CFG, **sweep_kw):
     config = EvalConfig(cfg, "test-config")
     inputs = load_sweep_inputs(sw.sweep, cases_file=sw.cases_csv, labels_file=sw.labels_csv, sealed=SealedPaths(sw.root))
     built = build_sweep(inputs, config)
-    agent_toml = tmp_path / "agent.toml"
-    agent_toml.write_text("[gate1]\nsigned_off = false\n")
+    agent_toml = write_agent_toml(tmp_path / "agent.toml", signed_off=True, date="2026-01-02")
     validity = run_validity(inputs, built, config, agent_toml=agent_toml)
     return compute_sweep_metrics(inputs, built, VALID, config, validity), validity
 

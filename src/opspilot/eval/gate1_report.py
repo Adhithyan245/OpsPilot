@@ -2,7 +2,7 @@
 
     python -m opspilot.eval.gate1_report --sweep data/runs/<sweep_id> --out reports/gate1 \\
         [--judge-dir DIR] [--cost-log F] [--judge-cost-log F] [--ranker-dir DIR] [--sweep-verdicts DIR] \\
-        [--pilot-verdicts DIR --pilot-cases CSV --pilot-model KEY] [--remeasure-verdicts DIR --remeasure-cases CSV] \\
+        [--pilot-verdicts DIR [--pilot-cases splits/pilot_cases.json] --pilot-model KEY] [--remeasure-verdicts DIR --remeasure-cases CSV] \\
         [--cases splits/dev_sweep60.csv] [--labels labels/dev_labels.csv] [--config configs/eval.toml] [--store data/store]
 
 Writes `gate1_report.md`, `gate1_report.json` and `gate1_decision_record.draft.md` into `--out`. Dev data only:
@@ -26,6 +26,7 @@ from .gate1.render import (dumps_json, provenance, render_decision_record, rende
 from .gate1.rules import evaluate_rules
 from .gate1.validity import AGENT_TOML, build_sweep, run_validity
 from .guards import PROJECT_ROOT, SealedPaths
+from .reserved import PILOT_FILE, load_pilot_case_ids
 from .io import DEV_LABELS
 from .services import valid_services_by_case
 
@@ -39,12 +40,12 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
                store=None, con=None, agent_toml=AGENT_TOML, reserved_file=None, sealed: SealedPaths | None = None,
                commit: str | None = None, now: str | None = None, config_archive_dir=None) -> int:
     out_dir = check_output_dir(out, sealed)
-    if pilot_verdicts is not None and (pilot_cases is None or pilot_model is None):
-        raise SweepLayoutError("--pilot-verdicts needs --pilot-cases and --pilot-model (whose diagnoses the pilot "
-                               "uses is [TBD: team], so the tool will not guess).")
+    if pilot_verdicts is not None and pilot_model is None:
+        raise SweepLayoutError("--pilot-verdicts needs --pilot-model (whose diagnoses the pilot uses is [TBD: team], "
+                               "so the tool will not guess).")
     if remeasure_verdicts is not None and (remeasure_cases is None or pilot_model is None or pilot_verdicts is None):
         raise SweepLayoutError("--remeasure-verdicts needs --remeasure-cases, and the pilot (--pilot-verdicts, "
-                               "--pilot-cases, --pilot-model): 'persists' is judged against the pilot.")
+                               "--pilot-model): 'persists' is judged against the pilot.")
     config = EvalConfig.load(config_path)
     inputs = load_sweep_inputs(sweep, cases_file=cases_file, labels_file=labels_file, judge_dir=judge_dir,
                                cost_log=cost_log, judge_cost_log=judge_cost_log, verdicts_dir=sweep_verdicts,
@@ -58,6 +59,9 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
         con = connect(store)
     try:
         valid = valid_services_by_case(inputs.cases, config=config, con=con)
+        ids = list(inputs.cases)
+        store_versions = {r[0] for r in con.execute(
+            "SELECT DISTINCT schema_version FROM cases WHERE list_contains(?, case_id)", [ids]).fetchall()}
     finally:
         if own:
             con.close()
@@ -66,7 +70,11 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
     pilot = remeasure = None
     extra_files: list = []
     if pilot_verdicts is not None:
-        pset = load_agreement_set("pilot", pilot_verdicts, pilot_cases, sweep_cases=inputs.cases, sealed=sealed)
+        # the pilot list is splits/pilot_cases.json (D6), read through the hash-checked, fail-closed loader
+        pilot_path = PILOT_FILE if pilot_cases is None else Path(pilot_cases)
+        pilot_ids = load_pilot_case_ids(config, pilot_path)
+        pset = load_agreement_set("pilot", pilot_verdicts, sweep_cases=inputs.cases, sealed=sealed,
+                                  case_ids=pilot_ids, cases_source=pilot_path)
         pilot = compute_agreement_set(pset, inputs, pilot_model, valid, config)
         extra_files += list(pset.input_files)
     if remeasure_verdicts is not None:
@@ -81,7 +89,8 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
     rules = evaluate_rules(inputs, built, validity, metrics, config, pilot=pilot, remeasure=remeasure,
                            pilot_model=pilot_model, reserved=reserved)
 
-    prov = provenance(inputs, config, validity, extra_files, commit=commit, config_path=config_path)
+    prov = provenance(inputs, config, validity, extra_files, commit=commit, config_path=config_path,
+                   store_cases_schema_versions=store_versions)
     generated_at = now or datetime.now(UTC).isoformat()
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "gate1_report.md").write_text(render_markdown(prov, validity, metrics, rules, pilot, remeasure, reserved, inputs),
@@ -104,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ranker-dir", help="BARO / multi-source BARO ranker output (optional)")
     ap.add_argument("--sweep-verdicts", help="OpsPilot (and BARO-filter) verdict records on the sweep cases (optional; G1e, c_ops)")
     ap.add_argument("--pilot-verdicts", help="G1a pilot verdict records (OpsPilot and BARO filter)")
-    ap.add_argument("--pilot-cases", help="the pilot's case list (CSV with a case_id column)")
+    ap.add_argument("--pilot-cases", help="the pilot list: a JSON array, hash-checked against [pilot] sha256 in the config (default: splits/pilot_cases.json)")
     ap.add_argument("--pilot-model", help="whose diagnoses the pilot uses ([TBD: team]; must be named)")
     ap.add_argument("--remeasure-verdicts", help="G1a re-measurement verdict records ('persists')")
     ap.add_argument("--remeasure-cases", help="the re-measurement set's case list")

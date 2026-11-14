@@ -7,6 +7,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from opspilot.ingest.config import SCHEMA_VERSION
+
 from .eval_helpers import agent, judge
 
 CASES = ["c1", "c2", "c3", "c4", "c5", "c6"]
@@ -45,7 +47,8 @@ def _log(path: Path, lines: list[dict]) -> None:
     path.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
 
 
-def make_sweep(root: Path, scenario=SCENARIO, cases=CASES, judge_key=JUDGE_KEY, with_judge=True) -> Sweep:
+def make_sweep(root: Path, scenario=SCENARIO, cases=CASES, judge_key=JUDGE_KEY, with_judge=True,
+               roster_frozen=True) -> Sweep:
     (root / "splits").mkdir(parents=True, exist_ok=True)
     cases_csv, labels_csv = root / "splits" / "dev_sweep.csv", root / "labels.csv"
     cases_csv.write_text("case_id\n" + "".join(f"{c}\n" for c in cases), encoding="utf-8")
@@ -56,7 +59,7 @@ def make_sweep(root: Path, scenario=SCENARIO, cases=CASES, judge_key=JUDGE_KEY, 
             w.writerow([c, "RE2", "OB", "a", FAULTS[c]])
 
     sweep = root / "sweep"
-    _write(sweep / "manifest.json", {"kind": "agent_sweep", "n_cases": len(cases), "repeats": 1,
+    _write(sweep / "manifest.json", {"kind": "agent_sweep", "n_cases": len(cases), "repeats": 1, "roster_frozen": roster_frozen,
                                      "models": [{"key": m, "model_id": f"{m}-id"} for m in scenario]})
     _write(sweep / "summary.json", {"stopped": None, "status_counts": {}})
     runs, agent_log = {}, []
@@ -93,7 +96,7 @@ def make_sweep(root: Path, scenario=SCENARIO, cases=CASES, judge_key=JUDGE_KEY, 
 
 # ---------------------------------------------------------------- store, config and verdicts for the end-to-end tests
 
-def make_store(root: Path, cases=CASES, services=("a", "b", "c"), version="1.2.0") -> Path:
+def make_store(root: Path, cases=CASES, services=("a", "b", "c"), version=SCHEMA_VERSION) -> Path:
     """A throwaway evidence store holding only the `cases` table (the report reads valid services from it)."""
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -111,8 +114,15 @@ def make_store(root: Path, cases=CASES, services=("a", "b", "c"), version="1.2.0
     return store
 
 
+def write_observed_services(path: Path, services=("a", "b", "c")) -> Path:
+    """Fixture metadata for the store's `valid_services` view (v1.3.0): the services observed in system OB.
+    Never the real docs/data/observed_services.json."""
+    path.write_text(json.dumps({"systems": {"OB": list(services)}}))
+    return path
+
+
 EVAL_TOML = {
-    "store": {"schema_version": "1.2.0"},
+    "store": {"schema_version": SCHEMA_VERSION},
     "valid_services": {"exclude": {"RE2": [], "RE3": []}},
     "ranking": {"judge_order": "tier_first"},
     "coverage": {"target": 0.5, "match_tolerance": 0.05},

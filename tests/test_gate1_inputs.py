@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from .gate1_helpers import CASES, make_sweep
+from .gate1_helpers import CASES, make_sweep, write_agent_toml
+from opspilot.ingest.config import SCHEMA_VERSION
 from opspilot.eval import io
 from opspilot.eval.config import EvalConfig
 from opspilot.eval.errors import JoinError, NotARecordError, SealedAccessError
@@ -11,7 +12,7 @@ from opspilot.eval.gate1.inputs import SweepLayoutError, check_output_dir, load_
 from opspilot.eval.gate1.validity import build_sweep, run_validity
 from opspilot.eval.guards import SealedPaths
 
-CFG = EvalConfig({"store": {"schema_version": "1.2.0"}}, "test-config")
+CFG = EvalConfig({"store": {"schema_version": SCHEMA_VERSION}}, "test-config")
 
 
 @pytest.fixture(autouse=True)
@@ -32,8 +33,7 @@ def load(sw, **kw):
 def validity(sw, tmp_path, **kw):
     inputs = load(sw, **kw)
     built = build_sweep(inputs, CFG)
-    agent_toml = tmp_path / "agent.toml"
-    agent_toml.write_text('[gate1]\nsigned_off = true\nsigned_off_date = "PENDING"\n')
+    agent_toml = write_agent_toml(tmp_path / "agent.toml", signed_off=True, date="2026-01-02")
     return inputs, built, run_validity(inputs, built, CFG, agent_toml=agent_toml)
 
 
@@ -60,7 +60,7 @@ def test_a_valid_sweep_passes_every_hard_check(sw, tmp_path):
     assert "m1: 5/6 submitted, c_max 0.833, non-submitted 0.167" in c["non_submitted"].detail
     assert "m2: 6/6 submitted, c_max 1.000" in c["non_submitted"].detail
     assert c["billing"].status == "placeholder" and "Adhi to fill" in c["billing"].detail
-    assert "PENDING" in c["sign_off"].detail and "proposals" in c["sign_off"].detail
+    assert c["sign_off"].status == "pass" and "2026-01-02" in c["sign_off"].detail
     assert not v.tainted("cost") and not v.tainted("judge")
 
 
@@ -187,3 +187,29 @@ def test_sealed_paths_are_refused_for_every_input_and_for_the_output(sw):
     (sw.root / "afile").write_text("x")
     with pytest.raises(SweepLayoutError, match="not a folder"):
         check_output_dir(sw.root / "afile", sealed)
+
+
+# ---------------------------------------------------------------- sign-off is a Tier 0 validity check (Adhi's point 2)
+
+@pytest.mark.parametrize("signed, date, why", [
+    (False, "", "Not signed off"),
+    (False, "2026-01-02", "Not signed off"),
+    (True, "PENDING", "not a real YYYY-MM-DD date"),
+    (True, "", "not a real YYYY-MM-DD date"),
+    (True, "2026-13-45", "not a real YYYY-MM-DD date"),
+    (True, "02/01/2026", "not a real YYYY-MM-DD date"),
+])
+def test_a_missing_or_undated_sign_off_fails_tier_0_and_taints_everything(sw, tmp_path, signed, date, why):
+    inputs = load(sw)
+    built = build_sweep(inputs, CFG)
+    toml = write_agent_toml(tmp_path / "agent.toml", signed_off=signed, date=date)
+    v = run_validity(inputs, built, CFG, agent_toml=toml)
+    c = by_id(v)["sign_off"]
+    assert c.status == "fail" and why in c.detail and c.affects == ("all",)
+    assert not v.valid_for_decisions and not v.signed_off
+    assert v.tainted("cost") and v.tainted("judge")
+
+
+def test_a_real_dated_sign_off_passes_tier_0(sw, tmp_path):
+    _, _, v = validity(sw, tmp_path)
+    assert v.signed_off and v.valid_for_decisions
