@@ -107,8 +107,8 @@ These are Adhi's proposals, not plan facts. They are in `configs/agent.toml` or 
 5. **The judge reviews with tools.** It gets the same four tools, store, alert and case metadata as
    the agent (rule 7.7), and is not told which model wrote the diagnosis.
 6. **`query_metrics` without `metric`** lists the available series instead of returning every reading.
-7. **Tool limits** in `configs/agent.toml [tools]`: 60,000-character result cap, `max_points` 10–1000,
-   log `limit` up to 200, `max_hops` up to 10.
+7. **Tool limits** in `configs/agent.toml [tools]`: 60,000-character result cap, `max_points` 10–1000
+   (default 60, `max_points_default`), log `limit` up to 200, `max_hops` up to 10.
 8. **Diagnosis rules beyond the plan:** candidates ordered by confidence, and `ranked_candidates[0]`
    identical to `root_cause` (including confidence), so every consumer reads the same confidence.
 

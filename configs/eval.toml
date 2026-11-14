@@ -6,11 +6,12 @@
 # Nothing here is a result.
 
 [store]
-# docs/data/STORE_SCHEMA.md (title: "evidence store schema (v1.2.0)"), docs/data/store_fingerprint.json
-# and Pavani's commit 40c6406. The harness derives valid_services from cases.services, which only means
-# "no network_group entities" from v1.1.0 on, so it refuses any case whose cases.schema_version differs.
-# v1.2.0 only adds simple_metric rows to `baselines`; cases.services, dataset and the network_group
-# rule are unchanged from v1.1.0 (her commit message and the code diff), so nothing the harness reads moved.
+# docs/data/STORE_SCHEMA.md (title: "evidence store schema (v1.3.0)"), docs/data/store_fingerprint.json
+# and Pavani's PR #20 (store v1.3.0, merged). The harness derives valid_services from cases.services, which
+# only means "no network_group entities" from v1.1.0 on, so it refuses any case whose cases.schema_version differs.
+# v1.2.0 only added simple_metric rows to `baselines`. v1.3.0 adds the `valid_services` view (STORE_SCHEMA.md);
+# cases.services, dataset and the network_group rule are unchanged. The harness now reads valid services from the
+# view (src/opspilot/eval/services.py) and still reads `cases` for schema_version, dataset and the missing-case check.
 # The same value is required of every agent and judge record's store_schema_version.
 schema_version = "1.3.0"
 
@@ -25,14 +26,16 @@ judge_order = "tier_first"
 
 [valid_services]
 # docs/eval/deviations.md D-7; docs/eval/metrics.md section 2.
-# valid_services(case) = cases.services (store v1.1.0, which already leaves out network_group
-# entities) minus the names listed here for the case's dataset.
+# valid_services(case) = the case's rows in the store's valid_services view (v1.3.0) minus the names
+# listed here for the case's dataset.
 #
-# Sonika's proposal, pending Pavani and team sign-off (D-7).
+# Sonika's proposal, team sign-off pending (D-7).
 # loadgenerator is a network_group entity in RE3 OB and SS only. In RE2 it is a real pod and stays
-# in cases.services, so it is excluded here. Left out of this list for now, and open for Pavani
-# (docs/eval/sync_agenda.md item 50): frontend-external, PassthroughCluster,
-# InboundPassthroughClusterIpv4, istio-init and the cross-system containers.
+# in cases.services, so it is excluded here. The other entities (frontend-external, PassthroughCluster,
+# InboundPassthroughClusterIpv4, istio-init, cross-system containers) are not in this list: Pavani's
+# per-system store rule is now the `valid_services` view in store v1.3.0 (PR #20, merged;
+# docs/eval/sync_agenda.md item 50). The harness now reads the view, so this list keeps only
+# loadgenerator, a separate judgment exclusion.
 exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 
 # Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:

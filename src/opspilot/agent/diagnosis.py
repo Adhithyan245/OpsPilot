@@ -38,9 +38,42 @@ def _validator() -> Draft202012Validator:
     return Draft202012Validator(schema, format_checker=FormatChecker())
 
 
+def _where(diag: dict, path: list) -> str:
+    """Human label for a JSON path, e.g. ['claims', 1] -> "claim c2 (claims[1])"."""
+    if len(path) >= 2 and path[0] == "claims" and isinstance(path[1], int):
+        claims = diag.get("claims") if isinstance(diag, dict) else None
+        cid = claims[path[1]].get("claim_id") if isinstance(claims, list) and path[1] < len(claims) \
+            and isinstance(claims[path[1]], dict) else None
+        return f"claim {cid} (claims[{path[1]}])" if cid else f"claims[{path[1]}]"
+    return "/".join(map(str, path)) or "the diagnosis"
+
+
+def _field_help(field: str) -> str:
+    """The schema's own description of a field, if it has one, to say what to put there."""
+    s = diagnosis_schema()
+    for props in (s.get("properties", {}), s["$defs"]["claim"]["properties"], s["$defs"]["candidate"]["properties"]):
+        d = (props.get(field) or {}).get("description")
+        if d:
+            return f" ({d})"
+    return {"statement": " (the claim in one sentence)", "summary": " (a short plain-text summary)"}.get(field, "")
+
+
 def schema_errors(diag: dict) -> list[str]:
     errs = sorted(_validator().iter_errors(diag), key=lambda e: list(e.absolute_path))
-    return [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in errs]
+    out = []
+    for e in errs:
+        path = list(e.absolute_path)
+        if e.validator == "required":
+            # Gate 0 on Rohit's machine (gpt-oss:20b): "claims/1: 'statement' is a required property"
+            # was not fixed in 3 tries. Say which claim and exactly which field to add.
+            missing = [f for f in e.validator_value if isinstance(e.instance, dict) and f not in e.instance]
+            for f in missing:
+                out.append(f"{_where(diag, path)} is missing the required field {f!r}{_field_help(f)}. "
+                           "Add it and submit the whole diagnosis again.")
+            if missing:
+                continue
+        out.append(f"{'/'.join(map(str, path)) or '<root>'}: {e.message}")
+    return out
 
 
 def _is_utc_iso(v) -> bool:

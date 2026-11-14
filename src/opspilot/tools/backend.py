@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from opspilot.agent.config import TOOL_LIMITS
 from opspilot.ingest import config
 from opspilot.ingest.schema import KIND_TO_TABLE, TABLES, untrusted_fields
 from opspilot.ingest.store import connect
@@ -156,7 +157,7 @@ class EvidenceTools:
 
     # ------------------------------------------------------------------ tool 1
     def query_metrics(self, case_id: str, service: str, metric: str | None = None,
-                      start=None, end=None, max_points: int = 300) -> dict:
+                      start=None, end=None, max_points: int = TOOL_LIMITS["max_points_default"]) -> dict:
         """Readings for one service (or node). `metric` accepts SQL LIKE patterns ('%cpu%').
         Long series are thinned by stride (each returned point is a real reading with its
         own evidence ID). Includes the pre-incident baseline for each series."""

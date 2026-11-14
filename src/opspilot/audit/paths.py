@@ -5,7 +5,9 @@ never committed (CLAUDE.md §8). Set OPSPILOT_VERIFIER_DIR to use another root (
     <root>/records/<case_id>/...json     original verdict records
     <root>/audit/<case_id>/<loop_id>.jsonl audit logs, one per retry loop
     <root>/configs/<sha256>.toml          a copy of every verifier config used, keyed by its hash
-    <root>/replays/<replay_id>/...        replayed records + replay_report.json (Sonika's R4)
+    <root>/replays/<replay_id>/...        replayed records (Sonika's R4)
+    <root>/replays/<replay_id>.report.json the replay report, beside the folder, not inside it
+                                          (audit.replay.report_path_for)
 """
 from __future__ import annotations
 

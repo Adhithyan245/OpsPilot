@@ -2,6 +2,8 @@
 placeholder case IDs and service names, nothing from RCAEval."""
 from pathlib import Path
 
+import json
+
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -12,6 +14,7 @@ from opspilot.eval.errors import (ConfigUnsetError, JoinError, RecordError, Seal
                                   StoreVersionError)
 from opspilot.eval.io import Label
 from opspilot.eval.services import assert_labels_valid, derive_valid_services, valid_services_by_case
+from opspilot.ingest import config as ingest_config
 from opspilot.ingest.schema import TABLES
 from opspilot.ingest.store import connect
 
@@ -19,7 +22,7 @@ _ARROW = {"VARCHAR": pa.string(), "VARCHAR[]": pa.list_(pa.string()), "BOOLEAN":
           "BIGINT": pa.int64(), "INTEGER": pa.int32(), "DOUBLE": pa.float64(),
           "TIMESTAMPTZ": pa.timestamp("us", tz="UTC")}
 
-CONFIG = EvalConfig({"store": {"schema_version": "1.2.0"},
+CONFIG = EvalConfig({"store": {"schema_version": "1.3.0"},
                      "valid_services": {"exclude": {"RE2": ["loadgenerator"], "RE3": []}}}, "test-config")
 
 
@@ -32,14 +35,22 @@ def write(store: Path, table: str, case_id: str, rows: list[dict]):
     pq.write_table(pa.table(arrays), d / "data.parquet")
 
 
-def case_row(dataset, services, version="1.2.0"):
-    return {"dataset": dataset, "system": "OB", "schema_version": version, "services": services}
+def case_row(dataset, services, version="1.3.0", system="OB"):
+    return {"dataset": dataset, "system": system, "schema_version": version, "services": services}
+
+
+# fixture metadata for the view: services observed per system (never the real docs/data/observed_services.json)
+OBSERVED = {"OB": ["a", "b", "c", "loadgenerator", "frontend-external", "ts"]}
 
 
 @pytest.fixture
-def dev(monkeypatch):
-    """Synthetic IDs are the 'dev split' for these tests."""
+def dev(monkeypatch, tmp_path_factory):
+    """Synthetic IDs are the 'dev split' for these tests; the view reads a fixture metadata file."""
     monkeypatch.setattr(io, "dev_case_ids", lambda: frozenset({"c1", "c2", "c3"}))
+    meta = tmp_path_factory.mktemp("meta") / "observed_services.json"
+    meta.write_text(json.dumps({"systems": OBSERVED}))
+    monkeypatch.setattr(ingest_config, "OBSERVED_SERVICES", meta)
+    return meta
 
 
 def store_with(tmp_path, cases, network=()):
@@ -65,6 +76,33 @@ def test_valid_services_come_from_the_store_minus_the_config_list(tmp_path, dev)
     assert out == {"c1": frozenset({"a", "b", "frontend-external"}), "c2": frozenset({"a", "b", "c"})}
 
 
+def test_services_not_observed_in_the_system_are_dropped_by_the_view(tmp_path, dev):
+    con = store_with(tmp_path, {"c1": case_row("RE3", ["a", "never-observed", "b"])})
+    assert valid_services_by_case(["c1"], config=CONFIG, con=con) == {"c1": frozenset({"a", "b"})}
+    # the same service in another system's metadata is not enough: the rule is per system
+    dev.write_text(json.dumps({"systems": {"SS": ["never-observed", "a", "b"], "OB": ["a"]}}))
+    con2 = connect(tmp_path)
+    assert valid_services_by_case(["c1"], config=CONFIG, con=con2) == {"c1": frozenset({"a"})}
+
+
+def test_a_case_with_no_rows_in_the_view_stops_the_harness(tmp_path, dev):
+    con = store_with(tmp_path, {"c1": case_row("RE3", ["a"]), "c2": case_row("RE3", ["zzz"])})
+    with pytest.raises(StoreVersionError, match=r"no row in the store's `valid_services` view.*\['c2'\]"):
+        valid_services_by_case(["c1", "c2"], config=CONFIG, con=con)
+
+
+def test_a_missing_metadata_file_means_an_empty_view_and_stops_the_harness(tmp_path, dev):
+    dev.unlink()
+    con = store_with(tmp_path, {"c1": case_row("RE3", ["a"])})
+    with pytest.raises(StoreVersionError, match="observed_services.json"):
+        valid_services_by_case(["c1"], config=CONFIG, con=con)
+
+
+def test_exclusion_comes_off_the_view_not_only_cases(tmp_path, dev):
+    con = store_with(tmp_path, {"c1": case_row("RE2", ["a", "loadgenerator"])})
+    assert valid_services_by_case(["c1"], config=CONFIG, con=con) == {"c1": frozenset({"a"})}
+
+
 def test_old_hard_coded_list_is_gone():
     assert not hasattr(ranker, "NON_SERVICE_ENTITIES") and not hasattr(ranker, "valid_services")
 
@@ -77,7 +115,7 @@ def test_a_network_group_entity_listed_as_a_service_stops_the_harness(tmp_path, 
 
 def test_wrong_store_version_stops_the_harness(tmp_path, dev):
     con = store_with(tmp_path, {"c1": case_row("RE2", ["a"], version="1.0.0")})
-    with pytest.raises(StoreVersionError, match="'1.0.0'.*'1.2.0'"):
+    with pytest.raises(StoreVersionError, match="'1.0.0'.*'1.3.0'"):
         valid_services_by_case(["c1"], config=CONFIG, con=con)
 
 
@@ -89,7 +127,7 @@ def test_case_missing_from_the_store_is_a_join_error(tmp_path, dev):
 
 def test_unset_exclusion_for_a_dataset_fails_clearly(tmp_path, dev):
     con = store_with(tmp_path, {"c1": case_row("RE2", ["a"])})
-    cfg = EvalConfig({"store": {"schema_version": "1.2.0"}, "valid_services": {"exclude": {"RE3": []}}})
+    cfg = EvalConfig({"store": {"schema_version": "1.3.0"}, "valid_services": {"exclude": {"RE3": []}}})
     with pytest.raises(ConfigUnsetError, match=r"valid_services\.exclude\.RE2"):
         valid_services_by_case(["c1"], config=cfg, con=con)
 
