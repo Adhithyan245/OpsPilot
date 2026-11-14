@@ -63,10 +63,15 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   check 4's stand-in detector on #16 is to get the same rule. It is covered by this decision the
   same way. Other code-level rules are not listed here; they are documented per check in
   `docs/verifier/`.
-- **Open behaviour choices, not decided by this entry:** whether a K series with no data before
-  the fault (so no K baseline; 185 series across the 360 cases, mostly `error`) should count as
-  zero. Today check 5 abstains with missing evidence on it (Pavani's PR #17 comment left it to the
-  verifier). This needs a team decision before it can become a value.
+- **Open behaviour choices, not decided by this entry** (each needs a team decision before it can
+  become a value):
+  - whether a K series with no data before the fault (so no K baseline; 185 series across the 360
+    cases, mostly `error`) should count as zero. Today check 5 abstains with missing evidence on it
+    (Pavani's PR #17 comment left it to the verifier);
+  - which signal the RE3 code-level faults f1–f5 should use. Their library entries key on the K
+    `error` metric (as hypotheses), but RCAEval (arXiv 2412.17015, section 3.2) says these root
+    causes are found from stack traces in the service's logs, which points to logs instead. Kept
+    open for task 2.9 (Adhi's PR #17 review).
 - **Format for the harness:** the table between the `provisional-values` markers is one row per
   value, with a fixed header. `value` is the TOML literal in backticks, `kind` is `number` or
   `behaviour` (a string rule such as `"alert_ts - 15 s"` is `behaviour`), and `pr` is `dev` or

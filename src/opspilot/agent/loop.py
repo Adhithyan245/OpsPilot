@@ -170,7 +170,8 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
     session = session_factory(spec, prompts.AGENT_SYSTEM, TOOL_SPECS + [SUBMIT_DIAGNOSIS_SPEC], caps.max_tokens)
     res = tool_loop(
         session=session, tools=tools, submit_name="submit_diagnosis",
-        validate=lambda d: validate_diagnosis(d, case_id=case_id, known_services=services or None),
+        validate=lambda d: validate_diagnosis(d, case_id=case_id, known_services=services or None,
+                                      require_version=SCHEMA_VERSION),
         caps=caps, max_submit_attempts=config.MAX_SUBMIT_ATTEMPTS,
         first_message=prompts.agent_first_message(alert, feedback, previous_diagnosis),
         cost_log=cost_log, spec=spec, run_id=run_id, case_id=case_id, role="agent",

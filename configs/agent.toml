@@ -179,6 +179,7 @@ agent_version = "0.4.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hi
                           # 0.3.2: a duplicate-candidate rejection names the repeated pair
                           # 0.3.3: missing-field rejection names the claim and field; empty query_metrics gives metric-name hints
                           # 0.3.4: query_metrics default max_points 300 -> 60 ([tools] max_points_default)
+                          # 0.3.5: diagnosis schema v1.1.0 (anomaly claims need `signal`; issue #23)
                           # 0.4.0: case services = the store's valid_services view minus the D-7 exclusions
 
 [tools]
