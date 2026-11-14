@@ -5,8 +5,10 @@ Sonika's draft and **Rohit confirms it** (sync agenda item 9). Sizes and thresho
 decided. Nothing in this file is a result, and no run has been coded.
 
 Code: `src/opspilot/eval/failure_modes.py` (stage 1: modes, eligible runs, selection, sheets) and
-`scripts/failure_mode_sheet.py`. Tests: `tests/test_eval_failure_modes.py`. **The G1c computation (counts,
-bootstrap CIs, rank stability, cross-tab, residual) is stage 2 and does not exist yet; §5 says what it will do.**
+`scripts/failure_mode_sheet.py`; `src/opspilot/eval/failure_modes_g1c.py` (stage 2: counts, bootstrap CIs, rank
+stability, cross-tab, residual, agreement, JSON summary) and `scripts/g1c_failure_modes.py`. Tests:
+`tests/test_eval_failure_modes.py`, `tests/test_eval_failure_modes_g1c.py` (synthetic CSVs only). **Stage 2 is built
+but has run on no real coding: no coded CSV exists yet.**
 
 Sources: [PROJECT_PLAN.md](../PROJECT_PLAN.md) task 1.8 and G1c; [gate1_rules.md](gate1_rules.md) G1c;
 [metrics.md](metrics.md) §2, §3, §12.2, §12.5; [split_spec.md](split_spec.md) §8 (D6);
@@ -165,7 +167,7 @@ is `final_mode` if set, else `primary_mode`.
   has no `final_mode`.
 - If check-level agreement fails the (future) threshold, fix the codebook **before** any count is looked at.
 
-## 5. What G1c will compute (stage 2; not built yet)
+## 5. What G1c computes (stage 2)
 
 From `coding_v1.csv`, rows with `codable = 1` and a saved effective mode:
 
@@ -183,6 +185,23 @@ From `coding_v1.csv`, rows with `codable = 1` and a saved effective mode:
 
 The Gate 1 report (PR #24, branch `sonika/gate1-report`) has a `_g1c()` that returns "not computable". It would read the
 stage 2 summary in its place; that change is made on that branch, not here.
+
+**How stage 2 behaves** (`failure_modes_g1c.py`):
+
+- **Refuses** (RecordError, row numbers only, never case IDs) a CSV with a row that fails the stage 1 validation, a row not coded
+  yet, a reserved (D6) case, a case outside the sweep split, a duplicate run, a non-first-pass run, empty auto columns on a coded
+  row, a second coder equal to the first, a second coding of an uncodable row, or a second-coded row that disagrees with the
+  primary and has no `final_mode`. Stops with ConfigUnsetError while `[bootstrap]` in `configs/eval.toml` is unset.
+- A check's count is the sum over the modes whose **primary** check it is; the `also` checks (M2 → check 7) are not counted.
+- **Tie-break:** more wrong-but-confident runs first = service-level wrong runs with `auto_confidence ≥ τ` (G1b's definition; strict-only
+  runs are not wrong in that sense). **τ = `failure_modes.confidence_tau` is not set** (G1b's 0.8 is a proposal), so no tie-break
+  is applied and every tie is left `[TBD: team]` until it is set. Anything still tied after the tie-break stays `[TBD: team]`.
+- **Rank stability** is reported as the share of bootstrap resamples with the same ranks as the point order, the share where each
+  check is first (ties included), and pairwise ahead / tied / behind. The alt_mode check switches every ambiguous run to its
+  `alt_mode` (whatever `final_mode` says) and also one run at a time.
+- Counts are of the coded runs; if the eligible runs were sampled they are not population counts. Groups with no coded run are not
+  in the file, so the bootstrap is conditional on a group having at least one coded run.
+- Output: `failure_modes/g1c_summary_v1.json` (no case or run IDs; the CSV's SHA-256 is recorded).
 
 ## 6. Pre-filled automatically, and what stays manual
 
@@ -206,5 +225,6 @@ never set a mode.
 | `failure_modes.seed = 20261116`, `second_coder_fraction = 0.25`, `second_coder_min = 15` (proposals, set); the agreement threshold (still unset) | team |
 | `census_max = 60` and `sample_size = 60` (proposals) | team |
 | Pool across models for G1c, with per-model beside (decided by Sonika; team sign-off) | team |
-| Tie-break between equal counts | team (item 9) |
+| Tie-break between equal counts: sign-off, and `failure_modes.confidence_tau` (proposed 0.8, G1b), which stays unset until decided | team (item 9) |
+| `[bootstrap]` settings in `configs/eval.toml` (stage 2 stops until they are set) | team (metrics.md section 7) |
 | That the tool-call log's file name equals the run record's `run_id` | check on the first real sweep |
