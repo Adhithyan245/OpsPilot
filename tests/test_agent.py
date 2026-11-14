@@ -86,7 +86,7 @@ class FakeBackend:
 def good_diag(case_id=CID, ev=None):
     ev = ev or [f"{case_id}/M/1", f"{case_id}/B/2"]
     return {
-        "schema_version": "1.0.0", "case_id": case_id,
+        "schema_version": "1.1.0", "case_id": case_id,
         "root_cause": {"service": "cartservice", "fault_type": "cpu", "confidence": 0.7},
         "ranked_candidates": [{"service": "cartservice", "fault_type": "cpu", "confidence": 0.7},
                               {"service": "redis-cart", "fault_type": "mem", "confidence": 0.2}],
@@ -736,3 +736,64 @@ def test_empty_metric_query_returns_closest_names():
 def test_no_hint_when_the_query_matches():
     text, _ = CaseTools(FakeBackend(), CID).call("query_metrics", {"service": "cartservice", "metric": "%cpu%"})
     assert "hint" not in json.loads(text)
+
+
+# ---------------------------------------------------------------- diagnosis schema v1.1.0 (issue #23)
+def _v(diag, **kw):
+    from opspilot.agent.diagnosis import validate_diagnosis
+    return validate_diagnosis(diag, case_id=CID, **kw)
+
+
+def test_v110_anomaly_claim_needs_signal():
+    d = good_diag()
+    del d["claims"][0]["signal"]
+    errs = _v(d)
+    assert any("claim c1 (claims[0]) is missing the required field 'signal'" in e for e in errs), errs
+    d["claims"][0]["signal"] = ""
+    assert any("claims/0/signal" in e for e in _v(d))
+
+
+def test_v110_signal_stays_optional_on_other_claim_types():
+    d = good_diag()
+    d["claims"].append({"claim_id": "c3", "type": "fault_signature", "service": "cartservice",
+                        "statement": "pattern of a CPU hog", "evidence_ids": [f"{CID}/M/1"]})
+    assert _v(d) == []
+
+
+def test_v100_diagnoses_still_validate_without_signal():
+    """Stored v1.0.0 diagnoses (Gate 0 runs, verifier and eval fixtures) keep the old rule."""
+    d = good_diag()
+    d["schema_version"] = "1.0.0"
+    del d["claims"][0]["signal"]
+    assert _v(d) == []
+    assert any("schema_version must be '1.1.0'" in e for e in _v(d, require_version="1.1.0"))
+    d["schema_version"] = "1.2.0"
+    assert _v(d)
+
+
+def test_model_facing_schema_is_current_version_only():
+    from opspilot.agent.diagnosis import SCHEMA_VERSION, model_facing_schema
+    s = model_facing_schema()
+    assert SCHEMA_VERSION == "1.1.0" and s["properties"]["schema_version"] == {"const": "1.1.0"}
+    def keys(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                yield k
+                yield from keys(v)
+        elif isinstance(o, list):
+            for v in o:
+                yield from keys(v)
+    assert not {"allOf", "if", "then"} & set(keys(s))   # no conditional rules for provider parsers
+    assert "Required in anomaly claims" in s["$defs"]["claim"]["properties"]["signal"]["description"]
+
+
+def test_agent_rejects_a_v100_submission_and_records_v110(tmp_path):
+    old = good_diag()
+    old["schema_version"] = "1.0.0"
+    factory, holder = scripted([turn([("submit_diagnosis", old)]), turn([("submit_diagnosis", good_diag())])])
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted" and rec["diagnosis"]["schema_version"] == "1.1.0"
+    assert rec["diagnosis_schema_version"] == "1.1.0"
+    assert rec["submit_attempts"] == 2
+    sent_back = holder["s"].sent[1]["tool_results"][0].content
+    assert "schema_version must be '1.1.0'" in sent_back
