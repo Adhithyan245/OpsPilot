@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .config import EVAL_CONFIG, EvalConfig
-from .errors import HarnessError
+from .errors import HarnessError, JoinError
 from .gate1.agreement_sets import AgreementSet, compute_agreement_set
 from .gate1.inputs import (SweepLayoutError, check_output_dir, load_agreement_set, load_reserved, load_sweep_inputs)
 from .gate1.metrics import compute_sweep_metrics
@@ -26,7 +26,7 @@ from .gate1.render import (dumps_json, provenance, render_decision_record, rende
 from .gate1.rules import evaluate_rules
 from .gate1.validity import AGENT_TOML, build_sweep, run_validity
 from .guards import PROJECT_ROOT, SealedPaths
-from .reserved import PILOT_FILE, load_pilot_case_ids
+from .reserved import PILOT_FILE, load_pilot_case_ids, load_reserved_case_ids
 from .io import DEV_LABELS
 from .services import valid_services_by_case
 
@@ -73,6 +73,12 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
         # the pilot list is splits/pilot_cases.json (D6), read through the hash-checked, fail-closed loader
         pilot_path = PILOT_FILE if pilot_cases is None else Path(pilot_cases)
         pilot_ids = load_pilot_case_ids(config, pilot_path)
+        # second line of defence behind the pilot runner's own check: no pilot case may be in a reserved group (D6)
+        reserved_ids = load_reserved_case_ids(config, None if reserved_file is None else Path(reserved_file))
+        overlap = sorted(pilot_ids & reserved_ids)
+        if overlap:
+            raise JoinError(f"pilot: {len(overlap)} pilot case(s) are in a reserved group (e.g. {overlap[:3]}); "
+                            "the pilot must not touch the reserved re-measurement groups (D6). Refusing.")
         pset = load_agreement_set("pilot", pilot_verdicts, sweep_cases=inputs.cases, sealed=sealed,
                                   case_ids=pilot_ids, cases_source=pilot_path)
         pilot = compute_agreement_set(pset, inputs, pilot_model, valid, config)
@@ -112,9 +118,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--judge-cost-log", help="default: <judge-dir>/cost_log.jsonl")
     ap.add_argument("--ranker-dir", help="BARO / multi-source BARO ranker output (optional)")
     ap.add_argument("--sweep-verdicts", help="OpsPilot (and BARO-filter) verdict records on the sweep cases (optional; G1e, c_ops)")
-    ap.add_argument("--pilot-verdicts", help="G1a pilot verdict records (OpsPilot and BARO filter)")
+    ap.add_argument("--pilot-verdicts", help="G1a pilot verdict records (OpsPilot and BARO filter) of the --pilot-model: the pilot "
+                    "runner's <out>/<model_key>/verdicts/ folder for that model")
     ap.add_argument("--pilot-cases", help="the pilot list: a JSON array, hash-checked against [pilot] sha256 in the config (default: splits/pilot_cases.json)")
-    ap.add_argument("--pilot-model", help="whose diagnoses the pilot uses ([TBD: team]; must be named)")
+    ap.add_argument("--pilot-model", help="whose diagnoses the pilot uses ([TBD: team]; must be named). One report takes ONE pilot model; the pilot "
+                    "runner (#30) writes one folder per model (<out>/<model_key>/verdicts/), so point --pilot-verdicts at "
+                    "the folder of the model named here (other models' records are ignored if present)")
     ap.add_argument("--remeasure-verdicts", help="G1a re-measurement verdict records ('persists')")
     ap.add_argument("--remeasure-cases", help="the re-measurement set's case list")
     ap.add_argument("--cases", default=str(DEFAULT_CASES), help="the sweep's case list (default: splits/dev_sweep60.csv)")

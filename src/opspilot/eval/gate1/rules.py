@@ -182,6 +182,7 @@ def _g1a(pilot: AgreementSet | None, remeasure: AgreementSet | None, config, pil
                 {"ran": False, "holds": None, "persists": None})
     a = pilot.agreement
     ins.update({"pilot_cases": a.n_cases, "n_submitted": a.n_submitted, "n_not_submitted": a.n_not_submitted,
+                "n_no_stored_run": a.n_no_stored_run, "verifier_config_sha256": pilot.verifier_config_sha256,
                 "n_agree": a.n_agree, "n_both_accept": a.n_both_accept, "n_both_not_accept": a.n_both_not_accept,
                 "n_opspilot_only": a.n_opspilot_only, "n_filter_only": a.n_filter_only, "rate": a.rate,
                 "p2_difference_opspilot_minus_filter": None if pilot.p2_difference is None else pilot.p2_difference.point})
@@ -204,7 +205,9 @@ def _g1a(pilot: AgreementSet | None, remeasure: AgreementSet | None, config, pil
         persists_rate = remeasure.agreement.rate
         persists_status = HOLDS if persists_rate >= t - _EPS else NOT_HOLD
         ins["remeasure"] = {"n_cases": remeasure.n_cases, "n_submitted": remeasure.agreement.n_submitted,
-                            "n_not_submitted": remeasure.agreement.n_not_submitted, "rate": persists_rate,
+                            "n_not_submitted": remeasure.agreement.n_not_submitted,
+                            "n_no_stored_run": remeasure.agreement.n_no_stored_run,
+                            "verifier_config_sha256": remeasure.verifier_config_sha256, "rate": persists_rate,
                             "p2_difference_opspilot_minus_filter": None if remeasure.p2_difference is None
                             else remeasure.p2_difference.point}
     ins["persists"] = {"status": persists_status, "rate": persists_rate}

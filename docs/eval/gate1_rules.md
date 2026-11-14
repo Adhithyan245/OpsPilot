@@ -278,3 +278,16 @@ success thresholds are written and dated before Stage 1 runs). Plan §1 gives on
 These are not tuned after sign-off. If the plan's `[NEEDS]` is filled, this section and the plan change in
 the same PR (CLAUDE.md §10).
 
+
+## Pilot input of the Gate 1 report (`python -m opspilot.eval.gate1_report`)
+
+- `--pilot-cases` defaults to `splits/pilot_cases.json` (D6). It is read through `load_pilot_case_ids()`: hash-checked
+  against `[pilot] sha256` in `configs/eval.toml`, fail closed. The report also refuses (exit 2) if any pilot case is in a
+  reserved group (`load_reserved_case_ids()`), as a second line of defence behind the pilot runner's own check.
+- **One report takes one `--pilot-model`.** The pilot runner (#30) writes one folder per model
+  (`<out>/<model_key>/verdicts/`), so point `--pilot-verdicts` at the folder of the model named in `--pilot-model`.
+  Verdict records of other models, if present, are ignored.
+- Pilot cases with no stored agent run are reported as `n_no_stored_run`, apart from `n_not_submitted` (a stored run that
+  did not submit), as in #30's `summary.json`. Neither is in the agreement rate.
+- The report prints `verifier_config_sha256` (from the records' `versions`) of the pilot verdict set, and refuses a set that
+  mixes more than one hash.

@@ -20,7 +20,7 @@ NOW = "2026-01-01T00:00:00+00:00"
 
 @pytest.fixture(autouse=True)
 def dev(monkeypatch, tmp_path):
-    monkeypatch.setattr(io, "dev_case_ids", lambda: frozenset(CASES))
+    monkeypatch.setattr(io, "dev_case_ids", lambda: frozenset(CASES) | {"r1", "r2"})   # r1, r2: reserved dev cases
     # the store's valid_services view (v1.3.0) reads fixture metadata, never docs/data/observed_services.json
     monkeypatch.setattr(ingest_config, "OBSERVED_SERVICES", write_observed_services(tmp_path / "observed_services.json"))
 
@@ -40,7 +40,7 @@ class Env:
         args = dict(sweep=self.sw.sweep, out=out, cases_file=self.sw.cases_csv, labels_file=self.sw.labels_csv,
                     config_path=self.config, store=self.store, agent_toml=self.agent_toml,
                     sealed=SealedPaths(self.root), commit="test-commit", now=NOW,
-                    reserved_file=self.root / "no_reserved.json")
+                    reserved_file=getattr(self, "reserved", self.root / "no_reserved.json"))
         args.update(kw)
         code = run_report(**args)
         return code, out
@@ -173,8 +173,12 @@ def pilot_files(env, both_agree: bool, name="pilot"):
     if name == "pilot":      # the pilot list is a JSON array, hash-checked against [pilot] sha256 in the config (D6)
         cases = env.root / "pilot_cases.json"
         cases.write_text(json.dumps(list(CASES)))
+        res = env.root / "reserved.json"
+        res.write_text(json.dumps(["r1", "r2"]))
+        env.reserved = res
         env.config = write_config(env.root / "eval.toml",
-                                  pilot={"sha256": hashlib.sha256(cases.read_bytes()).hexdigest()})
+                                  pilot={"sha256": hashlib.sha256(cases.read_bytes()).hexdigest()},
+                                  reserved={"sha256": hashlib.sha256(res.read_bytes()).hexdigest()})
         return folder, cases
     cases = env.root / f"{name}_cases.csv"
     cases.write_text("case_id\n" + "".join(f"{c}\n" for c in CASES))
@@ -484,3 +488,70 @@ def test_a_folder_that_is_not_verdict_records_is_refused_cleanly(env):
     _write(folder / "stray.json", {"record_type": "agent_run", "model_key": "m2"})
     with pytest.raises(RecordError, match="no case_id"):
         env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m2")
+
+
+# ---------------------------------------------------------------- Rohit's non-blocking points on #24
+
+def test_pilot_cases_with_no_stored_run_are_reported_apart_from_not_submitted(env):
+    """m1 has no stored run for c6 (missing) and one stored run that did not submit; m1 is the pilot model."""
+    folder, cases = pilot_files(env, both_agree=True)
+    import shutil
+    shutil.rmtree(folder)
+    m1 = env.sw.runs
+    missing = [c for c in CASES if ("m1", c) not in m1]
+    not_sub = [c for (m, c), r in m1.items() if m == "m1" and r.data["status"] != "submitted"]
+    sub = {c: r for (m, c), r in m1.items() if m == "m1" and r.data["status"] == "submitted"}
+    write_verdicts(folder, sub, {c: {"opspilot": ("accept", 3), "baro_filter": ("accept", 1)} for c in sub})
+    # remove one m1 agent record: that case has no stored run at all
+    gone = sorted(sub)[0]
+    (env.sw.sweep / "m1" / f"{gone}.json").unlink()
+    for j in (env.sw.sweep / "judge").rglob(f"*-{gone}-m1-*.json"):      # the judge record of the removed run
+        j.unlink()
+    for f in folder.glob(f"*.{gone}.json"):
+        f.unlink()
+    _, out = env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m1")
+    ins = rule(env.report(out), "G1a")["inputs"]
+    assert ins["n_no_stored_run"] == len(missing) + 1
+    assert ins["n_not_submitted"] == len(not_sub) and ins["n_submitted"] == len(sub) - 1
+    assert ins["n_submitted"] + ins["n_not_submitted"] + ins["n_no_stored_run"] == 6
+
+
+def test_the_pilot_config_hash_is_reported(env):
+    folder, cases = pilot_files(env, both_agree=True)
+    _, out = env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m2")
+    h = rule(env.report(out), "G1a")["inputs"]["verifier_config_sha256"]
+    assert isinstance(h, str) and len(h) == 64
+    assert h in (out / "gate1_report.md").read_text()
+
+
+def test_mixed_config_hashes_within_the_pilot_set_are_refused(env):
+    from opspilot.eval.errors import MixedVersionError
+    folder, cases = pilot_files(env, both_agree=True)
+    f = folder / "opspilot.c1.json"
+    d = json.loads(f.read_text())
+    d["versions"]["verifier_config_sha256"] = "0" * 64
+    f.write_text(json.dumps(d))
+    with pytest.raises(MixedVersionError, match="more than one verifier_config_sha256"):
+        env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m2")
+
+
+def test_a_pilot_case_in_a_reserved_group_is_refused_with_exit_2(env, capsys):
+    folder, cases = pilot_files(env, both_agree=True)
+    env.reserved.write_text(json.dumps(["r1", "c3"]))
+    env.config = write_config(env.root / "eval.toml",
+                              pilot={"sha256": hashlib.sha256(cases.read_bytes()).hexdigest()},
+                              reserved={"sha256": hashlib.sha256(env.reserved.read_bytes()).hexdigest()})
+    from opspilot.eval.errors import JoinError
+    with pytest.raises(JoinError, match="reserved group"):
+        env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m2")
+    code = main(["--sweep", str(env.sw.sweep), "--out", str(env.root / "cli_out"), "--cases", str(env.sw.cases_csv),
+                 "--labels", str(env.sw.labels_csv), "--config", str(env.config), "--store", str(env.store),
+                 "--agent-toml", str(env.agent_toml), "--reserved-file", str(env.reserved),
+                 "--pilot-verdicts", str(folder), "--pilot-cases", str(cases), "--pilot-model", "m2"])
+    assert code == 2 and "reserved group" in capsys.readouterr().err
+
+
+def test_an_unavailable_reserved_file_also_refuses_the_pilot(env):
+    folder, cases = pilot_files(env, both_agree=True)
+    with pytest.raises(ReservedFileError):
+        env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m2", reserved_file=env.root / "gone.json")
