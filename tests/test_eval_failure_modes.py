@@ -1,0 +1,322 @@
+"""Failure-mode coding, stage 1 (task 1.8; docs/eval/failure_modes.md). Synthetic records and placeholder IDs
+only; nothing here is a result or touches real cases."""
+import csv
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+from .eval_helpers import agent
+from opspilot.eval import adapters as ad
+from opspilot.eval import failure_modes as fm
+from opspilot.eval.config import EvalConfig
+from opspilot.eval.errors import ConfigError, ConfigUnsetError, HarnessError, RecordError
+from opspilot.eval.io import Label
+
+VALID = {c: frozenset({"a", "b", "c"}) for c in ("c1", "c2", "c3", "c4", "c5", "c6")}
+LABELS = {c: Label(c, "RE2", "TT", "a", "cpu") for c in VALID}
+
+
+def cfg(**fmodes):
+    return EvalConfig({"failure_modes": fmodes}, "test-config")
+
+
+def elig_for(recs, valid=VALID, labels=LABELS):
+    runs = ad.parse_agent_runs(recs)
+    return fm.eligible_runs(runs, ad.parse_agent_answers(recs), labels, valid)
+
+
+# ---------------------------------------------------------------------------------------------- eligibility
+
+def test_eligible_wrong_strict_only_and_non_submitted_are_told_apart():
+    recs = [agent("c1", service="a", fault="cpu"),                      # correct
+            agent("c2", service="b", fault="cpu"),                      # wrong service
+            agent("c3", service="a", fault="mem"),                      # right service, wrong fault type
+            agent("c4", service="zzz", fault="cpu"),                    # non-service answer: wrong, flagged
+            agent("c5", status="refusal"),                              # not a diagnosis
+            agent("c6", service="b", fault="cpu", repeat=2),            # repeat 2: not first pass
+            agent("c6", service="b", fault="cpu", run_id="x-a2", attempt=2)]  # attempt 2 (attempt 1 below)
+    recs.append(agent("c6", service="a", fault="cpu"))                  # c6 attempt 1, correct
+    e = elig_for(recs)
+    got = {r.case_id: (r.wrongness_level, r.non_service) for r in e.eligible}
+    assert got == {"c2": (fm.WRONG_SERVICE, False), "c3": (fm.WRONG_STRICT_ONLY, False),
+                   "c4": (fm.WRONG_SERVICE, True)}
+    assert e.not_submitted == {"refusal": 1}
+    assert (e.n_first_pass, e.n_correct) == (6, 2)
+
+
+# ---------------------------------------------------------------------------------------------- selection
+
+def runs_for(n_by_model):
+    out = []
+    for m, n in n_by_model.items():
+        for i in range(n):
+            out.append(fm.EligibleRun(f"{m}-case{i:02d}", m, 1, 1, f"run-{m}-{i}", "RE2", "TT", "a", "cpu",
+                                      fm.WRONG_SERVICE, False))
+    return out
+
+
+def test_census_when_at_most_census_max_and_no_seed_needed():
+    rs = runs_for({"m1": 30, "m2": 30})
+    chosen, mode = fm.select_runs(rs, cfg(census_max=60, sample_size=60))
+    assert mode == "census" and chosen == rs
+
+
+def test_sample_is_stratified_seeded_and_order_independent():
+    rs = runs_for({"m1": 60, "m2": 30, "m3": 10})                       # 100 eligible, sample 60
+    c = cfg(census_max=60, sample_size=60, seed=7)
+    chosen, mode = fm.select_runs(rs, c)
+    assert mode == "sample" and len(chosen) == 60
+    by = {m: sum(r.model_key == m for r in chosen) for m in ("m1", "m2", "m3")}
+    assert by == {"m1": 36, "m2": 18, "m3": 6}                          # 60 * (60, 30, 10) / 100
+    assert fm.select_runs(list(reversed(rs)), c)[0] == chosen            # the input order does not matter
+    other = fm.select_runs(rs, cfg(census_max=60, sample_size=60, seed=8))[0]
+    assert other != chosen                                              # a different seed draws differently
+
+
+def test_allocate_largest_remainder_and_cap():
+    assert fm.allocate({"a": 5, "b": 5, "c": 5}, 10) == {"a": 4, "b": 3, "c": 3}   # ties by name
+    assert fm.allocate({"a": 2, "b": 50}, 100) == {"a": 2, "b": 50}                # never above the stratum size
+    assert sum(fm.allocate({"a": 7, "b": 13, "c": 1}, 9).values()) == 9
+
+
+def test_seed_is_required_only_when_sampling():
+    rs = runs_for({"m1": 61})
+    with pytest.raises(ConfigUnsetError, match="failure_modes.seed"):
+        fm.select_runs(rs, cfg(census_max=60, sample_size=60))
+    with pytest.raises(ConfigUnsetError, match="census_max"):
+        fm.select_runs(rs, cfg(sample_size=60))
+
+
+# ---------------------------------------------------------------------------------------------- reading
+
+def write_json(p: Path, data):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(data if isinstance(data, str) else json.dumps(data))
+
+
+def test_reserved_files_are_not_opened_and_other_records_are_dropped(tmp_path):
+    sweep = tmp_path / "sweep"
+    write_json(sweep / "m1" / "c1.json", agent("c1").data)
+    write_json(sweep / "m1" / "c2.json", "{ not json")                       # reserved: would raise if opened
+    write_json(sweep / "m1" / "c2.r2.json", "{ not json")                    # also reserved, by stem
+    write_json(sweep / "m1" / "other.json", agent("c2").data)                # misnamed, but its case is reserved
+    write_json(sweep / "m1" / "c9.json", agent("c9").data)                   # not in the split
+    write_json(sweep / "manifest.json", {"sweep_id": "s"})                   # not an agent run
+    got = fm.load_non_reserved(sweep, frozenset({"c2"}), frozenset({"c1", "c2"}), want="agent_run")
+    assert [r.data["case_id"] for r in got.records] == ["c1"]
+    assert (got.skipped_reserved_files, got.skipped_reserved_records,
+            got.skipped_not_in_split, got.skipped_not_agent) == (2, 1, 1, 1)
+
+
+def test_redact_removes_reserved_ids_from_messages():
+    msg = "boom: sweep/m1/case-0007.json and case-00071 failed"
+    assert fm.redact(msg, ["case-0007", "case-00071"]) == "boom: sweep/m1/<reserved>.json and <reserved> failed"
+
+
+# ---------------------------------------------------------------------------------------------- auto columns
+
+def run_of(level=fm.WRONG_SERVICE, non_service=False):
+    return fm.EligibleRun("c2", "m1", 1, 1, "r1", "RE2", "TT", "a", "cpu", level, non_service)
+
+
+def verdict_rec(me, statuses):
+    return {"arm": "opspilot", "variant": None, "diagnosis": {"run_id": "r1"}, "missing_evidence": me,
+            "checks": [{"check_id": c, "status": s, "missing_evidence": ["dup"]} for c, s in statuses.items()],
+            "versions": {"verifier_config_sha256": "h"}}
+
+
+def test_auto_values_count_missing_evidence_from_the_record_level_once():
+    rec = {"diagnosis": {"root_cause": {"confidence": 0.9}}, "tool_calls_used": 4,
+           "cited_but_unseen_evidence_ids": ["x/M/1", "x/M/2"]}
+    v = verdict_rec(["no baseline for s m", "data present, no onset (negative finding)"],
+                    {"check1": "fail", "check2": "abstain", "check3": "abstain"})
+    a = fm.auto_values(run_of(non_service=True), rec, v)
+    assert (a["auto_confidence"], a["auto_tool_calls_n"], a["auto_unseen_n"], a["auto_non_service"]) == \
+        ("0.9", "4", "2", "1")
+    assert (a["auto_check1_status"], a["auto_check2_status"], a["auto_check4_status"]) == ("fail", "abstain", "")
+    # per-check lists each hold "dup" and are ignored: only the union (two items) is counted
+    assert (a["auto_missing_negative_n"], a["auto_missing_gap_n"]) == ("1", "1")
+
+
+def test_auto_values_without_a_verdict_record_leave_the_missing_counts_blank():
+    a = fm.auto_values(run_of(), {"diagnosis": {"root_cause": {"confidence": 0.5}}, "tool_calls": [1, 2, 3]}, None)
+    assert a["auto_tool_calls_n"] == "3" and a["auto_missing_negative_n"] == "" and a["auto_check1_status"] == ""
+
+
+def test_verdict_for_run_keeps_the_main_opspilot_record_and_refuses_duplicates():
+    from opspilot.eval.io import Record
+    main = Record("v1", verdict_rec([], {"check1": "pass"}))
+    ablation = Record("v2", {**verdict_rec([], {"check1": "pass"}), "variant": "baro_onset"})
+    baro = Record("v3", {**verdict_rec([], {"check1": "pass"}), "arm": "baro_filter"})
+    assert list(fm.verdict_for_run([main, ablation, baro])) == ["r1"]
+    with pytest.raises(RecordError, match="two opspilot"):
+        fm.verdict_for_run([main, main])
+
+
+# ---------------------------------------------------------------------------------------------- sheets
+
+def read(p):
+    with open(p, newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def make_sheets(tmp_path, n=3):
+    chosen = [fm.EligibleRun(f"c{i}", "m1", 1, 1, f"r{i}", "RE2", "TT", "a", "cpu", fm.WRONG_SERVICE, False)
+              for i in range(1, n + 1)]
+    recs = {r.run_id: {"diagnosis": {"root_cause": {"confidence": 0.8}}, "tool_calls_used": 2,
+                       "cited_but_unseen_evidence_ids": [], "store_schema_version": "1.3.0"} for r in chosen}
+    sheet, auto = tmp_path / "sheet.csv", tmp_path / "auto.csv"
+    fm.write_sheets(chosen, recs, {}, sheet, auto)
+    return sheet, auto
+
+
+def test_the_coding_sheet_holds_no_auto_column_and_nothing_is_overwritten(tmp_path):
+    sheet, auto = make_sheets(tmp_path)
+    head = list(read(sheet)[0])
+    assert head == list(fm.SHEET_COLS) and not any(c.startswith("auto_") for c in head)
+    assert "auto_confidence" in read(auto)[0]
+    with pytest.raises(HarnessError, match="refusing to overwrite"):
+        make_sheets(tmp_path)
+
+
+def code(rows, i, **kw):
+    base = dict(primary_mode="broken_path", secondary_modes="", ambiguous="0", alt_mode="", codable="1",
+                coder="sonika", coded_at="2026-11-13", evidence_note="n")
+    rows[i].update({**base, **kw})
+
+
+def save(path, rows):
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(fm.SHEET_COLS))
+        w.writeheader()
+        w.writerows(rows)
+
+
+def test_reveal_fills_auto_columns_only_for_rows_with_saved_coding(tmp_path):
+    sheet, auto = make_sheets(tmp_path)
+    rows = read(sheet)
+    code(rows, 0)
+    code(rows, 1, primary_mode="", codable="0", evidence_note="evidence cannot be rebuilt")
+    save(sheet, rows)                                                    # row 3 is still blank
+    out = tmp_path / "coding_v1.csv"
+    stats = fm.reveal(sheet, auto, out)
+    assert stats == {"rows": 3, "saved": 2, "pending": 1}
+    final = read(out)
+    assert list(final[0]) == list(fm.FINAL_COLS)
+    assert [r["auto_confidence"] for r in final] == ["0.8", "0.8", ""]
+    assert final[0]["codebook_version"] == fm.CODEBOOK_VERSION and final[2]["codebook_version"] == ""
+    with pytest.raises(HarnessError, match="refusing to overwrite"):
+        fm.reveal(sheet, auto, out)
+    assert fm.reveal(sheet, auto, out, overwrite=True)["saved"] == 2
+
+
+@pytest.mark.parametrize("kw, msg", [
+    (dict(primary_mode="nonsense"), "not one of"),
+    (dict(secondary_modes="broken_path"), "secondary_modes"),
+    (dict(secondary_modes="plausible_neighbor;scope_or_label_issue;single_source_only"), "secondary_modes"),
+    (dict(ambiguous="1"), "alt_mode"),
+    (dict(alt_mode="plausible_neighbor"), "ambiguous = 0"),
+    (dict(codable=""), "codable"),
+    (dict(coder=""), "coder"),
+    (dict(coded_at=""), "coded_at"),
+    (dict(final_mode="nonsense"), "final_mode"),
+    (dict(primary_mode="", codable="0", evidence_note=""), "evidence_note"),
+    (dict(codable="0"), "primary_mode is set"),
+])
+def test_half_done_or_invalid_rows_stop_the_reveal_without_naming_the_case(tmp_path, kw, msg):
+    sheet, auto = make_sheets(tmp_path)
+    rows = read(sheet)
+    code(rows, 0, **kw)
+    save(sheet, rows)
+    with pytest.raises(RecordError, match=msg) as e:
+        fm.reveal(sheet, auto, tmp_path / "o.csv")
+    assert "c1" not in str(e.value) and "sheet row 2" in str(e.value)
+
+
+def test_the_second_sheet_is_a_seeded_subset_of_coded_rows_with_no_mode(tmp_path):
+    sheet, _ = make_sheets(tmp_path, n=6)
+    rows = read(sheet)
+    for i in range(5):
+        code(rows, i, primary_mode="plausible_neighbor", evidence_note="SECRET-NOTE")
+    save(sheet, rows)                                                    # 5 coded, 1 blank
+    with pytest.raises(ConfigUnsetError, match="second_coder_fraction"):
+        fm.second_coder_rows(sheet, cfg(seed=1))
+    with pytest.raises(ConfigUnsetError, match="failure_modes.seed"):
+        fm.second_coder_rows(sheet, cfg(second_coder_fraction=0.25, second_coder_min=2))
+    c = cfg(second_coder_fraction=0.25, second_coder_min=2, seed=1)
+    picked = fm.second_coder_rows(sheet, c)                              # 5 coded: max(2, ceil(1.25)) = 2
+    assert len(picked) == 2 and picked == fm.second_coder_rows(sheet, c)
+    assert all(r["run_id"] != "r6" for r in picked)                      # a blank row is never picked
+    assert all(r["primary_mode_2"] == "" for r in picked)
+    assert not any("plausible_neighbor" in v or "SECRET" in v for r in picked for v in r.values())
+    big_min = cfg(second_coder_fraction=0.25, second_coder_min=50, seed=1)
+    assert len(fm.second_coder_rows(sheet, big_min)) == 5                # never more than were coded
+
+
+def test_second_coder_size_rule():
+    c = cfg(second_coder_fraction=0.25, second_coder_min=15, seed=1)
+    assert [fm.second_coder_size(n, c) for n in (0, 10, 15, 40, 60, 61, 100)] == [0, 10, 15, 15, 15, 16, 25]
+    with pytest.raises(ConfigError):
+        fm.second_coder_size(10, cfg(second_coder_fraction=0, second_coder_min=15))
+    with pytest.raises(ConfigError):
+        fm.second_coder_size(10, cfg(second_coder_fraction=0.25, second_coder_min=0))
+
+
+def test_reveal_merges_the_second_coder(tmp_path):
+    sheet, auto = make_sheets(tmp_path, n=2)
+    rows = read(sheet)
+    code(rows, 0)
+    save(sheet, rows)
+    second = tmp_path / "second.csv"
+    with open(second, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(fm.SECOND_SHEET_COLS))
+        w.writeheader()
+        w.writerow({**{c: rows[0][c] for c in fm.KEY_COLS + fm.GROUP_COLS + ("wrongness_level",)},
+                    "primary_mode_2": "plausible_neighbor", "coder_2": "pavani"})
+    fm.reveal(sheet, auto, tmp_path / "o.csv", second)
+    final = read(tmp_path / "o.csv")
+    assert (final[0]["primary_mode_2"], final[0]["coder_2"], final[1]["primary_mode_2"]) == \
+        ("plausible_neighbor", "pavani", "")
+
+
+# ---------------------------------------------------------------------------------------------- the mode table
+
+def test_every_mode_maps_to_one_known_check_or_none():
+    assert len(fm.MODES) == 8 and len({m.name for m in fm.MODES}) == 8
+    assert [m.name for m in fm.MODES if m.check is None] == ["plausible_neighbor", "scope_or_label_issue"]
+    assert all(m.check in fm.CHECK_IDS for m in fm.MODES if m.check)
+    assert all(c in fm.CHECK_IDS for m in fm.MODES for c in m.also)
+
+
+# ---------------------------------------------------------------------------------------------- the script
+
+def load_script():
+    spec = importlib.util.spec_from_file_location("failure_mode_sheet",
+                                                  Path(__file__).resolve().parents[1] / "scripts" / "failure_mode_sheet.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_script_reveal_and_second_sheet_print_counts_only(tmp_path, capsys):
+    mod = load_script()
+    sheet, auto = make_sheets(tmp_path)
+    rows = read(sheet)
+    code(rows, 0)
+    save(sheet, rows)
+    assert mod.main(["reveal", "--sheet", str(sheet), "--auto", str(auto), "--out", str(tmp_path / "o.csv")]) == 0
+    out = capsys.readouterr().out
+    assert "3 rows" in out and "revealed for 1" in out and "c1" not in out
+    assert mod.main(["second-sheet", "--sheet", str(sheet), "--out", str(tmp_path / "s2.csv")]) == 0
+    out = capsys.readouterr().out
+    assert "wrote 1 rows" in out and "c1" not in out                     # 1 coded row: min 15 is capped at 1
+
+
+def test_the_config_holds_the_proposals():
+    c = EvalConfig.load()
+    s = fm.selection_settings(c)
+    assert (s.census_max, s.sample_size) == (60, 60)
+    assert c.require("failure_modes.seed") == 20261116
+    assert (c.require("failure_modes.second_coder_fraction"), c.require("failure_modes.second_coder_min")) == (0.25, 15)
