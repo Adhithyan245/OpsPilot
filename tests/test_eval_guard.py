@@ -94,8 +94,8 @@ def test_load_records_guards_directories_and_symlinked_files(tree):
         io.load_records(root / "data" / "sealed", sealed=sealed)
     d = root / "recs"
     d.mkdir()
-    (d / "a.json").write_text('{"x": 1}')
-    assert [r.data for r in io.load_records(d, sealed=sealed)] == [{"x": 1}]
+    (d / "a.json").write_text('{"record_type": "agent_run", "x": 1}')
+    assert [r.data for r in io.load_records(d, sealed=sealed)] == [{"record_type": "agent_run", "x": 1}]
     (d / "evil.json").symlink_to(root / "data" / "sealed" / "deep" / "labels.json")
     with pytest.raises(SealedAccessError):
         io.load_records(d, sealed=sealed)
@@ -146,3 +146,38 @@ def test_dev_allowlist_fails_closed_when_dev_split_missing(monkeypatch, tmp_path
             io.assert_dev_cases(["x"])
     finally:
         io.dev_case_ids.cache_clear()
+
+
+# ---------------------------------------------------------------- a non-record JSON file is a clear error
+
+def test_a_non_record_json_file_is_refused_naming_the_file(tmp_path):
+    import json
+    from opspilot.eval.errors import NotARecordError
+    from opspilot.eval.io import load_records
+    from .eval_helpers import agent, judge, ranker, verdict
+
+    a = agent("c1")
+    (tmp_path / "agent_run.json").write_text(json.dumps(a.data))
+    (tmp_path / "judge_run.json").write_text(json.dumps(judge(a).data))
+    (tmp_path / "verdict.json").write_text(json.dumps(verdict(a).data))      # no record_type: recognised by its keys
+    (tmp_path / "ranker.json").write_text(json.dumps(ranker("c1").data))      # likewise
+    assert len(load_records(tmp_path)) == 4                                    # every kind of record loads
+
+    report = tmp_path / "replay_report.json"
+    report.write_text(json.dumps({"replay_id": "r1", "matches": True, "exit_code": 0}))
+    with pytest.raises(NotARecordError, match=r"replay_report\.json.*not a record.*one input set.*records/"):
+        load_records(tmp_path)                                                 # found while scanning a folder
+    with pytest.raises(NotARecordError, match="replay_report.json"):
+        load_records(report)                                                   # and as a single file
+    junk = tmp_path / "other" / "x.report.json"
+    junk.parent.mkdir()
+    junk.write_text('{"a": 1}')
+    with pytest.raises(NotARecordError, match=r"x\.report\.json"):
+        load_records(junk.parent)
+    # it is a RecordError too, so existing handlers still catch it; a non-object is still its own error
+    with pytest.raises(RecordError):
+        load_records(report)
+    arr = tmp_path / "arr.json"
+    arr.write_text("[1]")
+    with pytest.raises(RecordError, match="expected a JSON object"):
+        load_records(arr)

@@ -38,7 +38,7 @@ class Backend(Protocol):
     def get_alert(self, case_id: str) -> dict: ...
     def list_metrics(self, case_id: str, entity: str | None = None) -> dict: ...
     def query_metrics(self, case_id: str, service: str, metric: str | None = None,
-                      start=None, end=None, max_points: int = 300) -> dict: ...
+                      start=None, end=None, max_points: int = TOOL_LIMITS["max_points_default"]) -> dict: ...
     def search_logs(self, case_id: str, query: str | None = None, service: str | None = None,
                     level: str | None = None, start=None, end=None, limit: int = 50,
                     group_by_template: bool = False) -> dict: ...
@@ -68,7 +68,7 @@ TOOL_SPECS: list[dict] = [
                 "start": _TIME, "end": _TIME,
                 "max_points": {"type": "integer", "minimum": TOOL_LIMITS["max_points_min"],
                                "maximum": TOOL_LIMITS["max_points_max"],
-                               "description": "Max readings per series (default 300)."},
+                               "description": f"Max readings per series (default {TOOL_LIMITS['max_points_default']})."},
             },
         },
     },
@@ -182,8 +182,11 @@ class CaseTools:
         if name == "query_metrics":
             if not a.get("metric"):
                 return b.list_metrics(cid, entity=a["service"])
-            return b.query_metrics(cid, a["service"], metric=a["metric"], start=a.get("start"),
-                                   end=a.get("end"), max_points=a.get("max_points", 300))
+            res = b.query_metrics(cid, a["service"], metric=a["metric"], start=a.get("start"),
+                                  end=a.get("end"), max_points=a.get("max_points", TOOL_LIMITS["max_points_default"]))
+            if not res.get("points"):
+                res["hint"] = self._metric_hint(a["service"], a["metric"])
+            return res
         if name == "search_logs":
             return b.search_logs(cid, query=a.get("query"), service=a.get("service"),
                                  level=a.get("level"), start=a.get("start"), end=a.get("end"),
@@ -222,6 +225,26 @@ class CaseTools:
         ids = self._evidence_ids(result)
         self.calls.append(ToolCallRecord(name, a, True, evidence_ids=ids))
         return text, False
+
+    def _metric_hint(self, service: str, pattern: str) -> str:
+        """When a metric pattern matches nothing, say which real series the service has. Gate 0 on
+        Rohit's machine (gpt-oss:20b) spent most of its 25 tool calls guessing metric names that
+        don't exist. Same for every model; it only lists names the agent could get from
+        query_metrics without `metric` anyway."""
+        import difflib
+        names = sorted({s["metric"] for s in self.backend.list_metrics(self.case_id, entity=service).get("series", [])
+                        if s.get("metric")})
+        if not names:
+            return (f"No metric series at all for {service!r} in this case. Check the service name "
+                    "against the case's service list.")
+        key = pattern.replace("%", "").replace("_", "").lower()
+        close = [n for n in names if key and key in n.lower()]
+        close += [n for n in difflib.get_close_matches(key, names, n=8, cutoff=0.4) if n not in close]
+        shown = (close or names)[:10]
+        label = "Closest metric names" if close else "Some metric names"
+        return (f"No series matched {pattern!r} for {service!r}. {label} for this service: "
+                f"{', '.join(shown)}. It has {len(names)} series in total; call query_metrics "
+                "without `metric` to list them all. `metric` is a SQL LIKE pattern, e.g. '%cpu%'.")
 
     def seen_evidence_ids(self) -> set[str]:
         """Every evidence ID any tool call returned in this run."""

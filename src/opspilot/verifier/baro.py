@@ -38,10 +38,11 @@ from .record import CONFIG_PATH, PROJECT_ROOT, config_hash, utc_now
 RANKER_VERSION = "0.4.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort;
                            # 0.4.0: ranker output run_id = {ranker}-{variant or "main"}-{case_id}-{hash12}
 RANKING_FORMAT_VERSION = "0.1.0"   # the format-neutral ranking file (plan §6)
-RANKER_OUTPUT_SCHEMA_VERSION = "1.0.0"   # Sonika's schemas/ranker_output.v1.json (sonika/week1)
+RANKER_OUTPUT_SCHEMA_VERSION = "1.0.0"   # Sonika's schemas/ranker_output.v1.json (on dev, PR #14)
 DEFAULT_OUT_ROOT = PROJECT_ROOT / "data" / "baro"
-# Sonika's evaluation config (D-7 valid-services rule). On sonika/harness, not on dev yet: read it
-# directly until her helper is on dev, then switch to it (opspilot.eval.config / services).
+# Sonika's evaluation config (D-7 valid-services rule), on dev since PR #14. Read directly here; her
+# helper opspilot.eval.config.EvalConfig.valid_services_exclusions is also on dev (switching to it is
+# a separate change).
 EVAL_CONFIG_PATH = PROJECT_ROOT / "configs" / "eval.toml"
 
 # The values the code implements. Anything else in the config stops the run (fail closed).
@@ -123,14 +124,14 @@ def _normalise_exclude(table) -> dict[str, list[str]] | None:
 
 def eval_valid_services_exclude(eval_config_path: Path = EVAL_CONFIG_PATH) -> dict[str, list[str]]:
     """Sonika's `[valid_services] exclude` from configs/eval.toml, read directly.
-    TODO: switch to her helper (opspilot.eval.config.EvalConfig.valid_services_exclusions) once it
-    is on dev; reading the file is a stop-gap while it is only on sonika/harness."""
+    Her helper (opspilot.eval.config.EvalConfig.valid_services_exclusions) is on dev too; switching to
+    it is a separate change."""
     p = Path(eval_config_path)
     if not p.is_file():
         raise BaroConfigError(
             f"{p} not found. The BARO wrapper checks its [baro.valid_services] copy against Sonika's "
-            "configs/eval.toml [valid_services] (D-7), which is not on dev yet; refusing to run. Pass "
-            "--eval-config <path to her eval.toml> (e.g. exported from sonika/harness) until it lands.")
+            "configs/eval.toml [valid_services] (D-7); refusing to run without it. Pass --eval-config "
+            "<path> to use a different copy.")
     with open(p, "rb") as fh:
         doc = tomllib.load(fh)
     ex = _normalise_exclude((doc.get("valid_services") or {}).get("exclude"))
@@ -513,7 +514,7 @@ def ranker_run_id(ranker: str, variant: str | None, case_id: str, config_sha256:
 
 
 def to_ranker_output(ranking: dict) -> dict:
-    """Sonika's ranker_output v1.0.0 (schemas/ranker_output.v1.json on sonika/week1, PR #4).
+    """Sonika's ranker_output v1.0.0 (schemas/ranker_output.v1.json, on dev since PR #14).
 
     `ranked` = exactly the case's valid services (D-7: cases.services minus [baro.valid_services]
     exclude), each once, checked before returning: scored services first by (score

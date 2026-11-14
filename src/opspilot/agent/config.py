@@ -75,7 +75,12 @@ if os.environ.get("OPSPILOT_OLLAMA_MODEL") and "ollama-local" in MODELS:
     from dataclasses import replace as _replace
     MODELS["ollama-local"] = _replace(MODELS["ollama-local"], model_id=os.environ["OPSPILOT_OLLAMA_MODEL"])
 
+GEMINI: dict = dict(_CFG.get("gemini", {}))
 OLLAMA: dict = dict(_CFG.get("ollama", {}))
+# Per-machine context window without editing the shared config: OPSPILOT_OLLAMA_NUM_CTX=65536.
+# The shared default stays small enough for a 14 GB laptop; a bigger machine can raise it per run.
+if os.environ.get("OPSPILOT_OLLAMA_NUM_CTX"):
+    OLLAMA["num_ctx"] = int(os.environ["OPSPILOT_OLLAMA_NUM_CTX"])
 if os.environ.get("OPSPILOT_OLLAMA_URL"):
     OLLAMA["base_url"] = os.environ["OPSPILOT_OLLAMA_URL"]
 RUNS_DIR = PROJECT_ROOT / os.environ.get("OPSPILOT_RUNS_DIR", _CFG["paths"]["runs_dir"])

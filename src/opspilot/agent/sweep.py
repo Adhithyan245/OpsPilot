@@ -91,7 +91,24 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
                 "models": [s.__dict__ for s in specs], "n_cases": len(case_ids), "repeats": repeats,
                 "max_cost_usd": max_cost_usd, "roster_frozen": config.ROSTER_FROZEN,
                 "agent_version": config.AGENT_VERSION, "caps": config.AGENT_CAPS.__dict__}
-    with open(out_dir / "manifest.json", "w", encoding="utf-8") as fh:
+    mpath = out_dir / "manifest.json"
+    if mpath.exists():   # resuming: keep what earlier runs of this sweep recorded (PR #24 review)
+        old = json.loads(mpath.read_text(encoding="utf-8"))
+        if old.get("agent_version") != config.AGENT_VERSION:
+            raise GuardError(f"{out_dir} was started with agent_version {old.get('agent_version')!r}; "
+                             f"this code is {config.AGENT_VERSION!r}. Start a new sweep folder instead "
+                             "of mixing versions in one sweep.")
+        by_key = {m["key"]: m for m in old.get("models", [])}
+        for s in specs:
+            if s.key in by_key and by_key[s.key] != s.__dict__:
+                raise GuardError(f"model {s.key!r} in {out_dir} was run with different settings "
+                                 f"({by_key[s.key]} vs {s.__dict__}). Start a new sweep folder.")
+            by_key.setdefault(s.key, s.__dict__)
+        manifest = {**old, "models": list(by_key.values()),
+                    "n_cases": max(old.get("n_cases", 0), len(case_ids)),
+                    "repeats": max(old.get("repeats", 1), repeats),
+                    "resumed_at": old.get("resumed_at", []) + [datetime.now(UTC).isoformat()]}
+    with open(mpath, "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=2)
 
     counts: dict[str, int] = {}

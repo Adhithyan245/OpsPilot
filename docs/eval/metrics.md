@@ -117,15 +117,20 @@ From store v1.1.0, `cases.services` already leaves out the network-only entities
 `loadgenerator` in RE3 OB and SS; [STORE_SCHEMA.md](../data/STORE_SCHEMA.md), "Known data quirks").
 The harness derives, per case, from the store and the config:
 
-`valid_services = cases.services − [valid_services] exclude[dataset]`
+`valid_services = (the case's rows in the store's valid_services view) − [valid_services] exclude[dataset]`
 
 where the exclusion list is in `configs/eval.toml`. There is no hard-coded name list. **D-7 (Sonika's
-proposal, pending Pavani and team sign-off, [deviations.md](deviations.md)):** `RE2 = ["loadgenerator"]`,
-`RE3 = []`, because in RE2 `loadgenerator` is a real pod and stays in `cases.services`. Until Pavani
-answers (sync agenda item 50), `frontend-external`, `PassthroughCluster`, `InboundPassthroughClusterIpv4`,
-`istio-init` and the cross-system containers are **not** excluded. The harness reads only the case IDs of
-the split, requires `cases.schema_version` to equal `[store] schema_version` (1.2.0 at the time of writing), and stops if a
-`network_group` entity is in the derived set. Store v1.2.0 (Pavani's commit `40c6406`) only adds
+proposal, team sign-off pending, [deviations.md](deviations.md)):** `RE2 = ["loadgenerator"]`,
+`RE3 = []`, because in RE2 `loadgenerator` is a real pod and stays in `cases.services`. Pavani's per-system store rule
+(sync agenda item 50) is the `valid_services` view in store v1.3.0 (PR #20): an entity is dropped if it never
+appears as a pod, log source or span service in any case of its system. **The harness now reads that view**
+(`SELECT case_id, service FROM valid_services`, grouped per case), so `frontend-external`, `PassthroughCluster`,
+`InboundPassthroughClusterIpv4`, `istio-init` and the cross-system containers are no longer valid answers, and
+`exclude` keeps only `loadgenerator`. It still reads the `cases` table for `schema_version`, `dataset` and the
+"case missing from the store" check, and it **stops if any case has no row in the view** (an empty view, e.g. from a
+missing `docs/data/observed_services.json`, must not pass as "no services"). The harness reads only the case IDs of
+the split, requires `cases.schema_version` to equal `[store] schema_version` (1.3.0 at the time of writing), and stops if a
+`network_group` entity is in the derived set. Store v1.2.0 (Pavani's commit `40c6406`, before v1.3.0) only adds
 `simple_metric` rows to `baselines`; `cases.services`, `dataset` and the `network_group` rule are unchanged from
 v1.1.0, so nothing in this section changed but the version number (source: her commit message and the code
 diff; not re-run against the store here). Effects:
@@ -133,13 +138,15 @@ diff; not re-run against the store here). Effects:
 - A diagnosis whose `root_cause.service` is outside `valid_services` is a **submitted, wrong** run
   (`correct_i = 0`), not a non-submitted one. The harness reports how many there are per model
   ("non-service answers"). It is not a separate status because the agent's validator accepts it: it
-  checks each service in a diagnosis against the case's `cases.services`, which still holds, for
-  example, `loadgenerator` in RE2 (D-7) and the entities in the table above that are not excluded.
+  checks each service in a diagnosis against the agent's own list of known services, which still holds, for
+  example, `loadgenerator` in RE2 (D-7). With Adhi's paired PR #28 (agent version 0.4.0) that list is the
+  store's `valid_services` view; runs made before it used `cases.services`, which also held the entities
+  the view drops (the table above).
 - The same applies to a `ranked_candidates[].service` outside `valid_services`: it can never match.
 - The chance arm draws from `valid_services` of the case with a fixed seed (§10, adapter E).
 - BARO rankers are given `valid_services` as their candidate set (§10); an entity outside it in a ranker
-  output is an input error. Agents see `cases.services` unfiltered, so the one difference left is what D-7
-  excludes (`loadgenerator` in RE2) and any entity not yet decided (item 50). It favours BARO slightly:
+  output is an input error. Agents (from #28, agent version 0.4.0) are given the same view, so the one difference
+  left is what D-7 excludes (`loadgenerator` in RE2), which agents still see. It favours BARO slightly:
   `[TBD: team]` whether to accept and disclose it, or to filter the agent's list too.
 - The harness asserts that every label's `root_cause_service` is in the `valid_services` of its case and
   stops otherwise, so the exclusion can never remove a correct answer (`services.assert_labels_valid`).
@@ -170,7 +177,10 @@ Rules:
 3. **`invalid_submission` is not scored** even though `agent_run.rejected_submission` holds content;
    the field is never read by the harness.
 4. **No agent record.** The sweep does not save `cost_limit` runs (docs/agent/README.md), and a resumed
-   sweep re-runs them. Their spend is not lost: Adhi confirms the agent cost log includes `cost_limit` runs.
+   sweep re-runs them. **This applies to sweep runs only, which are all that G1d and G1f use.** The retry
+   loop (task 2.3) is different: it saves its attempts 2 and up even when they end in `cost_limit`, because
+   R3(c) needs those records, and the spend of those attempts is **not part of G1d or G1f**: it is reported
+   separately as `retry_usd` (the fourth part of the spend split, §12.4). Sweep spend is not lost: Adhi confirms the agent cost log includes `cost_limit` runs.
    It is reported separately and is not in the G1d/G1f cost per case, which counts only log lines whose
    `run_id` has a saved run record (gate1_rules.md, G1d). A split case with no `agent_run` record is counted as non-submitted, status
    `missing`, and listed in the report. For a frozen dev or held-out result, `missing` should be zero; a
@@ -180,7 +190,7 @@ Rules:
    **This is different from a missing verifier record** for a diagnosis that *was* submitted, which is a
    harness error (§9, R5).
 5. **`api_error` and `cost_limit` are not model behaviour.** They count as above (Sonika's proposal). Re-runs
-   follow the runner: a `cost_limit` run is **not saved** and is re-run when the sweep is resumed, so
+   follow the runner: a sweep `cost_limit` run is **not saved** and is re-run when the sweep is resumed, so
    that needs no decision; an `api_error` run **is saved** and a resume skips it, so re-running it means
    deleting its record first, and whether to do that is `[TBD: team]`. Any re-run policy is decided
    before the result is seen and applies to all models.
@@ -399,6 +409,23 @@ are not used.
   tier most of the ordering comes from the agent's confidence. That is why §6 adds the
   (tier, score)-only sensitivity curve.
 - The equal weighting of checks is a convention, not a measurement.
+- **Known scoring bias.** `score` counts passed checks, so a check that does not apply counts as not
+  passed. For example, check 3 abstains with no missing item when the root cause is the symptom service
+  (there is nothing for it to check). With `N` checks such a diagnosis can score at most `N − 1`, so within
+  the same verdict tier it ranks below the full-score accepts, although nothing was wrong or missing. The
+  ordering inside a tier therefore favours diagnoses to which every check applies. This is kept as decided
+  (Q10) and is not changed in the code or the records; whether to keep it or to score passes over the
+  applicable checks is an open team question (sync agenda item 52).
+  **Evidence from PR #16 (check 4, not yet in `[checks]`).** Once check 4 is added, a same-service diagnosis
+  (root cause = the symptom service) can reach at most `N − 2`: checks 3 and 4 both abstain as not
+  applicable. Every Sock Shop case has no traces, so check 4 always abstains there and **every Sock Shop
+  record has a ceiling of `N − 1`**. Pooled risk–coverage curves would then **mix systems with different
+  score ranges**: the same score means a different share of the checks that could have passed. This
+  strengthens the case for scoring **passes over the applicable checks** (option (b)); the team should
+  decide **before check 4 enters the `opspilot` arm**, because adding it changes `configs/verifier.toml`
+  and so the config hash (§8), and Stage 1 and later records are never mixed. *The Sock Shop no-traces
+  claim is taken from PR #16; it is not yet checked against the store (STORE_SCHEMA.md documents
+  `has_traces` as false for all Sock Shop cases, which is documentation, not a query of the data).*
 - A count is comparable across records only if the same checks appear in each. VERDICT_RECORD.md says
   `checks[]` "holds only the checks that actually ran". If a check can be left out of one record and not
   another, scores are not comparable. Either `checks[]` always lists every configured check (with
@@ -428,7 +455,7 @@ version is bumped as that file's "Changing this schema" section says. Sonika is 
 | **R1** | **Status: done in verdict_record v1.1.0 (PR #3, merged).** **Score is set on every record**, an integer equal to the count of `checks[]` with `status = "pass"`, and `0 ≤ score ≤ len(checks)`. The schema type changes from `number \| null` to `integer`, minimum 0, no `null`. The validator gets a rule that `score` equals the count of passed checks. The description "orders accepted diagnoses" is replaced: the score is defined for reject and not_sure records too. | `verdict_record.score`, `verdict_record.checks[].status` | A null, missing, non-integer or inconsistent score stops the harness, listing the record. |
 | **R2** | **Ordering is not stored.** The harness builds the key (verdict tier, `score`, `agent_run.diagnosis.root_cause.confidence`). The verifier does not write the confidence into its record. | `verdict_record.verdict`, `.score`; `agent_run.diagnosis.root_cause.confidence` via the join | The harness fails if the joined agent run has no confidence. |
 | **R3** | **One record per attempt, chained by `previous_run_id`.** Every diagnosis attempt the verifier judges gets its own record (`diagnosis.attempt = k`), including attempts the router sends back. The attempts of one `(case_id, arm, variant, model_key, repeat)` form a chain (`model_key` and `repeat` come from the joined agent run; the record carries neither), and **the harness checks the chain** (a single-record validator cannot): (a) the `attempt = 1` record has `diagnosis.previous_run_id = null`, and there is exactly one; (b) each later attempt k has `previous_run_id` equal to the `diagnosis.run_id` of the attempt k − 1 record of the same chain, with no gap and no fork (two records pointing at the same previous run); (c) a record with `router.action = "sent_back"` at attempt k must be followed by **either** (i) a record for attempt k + 1 whose `previous_run_id` is its `run_id`, **or** (ii) an agent run record at attempt k + 1 with the same `case_id`, `model_key` and `repeat` whose `status` is not `submitted`, so that there is no diagnosis to judge and no verdict record; with neither, or with a submitted attempt-k + 1 run that has no verdict record, it is an error; (d) the last verdict record of a chain has `router.action = "final"`, except when (c)(ii) applies. Owner: the harness (Sonika). It relies on verdict-record v1.1.0 (`previous_run_id`, `router`; Rohit's validator already enforces, per record, that `previous_run_id` is null exactly when `attempt` is 1 and that an accept or a `baro_filter` record is never sent back), on `dev` since PR #3. | `verdict_record.diagnosis.attempt`, `.diagnosis.run_id`, `.diagnosis.previous_run_id`, `.router.action` | The primary analysis reads the `attempt = 1` record. A chain that breaks (a)–(d) is a harness error naming the records, never repaired or dropped. A `sent_back` record with neither a successor record nor a non-submitted agent run at attempt k + 1 is an error, not an implicit final. A chain that ends as in (c)(ii) gives an `abstain` row at attempt k + 1 for that arm and variant, carrying the agent run's `status` (for example `turn_limit`), with `router_action = "final"`; the primary analysis does not see it. |
-| **R4** | **Replays are stored separately** from original records (location `[TBD: Rohit]`, task 2.4). **The harness loads one input set per run.** A replay is a separate input set: it is never loaded together with the originals (so the duplicate-key and `run_id` checks of R5 and §10 never see both), and a run is either on the originals or on a replay. **Comparing a replay with the original is a separate step**, not part of the harness run; it stays Rohit's (all fields except `produced_at`). | `verdict_record.produced_at` | The harness is given explicit input directories and never the replay one. |
+| **R4** | **Replays are stored separately** from original records (`replays/<replay_id>/` under the verifier data root, task 2.4; Rohit's PR #12, `docs/verifier/AUDIT_REPLAY.md`, on `origin/rohit/audit-replay`, not merged yet). **The harness loads one input set per run, and a JSON file that is not a record stops it.** A replay report (a `*.report.json` file), or any file with no `record_type` that is not also a verdict record or a ranker output, is a clear error naming the file (`NotARecordError`, raised by `io.load_records`): point the harness at one input set: `records/` for an original run, **`replays/<replay_id>/` for a replay run**. A replay folder holds only verdict records, because the replay writes its report **beside** it, as `replays/<replay_id>.report.json` (confirmed in Rohit's `AUDIT_REPLAY.md` and `replay.py` on his branch), so the folder loads as it is. `load_records` keeps failing on any non-record file; there is no skip rule. A replay is a separate input set: it is never loaded together with the originals (so the duplicate-key and `run_id` checks of R5 and §10 never see both), and a run is either on the originals or on a replay. **Comparing a replay with the original is a separate step**, not part of the harness run; it stays Rohit's (all fields except `produced_at`). | `verdict_record.produced_at` | The harness is given one explicit input directory, `records/` or `replays/<replay_id>/`, never both and never a parent of the two. |
 | **R5** | **Uniqueness and completeness.** The key is `(case_id, arm, variant, diagnosis.run_id, diagnosis.attempt)`, with an absent `variant` treated as null. **Completeness is checked for attempt 1 and `repeat = 1` only (the main analysis):** for every submitted attempt-1, repeat-1 agent diagnosis in the evaluation set there must be a record for each verifier arm (main variant). **The sweep owns attempt 1:** when the retry loop starts from a sweep run, it saves only attempts 2 and up, so an attempt-1 run record for a case, model and repeat the sweep already has is a **duplicate and a harness error** (`DuplicateKeyError`), never "keep first". A later attempt (k > 1) has no completeness requirement of its own: the chain rule R3 already requires the successor of a `sent_back` record. A repeat (`repeat > 1`) has none either: its records, if present, stay in the table but a missing one is not an error. The LLM-judge check (§10, adapter B) follows the same rule: attempt 1 and `repeat = 1`. | `verdict_record.case_id`, `.arm`, `.variant`, `.diagnosis.run_id`, `.diagnosis.attempt` | **Duplicate key: error**, naming both files (never "keep first"). **Missing record for a submitted diagnosis: harness error**, never an abstain. A verifier crash is fixed and re-run. A variant record is required only for the variant analysis being run (e.g. `baro_onset`, task 3.3). |
 | **R6** | **Join consistency.** A record must agree with the agent run it points to. | `verdict_record.case_id` = `agent_run.case_id`; `.diagnosis.model_id` = `agent_run.model_id` (a consistency check only: grouping uses `agent_run.model_key`, which the record does not carry); `.diagnosis.attempt` = `agent_run.attempt`; `.versions.diagnosis_schema_version` = `agent_run.diagnosis_schema_version` | A mismatch, a record whose `diagnosis.run_id` matches no agent run, or a record for an agent run whose `status ≠ "submitted"`, is an error. |
 
@@ -602,7 +629,7 @@ strict variants do not apply). For a record with `status = ok`, `s*` = `label.ro
 |---|---|
 | Team sign-off on the Q10 decision | §8 |
 | ~~Fixed check set per record, or a normalised score~~ done in verdict_record v1.1.0 (rule 9) | §8, §9 |
-| Location of replay records (owner: Rohit) | §9 R4 |
+| ~~Location of replay records (owner: Rohit)~~ answered in his PR #12: `replays/<replay_id>/`, report beside it (not merged yet) | §9 R4 |
 | Coverage target `c*` (plan §1) | §6 |
 | Coverage-matching tolerance (`coverage.match_tolerance`, unset; the flag is built) | §6 |
 | Bootstrap seed, chance seed, `B` and the percentile interpolation: keys in `configs/eval.toml`, unset until decided (the proposals are `B = 10,000` and numpy's linear) | §7 |
@@ -615,7 +642,7 @@ strict variants do not apply). For a record with `status = ok`, `s*` = `label.ro
 | Whether to keep the (tier, score)-only sensitivity curve (my addition) | §6 |
 | Score and curve for BARO and multi-source BARO | §5 |
 | Where BARO comes from (owner of the ranker output: Rohit); team sign-off on the `no_anomaly` / `error` rule | §10 |
-| D-7: which entities besides `loadgenerator` in RE2 leave `valid_services` (sync agenda item 50, Pavani), and whether to accept the small BARO/agent asymmetry that remains | §2 |
+| D-7: Pavani's per-system store rule (sync agenda item 50) is now the `valid_services` view in store v1.3.0 (PR #20), which the harness now reads; whether to accept the small BARO/agent asymmetry that remains | §2 |
 | Sign-off on service-only as the primary AC match | §2 |
 | Success thresholds: precision margin, poisoned false-accept ceiling, RQ3 margin | plan §1 |
 
@@ -640,6 +667,14 @@ agent loop, so it needs no label. Non-submitted runs have no diagnosis and are n
   quantity the core question (plan §1: "wrong or unsupported") needs.
 - **Wrong-or-unsupported accepted rate** (per arm) = `|{i ∈ A : correct_i = 0 or u_i = 1}| / |A|`.
 - Sensitivity: unsupported only if an unseen ID is cited by a claim about the root-cause service.
+- **An accept with a non-empty top-level `missing_evidence` (proposal, `[TBD: team sign-off]`).** The
+  verdict record's top-level `missing_evidence` is the union of its checks' missing items. **Proposal:**
+  such a record **counts as accepted**: it is in `A`, in coverage and in accepted precision, and
+  `missing_evidence` changes neither the verdict nor `u_i` nor `correct_i`. It is **reported separately as
+  "accepted with missing evidence"**: `|{i ∈ A : missing_evidence ≠ []}| / |A|` per verifier arm (OpsPilot and
+  the BARO filter, the arms with a verdict record), undefined if `|A| = 0`, with the group-bootstrap CI (§7). So
+  the reader can see how much of the accepted set was accepted although a check named evidence it could not
+  find. The agent-alone and judge arms have no such field.
 
 ### 12.2 Claim consistency (proposal)
 
@@ -692,21 +727,26 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
 - **Per accepted diagnosis** = (sum of the arm's cost, or latency, over all `N` cases) / `|A|`: everything
   spent, divided by what was accepted. Undefined if `|A| = 0`.
 - Runs the sweep does not save (`cost_limit`) have no `agent_run.cost_usd`; their spend is in the cost log
-  only and is reported separately, as in gate1_rules.md §2 (G1d); it is not in any cost per case. The G1d/G1f
+  only (this is true of sweep runs only: the retry loop saves attempts 2 and up even at `cost_limit`, and
+  their spend is reported as `retry_usd`, not in G1d/G1f, §3 rule 4) and is reported separately, as in gate1_rules.md §2 (G1d); it is not in any cost per case. The G1d/G1f
   cost per case is spend from agent-log lines whose `run_id` has a saved run record, divided by `N`;
   `CostLog.summary()["cost_per_case_usd"]` is not used as is. If no run is cut off, the separate figure is
   zero and the rule is moot, but it still applies. This definition and §12.4 should agree on saved runs;
-  the harness checks that.
+  the harness checks that. When retry records are passed, load the cost log the retry loop wrote to (the
+  sweep's own `<sweep>/cost_log.jsonl`), so retry spend sits next to its first pass.
 - Retry-loop analysis (§1) sums all attempts of a case; the primary analysis is attempt 1.
 - **A case with no saved run record** (status `missing`) has nothing recorded: it counts 0 for cost and 0
   for latency in the per-case figure and in the totals, and is counted in `n_without_record` so the
   figure is not read as complete. Its spend, if any, is in the cost log and, with no saved record, in
   the "unsaved" part of the G1d split below.
-- **The G1d spend is split three ways, per model:** *main* (log lines whose `run_id` has a saved record with
-  `repeat = 1`; this is the figure divided by `N`), *repeats* (lines of saved records with `repeat > 1`)
-  and *unsaved* (lines with no saved record, chiefly `cost_limit` runs). Only *main* is in the G1d/G1f
-  cost per case; the other two are reported next to it. Judge spend is reported the same way, per judge
-  model, and is not part of G1d or G1f.
+- **The G1d spend is split four ways, per model:** *main* (log lines whose `run_id` has a saved record with
+  `attempt = 1` and `repeat = 1`, the sweep's runs; this is the figure divided by `N`), *repeats* (lines of
+  saved attempt-1 records with `repeat > 1`), *unsaved* (lines with no saved record, chiefly sweep
+  `cost_limit` runs) and *retries* (lines of saved retry-loop attempts, `attempt > 1`, whatever their
+  `repeat`; `retry_usd`). A retry attempt is never in *main*, so the G1d/G1f cost per case is the same
+  whether or not retry-loop runs are passed in. Only *main* is in the G1d/G1f cost per case; the other three
+  are reported next to it. Judge spend is reported the same way, per judge model (a judge run on a retry
+  attempt is *retries*), and is not part of G1d or G1f.
 - **Checks.** The harness stops on an unpriced call, on a saved run with no `cost_usd`, and on a saved run
   whose `cost_usd` differs from the sum of its cost-log lines by more than rounding (half a millionth of a
   dollar per request).
@@ -717,3 +757,15 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
 - **Intervals.** Cost and latency per case and per accepted diagnosis get bootstrap intervals from the same
   draws as the other metrics (§7).
 
+### 12.5 Failure-mode coding: reading `missing_evidence` (note)
+
+For the failure-mode coding of wrong sweep runs (task 1.8, rule G1c) and any count of what the verifier
+could not find:
+
+- A `missing_evidence` item that ends in **"(negative finding)"** means the data **was present** but
+  showed no onset (nothing unusual to find), **not a data gap**. Code it apart from the items that name
+  evidence that was absent.
+- **Count from the record level.** A check's own `missing_evidence` list can repeat an item that another
+  check also lists (for example check 2 and check 3), so adding the per-check counts **double-counts** it.
+  The record's top-level `missing_evidence` is the union of the checks' lists, in check order and without
+  duplicates (`docs/verifier/VERDICT_RECORD.md`); count items from that union, once each.

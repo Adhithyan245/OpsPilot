@@ -18,9 +18,9 @@ from opspilot.ingest import config as ingest_config
 from opspilot.verifier import VERIFIER_VERSION
 from opspilot.verifier.fixture_hashes import main, regenerate, stale_fixtures
 from opspilot.verifier.record import (
+    CONFIG_PATH,
     SCHEMA_PATH,
     SCHEMA_VERSION,
-    CONFIG_PATH,
     VerdictRecord,
     _hash_cached,
     config_hash,
@@ -398,6 +398,40 @@ def test_config_hash_is_cached_by_mtime(tmp_path):
 
 def test_committed_fixtures_are_not_stale():
     assert stale_fixtures() == []
+
+
+def test_committed_fixtures_carry_the_codes_store_version():
+    from opspilot.ingest import config as ingest_config
+    for p in sorted(FIXTURES.rglob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        v = d.get("store_schema_version", (d.get("versions") or {}).get("store_schema_version"))
+        if v is not None:
+            assert v == ingest_config.SCHEMA_VERSION, p
+
+
+def test_fixture_store_version_regeneration(tmp_path):
+    """fixture_hashes also sets every store_schema_version (verdict records under `versions`, agent and
+    judge runs at the top level) to the code's store version, changing nothing else."""
+    from opspilot.ingest import config as ingest_config
+    root = tmp_path / "fx"
+    root.mkdir()
+    rec_src = (FIXTURES / "verdict_record.valid.json").read_text(encoding="utf-8")
+    run_src = (JOIN / "agent_run.a1.json").read_text(encoding="utf-8")
+    want = ingest_config.SCHEMA_VERSION
+    old_rec = rec_src.replace(f'"store_schema_version": "{want}"', '"store_schema_version": "0.9.0"')
+    old_run = run_src.replace(f'"store_schema_version": "{want}"', '"store_schema_version": "0.9.0"')
+    assert old_rec != rec_src and old_run != run_src
+    (root / "rec.json").write_text(old_rec, encoding="utf-8")
+    (root / "run.json").write_text(old_run, encoding="utf-8")
+    assert [p.name for p in stale_fixtures(root)] == ["rec.json", "run.json"]
+    assert main(["--check", "--root", str(root)]) == 1
+    assert len(regenerate(root)) == 2
+    assert (root / "rec.json").read_text(encoding="utf-8") == rec_src      # only the version changed
+    assert (root / "run.json").read_text(encoding="utf-8") == run_src
+    assert stale_fixtures(root) == [] and main(["--check", "--root", str(root)]) == 0
+    # An explicit version can be given (e.g. to prepare fixtures for a store bump).
+    assert len(regenerate(root, store_schema_version="9.9.9")) == 2
+    assert json.loads((root / "rec.json").read_text())["versions"]["store_schema_version"] == "9.9.9"
 
 
 def test_fixture_hash_regeneration(tmp_path):
