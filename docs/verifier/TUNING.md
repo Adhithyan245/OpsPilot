@@ -32,12 +32,32 @@ stored verdicts that differ from it (records made with another router config).
 
 ## Guards (before anything else is read)
 
-1. Every case passes Sonika's `opspilot.eval.io.assert_dev_cases` (`splits/dev.csv`), so no test
+1. Every verdict record in `--records` is checked against `verdict_record.v1.json` first, so a
+   malformed record stops the run with exit 2 and names its file (Adhi's PR #26 point 3).
+2. Every case passes Sonika's `opspilot.eval.io.assert_dev_cases` (`splits/dev.csv`), so no test
    case is read (rule 7.1).
-2. Then Sonika's `opspilot.eval.reserved.load_reserved_case_ids(EvalConfig.load())`. Any reserved
+3. Then Sonika's `opspilot.eval.reserved.load_reserved_case_ids(EvalConfig.load())`. Any reserved
    case is refused, and so is any error from the helper (missing file, hash mismatch, unset hash).
-3. Only after that does the CLI read agent runs, the dev labels (kept for those cases only) and valid
-   services (`opspilot.eval.services.valid_services_by_case`).
+4. Only after that does the CLI read agent runs, the dev labels (kept for those cases only) and valid
+   services (`opspilot.eval.services.valid_services_by_case`). Agent-run files are picked **by path**
+   for the guarded cases only, so no other case's run file is opened (see below).
+
+## Where the agent runs are (`--runs`, Adhi's PR #26 point 1)
+
+With first-pass sharing (`router.run_retry_loop(sweep_run=…)`, task 2.6), attempt 1 lives only in
+the sweep, not under the verifier `runs/` folder. `--runs` takes one or more of:
+
+| path | layout (as written by `opspilot.agent.sweep` / `opspilot.audit.paths`) |
+|---|---|
+| a sweep folder `data/runs/<sweep_id>/` | `manifest.json` (`kind = "agent_sweep"`), `summary.json`, `cost_log.jsonl`, `<model_key>/<case_id>.json` (repeat 1) and `<model_key>/<case_id>.rN.json` (repeat N), `judge/` (skipped) |
+| one sweep model folder `data/runs/<sweep_id>/<model_key>/` | the run files above |
+| the verifier runs folder `data/verifier/runs/` | `<case_id>/<run_id>.json` (retries, and attempt 1 without sharing) |
+| a run file | read as given; its case must be one being tuned |
+
+Each record must match its path (case from the file or folder name, `model_key` from the sweep
+folder, `repeat` from `.rN`) and be an `agent_run`; anything else is refused. The same file named
+twice is read once. Runs are then parsed with Sonika's `parse_agent_runs`, so duplicate slots and
+broken attempt chains are refused too.
 
 ## Metrics (Sonika's definitions, docs/eval/metrics.md §4)
 
@@ -49,16 +69,25 @@ Per setting, over the stored runs: `n`, accepted, rejected, not_sure, coverage =
 ## Usage
 
 ```
-python scripts/tune_provisional.py --records data/verifier/records --runs data/verifier/runs \
+python scripts/tune_provisional.py --records data/verifier/records \
+    --runs data/runs/<sweep_id> data/verifier/runs \
     --sweep router.on_abstain_missing '"not_sure"' '"reject"'
 ```
 
-It prints a table and writes a JSON report to `data/verifier/tuning/<utc>.json` (git-ignored).
+Results are **per `model_key`, on repeat 1 only** (Adhi's point 2). `--all-repeats` uses every
+repeat and reports per `model_key` and repeat. Each verdict record's `diagnosis.model_id` must match
+its agent run's. The report also lists the distinct `versions.verifier_config_sha256` values seen,
+with record counts (point 4), and notes when there is more than one.
+
+It prints one table per group and writes a JSON report to `data/verifier/tuning/<utc>.json` (git-ignored).
 Exit 0 when done, 2 when refused or unable to run. Today it exits 2 on real data (no reserved list).
 
 ## Limits
 
 - Attempt 1 only: retries aren't simulated, so a setting that would send a run back is scored on
   attempt 1's verdict.
-- One verdict record per (case, run); several models or repeats count as separate runs.
+- One verdict record per (case, run). Models are never pooled; repeats are left out unless
+  `--all-repeats`, and then reported apart.
+- Attempts after 1 are never re-decided: whether a retry happens at all depends on the swept
+  setting, so its stored verdict can't be scored in isolation.
 - The metrics module is Sonika's; this file only imports it.
