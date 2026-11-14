@@ -20,7 +20,7 @@ What is computed (every number is a count of coded runs; nothing is a population
   count, so pooled and per-model numbers use the same resamples.
 * the order of the checks: descending count; ties broken by the number of wrong-but-confident runs (service-level wrong,
   `auto_confidence >= tau`, G1b's definition); anything still tied is left `[TBD: team]`. `tau` is
-  `failure_modes.confidence_tau`, which is not set (gate1_rules.md G1b: 0.8 is a proposal), so until it is set no
+  `gate1.tau`, the value G1b uses, which is not set on this branch until PR #22 adds it, so until then no
   tie-break is applied and every tie is `[TBD: team]`. Two orders: the six-way order and the actionable order among checks 4, 5, 7.
 * rank stability: under the bootstrap (share of resamples with the same ranks, the share where each check is first,
   pairwise ahead / tied / behind), and with every ambiguous run switched to its `alt_mode` (also one run at a time).
@@ -199,7 +199,7 @@ class _Table:
         self.confident: np.ndarray | None = None
         self.tie_reason: str
         if tau is None:
-            self.tie_reason = "failure_modes.confidence_tau is not set (gate1_rules.md G1b proposes 0.8; sign-off pending)"
+            self.tie_reason = "gate1.tau is not set (G1b's tau; proposed on PR #22, not on this branch until it merges)"
         else:
             conf = []
             for r in rows:
@@ -449,7 +449,7 @@ def g1c_summary(coded_csv, config: EvalConfig, reserved: frozenset[str], split_c
     Unset [bootstrap] settings stop here (ConfigUnsetError, naming the key)."""
     settings = config.bootstrap_settings()
     try:
-        tau = config.confidence_tau()
+        tau = config.gate1_tau()
     except ConfigUnsetError:
         tau = None
     path = assert_not_sealed(coded_csv)
@@ -486,7 +486,7 @@ def g1c_summary(coded_csv, config: EvalConfig, reserved: frozenset[str], split_c
                                    "percentile_interpolation": settings.interpolation,
                                    "max_undefined_fraction": settings.max_undefined_fraction,
                                    "min_groups_for_cluster_ci": settings.min_groups, "unit": list(GROUP_COLS)},
-                     "confidence_tau": tau},
+                     "gate1_tau": tau},
         "mode_to_check": {name: CHECK_OF[name] for name in MODE_NAMES},
         "headline": {"order_full": head["order_full"], "order_actionable": head["order_actionable"],
                      "tie_break": head["tie_break"],

@@ -23,7 +23,7 @@ def cfg(tau=0.8, boot=BOOT):
     if boot is not None:
         data["bootstrap"] = dict(boot)
     if tau is not None:
-        data["failure_modes"]["confidence_tau"] = tau
+        data["gate1"] = {"tau": tau}
     return EvalConfig(data, "test-config")
 
 
@@ -147,12 +147,12 @@ def test_order_with_tie_break_tau_0_8(tmp_path):
 def test_tie_break_not_applied_when_tau_unset(tmp_path):
     s = run(tmp_path, config=cfg(tau=None))
     b = s["pooled"]["all_wrong_runs"]
-    assert b["tie_break"]["applied"] is False and "confidence_tau" in b["tie_break"]["reason_not_applied"]
+    assert b["tie_break"]["applied"] is False and "gate1.tau" in b["tie_break"]["reason_not_applied"]
     assert ranks(b["order_full"]) == {"check4": 1, "check5": 1, "check7": 3, "check1": 4, "check2": 4, "check3": 6}
     assert [o["checks"] for o in b["order_actionable"]] == [["check4", "check5"], ["check7"]]
     assert all(o["order_within_tie"] == "[TBD: team]" for o in b["order_full"] if o["tied"])
     assert all(v["wrong_but_confident"] is None for v in b["checks"].values())
-    assert s["settings"]["confidence_tau"] is None
+    assert s["settings"]["gate1_tau"] is None
 
 
 def test_tie_break_not_applied_when_a_confidence_is_missing(tmp_path):
