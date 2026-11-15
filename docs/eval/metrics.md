@@ -117,17 +117,18 @@ From store v1.1.0, `cases.services` already leaves out the network-only entities
 `loadgenerator` in RE3 OB and SS; [STORE_SCHEMA.md](../data/STORE_SCHEMA.md), "Known data quirks").
 The harness derives, per case, from the store and the config:
 
-`valid_services = cases.services − [valid_services] exclude[dataset]`
+`valid_services = (the case's rows in the store's valid_services view) − [valid_services] exclude[dataset]`
 
 where the exclusion list is in `configs/eval.toml`. There is no hard-coded name list. **D-7 (Sonika's
 proposal, team sign-off pending, [deviations.md](deviations.md)):** `RE2 = ["loadgenerator"]`,
 `RE3 = []`, because in RE2 `loadgenerator` is a real pod and stays in `cases.services`. Pavani's per-system store rule
-(sync agenda item 50) is now served by the `valid_services` view in store v1.3.0 (PR #20, merged): an entity is
-dropped if it never appears as a pod, log source or span service in any case of its system. The harness does
-**not** read that view yet: it still reads `cases.services` and applies the exclusion above, so
-`frontend-external`, `PassthroughCluster`, `InboundPassthroughClusterIpv4`, `istio-init` and the cross-system
-containers are still in the harness's derived set until a separate change switches it to the view (after which
-`exclude` keeps only `loadgenerator`). The harness reads only the case IDs of
+(sync agenda item 50) is the `valid_services` view in store v1.3.0 (PR #20): an entity is dropped if it never
+appears as a pod, log source or span service in any case of its system. **The harness now reads that view**
+(`SELECT case_id, service FROM valid_services`, grouped per case), so `frontend-external`, `PassthroughCluster`,
+`InboundPassthroughClusterIpv4`, `istio-init` and the cross-system containers are no longer valid answers, and
+`exclude` keeps only `loadgenerator`. It still reads the `cases` table for `schema_version`, `dataset` and the
+"case missing from the store" check, and it **stops if any case has no row in the view** (an empty view, e.g. from a
+missing `docs/data/observed_services.json`, must not pass as "no services"). The harness reads only the case IDs of
 the split, requires `cases.schema_version` to equal `[store] schema_version` (1.3.0 at the time of writing), and stops if a
 `network_group` entity is in the derived set. Store v1.2.0 (Pavani's commit `40c6406`, before v1.3.0) only adds
 `simple_metric` rows to `baselines`; `cases.services`, `dataset` and the `network_group` rule are unchanged from
@@ -137,13 +138,15 @@ diff; not re-run against the store here). Effects:
 - A diagnosis whose `root_cause.service` is outside `valid_services` is a **submitted, wrong** run
   (`correct_i = 0`), not a non-submitted one. The harness reports how many there are per model
   ("non-service answers"). It is not a separate status because the agent's validator accepts it: it
-  checks each service in a diagnosis against the case's `cases.services`, which still holds, for
-  example, `loadgenerator` in RE2 (D-7) and the entities in the table above that are not excluded.
+  checks each service in a diagnosis against the agent's own list of known services, which still holds, for
+  example, `loadgenerator` in RE2 (D-7). With Adhi's paired PR #28 (agent version 0.4.0) that list is the
+  store's `valid_services` view; runs made before it used `cases.services`, which also held the entities
+  the view drops (the table above).
 - The same applies to a `ranked_candidates[].service` outside `valid_services`: it can never match.
 - The chance arm draws from `valid_services` of the case with a fixed seed (§10, adapter E).
 - BARO rankers are given `valid_services` as their candidate set (§10); an entity outside it in a ranker
-  output is an input error. Agents see `cases.services` unfiltered, so the one difference left is what D-7
-  excludes (`loadgenerator` in RE2) and any entity not yet decided (item 50). It favours BARO slightly:
+  output is an input error. Agents (from #28, agent version 0.4.0) are given the same view, so the one difference
+  left is what D-7 excludes (`loadgenerator` in RE2), which agents still see. It favours BARO slightly:
   `[TBD: team]` whether to accept and disclose it, or to filter the agent's list too.
 - The harness asserts that every label's `root_cause_service` is in the `valid_services` of its case and
   stops otherwise, so the exclusion can never remove a correct answer (`services.assert_labels_valid`).
@@ -639,7 +642,7 @@ strict variants do not apply). For a record with `status = ok`, `s*` = `label.ro
 | Whether to keep the (tier, score)-only sensitivity curve (my addition) | §6 |
 | Score and curve for BARO and multi-source BARO | §5 |
 | Where BARO comes from (owner of the ranker output: Rohit); team sign-off on the `no_anomaly` / `error` rule | §10 |
-| D-7: Pavani's per-system store rule (sync agenda item 50) is now the `valid_services` view in store v1.3.0 (PR #20, merged), which the harness does not read yet (a separate change); whether to accept the small BARO/agent asymmetry that remains | §2 |
+| D-7: Pavani's per-system store rule (sync agenda item 50) is now the `valid_services` view in store v1.3.0 (PR #20), which the harness now reads; whether to accept the small BARO/agent asymmetry that remains | §2 |
 | Sign-off on service-only as the primary AC match | §2 |
 | Success thresholds: precision margin, poisoned false-accept ceiling, RQ3 margin | plan §1 |
 

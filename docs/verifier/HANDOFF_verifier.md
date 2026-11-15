@@ -1,6 +1,7 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-13 (docs pass on `rohit/docs-pass`, from `origin/dev` `0239be3`).
+**Last updated:** 2026-11-14 (docs pass on `rohit/docs-pass`; `origin/dev` `7f0b1f5` merged in,
+after #25, #28, #29, #34 and #35 merged).
 
 Read this first if you are picking up the verifier work. For what the pieces are and how they fit,
 start with the overview in [README.md](README.md#verifier-overview). The technical map of
@@ -22,17 +23,17 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 1.6 | Check 1: evidence exists | **On dev** (#13). Provisional `[check1]` |
 | 1.6 | Checks 2 and 3, shared onset detector `onset.py` | **On dev** (#15). Provisional `[onset]`, `[check2]`, `[check3]`. [CHECKS_2_3.md](CHECKS_2_3.md) |
 | 1.6 | BARO-agreement filter (single case) | **On dev** (#11). Provisional `[baro]`. [baro_filter_plan.md](baro_filter_plan.md) |
-| 1.6 / D-7 | BARO wrapper reads the store's `valid_services` view | **Open, PR #35**, no reviews yet. Paired with Adhi's #28 and Sonika's #34; merge the three back to back |
-| 2.1 (prototype) | Check 4: directed propagation path | **On dev** (#16), still through its stand-in detector `check4_onset_standin.py`. **PR #29** (approved by Adhi) switches it to `onset.py` and deletes the stand-in |
+| 1.6 / D-7 | BARO wrapper reads the store's `valid_services` view | **On dev** (#35, `RANKER_VERSION` 0.5.0). The pair is complete: Sonika's harness (#34) and Adhi's agent (#28) read the same view |
+| 2.1 (prototype) | Check 4: directed propagation path | **On dev** (#16; #29 moved it to the shared `onset.py` and deleted the stand-in `check4_onset_standin.py`) |
 | 2.2 (prototype) | Check 5 and the DRAFT fault signature library | **On dev** (#17). [CHECK5.md](CHECK5.md) |
 | 2.2 (prototype) | Check 7: second source | **On dev** (#18) |
 | 2.3 | Verdict router and retry loop | **On dev** (#10). Provisional `[router]`. [ROUTER.md](ROUTER.md) |
 | 2.4 | Audit log, config archive, replay | **On dev** (#12). [AUDIT_REPLAY.md](AUDIT_REPLAY.md). `baro_filter` records are not replayed yet |
 | — | D5 provisional-values table and its checker | **On dev** (#19). `python scripts/check_provisional_values.py` |
 | — | Follow-ups (fixture `store_schema_version`, replay docstring, eval.toml text) | **On dev** (#27) |
-| 1.7 | BARO-agreement pilot runner | **Open, PR #30.** Changes requested by Adhi (2026-11-12) and Sonika (2026-11-13). Fixture-tested only, not run on real cases |
-| 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **Open, PR #26.** Changes requested by Adhi; Sonika requested |
-| 4.2 (prototype) | Hidden-fault test | **Open, PR #25.** Approved by Adhi at `62f98ad` |
+| 1.7 | BARO-agreement pilot runner | **Open, PR #30.** Approved by Adhi (2026-11-13) and Sonika (2026-11-14). Fixture-tested only, not run on real cases. Waits for #33 (see below) |
+| 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **Open, PR #26.** Approved by Adhi (2026-11-14); changes requested by Sonika (2026-11-14) |
+| 4.2 (prototype) | Hidden-fault test | **On dev** (#25). [HIDDEN_FAULT.md](HIDDEN_FAULT.md). The real test is Stage 4, after M2 |
 | 3.3 | BARO-onset ablation | Not started. RCAEval's `baro()` gives no onset (Q7h) |
 | 3.4 | Path-check sanity (random wrong services) | Not started. The vacuous-path finding below feeds it |
 | — | Multi-source BARO arm | Inputs written up ([mmbaro_inputs.md](mmbaro_inputs.md)); wrapper not built |
@@ -40,7 +41,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 ### Not on dev (rule: a shared interface is available only once it is on dev)
 
 - `splits/reserved_remeasure.json` and `splits/pilot_cases.json`: in Sonika's **PR #33**
-  (approved by Pavani and Rohit; changes requested by Adhi on 2026-11-13).
+  (approved by Pavani, Rohit and Adhi; not merged as of 2026-11-14).
 - `docs/verifier/PILOT.md` and `configs/verifier_pilot.toml`: in PR #30.
 - Sonika's `load_reserved_case_ids(config, path=None)` **is on dev** (`src/opspilot/eval/reserved.py`,
   from PR #14). It fails closed: with no `splits/reserved_remeasure.json` it raises, so no
@@ -48,7 +49,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 
 ## Pull requests
 
-| PR | Branch | Task | State (2026-11-13) |
+| PR | Branch | Task | State (2026-11-14) |
 |---|---|---|---|
 | [#1](https://github.com/Adhithyan245/OpsPilot/pull/1) | `rohit/setup` | interface map, fixtures | Merged 2026-11-09 (no GitHub review; Adhi approved outside GitHub) |
 | [#2](https://github.com/Adhithyan245/OpsPilot/pull/2) | `rohit/verdict-schema` | 0.4 | Merged 2026-11-09 |
@@ -67,17 +68,20 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#17](https://github.com/Adhithyan245/OpsPilot/pull/17) | `rohit/check5` | 2.2 prototype | Merged 2026-11-12 |
 | [#18](https://github.com/Adhithyan245/OpsPilot/pull/18) | `rohit/check7` | 2.2 prototype | Merged 2026-11-12 |
 | [#19](https://github.com/Adhithyan245/OpsPilot/pull/19) | `rohit/decision-provisional-values` | D5 | Merged 2026-11-11 (all four approved) |
-| [#25](https://github.com/Adhithyan245/OpsPilot/pull/25) | `rohit/hidden-fault` | 4.2 prototype | **Open**, approved by Adhi |
-| [#26](https://github.com/Adhithyan245/OpsPilot/pull/26) | `rohit/tuning-harness` | 2.9 prototype | **Open**, changes requested (Adhi) |
+| [#25](https://github.com/Adhithyan245/OpsPilot/pull/25) | `rohit/hidden-fault` | 4.2 prototype | Merged 2026-11-14 |
+| [#26](https://github.com/Adhithyan245/OpsPilot/pull/26) | `rohit/tuning-harness` | 2.9 prototype | **Open**, approved (Adhi), changes requested (Sonika) |
 | [#27](https://github.com/Adhithyan245/OpsPilot/pull/27) | `rohit/followups` | 0.4, 2.4, 1.6 | Merged 2026-11-12 |
-| [#29](https://github.com/Adhithyan245/OpsPilot/pull/29) | `rohit/check4-shared-onset` | 2.1 prototype | **Open**, approved by Adhi |
-| [#30](https://github.com/Adhithyan245/OpsPilot/pull/30) | `rohit/pilot-runner` | 1.7 | **Open**, changes requested (Adhi, Sonika) |
-| [#35](https://github.com/Adhithyan245/OpsPilot/pull/35) | `rohit/baro-valid-services-view` | 1.6 / D-7 | **Open**, Adhi, Pavani and Sonika requested |
+| [#29](https://github.com/Adhithyan245/OpsPilot/pull/29) | `rohit/check4-shared-onset` | 2.1 prototype | Merged 2026-11-15 (UTC) |
+| [#30](https://github.com/Adhithyan245/OpsPilot/pull/30) | `rohit/pilot-runner` | 1.7 | **Open**, approved (Adhi, Sonika); waits for #33 |
+| [#35](https://github.com/Adhithyan245/OpsPilot/pull/35) | `rohit/baro-valid-services-view` | 1.6 / D-7 | Merged 2026-11-15 (UTC) |
+| [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | **Open** (this PR), approved (Adhi, Sonika) |
 
-Other people's open PRs that the verifier waits on: Sonika's **#33** (reserved groups and pilot
-list; unblocks #30), Adhi's **#28** and Sonika's **#34** (valid-services view, paired with #35),
-Sonika's **#22** (Gate 1 sign-off, draft, do not merge until all four agree) and **#24** (Gate 1
-report tool).
+Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
+with #35). Other people's open PRs that the verifier waits on: Sonika's **#33** (reserved groups
+and pilot list; approved by the other three; unblocks #30), **#22** (Gate 1 sign-off, still a
+draft; approved by the other three), **#24** (Gate 1 report tool; changes requested by Adhi and
+Rohit) and **#39** (failure-mode codebook, task 1.8; asks Rohit to confirm the mode → check
+mapping).
 
 ## Gate 0 result (task 0.6, `re2-tt-004`)
 
@@ -111,7 +115,8 @@ checked here.
 
 **So Gate 0 is met in shape**: one case went from raw data to a submitted diagnosis to a real
 verdict record. Ingestion time per case is known (`re2-tt-004`: 7.1 s on Rohit's machine).
-Sonika's Gate 0 write-up, if any, is the record of whether the team counts it. Two notes for
+The team recorded Gate 0 as met in **D7** (docs/DECISIONS.md, 2026-11-14, from issue #23); it
+also notes the diagnosis is wrong against the dev label, which the verifier caught. Two notes for
 whoever re-runs locally: the macOS `hidden` flag on the editable-install `.pth` makes Python 3.14
 skip it (`PYTHONPATH=src` or `chflags nohidden <file>`), and the old store is kept as
 `data/store_backup_v1.2.0`.
@@ -161,9 +166,9 @@ CI installs `.[dev]` only, so tests that call RCAEval skip there.
 | Interface | State | Used by |
 |---|---|---|
 | Verdict record v1.1.0 (`schemas/verdict_record.v1.json`, `opspilot.verifier.record`) | On dev. One record per attempt; `checks[]` lists every check configured for the arm (rule 9); `score` = pass count (V3); `versions.verifier_config_sha256` must match the config (rule 10). [VERDICT_RECORD.md](VERDICT_RECORD.md) | Sonika |
-| `configs/verifier.toml` | On dev. Sections `[checks]`, `[check1]`(+3 field tables), `[onset]`, `[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`, `[router]`, `[baro]`, `[baro.valid_services]`, `[service_aliases]`. Dev hash `04cbeb00…`. Every value PROVISIONAL (D5). `[checks].opspilot` is still `check1`–`check3` (checks 4, 5, 7 join after Gate 1) | Sonika (via the hash) |
+| `configs/verifier.toml` | On dev. Sections `[checks]`, `[check1]`(+3 field tables), `[onset]`, `[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`, `[router]`, `[baro]`, `[baro.valid_services]`, `[service_aliases]`. Dev hash `bc5ad633…` since #35 (the Gate 0 run above used `04cbeb00…`). Every value PROVISIONAL (D5). `[checks].opspilot` is still `check1`–`check3` (checks 4, 5, 7 join after Gate 1) | Sonika (via the hash) |
 | `configs/fault_signatures.toml` | On dev. DRAFT library, every entry `source = "hypothesis"`, hash pinned in `[check5]` | — |
-| BARO ranker output (format is Sonika's `ranker_output.v1.json`) | On dev, `opspilot.verifier.baro.to_ranker_output`. `RANKER_VERSION` 0.4.0 on dev, 0.5.0 in #35 | Sonika |
+| BARO ranker output (format is Sonika's `ranker_output.v1.json`) | On dev, `opspilot.verifier.baro.to_ranker_output`. `RANKER_VERSION` 0.5.0 on dev (#35: valid services from the store's view) | Sonika |
 | Router API `opspilot.router` | On dev. `run_retry_loop(case_id, diagnose, verify)`, one case. [ROUTER.md](ROUTER.md) | Adhi (feedback), Sonika (records) |
 | Audit/replay layout `data/verifier/{runs,records,audit,configs,replays}/` | On dev. The harness reads `records/` or one replay folder, never both. [AUDIT_REPLAY.md](AUDIT_REPLAY.md) | Sonika |
 
@@ -171,15 +176,21 @@ CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
 - **Sonika:** can read real `baro_filter` verdict records and ranker output, and run her harness
   reader on the joinable fixtures. Every check's `CheckResult` code is on dev.
+  Since #35, BARO's `ranked` list and her harness's `valid_services_by_case()` read the same view
+  (equal on `re2-tt-004`, 68 services).
 - **Adhi:** the router's `diagnose` callable wraps his `run_agent(feedback=...)`. No change to his
   code is needed.
 - **Pavani:** nothing waits on her from the verifier side right now.
 
 Messages to send now:
 
-- **To Sonika (reviewer on this PR):** "Docs-only PR from rohit/docs-pass: docs/verifier/ is
-  brought up to date with dev (handoff, README index, a short verifier overview) and D5's sentence
-  about check 4's stand-in detector is corrected. No code or config. Could you review?"
+- **To Adhi and Sonika (PR #36, after your approvals):** "Pushed to #36: Adhi's fix (402786c is
+  on dev, not part of #27), origin/dev merged in (the handoff conflict was docs only), the handoff
+  brought up to date (#25, #28, #29, #34, #35 merged; #26, #30 open), and D5's check 4 sentence
+  updated now that #29 has replaced the stand-in. Docs only, no code or config. Not merged; a
+  quick re-look would be welcome."
+- **To Sonika (PR #39):** the codebook asks Rohit to confirm the mode → check mapping (section 1).
+  Not done yet.
 - **To the team (Gate 0):** "Gate 0 on re2-tt-004 has a submitted diagnosis: local Ollama
   gpt-oss:20b with num_ctx 65536, run agent-ollama-local-20261113T050848Z-37bd5e, $0, 242 s. The
   BARO filter rejects it (BARO's top-1 is ts-order-service; ts-travel-service is 11th). Check 1
@@ -197,8 +208,8 @@ Messages to send now:
   onset is cut off at the window start. The cut-off rule and `onset_search_start = "alert_ts - 15 s"`
   were both set after seeing this case, so it can't judge them. No more `[onset]` changes from this
   case (Rohit, 2026-11-11). Distinct-value persistence is open for task 2.9.
-- **Check 4.** On dev it still uses the stand-in detector (it already follows the cut-off rule).
-  PR #29 moves it to `onset.py`. Still open: is a path claim required (Adhi and Rohit to settle;
+- **Check 4.** Since #29 it uses the shared `onset.py` (with its cut-off rule); the stand-in is
+  deleted. Still open: is a path claim required (Adhi and Rohit to settle;
   today a missing full path abstains); Pavani's no-sidecar point (a hop with no
   `istio-error-total` series should abstain, not count as zero); `hop_signals` are Train Ticket
   names.
@@ -247,13 +258,13 @@ to update its table in the same PR.
 
 ## Next step
 
-1. Get this docs PR reviewed by Sonika and merged.
-2. **#29** (approved): merge, so check 4 uses the shared detector.
-3. **#25** (approved): merge.
-4. **#30, pilot runner:** address Adhi's and Sonika's requested changes. It can't run until
-   Sonika's **#33** is on dev (`load_reserved_case_ids()` fails closed without the file). Then run
-   the 30-case pilot (task 1.7) from `splits/pilot_cases.json`, non-reserved groups only.
-5. **#35** with #28 and #34: merge the three back to back once reviewed.
-6. **#26:** address Adhi's requested changes; wait for Sonika.
-7. At the Gate 1 meeting, take the vacuous-path finding, Q7 and the check-definition questions.
+1. **#36 (this docs PR):** approved by Adhi and Sonika; merge once they've seen the dev merge
+   and the D5 update.
+2. **#30, pilot runner** (approved): it can't run until Sonika's **#33** is on dev
+   (`load_reserved_case_ids()` fails closed without the file). After #33 merges, merge dev into
+   #30, re-run the tests, merge, then run the 30-case pilot (task 1.7) from
+   `splits/pilot_cases.json`, non-reserved groups only.
+3. **#26:** address Sonika's requested changes (Adhi has approved).
+4. **#39:** confirm Sonika's mode → check mapping for G1c.
+5. At the Gate 1 meeting, take the vacuous-path finding, Q7 and the check-definition questions.
    After Gate 1, add checks 4, 5, 7 to `[checks].opspilot` in the G1c order.

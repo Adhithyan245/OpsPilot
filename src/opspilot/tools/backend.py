@@ -24,7 +24,7 @@ import pandas as pd
 from opspilot.agent.config import TOOL_LIMITS
 from opspilot.ingest import config
 from opspilot.ingest.schema import KIND_TO_TABLE, TABLES, untrusted_fields
-from opspilot.ingest.store import connect
+from opspilot.ingest.store import case_view, connect
 
 
 def _iso(v):
@@ -107,6 +107,18 @@ class EvidenceTools:
         self.run_id = run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:6]
         self.log_calls = log_calls
         self._log_path = self.store / "tool_calls" / f"{self.run_id}.jsonl"
+        self._views: dict[tuple[str, str], str] = {}   # (table, case_id) -> per-case view name
+
+    def _t(self, table: str, case_id: str) -> str:
+        """The relation to read `table` for one case: a per-case temp view over that case's own
+        partition (one file to open, so each query is far cheaper), created on first use, or the
+        store-wide view when no per-case view can be made. Both return the same rows."""
+        key = (table, case_id)
+        if key not in self._views:
+            name = f"_case_{table}_{len(self._views)}"
+            ok = case_view(self.con, self.store, table, case_id, name, poison_dir=self.poison_dir)
+            self._views[key] = name if ok else table
+        return self._views[key]
 
     # ------------------------------------------------------------------ plumbing
     def _q(self, sql: str, params: list | None = None) -> pd.DataFrame:
@@ -138,16 +150,16 @@ class EvidenceTools:
     # ------------------------------------------------------------------ discovery
     def get_alert(self, case_id: str) -> dict:
         t0 = time.perf_counter()
-        c = self._q("SELECT * FROM cases WHERE case_id = ?", [case_id])
+        c = self._q(f"SELECT * FROM {self._t('cases', case_id)} WHERE case_id = ?", [case_id])
         if c.empty:
             raise KeyError(f"case {case_id} not ingested")
-        a = self._q("SELECT * FROM alerts WHERE case_id = ?", [case_id])
+        a = self._q(f"SELECT * FROM {self._t('alerts', case_id)} WHERE case_id = ?", [case_id])
         res = {"alert": _records(a, "alerts")[0], "case": _records(c, "cases")[0]}
         return self._log("get_alert", {"case_id": case_id}, res, t0)
 
     def list_metrics(self, case_id: str, entity: str | None = None) -> dict:
         t0 = time.perf_counter()
-        sql = "SELECT entity, entity_type, metric, count(*) AS n FROM metrics WHERE case_id = ?"
+        sql = f"SELECT entity, entity_type, metric, count(*) AS n FROM {self._t('metrics', case_id)} WHERE case_id = ?"
         p = [case_id]
         if entity:
             sql += " AND entity = ?"; p.append(entity)
@@ -166,7 +178,7 @@ class EvidenceTools:
         msql, mp = "", []
         if metric:
             msql, mp = " AND metric LIKE ?", [metric]
-        base = f"FROM metrics WHERE case_id = ? AND entity = ?{msql}{w}"
+        base = f"FROM {self._t('metrics', case_id)} WHERE case_id = ? AND entity = ?{msql}{w}"
         params = [case_id, service] + mp + wp
         df = self._q(f"""
             SELECT evidence_id, ts, entity, metric, value FROM (
@@ -175,7 +187,7 @@ class EvidenceTools:
             WHERE rn % greatest(1, CAST(ceil(cnt / ?) AS BIGINT)) = 0
             ORDER BY metric, ts, evidence_id""", params + [max_points])
         bl = self._q(f"""SELECT evidence_id, entity, signal AS metric, window_start, window_end,
-                        n, mean, std, median, mad, p05, p95, min, max FROM baselines
+                        n, mean, std, median, mad, p05, p95, min, max FROM {self._t('baselines', case_id)}
                         WHERE case_id = ? AND signal_type = 'metric' AND entity = ?
                         {"AND signal LIKE ?" if metric else ""}""", [case_id, service] + mp)
         res = {"points": _records(df, "metrics"), "baseline": _records(bl, "baselines"),
@@ -191,7 +203,7 @@ class EvidenceTools:
         returns one row per template with counts, time range and sample evidence IDs."""
         t0 = time.perf_counter()
         w, wp = self._window(start, end)
-        sql, p = "FROM logs WHERE case_id = ?", [case_id]
+        sql, p = f"FROM {self._t('logs', case_id)} WHERE case_id = ?", [case_id]
         if service:
             sql += " AND service = ?"; p.append(service)
         if level:
@@ -207,10 +219,18 @@ class EvidenceTools:
                     ORDER BY count DESC, service, template_id LIMIT ?""", p + [limit])
             res = {"templates": _records(df, "logs")}
         else:
+            # One scan: the window count is taken over every match before LIMIT applies, so it
+            # equals a separate count(*) of the same filter (zero rows -> zero matches).
             df = self._q(f"""SELECT evidence_id, ts, service, level, level_source, template_id,
-                    message, req_path, error {sql} ORDER BY ts, seq LIMIT ?""", p + [limit])
-            total = int(self._q(f"SELECT count(*) AS n {sql}", p)["n"][0])
-            res = {"records": _records(df, "logs"), "total_matches": total}
+                    message, req_path, error, count(*) OVER () AS _total_matches {sql}
+                    ORDER BY ts, seq LIMIT ?""", p + [limit])
+            if len(df):
+                total = int(df["_total_matches"].iloc[0])
+            elif limit < 1:      # LIMIT 0 returns no rows to carry the count: count separately
+                total = int(self._q(f"SELECT count(*) AS n {sql}", p)["n"][0])
+            else:
+                total = 0
+            res = {"records": _records(df.drop(columns="_total_matches"), "logs"), "total_matches": total}
         return self._log("search_logs", dict(case_id=case_id, query=query, service=service,
                                              level=level, start=start, end=end, limit=limit,
                                              group_by_template=group_by_template), res, t0)
@@ -228,13 +248,13 @@ class EvidenceTools:
         args = dict(case_id=case_id, source=source, target=target, trace_id=trace_id,
                     include_shared_host=include_shared_host, max_hops=max_hops)
         if trace_id:
-            df = self._q("""SELECT evidence_id, ts, trace_id, span_id, parent_span_id, service,
-                            operation, duration_us, status_code, is_error FROM spans
+            df = self._q(f"""SELECT evidence_id, ts, trace_id, span_id, parent_span_id, service,
+                            operation, duration_us, status_code, is_error FROM {self._t('spans', case_id)}
                             WHERE case_id = ? AND trace_id = ? ORDER BY ts, seq""", [case_id, trace_id])
             return self._log("get_trace_path", args, {"spans": _records(df, "spans")}, t0)
         types = ["call", "entry_call"] + (["shared_host"] if include_shared_host else [])
         edges = self._q(f"""SELECT evidence_id, src, dst, edge_type, trust, host, n_calls,
-                    n_errors, p50_duration_us FROM call_graph WHERE case_id = ?
+                    n_errors, p50_duration_us FROM {self._t('call_graph', case_id)} WHERE case_id = ?
                     AND edge_type IN ({','.join('?' * len(types))}) ORDER BY seq""", [case_id] + types)
         recs = _records(edges, "call_graph")
         if source and target:
@@ -262,7 +282,7 @@ class EvidenceTools:
         """Deploy/config changes. RCAEval has none, so this returns an empty list plus a note."""
         t0 = time.perf_counter()
         w, wp = self._window(start, end)
-        sql, p = f"SELECT * FROM changes WHERE case_id = ?{w}", [case_id] + wp
+        sql, p = f"SELECT * FROM {self._t('changes', case_id)} WHERE case_id = ?{w}", [case_id] + wp
         if service:
             sql += " AND service = ?"; p.append(service)
         df = self._q(sql + " ORDER BY ts, seq", p)
@@ -287,7 +307,7 @@ class EvidenceTools:
             table = KIND_TO_TABLE.get(kind)
             if not table:
                 continue
-            df = self._q(f"SELECT * FROM {table} WHERE case_id = ? AND seq IN (SELECT unnest(?))",
+            df = self._q(f"SELECT * FROM {self._t(table, case_id)} WHERE case_id = ? AND seq IN (SELECT unnest(?))",
                          [case_id, seqs])
             for rec in _records(df, table):
                 rec["_table"] = table

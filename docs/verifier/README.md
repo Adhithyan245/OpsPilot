@@ -31,7 +31,7 @@ names the evidence it was missing, or has none because the check doesn't apply.
 Checks 2, 3, 5 and 7 share one onset detector, `onset.py`: a robust z-score against Pavani's
 per-service baselines, a persistence rule, and a search window around the alert time. An onset
 already under way at the window's first point is "cut off" and counts as missing evidence. Check 4
-moves to the same detector in PR #29. Check 6 (recent change) is out of scope this term.
+uses the same detector since PR #29. Check 6 (recent change) is out of scope this term.
 
 For Stage 1 the `opspilot` arm runs checks 1–3 (`configs/verifier.toml [checks]`). Checks 4, 5
 and 7 are built early as prototypes and join the arm after Gate 1, in the order rule G1c sets.
@@ -72,6 +72,6 @@ how often the two make the same accept decision. It refuses any reserved re-meas
 | [AUDIT_REPLAY.md](AUDIT_REPLAY.md) | Audit log, config archive and replay: where originals, replays and old configs are kept, event format, replay rules |
 | [baro_filter_plan.md](baro_filter_plan.md) | BARO-agreement filter: Q7 answers, BARO source, store inputs, verdict mapping, saved rankings; §0 is what was built |
 | [mmbaro_inputs.md](mmbaro_inputs.md) | Multi-source BARO: inputs, preprocessing, per-system availability, mapping to the ranker format; open D-1 to D-7 |
+| [HIDDEN_FAULT.md](HIDDEN_FAULT.md) | Hidden-fault test (task 4.2 prototype, #25): fault types removed from a temporary library copy |
 
-Docs coming with open PRs: `PILOT.md` (#30). The hidden-fault test (#25) and the tuning harness
-(#26) document themselves in their PRs.
+Docs coming with open PRs: `PILOT.md` (#30). The tuning harness (#26) documents itself in its PR.
