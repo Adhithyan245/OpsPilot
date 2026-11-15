@@ -9,8 +9,9 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 - **Date:** 2026-11-13 (recorded; the draw was made 2026-11-12)
 - **Status:** Decided by the team on PR #22 (Adhi, Rohit and Pavani agreed; Sonika proposed) and reviewed on PR #33.
-  The **RE3-only pool for the 4 extra groups is pending explicit team confirmation on #33**: the agenda said
-  "about 4 drawn by seed" and did not say RE3 only.
+  The **RE3-only pool for the 4 extra groups** (the agenda said "about 4 drawn by seed" and did not say RE3
+  only) was confirmed on #33 after the draw by Pavani and Rohit; **Adhi's confirmation is still pending**. The
+  draw was not redone: the result was already known, so a redraw would look like cherry-picking.
 - **Decision:**
   1. **Grouping key:** `(dataset, system, root_cause_service, fault_type)`. Whole groups are reserved.
   2. **Reserved set:** 10 groups, 32 cases: the 6 dev groups outside `dev_sweep60.csv` (18 RE2 cases), plus 4

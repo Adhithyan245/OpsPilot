@@ -140,11 +140,16 @@ once-only test run.
 
 ## 8. Reserved re-measurement groups (D6)
 
-Status: **recorded as D6 in `docs/DECISIONS.md`; agreed on PR #22; drawn 2026-11-12** (proposal: `docs/eval/sync_agenda.md`, "Proposal for D4"). The RE3-only pool for the 4 extra groups (step 3) is **pending explicit team confirmation on PR #33**:
+Status: **recorded as D6 in `docs/DECISIONS.md`; agreed on PR #22; drawn 2026-11-12** (proposal: `docs/eval/sync_agenda.md`, "Proposal for D4"). The RE3-only pool for the 4 extra groups (step 3) was **confirmed on PR #33 after the draw by Pavani and Rohit; Adhi's confirmation is pending**, and the draw was not redone (a redraw would look like cherry-picking):
 10 groups, 32 cases, SHA-256 recorded as `reserved.sha256` in `configs/eval.toml`. The same run drew the pilot
 list `splits/pilot_cases.json` (below). Dev data only: the draw reads
 `labels/dev_labels.csv`, `splits/dev.csv` and `splits/dev_sweep60.csv` through the harness guards, which
 refuse `splits/test*` and `data/sealed/`. Nothing here depends on the test labels.
+
+Line endings: `.gitattributes` has `splits/*.json -text`, so the JSON files keep LF on every platform and the pinned
+hashes match. An existing Windows clone (`core.autocrlf=true`) that already has CRLF copies should run
+`git checkout -- splits/`. Do **not** run `git add --renormalize .`: it stages the CRLF files (and rewrites
+`split_manifest.json`), and committing that breaks the pinned hashes for everyone.
 
 Procedure, as implemented in `scripts/draw_reserved_groups.py`:
 
