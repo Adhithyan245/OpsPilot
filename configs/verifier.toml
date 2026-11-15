@@ -84,7 +84,7 @@ S = "service"
 B = "signal"
 K = "metric"
 M = "metric"
-# Onset detector (task 1.6), shared by check 2, check 3 and later check 4, so every onset is
+# Onset detector (task 1.6), shared by checks 2, 3, 4 and 7, so every onset is
 # measured the same way. Code: src/opspilot/verifier/onset.py. Doc: docs/verifier/CHECKS_2_3.md.
 # Every value is PROVISIONAL (Rohit, 2026-11-11), pending team confirmation (V6). The plans
 # don't set these values: tuning thresholds on dev is task 2.9, and all parameters freeze at M2
@@ -117,8 +117,7 @@ search_end_after_alert_s = 600
 # PRE-GATE-1 PROTOTYPE: the plan puts task 2.1 after Gate 1 (Stage 2), and rule G1c may reorder or
 # change it. Built early at Rohit's request (2026-11-11). DRAFT definition
 # (check_definitions_draft.md "Check 4"); every value PROVISIONAL (Rohit, 2026-11-11).
-# Per-hop anomaly uses [onset] above through a stand-in detector (check4_onset_standin.py) until
-# the shared onset.py (checks 2-3, rohit/check2-3) is on dev; then the stand-in is deleted.
+# Per-hop anomaly uses [onset] above through the shared detector (onset.py), as checks 2, 3 and 7.
 [check4]
 # Edges that count. shared_host edges never count (plan: "using caller/callee direction from
 # spans"). entry_call is Train Ticket's untraced gateway call (Q4b, Rohit 2026-11-11: counts).
@@ -199,14 +198,16 @@ verdict_map = { pass = "accept", fail = "reject", abstain = "not_sure" }
 [baro.valid_services]
 # Which entities count as services: the ranker output's `ranked` must list exactly these, and the
 # filter's top-1 is the first BARO service among them.
-# valid_services(case) = cases.services (store v1.1.0, which already leaves out network_group
+# valid_services(case) = the case's rows in the store's valid_services view (store v1.3.0, Pavani's
+# PR #20; the agent (#28) and the harness (#34) read the same view) minus exclude[dataset].
+# Was: cases.services (store v1.1.0, which already leaves out network_group
 # entities) minus exclude[dataset].
 # PINNED COPY of Sonika's rule in configs/eval.toml [valid_services] (decision D-7, Sonika's
 # proposal, pending Pavani and team sign-off; on dev since PR #14). Same pattern as
 # the D-6b alias pin: our config hash covers it, and the BARO wrapper refuses to run if `exclude`
 # differs from eval.toml's. The wrapper reads eval.toml directly (or the copy given with
 # --eval-config); her helper is on dev too, and switching to it is a separate change.
-source = "cases.services"
+source = "valid_services"
 exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 
 # A copy of configs/ingest.toml [systems.service_aliases] (Pavani's), so our config hash covers

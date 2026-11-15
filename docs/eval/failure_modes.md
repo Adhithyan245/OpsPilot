@@ -54,7 +54,16 @@ onto a check.
   the data was there and showed no onset. Code it as `M2`, not as a data gap. Items naming absent evidence are data
   gaps and are not evidence for `M2`. Count items from the record's top-level union, once each, never by summing the
   per-check lists.
+- **Missing `signal` (pre-v1.1.0 runs only).** Diagnosis schema v1.1.0 (issue #23; on dev) requires a non-empty
+  `signal` on anomaly claims, and the agent submits it, so checks 2–3 no longer abstain for a missing signal on new
+  runs. A run made before v1.1.0 (schema 1.0.0 is still accepted) can have an anomaly claim with no `signal`, and
+  checks 2–3 then abstain on it (the Gate 0 run `re2-tt-004` did). That abstain is a data gap, not evidence for `M2`
+  or `M3`. Checks 2–3 can still abstain on new runs for other reasons: no anomaly claim at all, no usable baseline,
+  or a cut-off onset.
 - **Cut-off onsets.** A check that abstains because an onset is cut off at the window start says nothing about the mode.
+- **Check 4 uses the shared onset detector** (PR #29, on dev), the same `[onset]` detector as checks 2, 3 and 7;
+  its earlier stand-in detector is deleted. Per-hop anomalies and the cut-off rule therefore match the other checks.
+  Check 4 is still a prototype (task 2.1).
 - **Prototype checks 4, 5, 7** read the K series BARO also ranks (CHECK5.md open point 3); that is a G1a concern, not a
   coding concern.
 

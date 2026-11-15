@@ -5,6 +5,35 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D7: Gate 0 met
+
+(D6 is taken by PR #33, the reserved re-measurement groups, which is still open.)
+
+- **Date:** 2026-11-14
+- **Decided by:** Adhi (proposed on issue #23, 2026-11-13), Pavani, Rohit and Sonika (agreed on
+  issue #23).
+- **Decision:** Gate 0 is met. One case went raw data → store → agent → a submitted,
+  schema-valid diagnosis → prototype verdicts, and ingestion time per case is known.
+- **Evidence:**
+  - Run `agent-ollama-local-20261113T050848Z-37bd5e`: gpt-oss:20b via Ollama on Rohit's machine,
+    case `re2-tt-004`, agent 0.3.4, store v1.3.0.
+  - Diagnosis `ts-travel-service` / delay. It is wrong (the dev label is `ts-order-service` /
+    disk), and the verifier caught it: check 1 fail (a cited evidence ID no tool returned), checks
+    2–3 abstain (the anomaly claim had no `signal`), BARO-agreement filter reject (BARO's top-1 is
+    `ts-order-service`).
+  - Ingestion time: 28.1 min summed over 360 cases, about 4.7 s per case
+    (`docs/data/INGESTION_REPORT.md`).
+- **Follow-ups agreed on #23:**
+  1. Diagnosis schema v1.1.0: anomaly claims must have a non-empty `signal`. Landed on dev in
+     1a08995 (agent 0.3.5), before Stage 1, so every sweep diagnosis shares one version.
+  2. A diagnosis citing evidence no tool returned is **not** rejected at submit for the main
+     study. Check 1 fails it and the router's feedback names the ID. A submit-time guard would
+     need its own arm or ablation, with the same rule for every arm, decided before M2.
+- **Next:** Stage 1. Still blocked on the Gate 1 sign-off (#22), the API budget and the roster
+  freeze (task 1.3).
+
+---
+
 ## D6: Reserved re-measurement groups and the pilot list
 
 - **Date:** 2026-11-13 (recorded; the draw was made 2026-11-12)

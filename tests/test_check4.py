@@ -13,7 +13,8 @@ import pytest
 
 from opspilot.agent.guards import SplitGuardError
 from opspilot.ingest import config as ingest_config
-from opspilot.verifier import check4_onset_standin as S
+from opspilot.verifier import check4 as C4
+from opspilot.verifier import onset as O
 from opspilot.verifier.check4 import (
     Check4ConfigError,
     check4,
@@ -38,7 +39,7 @@ def cfg():
 
 @pytest.fixture(scope="module")
 def ocfg():
-    return S.load_onset_config()
+    return O.load_onset_config()
 
 
 def _diag(path, root=None, extra=()):
@@ -72,7 +73,7 @@ def test_committed_config(cfg, ocfg):
     assert (ocfg.robust_z_k, ocfg.mad_scale, ocfg.band_margin, ocfg.constant_min_abs_delta,
             ocfg.persistence_points, ocfg.search_end_after_alert_s) == (3.5, 1.4826, 0.5, 0.0, 5, 600)
     assert ocfg.search_start_offset_s == -15
-    assert ocfg.window(T0) == (T0 - timedelta(seconds=15), T0 + timedelta(seconds=600))
+    assert O.search_window(T0, ocfg) == O.Window(T0 - timedelta(seconds=15), T0 + timedelta(seconds=600))
     assert all(("latency" in x) or ("error" in x) for x in cfg.hop_signals) and cfg.root_cause_claimed_signals
 
 
@@ -100,8 +101,8 @@ def test_bad_onset_config_is_refused(tmp_path, old, new):
     assert old in text
     p = tmp_path / "v.toml"
     p.write_text(text.replace(old, new), encoding="utf-8")
-    with pytest.raises(S.OnsetConfigError):
-        S.load_onset_config(p)
+    with pytest.raises(O.OnsetConfigError):
+        O.load_onset_config(p)
 
 
 def test_hop_signals_root_cause_adds_claimed(cfg):
@@ -202,40 +203,6 @@ def test_no_path_claim_abstains(cfg):
     assert r.status == "abstain" and "propagation_path" in r.missing_evidence[0]
 
 
-# ---------------------------------------------------------------- stand-in detector
-
-
-def _b(**kw):
-    base = {"entity": "svc", "signal": "cpu", "median": 10.0, "mad": 1.0, "p05": 8.0, "p95": 12.0, "evidence_id": f"{CASE}/B/1"}
-    return S.Baseline(**{**base, **kw})
-
-
-@pytest.mark.parametrize("b, x, expected", [
-    (_b(), 10 + 3.5 * 1.4826 + 0.01, True),          # robust z just above k
-    (_b(), 10 + 3.5 * 1.4826 - 0.01, False),
-    (_b(), 10 - 3.5 * 1.4826 - 0.01, True),           # two-sided
-    (_b(mad=0.0), 12 + 0.5 * 4 + 0.01, True),        # band: p95 + 0.5 * width
-    (_b(mad=0.0), 12 + 0.5 * 4 - 0.01, False),
-    (_b(mad=0.0, p05=10.0, p95=10.0), 10.0001, True),  # constant baseline: any change counts
-    (_b(mad=0.0, p05=10.0, p95=10.0), 10.0, False),
-    (_b(), None, False),
-])
-def test_standin_rules(ocfg, b, x, expected):
-    assert S.is_anomalous(x, b, ocfg) is expected
-
-
-def test_standin_persistence_and_window(ocfg):
-    hi = 100.0
-    pts = [(T0 + timedelta(seconds=i), v, f"{CASE}/M/{i}") for i, v in
-           enumerate([hi, hi, hi, hi, 10.0, hi, hi, hi, hi, hi, hi, hi, hi, hi])]
-    onset, eids, cut_off = S.detect_onset(pts, _b(), T0, T0 + timedelta(seconds=60), ocfg)
-    assert onset == T0 + timedelta(seconds=5) and not cut_off   # the first run of 4 is too short
-    assert eids[0] == f"{CASE}/B/1" and len(eids) == 1 + ocfg.persistence_points
-    assert S.detect_onset(pts, _b(), T0, T0 + timedelta(seconds=8), ocfg) is None   # run cut by the window
-    gap = [(t, None if i == 7 else v, e) for i, (t, v, e) in enumerate(pts)]   # a missing value breaks the run
-    assert S.detect_onset(gap, _b(), T0, T0 + timedelta(seconds=60), ocfg)[0] == T0 + timedelta(seconds=8)
-
-
 # ---------------------------------------------------------------- guards and the real case
 
 
@@ -271,25 +238,27 @@ def test_wrong_service_fixture_edges_and_endpoints_hold(cfg):
 
 
 @needs_case
-def test_standin_is_deterministic(cfg, ocfg):
+def test_check4_is_deterministic(cfg, ocfg):
     a = run_check4(CASE, _load("correct"), cfg=cfg, onset_cfg=ocfg)
     b = run_check4(CASE, _load("correct"), cfg=dataclasses.replace(cfg), onset_cfg=ocfg)
     assert a == b
 
 
-# ---------------------------------------------------------------- stand-in aligned with onset.py (PR #15)
+# ---------------------------------------------------------------- hop_onset through the shared detector (onset.py)
 
 
-def test_cut_off_run_is_flagged(ocfg):
-    hi = 100.0
-    pts = [(T0 + timedelta(seconds=i), hi, f"{CASE}/M/{i}") for i in range(8)]
-    onset, _, cut_off = S.detect_onset(pts, _b(), T0, T0 + timedelta(seconds=60), ocfg)
-    assert onset == T0 and cut_off           # anomalous from the window's first point: true onset unknown
+def test_check4_uses_the_shared_detector():
+    """The stand-in (PR #16) is gone; hop_onset goes through onset.load_signal + scan_signals."""
+    import importlib.util
+    import inspect
+    assert importlib.util.find_spec("opspilot.verifier.check4_onset_standin") is None
+    src = inspect.getsource(C4)
+    assert "check4_onset_standin" not in src and "scan_signals" in inspect.getsource(C4.hop_onset)
 
 
 @pytest.fixture
 def mem_con():
-    """In-memory DuckDB with only the columns the stand-in reads (logic test, not benchmark data)."""
+    """In-memory DuckDB with only the columns onset.load_signal reads (logic test, not benchmark data)."""
     import duckdb
     con = duckdb.connect()
     con.execute("SET TimeZone='UTC'")
@@ -311,45 +280,41 @@ def _put(con, signal, values, *, mad=1.0, start=0, step=1, entity="svc"):
 ALERT = T0 + timedelta(seconds=15)           # window = [alert - 15 s, alert + 600 s] = [T0, ...]
 
 
-def test_standin_cut_off_is_missing_evidence(mem_con, ocfg):
+def test_hop_cut_off_is_missing_evidence(mem_con, ocfg):
     _put(mem_con, "lat", [100.0] * 10)                      # anomalous from the window's first point
-    h = S.service_onset(mem_con, CASE, "svc", ALERT, ocfg, ["lat"])
+    h = C4.hop_onset(mem_con, CASE, "svc", ["lat"], ALERT, ocfg)
     assert h["status"] == "no_data" and "cut off at window start" in h["missing"][0]
 
 
-def test_standin_real_onset_beats_a_cut_off_one(mem_con, ocfg):
+def test_hop_real_onset_beats_a_cut_off_one(mem_con, ocfg):
     _put(mem_con, "lat", [100.0] * 10)
     _put(mem_con, "err", [10.0, 10.0] + [100.0] * 8)
-    h = S.service_onset(mem_con, CASE, "svc", ALERT, ocfg, ["lat", "err"])
+    h = C4.hop_onset(mem_con, CASE, "svc", ["lat", "err"], ALERT, ocfg)
     assert h["status"] == "anomalous" and h["signal"] == "err" and len(h["missing"]) == 1
 
 
-def test_standin_null_baseline_statistic_is_missing_evidence(mem_con, ocfg):
+def test_hop_null_baseline_statistic_is_missing_evidence(mem_con, ocfg):
     _put(mem_con, "lat", [100.0] * 10, mad=None)
-    h = S.service_onset(mem_con, CASE, "svc", ALERT, ocfg, ["lat"])
+    h = C4.hop_onset(mem_con, CASE, "svc", ["lat"], ALERT, ocfg)
     assert h["status"] == "no_data" and "NULL or non-finite ['mad']" in h["missing"][0]
 
 
-def test_standin_quiet_signals_are_normal(mem_con, ocfg):
+def test_hop_quiet_signals_are_normal(mem_con, ocfg):
     _put(mem_con, "lat", [10.0] * 10)
-    h = S.service_onset(mem_con, CASE, "svc", ALERT, ocfg, ["lat"])
+    h = C4.hop_onset(mem_con, CASE, "svc", ["lat"], ALERT, ocfg)
     assert h["status"] == "normal" and h["missing"] == []
 
 
-def test_standin_points_at_one_timestamp_keep_seq_order(mem_con, ocfg):
-    # Five anomalous points share each timestamp; the run's evidence IDs follow seq order.
-    _put(mem_con, "lat", [10.0, 10.0] + [100.0] * 5, step=0, start=5)
-    pts = mem_con.execute("SELECT ts, value, evidence_id FROM metrics ORDER BY ts, seq").fetchall()
-    _, eids, _ = S.detect_onset(pts, _b(), T0, T0 + timedelta(seconds=60), ocfg)
-    assert eids[1:] == [f"{CASE}/M/lat-{i}" for i in range(2, 7)]
-
-
-def test_robust_z_k_must_be_positive(tmp_path):
-    text = CONFIG_PATH.read_text(encoding="utf-8")
-    p = tmp_path / "v.toml"
-    p.write_text(text.replace("robust_z_k = 3.5", "robust_z_k = 0"), encoding="utf-8")
-    with pytest.raises(S.OnsetConfigError, match="robust_z_k must be a number > 0"):
-        S.load_onset_config(p)
+def test_hop_judged_signal_count_and_evidence(mem_con, ocfg):
+    """n_signals counts judged signals (quiet, onset or cut off), not missing ones; the onset's evidence
+    IDs are the baseline row, then the run's points."""
+    _put(mem_con, "lat", [10.0, 10.0] + [100.0] * 8)
+    _put(mem_con, "err", [10.0] * 10)
+    h = C4.hop_onset(mem_con, CASE, "svc", ["lat", "err", "absent"], ALERT, ocfg)
+    assert h["status"] == "anomalous" and h["signal"] == "lat" and h["n_signals"] == 2
+    assert h["onset"] == T0 + timedelta(seconds=2)
+    assert h["evidence_ids"] == [f"{CASE}/B/lat", *(f"{CASE}/M/lat-{i}" for i in range(2, 2 + ocfg.persistence_points))]
+    assert h["missing"] == ["metric baseline for svc absent"]
 
 
 # ---------------------------------------------------------------- bad runs (Adhi's point 4)

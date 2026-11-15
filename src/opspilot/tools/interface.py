@@ -175,7 +175,32 @@ class CaseTools:
         result = self.backend.get_alert(self.case_id)
         # The alert is shown to the model in its first message, so its evidence IDs count as seen.
         self.shown_evidence_ids.update(self._evidence_ids(result))
+        valid = self.valid_services()
+        if valid is not None:
+            # Store v1.3.0: the agent sees, and may answer with, only the store's valid services
+            # (the `valid_services` view), the same set BARO's rankings and the harness use.
+            result["case"]["services"] = valid
+            result["case"]["services_source"] = "valid_services"
         return result
+
+    def valid_services(self) -> list[str] | None:
+        """The case's services from the store's `valid_services` view (store v1.3.0+), minus the
+        D-7 exclusions in configs/eval.toml, sorted.
+        None when the backend has no store connection (unit-test fakes). Raises if the view
+        returns nothing for this case: an empty list would let a diagnosis name any service."""
+        con = getattr(self.backend, "con", None)
+        if con is None:
+            return None
+        rows = con.execute("SELECT dataset, service FROM valid_services WHERE case_id = ? ORDER BY service",
+                           [self.case_id]).fetchall()
+        if not rows:
+            raise RuntimeError(f"valid_services is empty for case {self.case_id!r}; check "
+                               "docs/data/observed_services.json and the store version")
+        # Same D-7 exclusion the harness (Sonika's #34) and BARO apply on top of the view, read from
+        # configs/eval.toml [valid_services] so all three share one list (e.g. loadgenerator in RE2).
+        from opspilot.eval.config import EvalConfig
+        excluded = set(EvalConfig.load().valid_services_exclusions(rows[0][0]))
+        return [svc for _, svc in rows if svc not in excluded]
 
     def _dispatch(self, name: str, a: dict) -> dict:
         b, cid = self.backend, self.case_id
