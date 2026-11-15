@@ -3,7 +3,7 @@ DEV runs, and report accepted precision, coverage, false-rejection and not-sure 
 
     python scripts/tune_provisional.py --records data/verifier/records \
         --runs data/runs/<sweep_id> data/verifier/runs \
-        --sweep router.on_abstain_missing '"not_sure"' '"reject"' [--g1a-result <recorded G1a result>]
+        --sweep router.on_abstain_missing '"not_sure"' '"reject"'
 
 --runs takes a sweep folder (attempt 1 under first-pass sharing), a sweep model folder, the verifier
 runs/ folder, or run files, in any mix. Results are per model_key on repeat 1; --all-repeats gives
@@ -11,8 +11,8 @@ them per model_key and repeat.
 
 Dev cases only. Case IDs are taken from paths (records/<case_id>/, run file and folder names) and
 guarded before any record is opened: Sonika's load_reserved_case_ids() refuses reserved cases, and
-load_pilot_case_ids() (D6) refuses G1a pilot cases unless --g1a-result names the recorded G1a pilot
-result. Both fail closed. Never writes configs/verifier.toml: every setting is a temporary copy. Writes a JSON report to data/verifier/tuning/ (git-ignored) and prints a table.
+load_pilot_case_ids() (D6) refuses G1a pilot cases unless configs/eval.toml [pilot] g1a_result and
+g1a_result_sha256 (both set at Gate 1) name the recorded G1a result and its hash. All fail closed. Never writes configs/verifier.toml: every setting is a temporary copy. Writes a JSON report to data/verifier/tuning/ (git-ignored) and prints a table.
 Exit codes: 0 done; 2 refused or could not run. See docs/verifier/TUNING.md.
 """
 from __future__ import annotations
@@ -30,6 +30,7 @@ from opspilot.verifier.tuning import (
     collect_record_files,
     default_pilot_loader,
     default_reserved_loader,
+    g1a_result_unlock,
     guard_cases,
     load_agent_runs,
     load_verdict_records,
@@ -55,7 +56,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--labels", help="dev labels CSV (default labels/dev_labels.csv)")
     ap.add_argument("--sweep", nargs="+", action="append", required=True, metavar=("KEY", "VALUE"),
                     help="a D5 key and TOML-literal values, e.g. router.on_abstain_missing '\"not_sure\"' '\"reject\"'")
-    ap.add_argument("--g1a-result", help="the recorded G1a pilot result; without it, G1a pilot cases are refused (D6)")
     ap.add_argument("--out", help="report path (default data/verifier/tuning/<utc>.json)")
     args = ap.parse_args(argv)
 
@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         # Case IDs from the folder names; dev, reserved and pilot guards before any record is opened (V4, D6).
         record_files = collect_record_files(args.records)
         guard_cases({case for _, case in record_files}, default_reserved_loader, default_pilot_loader,
-                    g1a_result=args.g1a_result)
+                    g1a_loader=g1a_result_unlock)
         records = load_verdict_records(record_files)
         cases = tuned_case_ids(records)          # schema-checks every verdict record
         runs, load_notes = load_agent_runs(args.runs, cases)   # only these cases' run files are opened
@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
         valid = valid_services_by_case(cases, config=EvalConfig.load())
         report = tune(records, runs, labels, valid, sweeps, repeats=None if args.all_repeats else (1,),
                       reserved_loader=default_reserved_loader, pilot_loader=default_pilot_loader,
-                      g1a_result=args.g1a_result)
+                      g1a_loader=g1a_result_unlock)
         report.notes[:0] = load_notes
     except (TuningError, HarnessError, ValueError, OSError) as e:
         print(f"tuning refused or could not run: {e}", file=sys.stderr)

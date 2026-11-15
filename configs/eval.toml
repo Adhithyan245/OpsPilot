@@ -60,6 +60,12 @@ min_cases = 30
 # SHA-256 of splits/pilot_cases.json, printed by the same real run (D6, PR #22; redrawn once with the sweep-only rule: 22 groups (sweep cases only), 32 cases).
 # load_pilot_case_ids refuses the file if its hash differs.
 sha256 = "807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce"
+# The recorded G1a result (Sonika's Gate 1 decision record, docs/eval/gate1_rules.md G1a) and its SHA-256.
+# Both are set at Gate 1, when that record is committed and reviewed; until then they stay unset (commented out).
+# The tuning harness (src/opspilot/verifier/tuning.py, g1a_result_unlock; Sonika's PR #26 review, D6) keeps G1a
+# pilot cases locked unless both are set, the file exists and its SHA-256 matches. Path is from the repository root.
+# g1a_result = ...                 # set at Gate 1
+# g1a_result_sha256 = ...          # set at Gate 1
 
 # Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:
 #

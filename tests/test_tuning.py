@@ -188,27 +188,109 @@ def test_default_reserved_loader_reads_a_valid_file(tmp_path):
 # ---------------------------------------------------------------- G1a pilot cases (Sonika's point 2, D6)
 
 
-def test_pilot_cases_are_refused_until_the_g1a_result_is_recorded():
-    s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
-    with pytest.raises(TuningError, match="2 case\\(s\\) are G1a pilot cases; refusing until the G1a pilot result"):
-        _tune([s], pilot_loader=lambda: frozenset({"c1", "c2", "c-other"}))
+def _g1a(tmp_path, *, path=None, sha=None, write=True):
+    """A hand-made stand-in for the recorded G1a result, and an EvalConfig naming it with the given
+    [pilot] g1a_result / g1a_result_sha256 (None = key unset). Not project data."""
+    f = tmp_path / "gate1_decision.md"
+    if write:
+        f.write_text("hand-made stand-in for the recorded G1a result\n", encoding="utf-8")
+    pilot = {"sha256": "0" * 64}
+    if path is not None:
+        pilot["g1a_result"] = str(path(f) if callable(path) else path)
+    if sha is not None:
+        pilot["g1a_result_sha256"] = sha(f) if callable(sha) else sha
+    return f, EvalConfig({"pilot": pilot}, "eval.toml (test)")
 
 
-def test_pilot_cases_are_allowed_and_counted_with_the_recorded_g1a_result(tmp_path):
-    g1a = tmp_path / "gate1_decision.md"
-    g1a.write_text("hand-made stand-in for the recorded G1a result\n", encoding="utf-8")
+def _file_sha(f):
+    return hashlib.sha256(f.read_bytes()).hexdigest()
+
+
+PILOT_C1_C2 = lambda: frozenset({"c1", "c2", "c-other"})  # noqa: E731
+
+
+def test_pilot_cases_stay_locked_with_the_real_eval_toml():
+    """Both keys are unset in configs/eval.toml until Gate 1, so pilot cases are refused."""
+    real = EvalConfig.load()
+    assert "g1a_result" not in real.data["pilot"] and "g1a_result_sha256" not in real.data["pilot"]
     s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
-    rep = _tune([s], pilot_loader=lambda: frozenset({"c1", "c2"}), g1a_result=g1a)
-    assert rep.pilot == {"cases": 2, "groups": 1, "g1a_result": str(g1a),
-                         "g1a_result_sha256": hashlib.sha256(g1a.read_bytes()).hexdigest()}
+    with pytest.raises(TuningError, match="2 case\\(s\\) are G1a pilot cases; refusing until the G1a result"):
+        _tune([s], pilot_loader=PILOT_C1_C2)
+
+
+@pytest.mark.parametrize("path,sha,unset", [
+    (None, None, "pilot.g1a_result and pilot.g1a_result_sha256 not set"),
+    (lambda f: f, None, "pilot.g1a_result_sha256 not set"),
+    (None, _file_sha, "pilot.g1a_result not set"),
+    ("", "", "pilot.g1a_result and pilot.g1a_result_sha256 not set"),
+])
+def test_pilot_cases_stay_locked_if_a_key_is_unset(tmp_path, path, sha, unset):
+    _, cfg = _g1a(tmp_path, path=path, sha=sha)
+    with pytest.raises(TuningError, match=unset):
+        tuning.g1a_result_unlock(cfg)
+    with pytest.raises(TuningError, match="1 case\\(s\\) are G1a pilot cases"):
+        guard_cases(["c1"], NONE_RESERVED, lambda: frozenset({"c1"}), g1a_loader=lambda: tuning.g1a_result_unlock(cfg))
+
+
+def test_pilot_cases_stay_locked_if_the_file_is_missing(tmp_path):
+    _, cfg = _g1a(tmp_path, path=lambda f: f, sha="1" * 64, write=False)
+    with pytest.raises(TuningError, match="no such file"):
+        tuning.g1a_result_unlock(cfg)
+    with pytest.raises(TuningError, match="G1a pilot cases"):
+        guard_cases(["c1"], NONE_RESERVED, lambda: frozenset({"c1"}), g1a_loader=lambda: tuning.g1a_result_unlock(cfg))
+
+
+@pytest.mark.parametrize("sha", ["1" * 64, "not-a-hash", lambda f: _file_sha(f).upper()])
+def test_pilot_cases_stay_locked_if_the_hash_is_wrong(tmp_path, sha):
+    _, cfg = _g1a(tmp_path, path=lambda f: f, sha=sha)
+    with pytest.raises(TuningError, match="SHA-256"):
+        tuning.g1a_result_unlock(cfg)
+    s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
+    with pytest.raises(TuningError, match="2 case\\(s\\) are G1a pilot cases"):
+        _tune([s], pilot_loader=PILOT_C1_C2, g1a_loader=lambda: tuning.g1a_result_unlock(cfg))
+
+
+@pytest.mark.parametrize("other", ["README.md", "configs/eval.toml", "docs/DECISIONS.md"])
+def test_any_other_file_is_refused(tmp_path, other):
+    """Pointing g1a_result at any other file (relative to the repo root) never unlocks the pilot cases:
+    the recorded hash is the G1a result's, not that file's."""
+    _, cfg = _g1a(tmp_path, path=other, sha=_file_sha)
+    assert (PROJECT_ROOT / other).is_file()
+    with pytest.raises(TuningError, match="SHA-256 differs"):
+        tuning.g1a_result_unlock(cfg)
+    with pytest.raises(TuningError, match="G1a pilot cases"):
+        guard_cases(["c1"], NONE_RESERVED, lambda: frozenset({"c1"}), g1a_loader=lambda: tuning.g1a_result_unlock(cfg))
+
+
+def test_a_sealed_file_is_refused(tmp_path):
+    cfg = EvalConfig({"pilot": {"g1a_result": "splits/test_cases.json", "g1a_result_sha256": "1" * 64}}, "t")
+    with pytest.raises(TuningError, match="sealed"):
+        tuning.g1a_result_unlock(cfg)
+
+
+def test_the_correct_file_unlocks_and_is_counted(tmp_path):
+    f, cfg = _g1a(tmp_path, path=lambda f: f, sha=_file_sha)
+    assert tuning.g1a_result_unlock(cfg) == {"g1a_result": str(f), "g1a_result_sha256": _file_sha(f)}
+    unlock = lambda: tuning.g1a_result_unlock(cfg)  # noqa: E731
+    assert guard_cases(["c1", "c3"], NONE_RESERVED, lambda: frozenset({"c1"}), g1a_loader=unlock) == {"c1"}
+    s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
+    rep = _tune([s], pilot_loader=lambda: frozenset({"c1", "c2"}), g1a_loader=unlock)
+    assert rep.pilot == {"cases": 2, "groups": 1, "g1a_result": str(f), "g1a_result_sha256": _file_sha(f)}
     assert any("2 G1a pilot case(s) in 1 group(s)" in n for n in rep.notes)
     assert _tune([s]).pilot == {"cases": 0, "groups": 0, "g1a_result": None}
 
 
-@pytest.mark.parametrize("make", [lambda p: p / "nope.md", lambda p: (p / "empty.md").touch() or p / "empty.md"])
-def test_the_g1a_marker_must_be_an_existing_non_empty_file(tmp_path, make):
-    with pytest.raises(TuningError, match="--g1a-result"):
-        guard_cases(["c1"], NONE_RESERVED, lambda: frozenset({"c1"}), g1a_result=make(tmp_path))
+def test_a_changed_file_relocks(tmp_path):
+    f, cfg = _g1a(tmp_path, path=lambda f: f, sha=_file_sha)
+    f.write_text("edited after the hash was recorded\n", encoding="utf-8")
+    with pytest.raises(TuningError, match="SHA-256 differs"):
+        tuning.g1a_result_unlock(cfg)
+
+
+def test_without_pilot_cases_the_g1a_keys_are_not_needed():
+    def never():
+        raise AssertionError("g1a_loader must not be called without pilot cases")
+    assert guard_cases(["c1"], NONE_RESERVED, NO_PILOT, g1a_loader=never) == frozenset()
 
 
 def test_pilot_helper_failure_stops_the_run():
@@ -485,8 +567,9 @@ def test_a_reserved_cases_invalid_record_is_never_opened(tmp_path):
 def test_a_record_must_match_its_folder(tmp_path):
     rec = tmp_path / "records"
     _write(rec / "c2" / "x.json", VERDICTS[0].data)              # c1's record in c2's folder
-    with pytest.raises(TuningError, match="differs from its folder"):
+    with pytest.raises(TuningError, match="differs from its folder") as e:
         tuning.load_verdict_records(tuning.collect_record_files([rec]))
+    assert "'c1'" not in str(e.value)    # the misplaced record's own case_id is never printed (D6)
 
 
 def test_records_outside_a_case_folder_are_refused(tmp_path):
@@ -566,6 +649,20 @@ def test_cli_refuses_pilot_cases_without_the_g1a_result(tmp_path, capsys, monkey
     rc = mod.main(["--records", str(rec), "--runs", str(sweep), "--labels", str(labels),
                    "--sweep", "router.on_fail", '"reject"', "--out", str(tmp_path / "r.json")])
     assert rc == 2 and "G1a pilot cases" in capsys.readouterr().err
+    assert not (tmp_path / "r.json").exists()
+
+
+def test_cli_has_no_g1a_result_flag(tmp_path, capsys, monkeypatch):
+    """The unlock is only the [pilot] keys in configs/eval.toml; the old flag is an unknown argument."""
+    mod = _cli()
+    monkeypatch.setattr(mod, "default_reserved_loader", NONE_RESERVED)
+    monkeypatch.setattr(mod, "default_pilot_loader", lambda: frozenset({"c1"}))
+    rec, sweep, labels = _cli_inputs(tmp_path)
+    with pytest.raises(SystemExit) as e:
+        mod.main(["--records", str(rec), "--runs", str(sweep), "--labels", str(labels),
+                  "--sweep", "router.on_fail", '"reject"', "--g1a-result", str(PROJECT_ROOT / "README.md"),
+                  "--out", str(tmp_path / "r.json")])
+    assert e.value.code == 2 and "unrecognized arguments: --g1a-result" in capsys.readouterr().err
     assert not (tmp_path / "r.json").exists()
 
 

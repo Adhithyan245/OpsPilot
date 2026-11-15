@@ -18,8 +18,9 @@ Guards, before any file about a case is opened (CLAUDE.md §7.1; V4; D6, Sonika'
     error from the helper (it fails closed while the D6 reserved draw isn't recorded);
   - then load_pilot_case_ids(EvalConfig) (D6; Sonika's PR #33, matched by name and signature, not
     required to be on this checkout): it fails closed, and pilot cases are refused until the G1a
-    pilot result is recorded and named with `g1a_result`; once allowed, the pilot cases and groups
-    being tuned are counted in the report;
+    result is recorded: configs/eval.toml [pilot] g1a_result (its path) and g1a_result_sha256, both
+    set at Gate 1 (g1a_result_unlock; fails closed if either is unset, the file is missing or its hash
+    differs); once allowed, the pilot cases and groups being tuned are counted in the report;
   - the real configs/verifier.toml is only read; each setting goes to a temporary copy, parsed by
     the real fail-closed loader, and the real file's SHA-256 is checked before and after.
 
@@ -210,28 +211,64 @@ def _sha(p: Path) -> str:
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
-def g1a_result_marker(path: Path | str) -> dict:
-    """The explicit marker that the G1a pilot result is recorded (D6): a path to the recorded result
-    (Sonika's Gate 1 decision record). Its format isn't fixed yet, so it is only checked to be an
-    existing, non-empty, unsealed file, and its path and SHA-256 go in the report."""
+G1A_KEYS = ("pilot.g1a_result", "pilot.g1a_result_sha256")   # configs/eval.toml, both set at Gate 1
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+def g1a_result_unlock(config=None) -> dict:
+    """The recorded G1a result that unlocks G1a pilot cases (D6; Sonika's PR #26 review). It is named by
+    two keys in configs/eval.toml, both left unset until Gate 1: `[pilot] g1a_result` (the path of the
+    recorded G1a result, Sonika's Gate 1 decision record; relative paths are from the repository root)
+    and `[pilot] g1a_result_sha256` (its SHA-256). Fails closed: raises TuningError, so pilot cases stay
+    locked, if the config can't be read, either key is unset, the file is missing or sealed, or its
+    SHA-256 differs. Returns the path and hash for the report. `config`: an EvalConfig (default: the
+    real configs/eval.toml)."""
+    from opspilot.eval.config import EvalConfig
+    from opspilot.eval.guards import PROJECT_ROOT as REPO_ROOT
     from opspilot.eval.guards import assert_not_sealed
 
-    p = Path(path)
-    assert_not_sealed(p)
-    if not p.is_file() or p.stat().st_size == 0:
-        raise TuningError(f"--g1a-result {p}: not an existing, non-empty file (the recorded G1a pilot result)")
-    return {"g1a_result": str(p), "g1a_result_sha256": _sha(p)}
+    try:
+        cfg = EvalConfig.load() if config is None else config
+    except Exception as e:  # unreadable config: stay locked
+        raise TuningError(f"configs/eval.toml could not be read ({e})") from e
+    section = cfg.data.get("pilot")
+    section = section if isinstance(section, dict) else {}
+
+    def _set(key: str):
+        v = section.get(key)
+        return v if isinstance(v, str) and v.strip() and not v.lstrip().startswith("[TBD") else None
+
+    path, want = _set("g1a_result"), _set("g1a_result_sha256")
+    if path is None or want is None:
+        unset = [k for k, v in zip(G1A_KEYS, (path, want), strict=True) if v is None]
+        raise TuningError(f"{cfg.source}: {' and '.join(unset)} not set (both are set at Gate 1, when the "
+                          "G1a result is recorded)")
+    if not _SHA256_HEX.fullmatch(want):
+        raise TuningError(f"{cfg.source}: pilot.g1a_result_sha256 is not a lowercase hex SHA-256")
+    p = Path(path) if Path(path).is_absolute() else REPO_ROOT / path
+    try:
+        assert_not_sealed(p)
+    except Exception as e:
+        raise TuningError(f"pilot.g1a_result {path}: {e}") from e
+    if not p.is_file():
+        raise TuningError(f"pilot.g1a_result {path}: no such file")
+    if (got := _sha(p)) != want:
+        raise TuningError(f"pilot.g1a_result {path}: its SHA-256 differs from pilot.g1a_result_sha256")
+    return {"g1a_result": path, "g1a_result_sha256": got}
 
 
 def guard_cases(case_ids: Iterable[str], reserved_loader, pilot_loader=None, *,
-                g1a_result: Path | str | None = None) -> frozenset[str]:
+                g1a_loader=None) -> frozenset[str]:
     """Dev cases only, then the reserved list, then the pilot list (both fail closed). Each loader
-    returns case IDs; any error it raises stops the run. Pilot cases are refused unless `g1a_result`
-    names the recorded G1a pilot result. Returns the pilot cases among `case_ids`."""
+    returns case IDs; any error it raises stops the run. Pilot cases are refused unless `g1a_loader`
+    (default g1a_result_unlock: the [pilot] g1a_result keys in configs/eval.toml) confirms the
+    recorded G1a result. Returns the pilot cases among `case_ids`."""
     from opspilot.eval.io import assert_dev_cases
 
     if pilot_loader is None:
         pilot_loader = default_pilot_loader
+    if g1a_loader is None:
+        g1a_loader = g1a_result_unlock
     ids = sorted(set(case_ids))
     if not ids:
         raise TuningError("no cases to tune on")
@@ -247,11 +284,12 @@ def guard_cases(case_ids: Iterable[str], reserved_loader, pilot_loader=None, *,
     except Exception as e:  # fail closed, including when the helper isn't on this checkout
         raise TuningError(f"load_pilot_case_ids() failed, refusing to run: {e}") from e
     hits = frozenset(ids) & frozenset(pilot)
-    if hits and g1a_result is None:
-        raise TuningError(f"{len(hits)} case(s) are G1a pilot cases; refusing until the G1a pilot result is "
-                          "recorded (name it with --g1a-result)")
-    if g1a_result is not None:
-        g1a_result_marker(g1a_result)
+    if hits:
+        try:
+            g1a_loader()
+        except Exception as e:  # fail closed: pilot cases stay locked
+            raise TuningError(f"{len(hits)} case(s) are G1a pilot cases; refusing until the G1a result is "
+                              f"recorded in configs/eval.toml [pilot] g1a_result and g1a_result_sha256: {e}") from e
     return hits
 
 
@@ -352,7 +390,7 @@ def load_verdict_records(files: list[tuple[Path, str]]) -> list:
     records = load_records([f for f, _ in files])
     for rec, (f, case) in zip(records, files, strict=True):
         if rec.data.get("case_id") != case:
-            raise TuningError(f"{f}: case_id {rec.data.get('case_id')!r} differs from its folder ({case!r})")
+            raise TuningError(f"{f}: its case_id differs from its folder")   # never print it (D6)
     return records
 
 
@@ -426,7 +464,7 @@ def load_agent_runs(paths: Iterable[Path | str], case_ids: Iterable[str]) -> tup
         if d.get("record_type") != "agent_run":
             raise TuningError(f"{f}: record_type {d.get('record_type')!r}, expected 'agent_run'")
         if d.get("case_id") != case:
-            raise TuningError(f"{f}: case_id {d.get('case_id')!r} differs from its file name or folder ({case!r})")
+            raise TuningError(f"{f}: its case_id differs from its file name or folder")   # never print it (D6)
         if model_key is not None and d.get("model_key") != model_key:
             raise TuningError(f"{f}: model_key {d.get('model_key')!r} differs from its sweep folder ({model_key!r})")
         if repeat is not None and d.get("repeat") != repeat:
@@ -460,13 +498,14 @@ def tuned_case_ids(verdict_records) -> list[str]:
 
 def tune(verdict_records, agent_records, labels, valid: Mapping[str, frozenset[str]], sweeps: list[Sweep], *,
          repeats: Iterable[int] | None = (1,), reserved_loader=default_reserved_loader,
-         pilot_loader=default_pilot_loader, g1a_result: Path | str | None = None,
+         pilot_loader=default_pilot_loader, g1a_loader=None,
          config_path: Path = CONFIG_PATH) -> TuningReport:
     """Sweep `sweeps` (every combination) over the stored attempt-1 opspilot verdict records, per
     verifier_config_sha256 and model_key (and per repeat when `repeats` is None = all repeats; default
     repeat 1 only). verdict_records / agent_records: Sonika's io.Record lists. labels:
     io.load_dev_labels(). valid: valid services per case (eval.services.valid_services_by_case).
-    g1a_result: the recorded G1a pilot result, without which pilot cases are refused (D6)."""
+    g1a_loader: confirms the recorded G1a result (default g1a_result_unlock, configs/eval.toml);
+    without it, pilot cases are refused (D6)."""
     from opspilot.eval.adapters import parse_agent_answers, parse_agent_runs
     from opspilot.eval.bootstrap import case_groups
     from opspilot.eval.correctness import agent_credit
@@ -476,7 +515,7 @@ def tune(verdict_records, agent_records, labels, valid: Mapping[str, frozenset[s
     if not recs:
         raise TuningError(f"no attempt-1 {ARM} verdict records to tune on")
     pilot_hits = guard_cases([r.data["case_id"] for r in recs], reserved_loader, pilot_loader,
-                             g1a_result=g1a_result)   # before reading anything else about them
+                             g1a_loader=g1a_loader)   # before reading anything else about them
     keys = [(r.data["case_id"], r.data["diagnosis"]["run_id"]) for r in recs]
     if len(set(keys)) != len(keys):
         raise TuningError("duplicate (case_id, run_id) among the verdict records")
@@ -520,7 +559,7 @@ def tune(verdict_records, agent_records, labels, valid: Mapping[str, frozenset[s
     pilot_used = sorted(pilot_hits & set(cases))
     report.pilot = {"cases": len(pilot_used),
                     "groups": len(set(case_groups(pilot_used, labels)[0].tolist())) if pilot_used else 0,
-                    **(g1a_result_marker(g1a_result) if g1a_result is not None else {"g1a_result": None})}
+                    **((g1a_loader or g1a_result_unlock)() if pilot_used else {"g1a_result": None})}
     combos = list(itertools.product(*[s.values for s in sweeps])) if sweeps else [()]
     with tempfile.TemporaryDirectory(prefix="opspilot-tuning-") as d:
         cfgs = []

@@ -64,9 +64,13 @@ cases. So, as intended under D6:
   `opspilot.eval.reserved`, with the signature on Sonika's PR #33 branch
   (`load_pilot_case_ids(config, path=None) -> frozenset[str]`). This module doesn't import it at
   load time, and the harness refuses to run while the helper isn't on the checkout.
-- Any pilot case is **refused** unless `--g1a-result <path>` names the recorded G1a pilot result
-  (Sonika's Gate 1 decision record). Its format isn't fixed, so the harness only checks that it is an
-  existing, non-empty, unsealed file and records its path and SHA-256 in the report.
+- Any pilot case is **refused** unless two keys in `configs/eval.toml` name the recorded G1a result
+  (Sonika's Gate 1 decision record): `[pilot] g1a_result` (its path, from the repository root) and
+  `[pilot] g1a_result_sha256` (its SHA-256). Both are unset until Gate 1, so pilot cases stay locked
+  until the real result is committed, reviewed and its hash recorded. It fails closed: pilot cases are
+  refused if either key is unset, the file is missing or sealed, or its SHA-256 differs (so pointing
+  `g1a_result` at any other file, e.g. `README.md`, is refused). There is no command-line override
+  (the old `--g1a-result` flag is gone). The path and hash go in the report.
 - Once allowed, the report gives `pilot.cases` and `pilot.groups` (groups as in Sonika's
   `opspilot.eval.bootstrap.case_groups`: dataset, system, root-cause service, fault type) and adds a
   note.
