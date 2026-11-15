@@ -215,7 +215,7 @@ def _c3(case_id, run, cfg_path, ctx):
 
 def _c4(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check4 import load_check4_config, run_check4
-    from opspilot.verifier.check4_onset_standin import load_onset_config
+    from opspilot.verifier.onset import load_onset_config
     return run_check4(case_id, run["diagnosis"], con=ctx.con, cfg=load_check4_config(cfg_path),
                       onset_cfg=load_onset_config(cfg_path))
 

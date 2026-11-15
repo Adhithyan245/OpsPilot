@@ -41,7 +41,7 @@ fails them once the config's parsed content changes. Comment-only edits keep the
 after any other edit to `configs/verifier.toml`, then commit the fixtures with the config change:**
 
 ```bash
-python -m opspilot.verifier.fixture_hashes          # rewrite stale hashes in place
+python -m opspilot.verifier.fixture_hashes          # rewrite stale hashes and store_schema_version in place
 python -m opspilot.verifier.fixture_hashes --check  # list stale files only; exit 1 if any
 ```
 

@@ -172,11 +172,15 @@ max_tokens = 16000
 # How many times the agent may resubmit a diagnosis that fails schema validation.
 max_submit_attempts = 3
 # Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
-agent_version = "0.3.2"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
+agent_version = "0.4.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
                           # retries told to cite only evidence re-fetched in that attempt; path order
                           # and exact signal names spelled out (PR #15/#16 reviews)
                           # 0.3.1: an unknown-service rejection lists the closest and all valid names
                           # 0.3.2: a duplicate-candidate rejection names the repeated pair
+                          # 0.3.3: missing-field rejection names the claim and field; empty query_metrics gives metric-name hints
+                          # 0.3.4: query_metrics default max_points 300 -> 60 ([tools] max_points_default)
+                          # 0.3.5: diagnosis schema v1.1.0 (anomaly claims need `signal`; issue #23)
+                          # 0.4.0: case services = the store's valid_services view minus the D-7 exclusions
 
 [tools]
 # Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.
@@ -185,6 +189,11 @@ agent_version = "0.3.2"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hi
 max_result_chars = 60000
 max_points_min = 10
 max_points_max = 1000
+# Readings per series when the model doesn't set max_points (was a hard-coded 300 in tools/backend.py
+# and tools/interface.py). Lowered to 60 because Gate 0 runs on re2-tt-004 filled a 65,536-token
+# context with query_metrics results of ~290 points each (#23; Pavani's proposal, Adhi's OK
+# 2026-11-12). The model can still ask for up to max_points_max. Freeze at M2.
+max_points_default = 60
 logs_limit_max = 200
 max_hops_max = 10
 

@@ -5,6 +5,64 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D7: Gate 0 met
+
+(D6 is taken by PR #33, the reserved re-measurement groups, which is still open.)
+
+- **Date:** 2026-11-14
+- **Decided by:** Adhi (proposed on issue #23, 2026-11-13), Pavani, Rohit and Sonika (agreed on
+  issue #23).
+- **Decision:** Gate 0 is met. One case went raw data → store → agent → a submitted,
+  schema-valid diagnosis → prototype verdicts, and ingestion time per case is known.
+- **Evidence:**
+  - Run `agent-ollama-local-20261113T050848Z-37bd5e`: gpt-oss:20b via Ollama on Rohit's machine,
+    case `re2-tt-004`, agent 0.3.4, store v1.3.0.
+  - Diagnosis `ts-travel-service` / delay. It is wrong (the dev label is `ts-order-service` /
+    disk), and the verifier caught it: check 1 fail (a cited evidence ID no tool returned), checks
+    2–3 abstain (the anomaly claim had no `signal`), BARO-agreement filter reject (BARO's top-1 is
+    `ts-order-service`).
+  - Ingestion time: 28.1 min summed over 360 cases, about 4.7 s per case
+    (`docs/data/INGESTION_REPORT.md`).
+- **Follow-ups agreed on #23:**
+  1. Diagnosis schema v1.1.0: anomaly claims must have a non-empty `signal`. Landed on dev in
+     1a08995 (agent 0.3.5), before Stage 1, so every sweep diagnosis shares one version.
+  2. A diagnosis citing evidence no tool returned is **not** rejected at submit for the main
+     study. Check 1 fails it and the router's feedback names the ID. A submit-time guard would
+     need its own arm or ablation, with the same rule for every arm, decided before M2.
+- **Next:** Stage 1. Still blocked on the Gate 1 sign-off (#22), the API budget and the roster
+  freeze (task 1.3).
+
+---
+
+## D6: Reserved re-measurement groups and the pilot list
+
+- **Date:** 2026-11-13 (recorded; the draw was made 2026-11-12)
+- **Status:** Decided by the team on PR #22 (Adhi, Rohit and Pavani agreed; Sonika proposed) and reviewed on PR #33.
+  The **RE3-only pool for the 4 extra groups** (the agenda said "about 4 drawn by seed" and did not say RE3
+  only) was confirmed on #33 after the draw by all three: Pavani and Rohit on #33, and Adhi in his 2026-11-14 review ("Yes, RE3-only"). The
+  draw was not redone: the result was already known, so a redraw would look like cherry-picking.
+- **Decision:**
+  1. **Grouping key:** `(dataset, system, root_cause_service, fault_type)`. Whole groups are reserved.
+  2. **Reserved set:** 10 groups, 32 cases: the 6 dev groups outside `dev_sweep60.csv` (18 RE2 cases), plus 4
+     groups drawn by `reserved.seed` (20261114) from the RE3 groups that have a case in the sweep (14 cases).
+  3. **Exclusion:** the group of `re2-tt-004` is never reserved (that case was inspected already).
+  4. **Pilot list:** `splits/pilot_cases.json`, drawn by `pilot.seed` (20261115) from groups that have a case in
+     the sweep and are not reserved, added in seeded rank order until at least 30 sweep cases are held, listing
+     only each group's sweep cases: 22 groups (sweep cases only), 32 cases. The overshoot comes from the
+     stopping rule.
+  5. **One-time pilot redraw:** the first pilot draw listed every dev case of its groups, including cases with no
+     sweep diagnosis, so the pilot could not be judged on them. It was replaced once with the sweep-only rule,
+     before any use or results; the reserved file was unchanged. No other redraw is allowed.
+- **Hashes (SHA-256):**
+  - `splits/reserved_remeasure.json`: `286bd554f821e571ecabc9ff47a94ba89c85844ff6d7da12bbe8b19ca7fa8ddb` (`reserved.sha256`)
+  - `splits/pilot_cases.json`: `807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce` (`pilot.sha256`)
+- **Where:** `configs/eval.toml` `[reserved]` and `[pilot]`; `docs/eval/split_spec.md` section 8; loaders
+  `load_reserved_case_ids()` and `load_pilot_case_ids()` in `src/opspilot/eval/reserved.py` (fail closed).
+- **Note:** `docs/eval/sync_agenda.md` calls this proposal "D4". That is the agenda's numbering, not this
+  log's D4 ("No branch rules on dev").
+
+---
+
 ## D5: Provisional verifier values until M2
 
 - **Date:** 2026-11-11
@@ -67,13 +125,19 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 - **Behaviour rules in code, not in a config key:** the cut-off rule (from #15: an onset whose run
   starts at the window's first point is missing evidence, so the check abstains). It applies to
   checks 2 and 3 (#15) and, through #15's `onset.py` fixes, to check 5 (#17) and check 7 (#18);
-  check 4's stand-in detector on #16 is to get the same rule. It is covered by this decision the
-  same way. Other code-level rules are not listed here; they are documented per check in
+  check 4 (#16) applied the same rule through its stand-in detector `check4_onset_standin.py`
+  until PR #29 moved it to `onset.py` and deleted the stand-in (docs pass, 2026-11-13; updated
+  2026-11-14 after #29 merged). It is covered by this decision the same way. Other code-level rules are not listed here; they are documented per check in
   `docs/verifier/`.
-- **Open behaviour choices, not decided by this entry:** whether a K series with no data before
-  the fault (so no K baseline; 185 series across the 360 cases, mostly `error`) should count as
-  zero. Today check 5 abstains with missing evidence on it (Pavani's PR #17 comment left it to the
-  verifier). This needs a team decision before it can become a value.
+- **Open behaviour choices, not decided by this entry** (each needs a team decision before it can
+  become a value):
+  - whether a K series with no data before the fault (so no K baseline; 185 series across the 360
+    cases, mostly `error`) should count as zero. Today check 5 abstains with missing evidence on it
+    (Pavani's PR #17 comment left it to the verifier);
+  - which signal the RE3 code-level faults f1–f5 should use. Their library entries key on the K
+    `error` metric (as hypotheses), but RCAEval (arXiv 2412.17015, section 3.2) says these root
+    causes are found from stack traces in the service's logs, which points to logs instead. Kept
+    open for task 2.9 (Adhi's PR #17 review).
 - **Format for the harness:** the table between the `provisional-values` markers is one row per
   value, with a fixed header. `value` is the TOML literal in backticks, `kind` is `number` or
   `behaviour` (a string rule such as `"alert_ts - 15 s"` is `behaviour`), and `pr` is `dev` or

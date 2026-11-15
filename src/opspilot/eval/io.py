@@ -13,7 +13,7 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from .errors import JoinError, RecordError, SealedAccessError
+from .errors import JoinError, NotARecordError, RecordError, SealedAccessError
 from .guards import PROJECT_ROOT, SealedPaths, assert_not_sealed, open_text
 
 SCHEMAS_DIR = PROJECT_ROOT / "schemas"
@@ -56,6 +56,16 @@ def iter_json_files(path, *, final_test: bool = False, sealed: SealedPaths | Non
     return files
 
 
+# What makes a JSON object a record. Agent and judge runs carry `record_type`; verdict records and
+# ranker output do not (their schemas have none), so they are recognised by the keys that define them.
+_VERDICT_KEYS = frozenset({"arm", "verdict", "checks", "diagnosis", "versions"})
+_RANKER_KEYS = frozenset({"ranker", "ranked", "status", "versions"})
+
+
+def looks_like_record(data: dict) -> bool:
+    return "record_type" in data or _VERDICT_KEYS <= data.keys() or _RANKER_KEYS <= data.keys()
+
+
 def load_records(paths, *, final_test: bool = False, sealed: SealedPaths | None = None) -> list[Record]:
     """Read JSON object records from explicit files or directories, behind the guard."""
     if isinstance(paths, (str, Path)):
@@ -70,6 +80,12 @@ def load_records(paths, *, final_test: bool = False, sealed: SealedPaths | None 
                 raise RecordError(f"{f}: not valid JSON ({e}).") from e
             if not isinstance(data, dict):
                 raise RecordError(f"{f}: expected a JSON object, got {type(data).__name__}.")
+            if not looks_like_record(data):
+                raise NotARecordError(
+                    f"{f}: not a record (no record_type, and not a verdict record or a ranker output); it looks like "
+                    "a report or another file, for example a replay report. Point the harness at one input set "
+                    "(records/, or replays/<replay_id>/ for a replay run), not at a folder that also holds reports, and never "
+                    "at originals and replays together.")
             out.append(Record(str(f), data))
     return out
 

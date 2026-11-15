@@ -86,8 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--previous-run-id")
     b.add_argument("--out-root", default=str(DEFAULT_OUT_ROOT))
     b.add_argument("--eval-config", default=str(EVAL_CONFIG_PATH),
-                   help="Sonika's configs/eval.toml, compared with [baro.valid_services] (D-7). Until it is "
-                        "on dev, point this at a copy of hers; switch to her helper once it lands")
+                   help="Sonika's configs/eval.toml, compared with [baro.valid_services] (D-7); "
+                        "default: the committed configs/eval.toml")
     b.set_defaults(fn=cmd_baro)
     a = ap.parse_args(argv)
     return a.fn(a)

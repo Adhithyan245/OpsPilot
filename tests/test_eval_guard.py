@@ -51,7 +51,8 @@ def test_sealed_sibling_names_are_not_over_matched(tree):
     root, sealed = tree
     (root / "data" / "sealed2").mkdir()
     assert not is_sealed(root / "data" / "sealed2", sealed)
-    assert not is_sealed(root / "splits" / "test.csv.txt", sealed)
+    assert not is_sealed(root / "splits" / "dev_test.csv", sealed)       # "test" inside the name, not a prefix
+    assert not is_sealed(root / "splits" / "attest.csv", sealed)
 
 
 def test_flag_must_be_exactly_true(tree):
@@ -94,8 +95,8 @@ def test_load_records_guards_directories_and_symlinked_files(tree):
         io.load_records(root / "data" / "sealed", sealed=sealed)
     d = root / "recs"
     d.mkdir()
-    (d / "a.json").write_text('{"x": 1}')
-    assert [r.data for r in io.load_records(d, sealed=sealed)] == [{"x": 1}]
+    (d / "a.json").write_text('{"record_type": "agent_run", "x": 1}')
+    assert [r.data for r in io.load_records(d, sealed=sealed)] == [{"record_type": "agent_run", "x": 1}]
     (d / "evil.json").symlink_to(root / "data" / "sealed" / "deep" / "labels.json")
     with pytest.raises(SealedAccessError):
         io.load_records(d, sealed=sealed)
@@ -146,3 +147,83 @@ def test_dev_allowlist_fails_closed_when_dev_split_missing(monkeypatch, tmp_path
             io.assert_dev_cases(["x"])
     finally:
         io.dev_case_ids.cache_clear()
+
+
+# ---------------------------------------------------------------- the guard covers every splits/test* name
+
+def test_every_splits_test_star_name_is_sealed(tree):
+    root, sealed = tree
+    (root / "splits" / "test_labels.csv").write_text("x")
+    (root / "splits" / "TEST_copy.json").write_text("{}")
+    (root / "splits" / "test.csv.txt").write_text("x")             # a variant of the sealed name
+    (root / "splits" / "test_folder").mkdir()
+    (root / "splits" / "test_folder" / "inner.json").write_text("{}")
+    for p in ("test_labels.csv", "TEST_copy.json", "test.csv.txt", "test_folder", "test_folder/inner.json",
+              "test_not_yet_created.csv", "testing/notes.txt"):          # existing or not: classified by name
+        assert is_sealed(root / "splits" / p, sealed), p
+        with pytest.raises(SealedAccessError):
+            assert_not_sealed(root / "splits" / p, sealed=sealed)
+        with pytest.raises(SealedAccessError):
+            open_text(root / "splits" / p, sealed=sealed)
+    # with the explicit final-test flag the classification is lifted (the one switch)
+    assert assert_not_sealed(root / "splits" / "test_labels.csv", final_test=True, sealed=sealed)
+    # dev, reserved and manifest files are not sealed
+    for p in ("dev.csv", "dev_sweep60.csv", "split_manifest.json", "reserved_remeasure.json"):
+        assert not is_sealed(root / "splits" / p, sealed), p
+
+
+def test_links_to_a_splits_test_star_file_are_sealed(tree):
+    root, sealed = tree
+    target = root / "splits" / "test_labels.csv"
+    target.write_text("secret")
+    sym = root / "sym.csv"
+    sym.symlink_to(target)
+    hard = root / "hard_labels.csv"
+    os.link(target, hard)
+    assert is_sealed(sym, sealed) and is_sealed(hard, sealed)
+    assert not is_sealed(root / "ok.json", sealed)
+    with pytest.raises(SealedAccessError):
+        open_text(hard, sealed=sealed)
+
+
+def test_load_records_and_split_refuse_a_splits_test_star_file(tree):
+    root, sealed = tree
+    (root / "splits" / "test_labels.csv").write_text("case_id\nsecret-1\n")
+    with pytest.raises(SealedAccessError):
+        io.load_split(root / "splits" / "test_labels.csv", sealed=sealed)
+    with pytest.raises(SealedAccessError):
+        io.load_records(root / "splits" / "test_labels.csv", sealed=sealed)
+
+# ---------------------------------------------------------------- a non-record JSON file is a clear error
+
+def test_a_non_record_json_file_is_refused_naming_the_file(tmp_path):
+    import json
+    from opspilot.eval.errors import NotARecordError
+    from opspilot.eval.io import load_records
+    from .eval_helpers import agent, judge, ranker, verdict
+
+    a = agent("c1")
+    (tmp_path / "agent_run.json").write_text(json.dumps(a.data))
+    (tmp_path / "judge_run.json").write_text(json.dumps(judge(a).data))
+    (tmp_path / "verdict.json").write_text(json.dumps(verdict(a).data))      # no record_type: recognised by its keys
+    (tmp_path / "ranker.json").write_text(json.dumps(ranker("c1").data))      # likewise
+    assert len(load_records(tmp_path)) == 4                                    # every kind of record loads
+
+    report = tmp_path / "replay_report.json"
+    report.write_text(json.dumps({"replay_id": "r1", "matches": True, "exit_code": 0}))
+    with pytest.raises(NotARecordError, match=r"replay_report\.json.*not a record.*one input set.*records/"):
+        load_records(tmp_path)                                                 # found while scanning a folder
+    with pytest.raises(NotARecordError, match="replay_report.json"):
+        load_records(report)                                                   # and as a single file
+    junk = tmp_path / "other" / "x.report.json"
+    junk.parent.mkdir()
+    junk.write_text('{"a": 1}')
+    with pytest.raises(NotARecordError, match=r"x\.report\.json"):
+        load_records(junk.parent)
+    # it is a RecordError too, so existing handlers still catch it; a non-object is still its own error
+    with pytest.raises(RecordError):
+        load_records(report)
+    arr = tmp_path / "arr.json"
+    arr.write_text("[1]")
+    with pytest.raises(RecordError, match="expected a JSON object"):
+        load_records(arr)

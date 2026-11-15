@@ -21,7 +21,8 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from . import config
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"   # what the agent submits; 1.0.0 diagnoses still validate (stored runs)
+ACCEPTED_VERSIONS = ("1.0.0", "1.1.0")
 SCHEMA_PATH = config.SCHEMAS_DIR / "diagnosis.v1.json"
 
 
@@ -38,9 +39,42 @@ def _validator() -> Draft202012Validator:
     return Draft202012Validator(schema, format_checker=FormatChecker())
 
 
+def _where(diag: dict, path: list) -> str:
+    """Human label for a JSON path, e.g. ['claims', 1] -> "claim c2 (claims[1])"."""
+    if len(path) >= 2 and path[0] == "claims" and isinstance(path[1], int):
+        claims = diag.get("claims") if isinstance(diag, dict) else None
+        cid = claims[path[1]].get("claim_id") if isinstance(claims, list) and path[1] < len(claims) \
+            and isinstance(claims[path[1]], dict) else None
+        return f"claim {cid} (claims[{path[1]}])" if cid else f"claims[{path[1]}]"
+    return "/".join(map(str, path)) or "the diagnosis"
+
+
+def _field_help(field: str) -> str:
+    """The schema's own description of a field, if it has one, to say what to put there."""
+    s = diagnosis_schema()
+    for props in (s.get("properties", {}), s["$defs"]["claim"]["properties"], s["$defs"]["candidate"]["properties"]):
+        d = (props.get(field) or {}).get("description")
+        if d:
+            return f" ({d})"
+    return {"statement": " (the claim in one sentence)", "summary": " (a short plain-text summary)"}.get(field, "")
+
+
 def schema_errors(diag: dict) -> list[str]:
     errs = sorted(_validator().iter_errors(diag), key=lambda e: list(e.absolute_path))
-    return [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in errs]
+    out = []
+    for e in errs:
+        path = list(e.absolute_path)
+        if e.validator == "required":
+            # Gate 0 on Rohit's machine (gpt-oss:20b): "claims/1: 'statement' is a required property"
+            # was not fixed in 3 tries. Say which claim and exactly which field to add.
+            missing = [f for f in e.validator_value if isinstance(e.instance, dict) and f not in e.instance]
+            for f in missing:
+                out.append(f"{_where(diag, path)} is missing the required field {f!r}{_field_help(f)}. "
+                           "Add it and submit the whole diagnosis again.")
+            if missing:
+                continue
+        out.append(f"{'/'.join(map(str, path)) or '<root>'}: {e.message}")
+    return out
 
 
 def _is_utc_iso(v) -> bool:
@@ -128,8 +162,13 @@ def semantic_errors(diag: dict, case_id: str | None = None,
 
 
 def validate_diagnosis(diag: dict, case_id: str | None = None,
-                       known_services: list[str] | None = None) -> list[str]:
+                       known_services: list[str] | None = None,
+                       require_version: str | None = None) -> list[str]:
     """All problems with a diagnosis, as readable strings. Empty list = valid.
+
+    Any accepted schema version validates (1.0.0 or 1.1.0), so stored diagnoses stay readable by
+    the verifier and the harness. The agent passes `require_version=SCHEMA_VERSION`, so a new
+    submission must be the current version (issue #23: every Stage 1 diagnosis shares one version).
 
     Both layers always run, so the model gets the plain-language semantic message (e.g. "needs a
     timezone") even when the schema layer also flags the same field. That matters once
@@ -137,6 +176,9 @@ def validate_diagnosis(diag: dict, case_id: str | None = None,
     the diagnosis is too malformed for the semantic rules to run, only schema errors are returned.
     """
     errs = schema_errors(diag)
+    if require_version and isinstance(diag, dict) and diag.get("schema_version") != require_version:
+        errs.append(f"schema_version must be {require_version!r} (got {diag.get('schema_version')!r}). "
+                    "Set it and submit the whole diagnosis again.")
     try:
         sem = semantic_errors(diag, case_id=case_id, known_services=known_services)
     except (AttributeError, TypeError, KeyError):
@@ -162,6 +204,11 @@ def model_facing_schema() -> dict:
     # if/then is not needed by the model and may not be accepted by every provider's tool-schema
     # parser; the same rule (propagation_path needs a path) is enforced in semantic_errors.
     s["$defs"]["claim"].pop("allOf", None)
+    # The model always submits the current version. Its version rule (v1.1.0: anomaly claims need
+    # `signal`) is an if/then too, so it is dropped here and enforced by validate_diagnosis; the
+    # `signal` description tells the model.
+    s.pop("allOf", None)
+    s["properties"]["schema_version"] = {"const": SCHEMA_VERSION}
     for k in ("$schema", "$id", "title"):
         s.pop(k, None)
     s["$defs"]["candidate"]["properties"]["fault_type"] = {

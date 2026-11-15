@@ -37,7 +37,8 @@ def store(tmp_path):
 
 def _run(name: str, store_version: str | None = None) -> dict:
     """A hand-made joinable agent run with the store version the code expects (rule 7.6). The
-    fixtures carry "1.2.0"; this keeps the audit tests on the code's value if the store moves on."""
+    fixtures carry the version fixture_hashes last set; this keeps the audit tests on the code's
+    value (ingest.config.SCHEMA_VERSION) if the store moves on."""
     from opspilot.ingest import config as ingest_config
     return dict(_read(JOIN / f"agent_run.{name}.json"),
                 store_schema_version=store_version or ingest_config.SCHEMA_VERSION)
@@ -503,3 +504,12 @@ def test_s6_harness_reads_sweep_file_runs_and_records_without_duplicates(tmp_pat
     assert sorted((r.attempt, r.run_id) for r in out.runs) == [(1, a1["run_id"]), (2, a2["run_id"])]
     op = sorted((row.attempt, row.run_id, row.decision, row.router_action) for row in out.table.rows(arm="opspilot"))
     assert op == [(1, a1["run_id"], "reject", "sent_back"), (2, a2["run_id"], "accept", "final")]
+
+
+def test_replay_report_sits_beside_the_folder_as_documented(tmp_path):
+    """paths.py documents <root>/replays/<replay_id>.report.json, beside the folder (not inside)."""
+    from opspilot.audit import paths
+    from opspilot.audit.replay import report_path_for
+    out = paths.replays_dir(tmp_path) / "r1"
+    assert report_path_for(out) == paths.replays_dir(tmp_path) / "r1.report.json"
+    assert "<replay_id>.report.json" in paths.__doc__ and "replay_report.json" not in paths.__doc__

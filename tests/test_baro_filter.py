@@ -92,7 +92,7 @@ def test_committed_config_loads(cfg):
     assert cfg.half_rows == 600            # 20 minutes, RCAEval STANDARD_LENGTH
     assert cfg.verdict_for("pass") == "accept" and cfg.verdict_for("fail") == "reject"
     assert cfg.excluded_for("RE2") == {"loadgenerator"} and cfg.excluded_for("RE3") == frozenset()
-    assert cfg.valid_services_source == "cases.services"
+    assert cfg.valid_services_source == "valid_services"
 
 
 @pytest.mark.parametrize("old, new, fragment", [
@@ -112,7 +112,8 @@ def test_unimplemented_config_values_are_refused(tmp_path, old, new, fragment):
 
 
 @pytest.mark.parametrize("old, new, fragment", [
-    ('source = "cases.services"', 'source = "metrics.entity"', "source"),
+    ('source = "valid_services"', 'source = "metrics.entity"', "source"),
+    ('source = "valid_services"', 'source = "cases.services"', "source"),   # the pre-view source is refused
     ('exclude = { RE2 = ["loadgenerator"], RE3 = [] }',
      'exclude = { RE2 = ["loadgenerator"], RE3 = [] }\nnon_service_entities = ["ts"]', "exactly `source` and `exclude`"),
 ])
@@ -147,7 +148,7 @@ def test_valid_services_copy_differs_from_eval_toml(tmp_path, line):
 
 
 def test_missing_eval_toml_is_refused(tmp_path):
-    with pytest.raises(B.BaroConfigError, match="not on dev yet; refusing to run"):
+    with pytest.raises(B.BaroConfigError, match="refusing to run without it"):
         B.load_baro_config(eval_config_path=tmp_path / "no-such-eval.toml")
 
 
@@ -239,13 +240,13 @@ def test_significant_digits_config_is_checked(tmp_path):
 
 def test_service_ranking_best_column_and_flag():
     rows = B.sort_columns({"svc-a_cpu": 3.0, "svc-a_mem": 9.0, "ts_net": 5.0}, 10)
-    sr = B.service_ranking(rows, frozenset({"ts"}))
+    sr = B.service_ranking(rows, frozenset({"svc-a"}))     # `valid`: ts is not a valid service
     assert [(s["service"], s["best_column"], s["not_a_service"]) for s in sr] == \
         [("svc-a", "svc-a_mem", False), ("ts", "ts_net", True)]
 
 
 def test_valid_services(cfg):
-    # D-7: cases.services minus the dataset's exclusions only; no hard-coded deny list.
+    # D-7: the case's valid_services view rows minus the dataset's exclusions only; no hard-coded deny list.
     assert B.valid_services(["b", "a", "loadgenerator"], "RE2", cfg) == ["a", "b"]
     assert B.valid_services(["b", "a", "loadgenerator"], "RE3", cfg) == ["a", "b", "loadgenerator"]
 
@@ -387,6 +388,60 @@ def test_run_baro_takes_one_case(cfg):
         B.run_baro([CASE], cfg=cfg)
 
 
+# ---------------------------------------------------------------- valid services from the store's view (v1.3.0)
+
+
+def _view_store(services, view):
+    """In-memory DuckDB with the columns run_baro reads: a `cases` row and a `valid_services` table
+    shaped like the store v1.3.0 view (hand-made names; a logic test, not benchmark data)."""
+    import duckdb
+    con = duckdb.connect()
+    con.execute("CREATE TABLE cases (case_id VARCHAR, dataset VARCHAR, system VARCHAR, alert_ts TIMESTAMPTZ, "
+                "services VARCHAR[], schema_version VARCHAR)")
+    con.execute("INSERT INTO cases VALUES (?, 'RE2', 'TT', NULL, ?, ?)", [CASE, services, ingest_config.SCHEMA_VERSION])
+    con.execute("CREATE TABLE valid_services (case_id VARCHAR, dataset VARCHAR, system VARCHAR, service VARCHAR)")
+    for s in view:
+        con.execute("INSERT INTO valid_services VALUES (?, 'RE2', 'TT', ?)", [CASE, s])
+    return con
+
+
+def test_run_baro_valid_services_come_from_the_view(cfg):
+    """An entity in cases.services but not in the view (e.g. frontend-external) is not a valid service;
+    the D-7 exclude (loadgenerator in RE2) still applies on top of the view."""
+    con = _view_store(["svc-a", "svc-b", "frontend-external", "loadgenerator"], ["svc-a", "svc-b", "loadgenerator"])
+    r = B.run_baro(CASE, con=con, cfg=cfg, baro_fn=lambda *a, **k: None)
+    assert r["valid_services"] == ["svc-a", "svc-b"]
+
+
+def test_not_a_service_marks_view_gaps_and_the_exclude_but_ranked_and_top1_ignore_it(cfg):
+    """not_a_service marks both kinds of non-service: missing from the valid_services view
+    (frontend-external) and the D-7 exclude (loadgenerator). ranked and top-1 come from
+    valid_services only, so they are the same as filtering on the old exclude-only flag plus the view."""
+    con = _view_store(["svc-a", "svc-b", "frontend-external", "loadgenerator"], ["svc-a", "svc-b", "loadgenerator"])
+    con.execute("UPDATE cases SET alert_ts = TIMESTAMPTZ '2024-01-01 00:10:00+00'")
+    scores = {"frontend-external_latency": 9.0, "loadgenerator_cpu": 8.0, "svc-b_cpu": 7.0, "svc-a_mem": 3.0}
+
+    def fake_rank(wide, inject_unix, baro_dataset, cfg_, baro_fn=None):
+        rows = B.sort_columns(scores, cfg_.score_significant_digits)
+        return {"input": {}, "column_ranking": rows, "ties": B.tie_groups(rows), "status": "ok",
+                "reason": None, "missing": None}          # the shape rank_frame returns when it ranks
+
+    import unittest.mock as um
+    with um.patch.object(B, "load_simple_metrics_wide", lambda con_, cid: pd.DataFrame({"time": [0], "x": [1.0]})), \
+         um.patch.object(B, "rank_frame", fake_rank), um.patch.object(B, "peak_evidence_ids", lambda *a, **k: {}):
+        r = B.run_baro(CASE, con=con, cfg=cfg, baro_fn=lambda *a, **k: None)
+    flags = {s["service"]: s["not_a_service"] for s in r["service_ranking"]}
+    assert flags == {"frontend-external": True, "loadgenerator": True, "svc-b": False, "svc-a": False}
+    ro = B.to_ranker_output(r)
+    assert [x["service"] for x in ro["ranked"]] == ["svc-b", "svc-a"]       # top-1 svc-b, not frontend-external
+
+
+def test_run_baro_refuses_a_case_with_no_view_rows(cfg):
+    con = _view_store(["svc-a"], [])
+    with pytest.raises(B.BaroEnvironmentError, match="no rows in the store's valid_services view"):
+        B.run_baro(CASE, con=con, cfg=cfg, baro_fn=lambda *a, **k: None)
+
+
 # ---------------------------------------------------------------- Sonika's ranker output
 
 
@@ -518,3 +573,16 @@ def test_agent_run_store_version_must_match_the_ranking(cfg):
         record_from_agent_run(_run_a1("0.9.0"), r, cfg=cfg)
     with pytest.raises(BaroFilterError, match="has no store_schema_version"):
         record_from_agent_run(_run_a1(None), r, cfg=cfg)
+
+
+def test_eval_config_text_is_current(tmp_path):
+    """configs/eval.toml is on dev (PR #14): no help text, error or comment says it isn't."""
+    import inspect
+
+    from opspilot.verifier import __main__ as cli
+    for text in (inspect.getsource(B), inspect.getsource(cli), CONFIG_PATH.read_text(encoding="utf-8")):
+        assert "not on dev yet" not in text and "until it lands" not in text and "once it lands" not in text
+    with pytest.raises(B.BaroConfigError) as e:
+        B.eval_valid_services_exclude(tmp_path / "missing.toml")
+    assert "refusing to run without it" in str(e.value) and "not on dev" not in str(e.value)
+    assert B.EVAL_CONFIG_PATH.is_file()
