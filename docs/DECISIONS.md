@@ -34,6 +34,35 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D6: Reserved re-measurement groups and the pilot list
+
+- **Date:** 2026-11-13 (recorded; the draw was made 2026-11-12)
+- **Status:** Decided by the team on PR #22 (Adhi, Rohit and Pavani agreed; Sonika proposed) and reviewed on PR #33.
+  The **RE3-only pool for the 4 extra groups** (the agenda said "about 4 drawn by seed" and did not say RE3
+  only) was confirmed on #33 after the draw by all three: Pavani and Rohit on #33, and Adhi in his 2026-11-14 review ("Yes, RE3-only"). The
+  draw was not redone: the result was already known, so a redraw would look like cherry-picking.
+- **Decision:**
+  1. **Grouping key:** `(dataset, system, root_cause_service, fault_type)`. Whole groups are reserved.
+  2. **Reserved set:** 10 groups, 32 cases: the 6 dev groups outside `dev_sweep60.csv` (18 RE2 cases), plus 4
+     groups drawn by `reserved.seed` (20261114) from the RE3 groups that have a case in the sweep (14 cases).
+  3. **Exclusion:** the group of `re2-tt-004` is never reserved (that case was inspected already).
+  4. **Pilot list:** `splits/pilot_cases.json`, drawn by `pilot.seed` (20261115) from groups that have a case in
+     the sweep and are not reserved, added in seeded rank order until at least 30 sweep cases are held, listing
+     only each group's sweep cases: 22 groups (sweep cases only), 32 cases. The overshoot comes from the
+     stopping rule.
+  5. **One-time pilot redraw:** the first pilot draw listed every dev case of its groups, including cases with no
+     sweep diagnosis, so the pilot could not be judged on them. It was replaced once with the sweep-only rule,
+     before any use or results; the reserved file was unchanged. No other redraw is allowed.
+- **Hashes (SHA-256):**
+  - `splits/reserved_remeasure.json`: `286bd554f821e571ecabc9ff47a94ba89c85844ff6d7da12bbe8b19ca7fa8ddb` (`reserved.sha256`)
+  - `splits/pilot_cases.json`: `807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce` (`pilot.sha256`)
+- **Where:** `configs/eval.toml` `[reserved]` and `[pilot]`; `docs/eval/split_spec.md` section 8; loaders
+  `load_reserved_case_ids()` and `load_pilot_case_ids()` in `src/opspilot/eval/reserved.py` (fail closed).
+- **Note:** `docs/eval/sync_agenda.md` calls this proposal "D4". That is the agenda's numbering, not this
+  log's D4 ("No branch rules on dev").
+
+---
+
 ## D5: Provisional verifier values until M2
 
 - **Date:** 2026-11-11
