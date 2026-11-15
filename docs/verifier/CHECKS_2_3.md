@@ -45,9 +45,20 @@ evidence only on abstain. What goes in it:
   data gap. It stays in `missing_evidence` because removing it would turn the abstain into a
   neutral one and change routing.
 
-Signals with data but no onset ("quiet") are named only in `reason`, not in `missing_evidence`:
-they are a negative finding, not missing data. On a check 2 fail every claimed signal is quiet, so
-its list is empty by construction.
+Signals with data but no onset ("quiet") are a negative finding, not missing data. Since
+`rohit/negative-findings` (2026-11-15) check 2 lists them in `missing_evidence` as one item marked
+`(negative finding)`, as check 3 does, so failure-mode coding (docs/eval/metrics.md §12.5, Sonika's
+#39) counts them apart from data gaps instead of not at all:
+
+| Check 2 outcome | Item |
+|---|---|
+| no claimed signal has an onset (fail, or abstain with a data gap) | `root-cause onset for X (signals [...]) in W: data present, no onset (negative finding) for [...]`, the same text as check 3's, so the record-level union holds it once |
+| pass (another claimed signal has an onset) | `claimed signal(s) on X besides the onset in S (W): data present, no onset (negative finding) for [...]`. No `root-cause ` prefix: the root cause did show an onset, so #39 counts it as `negative_other`, not as M2 evidence |
+
+Data gaps keep their wording. Routing is unchanged: the router reads `missing_evidence` only on
+abstain, and every check 2 abstain already lists a data gap. On `re2-tt-004` the only change is
+on the `wrong_service` fixture (check 2 fail now lists the quiet CPU signal); every verdict and
+retry feedback text is the same.
 
 ## Shared onset detector (`[onset]`, also for check 4 later)
 

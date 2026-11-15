@@ -1,7 +1,7 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-14 (docs pass on `rohit/docs-pass`; `origin/dev` `7f0b1f5` merged in,
-after #25, #28, #29, #34 and #35 merged).
+**Last updated:** 2026-11-15 (`rohit/negative-findings`, from `origin/dev` `264ac5d`: checks 2 and 7
+list quiet signals as negative findings. #33 and #36 are merged.)
 
 Read this first if you are picking up the verifier work. For what the pieces are and how they fit,
 start with the overview in [README.md](README.md#verifier-overview). The technical map of
@@ -27,6 +27,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 2.1 (prototype) | Check 4: directed propagation path | **On dev** (#16; #29 moved it to the shared `onset.py` and deleted the stand-in `check4_onset_standin.py`) |
 | 2.2 (prototype) | Check 5 and the DRAFT fault signature library | **On dev** (#17). [CHECK5.md](CHECK5.md) |
 | 2.2 (prototype) | Check 7: second source | **On dev** (#18) |
+| 1.6 / 2.2 | Checks 2 and 7 list quiet signals/families as `(negative finding)` items in `missing_evidence` (for #39's coding) | **Open PR** from `rohit/negative-findings`, review requested from Sonika. Verdicts and retry feedback unchanged on `re2-tt-004` (before/after in the PR) |
 | 2.3 | Verdict router and retry loop | **On dev** (#10). Provisional `[router]`. [ROUTER.md](ROUTER.md) |
 | 2.4 | Audit log, config archive, replay | **On dev** (#12). [AUDIT_REPLAY.md](AUDIT_REPLAY.md). `baro_filter` records are not replayed yet |
 | — | D5 provisional-values table and its checker | **On dev** (#19). `python scripts/check_provisional_values.py` |
@@ -40,8 +41,8 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 
 ### Not on dev (rule: a shared interface is available only once it is on dev)
 
-- `splits/reserved_remeasure.json` and `splits/pilot_cases.json`: in Sonika's **PR #33**
-  (approved by Pavani, Rohit and Adhi; not merged as of 2026-11-14).
+- `splits/reserved_remeasure.json` and `splits/pilot_cases.json`: Sonika's **PR #33**, **merged
+  2026-11-15**, so both are on dev now.
 - `docs/verifier/PILOT.md` and `configs/verifier_pilot.toml`: in PR #30.
 - Sonika's `load_reserved_case_ids(config, path=None)` **is on dev** (`src/opspilot/eval/reserved.py`,
   from PR #14). It fails closed: with no `splits/reserved_remeasure.json` it raises, so no
@@ -74,7 +75,8 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#29](https://github.com/Adhithyan245/OpsPilot/pull/29) | `rohit/check4-shared-onset` | 2.1 prototype | Merged 2026-11-15 (UTC) |
 | [#30](https://github.com/Adhithyan245/OpsPilot/pull/30) | `rohit/pilot-runner` | 1.7 | **Open**, approved (Adhi, Sonika); waits for #33 |
 | [#35](https://github.com/Adhithyan245/OpsPilot/pull/35) | `rohit/baro-valid-services-view` | 1.6 / D-7 | Merged 2026-11-15 (UTC) |
-| [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | **Open** (this PR), approved (Adhi, Sonika) |
+| [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | Merged 2026-11-15 (UTC) |
+| (new) | `rohit/negative-findings` | 1.6 / 2.2 | **Open**, review requested from Sonika |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Other people's open PRs that the verifier waits on: Sonika's **#33** (reserved groups
@@ -186,6 +188,13 @@ Messages to send now:
   brought up to date (#25, #28, #29, #34, #35 merged; #26, #30 open), and D5's check 4 sentence
   updated now that #29 has replaced the stand-in. Docs only, no code or config. Not merged; a
   quick re-look would be welcome."
+- **To Sonika (negative-findings PR):** "Checks 2 and 7 now list quiet signals as
+  `(negative finding)` items, as check 3 does, so #39 counts them. Check 2 uses check 3's exact text
+  when no claimed signal has an onset (the union holds it once). On a pass (check 2) or when another
+  family supports (check 7), the item has no `root-cause ` prefix, so `classify_missing` counts it as
+  `negative_other`, not M2 evidence; please say if you'd rather have it as `negative`. Check 7
+  doesn't list them on its not-applicable abstain (it would change routing). Verdicts on
+  re2-tt-004 are unchanged; before/after is in the PR."
 - **To Sonika (PR #39):** the codebook asks Rohit to confirm the mode → check mapping (section 1).
   Not done yet.
 - **To the team (Gate 0):** "Gate 0 on re2-tt-004 has a submitted diagnosis: local Ollama
@@ -213,6 +222,12 @@ Messages to send now:
 - **Check 5.** f1–f5 share one `error` signature; RCAEval §3.2 points to logs for those (task 2.9).
   K series with no data before the fault: zero or missing? Open behaviour choice in D5; check 5
   abstains today. Check 5 reads K, which is also BARO's input (G1a).
+- **Negative findings across checks (rohit/negative-findings).** Check 2's and check 3's quiet
+  root-cause items share one text, so the record union holds them once. Check 7's items have
+  their own text, so the same quiet metric signal can be counted once by check 2 and once by check 7
+  (if check 7 is ever in `[checks].opspilot`). The retry feedback lists every abstain's
+  `missing_evidence`, so it now carries negative-finding items for check 2 abstains (same verdicts,
+  wording only; unchanged on re2-tt-004). Both are for Sonika and Gate 1 to weigh.
 - **Check 7.** Claimed signals count toward the metrics family (`root_cause_claimed_signals = true`,
   a D5 behaviour choice). Uses M only, no K.
 - **Check 1.** Q1 (comparing cited values) needs a diagnosis schema v2. The pilot must pass the
@@ -255,12 +270,10 @@ to update its table in the same PR.
 
 ## Next step
 
-1. **#36 (this docs PR):** approved by Adhi and Sonika; merge once they've seen the dev merge
-   and the D5 update.
-2. **#30, pilot runner** (approved): it can't run until Sonika's **#33** is on dev
-   (`load_reserved_case_ids()` fails closed without the file). After #33 merges, merge dev into
-   #30, re-run the tests, merge, then run the 30-case pilot (task 1.7) from
-   `splits/pilot_cases.json`, non-reserved groups only.
+1. **Negative-findings PR:** wait for Sonika's review; merge into dev after it.
+2. **#30, pilot runner** (approved): #33 is now on dev, so merge dev into #30, re-run the tests,
+   merge, then run the 30-case pilot (task 1.7) from `splits/pilot_cases.json`, non-reserved groups
+   only.
 3. **#26:** address Sonika's requested changes (Adhi has approved).
 4. **#39:** confirm Sonika's mode → check mapping for G1c.
 5. At the Gate 1 meeting, take the vacuous-path finding, Q7 and the check-definition questions.

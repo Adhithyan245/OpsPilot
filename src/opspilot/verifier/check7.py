@@ -25,6 +25,22 @@ abstain  fewer than min_families families exist for this case and service (a fam
 fail     at least min_families families exist and none supports ([check7] none_supporting).
 pass     at least min_families families support.
 The verifier finds the second source in the store itself; the agent needn't have cited it.
+
+missing_evidence. A family that is judged but shows no onset for the root cause ("quiet": every
+judged signal has data and a usable baseline, none has an onset) is a negative finding, not a data
+gap. It is listed as one item per family marked "(negative finding)", as check 3 marks a quiet root
+cause, so failure-mode coding (docs/eval/metrics.md section 12.5) counts it apart from data gaps:
+  no family supports  "root-cause onset for X in <family> (signals [...]) in W: data present, no
+                      onset (negative finding) for [...]"
+  some family does    "<family> onset for X (signals [...]) in W, besides the onset in [...]: data
+                      present, no onset (negative finding) for [...]"  (no "root-cause " prefix:
+                      the root cause did show an onset, so this is not evidence that it was quiet)
+Real data gaps keep their wording ("an onset in <family> for X" for a family that can't be judged,
+"a baselined <family> series ...", unusable baselines, cut-off onsets). Quiet families are NOT
+listed on the "fewer than min_families" abstain: that abstain can have no data gap at all, and an
+item there would turn a neutral abstain into a not_sure verdict. Routing is unchanged on every
+other status: the router reads missing_evidence only on abstain, and those abstains already list
+items.
 """
 from __future__ import annotations
 
@@ -118,6 +134,11 @@ def metric_signals_for(diagnosis: dict, cfg: Check7Config) -> list[str]:
 # ---------------------------------------------------------------- pure core
 
 
+# Marks a quiet family in missing_evidence; Sonika's failure-mode coding (docs/eval/metrics.md
+# section 12.5) looks for "(negative finding)". Same text as checks 2 and 3.
+_NEGATIVE = "data present, no onset (negative finding)"
+
+
 @dataclass(frozen=True)
 class Series:
     """One signal of one family: its baseline (None if missing) and its points in the window."""
@@ -140,6 +161,7 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
     review, point 3: an audit trail on every status)."""
     root = diagnosis["root_cause"]["service"]
     exists, support, unknown, used, missing = {}, {}, set(), [], []
+    judged_signals: dict[str, list[str]] = {}
     for fam in FAMILIES:
         fam_series = [s for s in series if s.family == fam]
         for s in fam_series:
@@ -153,6 +175,7 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
         if not exists[fam]:
             continue
         used.extend(s.baseline.evidence_id for s in judged)          # every baseline judged (audit trail)
+        judged_signals[fam] = list(dict.fromkeys(s.signal for s in judged))
         onsets = [o for s in judged if (o := detect_onset(s.points, s.baseline, window, onset_cfg))]
         for o in onsets:
             if o.cut_off:
@@ -179,21 +202,31 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
         return res("abstain", f"only {len(have)} signal family/families can be judged for {root} "
                               f"({', '.join(have) or 'none'}), fewer than {cfg.min_families}{note}",
                    [f"a baselined {f} series for {root} in {window}" for f in no_data])
-    if len(support) >= cfg.min_families:
-        return res("pass", f"{len(support)} families support {root}: " + "; ".join(support.values()))
     quiet = [f for f in have if f not in support and f not in unknown]
     unsure = [f for f in have if f not in support and f in unknown]
+
+    def negative(fam: str) -> str:            # a quiet family: data present, no onset
+        sigs = judged_signals[fam]
+        if support:
+            return (f"{fam} onset for {root} (signals {sigs}) in {window}, besides the onset in "
+                    f"{list(support)}: {_NEGATIVE} for {sigs}")
+        return f"root-cause onset for {root} in {fam} (signals {sigs}) in {window}: {_NEGATIVE} for {sigs}"
+
+    if len(support) >= cfg.min_families:
+        return res("pass", f"{len(support)} families support {root}: " + "; ".join(support.values()),
+                   [negative(f) for f in quiet])
     tail = (f"; {', '.join(unsure)} can't be judged (cut-off onset or unusable baseline)" if unsure else "") + note
     if support:
         reason = (f"only one family supports {root} ({next(iter(support.values()))}); "
                   f"{', '.join(quiet) or 'no other family'} judged and quiet{tail}")
-        return res(cfg.one_supporting, reason, [f"an onset in {f} for {root}" for f in quiet + unsure])
+        return res(cfg.one_supporting, reason,
+                   [*(negative(f) for f in quiet), *(f"an onset in {f} for {root}" for f in unsure)])
     if unsure:
         # Nothing supports, but a family is unknown, not quiet: no contradiction can be stated.
         return res("abstain", f"no family shows a real onset for {root}{tail}",
-                   [f"an onset in {f} for {root}" for f in have])
+                   [*(negative(f) for f in quiet), *(f"an onset in {f} for {root}" for f in unsure)])
     return res(cfg.none_supporting, f"none of the {len(have)} judged families ({', '.join(have)}) shows an onset "
-                                    f"for {root}{note}", [f"an onset in {f} for {root}" for f in have])
+                                    f"for {root}{note}", [negative(f) for f in have])
 
 
 # ---------------------------------------------------------------- store (read-only)

@@ -106,9 +106,16 @@ def test_two_families_pass(cfg, ocfg):
     assert r.status == "pass" and "2 families" in r.reason and r.evidence_ids_used
 
 
+NEG = "data present, no onset (negative finding)"
+
+
 def test_one_family_supports_abstains(cfg, ocfg):
+    # quiet families are a negative finding; metrics supports, so no "root-cause " prefix (negative_other)
     r = check7(_diag(), [_series("metrics", True), _series("spans", False), _series("logs", False)], ALL, WIN, ocfg, cfg)
-    assert r.status == "abstain" and r.missing_evidence == ["an onset in spans for svc", "an onset in logs for svc"]
+    assert r.status == "abstain" and r.missing_evidence == [
+        f"spans onset for svc (signals ['spans']) in {WIN}, besides the onset in ['metrics']: {NEG} for ['spans']",
+        f"logs onset for svc (signals ['logs']) in {WIN}, besides the onset in ['metrics']: {NEG} for ['logs']"]
+    assert not any(m.startswith("root-cause ") for m in r.missing_evidence)
 
 
 def test_none_supporting_fails(cfg, ocfg):
@@ -116,7 +123,39 @@ def test_none_supporting_fails(cfg, ocfg):
     assert r.status == "fail"
     # Adhi's PR #18 point 3: the judged baselines are cited even on fail; missing evidence is kept.
     assert r.evidence_ids_used == [f"{CASE}/B/1", f"{CASE}/B/2"]
-    assert r.missing_evidence == ["an onset in metrics for svc", "an onset in spans for svc"]
+    # quiet families: a root-cause negative finding, not a data gap (metrics.md 12.5)
+    assert r.missing_evidence == [
+        f"root-cause onset for svc in metrics (signals ['metrics']) in {WIN}: {NEG} for ['metrics']",
+        f"root-cause onset for svc in spans (signals ['spans']) in {WIN}: {NEG} for ['spans']"]
+
+
+def test_pass_lists_a_quiet_third_family(cfg, ocfg):
+    r = check7(_diag(), [_series("metrics", True), _series("spans", True), _series("logs", False)], ALL, WIN, ocfg, cfg)
+    assert r.status == "pass" and r.missing_evidence == [
+        f"logs onset for svc (signals ['logs']) in {WIN}, besides the onset in ['metrics', 'spans']: {NEG} for ['logs']"]
+
+
+def test_one_supporting_keeps_the_gap_wording_for_an_unjudgeable_family(cfg, ocfg):
+    r = check7(_diag(), [_series("metrics", True), _series("spans", False, cut_off=True), _series("logs", False)],
+               ALL, WIN, ocfg, cfg)
+    assert r.status == "abstain"
+    assert "an onset in spans for svc" in r.missing_evidence                         # cut off: a data gap
+    assert any(m.startswith("logs onset for svc") and NEG in m for m in r.missing_evidence)   # quiet
+
+
+def test_unsure_family_stays_a_gap_and_quiet_one_is_negative(cfg, ocfg):
+    r = check7(_diag(), [_series("metrics", False), _series("spans", False, cut_off=True)], ALL, WIN, ocfg, cfg)
+    assert r.status == "abstain"
+    assert f"root-cause onset for svc in metrics (signals ['metrics']) in {WIN}: {NEG} for ['metrics']" in r.missing_evidence
+    assert "an onset in spans for svc" in r.missing_evidence
+    assert not any(NEG in m for m in r.missing_evidence if "spans" in m)
+
+
+def test_too_few_families_lists_no_negative_finding(cfg, ocfg):
+    # an item here could turn a neutral abstain (no missing evidence) into not_sure: routing must not change
+    srcs = {"metrics": True, "spans": False, "logs": False}
+    r = check7(_diag(), [_series("metrics", False)], srcs, WIN, ocfg, cfg)
+    assert r.status == "abstain" and r.missing_evidence == []
 
 
 def test_only_one_family_exists_is_not_applicable(cfg, ocfg):
