@@ -89,7 +89,7 @@ different model or setting, not a re-run of the same setup for a better result (
 |---|---|---|---|
 | `agent-ollama-local-20261112T164200Z-6d4f23` | qwen3:4b | `invalid_submission` | All 3 submits named `travelservice`, not a service in this case (the store has `ts-travel-service`). 5 turns, 2 tool calls, 218 s |
 | `agent-ollama-local-20261112T170552Z-44b576` | qwen3:14b (Adhi approved) | `invalid_submission` | Valid service (`ts-ui-dashboard`), but `ranked_candidates` repeated an entry on all 3 submits. 5 turns, 1 tool call, 99 s |
-| `agent-ollama-local-20261112T171835Z-e0a910` | gpt-oss:20b | `api_error` | 18 turns, then Ollama 500 after filling the 16,384-token context. Adhi added `OPSPILOT_OLLAMA_NUM_CTX` in response (`402786c`, PR #27) |
+| `agent-ollama-local-20261112T171835Z-e0a910` | gpt-oss:20b | `api_error` | 18 turns, then Ollama 500 after filling the 16,384-token context. Adhi added `OPSPILOT_OLLAMA_NUM_CTX` in response (`402786c`, on dev) |
 | `agent-ollama-local-20261112T175619Z-67cb5a` | gpt-oss:20b, `num_ctx` 65536 | `invalid_submission` | 30 turns, 25 tool calls; a claim missing `statement` on all 3 submits |
 | `agent-ollama-local-20261112T182649Z-409956` | gpt-oss:20b, `num_ctx` 65536 | `max_tokens` | 21 turns, 19 tool calls; first submit had claim fields outside the schema |
 | `agent-ollama-local-20261113T050848Z-37bd5e` | gpt-oss:20b, `num_ctx` 65536, agent 0.3.4 | **`submitted`** | 17 turns, 13 tool calls, 242 s, $0. Root cause `ts-travel-service`, fault `delay`, confidence 1. Cites one evidence ID that no tool call returned (`cited_but_unseen_evidence_ids`) |
