@@ -67,11 +67,21 @@ MANUAL_COLS = ("primary_mode", "secondary_modes", "ambiguous", "alt_mode", "coda
                "evidence_note", "final_mode")
 SHEET_COLS = KEY_COLS + GROUP_COLS + ("wrongness_level",) + MANUAL_COLS
 AUTO_COLS = ("auto_confidence", "auto_tool_calls_n", "auto_unseen_n", "auto_non_service") + tuple(
-    f"auto_{c}_status" for c in CHECK_IDS) + ("auto_missing_negative_n", "auto_missing_gap_n")
+    f"auto_{c}_status" for c in CHECK_IDS) + (
+    "auto_missing_negative_n", "auto_missing_negative_other_n", "auto_missing_gap_n")
 SECOND_COLS = ("primary_mode_2", "coder_2")
 VERSION_COLS = ("codebook_version", "verifier_config_sha256", "store_schema_version")
 FINAL_COLS = SHEET_COLS + SECOND_COLS + AUTO_COLS + VERSION_COLS
-NEGATIVE_SUFFIX = "(negative finding)"      # metrics.md section 12.5
+NEGATIVE_MARK = "(negative finding)"        # metrics.md section 12.5: appears inside the item, not at its end
+ROOT_CAUSE_SIDE = "root-cause "             # check 3 starts a root-cause-side item with "root-cause onset for ..."
+
+
+def classify_missing(item: str) -> str:
+    """'negative' (root-cause side: evidence for M2), 'negative_other' (a quiet symptom or an item with no
+    side: says nothing about whether the blamed service was anomalous, so not M2 evidence) or 'gap'."""
+    if NEGATIVE_MARK not in item:
+        return "gap"
+    return "negative" if item.lstrip().startswith(ROOT_CAUSE_SIDE) else "negative_other"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -88,7 +98,7 @@ def redact(message: str, reserved: Iterable[str]) -> str:
 @dataclass
 class Loaded:
     records: list[Record]
-    skipped_reserved_files: int = 0      # skipped by file name, never opened
+    skipped_reserved_files: int = 0      # skipped by file name or case folder, never opened
     skipped_reserved_records: int = 0    # opened, but the record's case is reserved: dropped
     skipped_not_agent: int = 0           # other JSON (manifest, judge runs, ...): not agent runs
     skipped_not_in_split: int = 0
@@ -111,7 +121,8 @@ def load_non_reserved(paths, reserved: frozenset[str], split_cases: frozenset[st
                       want: str) -> Loaded:
     """Records of `want` ('agent_run' or 'verdict') for cases in the split and not reserved.
 
-    A file whose name starts with a reserved case ID (`<case_id>.json`, `<case_id>.r2.json`) is not opened.
+    A file is not opened if its name starts with a reserved case ID (`<case_id>.json`, `<case_id>.r2.json`) or if
+    any folder between the given path and the file is named for one (`<case_id>/<run_id>.a1.opspilot.json`).
     A record that still names a reserved case is dropped after reading. Nothing is printed.
     """
     if isinstance(paths, (str, Path)):
@@ -119,7 +130,9 @@ def load_non_reserved(paths, reserved: frozenset[str], split_cases: frozenset[st
     out = Loaded([])
     for path in paths:
         for f in _files(path):
-            if f.name.split(".")[0] in reserved:
+            base = Path(path)
+            rel = f.relative_to(base) if base.is_dir() else Path(f.name)
+            if f.name.split(".")[0] in reserved or any(part in reserved for part in rel.parts[:-1]):
                 out.skipped_reserved_files += 1
                 continue
             try:
@@ -278,9 +291,10 @@ def auto_values(run: EligibleRun, run_rec: dict, verdict_rec: dict | None) -> di
         row[f"auto_{c}_status"] = statuses.get(c, "")
     # record level (the union, once per item; metrics.md section 12.5), never the per-check lists
     items = (verdict_rec or {}).get("missing_evidence") or []
-    neg = sum(1 for i in items if isinstance(i, str) and i.rstrip().endswith(NEGATIVE_SUFFIX))
-    row["auto_missing_negative_n"] = str(neg) if verdict_rec is not None else ""
-    row["auto_missing_gap_n"] = str(len(items) - neg) if verdict_rec is not None else ""
+    kinds = [classify_missing(i) if isinstance(i, str) else "gap" for i in items]
+    for col, kind in (("auto_missing_negative_n", "negative"), ("auto_missing_negative_other_n", "negative_other"),
+                      ("auto_missing_gap_n", "gap")):
+        row[col] = str(kinds.count(kind)) if verdict_rec is not None else ""
     return row
 
 

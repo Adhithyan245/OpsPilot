@@ -127,17 +127,41 @@ def verdict_rec(me, statuses):
             "versions": {"verifier_config_sha256": "h"}}
 
 
+# the strings check 3 really writes (src/opspilot/verifier/check3.py, side_gap): the marker sits mid-string
+RC_NEG = "root-cause onset for ts-a (signals ['cpu']) in W: data present, no onset (negative finding) for ['cpu']"
+SYM_NEG = "symptom onset for ts-b (signals ['latency']) in W: data present, no onset (negative finding) for ['latency']"
+
+
 def test_auto_values_count_missing_evidence_from_the_record_level_once():
     rec = {"diagnosis": {"root_cause": {"confidence": 0.9}}, "tool_calls_used": 4,
            "cited_but_unseen_evidence_ids": ["x/M/1", "x/M/2"]}
-    v = verdict_rec(["no baseline for s m", "data present, no onset (negative finding)"],
+    v = verdict_rec(["no baseline for s m", RC_NEG],
                     {"check1": "fail", "check2": "abstain", "check3": "abstain"})
     a = fm.auto_values(run_of(non_service=True), rec, v)
     assert (a["auto_confidence"], a["auto_tool_calls_n"], a["auto_unseen_n"], a["auto_non_service"]) == \
         ("0.9", "4", "2", "1")
     assert (a["auto_check1_status"], a["auto_check2_status"], a["auto_check4_status"]) == ("fail", "abstain", "")
     # per-check lists each hold "dup" and are ignored: only the union (two items) is counted
-    assert (a["auto_missing_negative_n"], a["auto_missing_gap_n"]) == ("1", "1")
+    assert (a["auto_missing_negative_n"], a["auto_missing_negative_other_n"], a["auto_missing_gap_n"]) == \
+        ("1", "0", "1")
+
+
+def test_only_root_cause_side_negative_findings_count_for_m2():
+    rec = {"diagnosis": {"root_cause": {"confidence": 0.9}}, "tool_calls_used": 1}
+    a = fm.auto_values(run_of(), rec, verdict_rec([SYM_NEG, "no baseline for s m"], {}))
+    # a quiet symptom says nothing about whether the blamed service was anomalous
+    assert (a["auto_missing_negative_n"], a["auto_missing_negative_other_n"], a["auto_missing_gap_n"]) == \
+        ("0", "1", "1")
+
+
+def test_negative_findings_are_found_in_check3_s_real_output():
+    """Not a made-up string: run check 3's own side_gap wording through the classifier."""
+    import inspect
+    from opspilot.verifier import check3
+    src = inspect.getsource(check3)
+    assert "data present, no onset (negative finding) for" in src and "(negative finding) for" in RC_NEG
+    assert fm.classify_missing(RC_NEG) == "negative" and fm.classify_missing(SYM_NEG) == "negative_other"
+    assert fm.classify_missing("no baseline for s m") == "gap"
 
 
 def test_auto_values_without_a_verdict_record_leave_the_missing_counts_blank():
@@ -320,3 +344,11 @@ def test_the_config_holds_the_proposals():
     assert (s.census_max, s.sample_size) == (60, 60)
     assert c.require("failure_modes.seed") == 20261116
     assert (c.require("failure_modes.second_coder_fraction"), c.require("failure_modes.second_coder_min")) == (0.25, 15)
+
+
+def test_reserved_case_folders_are_never_opened(tmp_path):
+    verdicts = tmp_path / "verdicts"
+    write_json(verdicts / "c1" / "run1.a1.opspilot.json", "{}")                      # not a verdict: counted, not raised
+    write_json(verdicts / "c2" / "run2.a1.opspilot.json", "{ not json")              # reserved folder: would raise
+    got = fm.load_non_reserved(verdicts, frozenset({"c2"}), frozenset({"c1", "c2"}), want="verdict")
+    assert got.skipped_reserved_files == 1 and got.skipped_reserved_records == 0

@@ -458,6 +458,11 @@ def g1c_summary(coded_csv, config: EvalConfig, reserved: frozenset[str], split_c
     codable = [r for r in all_rows if r["codable"] == "1"]
     if not codable:
         raise RecordError(f"{path}: no codable rows; nothing to count.")
+    hashes = sorted({r["verifier_config_sha256"] for r in codable if r["verifier_config_sha256"].strip()})
+    if len(hashes) > 1:
+        raise RecordError(f"{path}: the coded runs were checked under {len(hashes)} different verifier configs "
+                          "(verifier_config_sha256); one count must come from one frozen config. Code and count "
+                          "runs from one verifier config only.")
     t = _Table(codable, tau)
     W = t.draws(settings)
     no_ci = None if W is not None else (f"{t.n_groups} groups, fewer than {settings.min_groups} "

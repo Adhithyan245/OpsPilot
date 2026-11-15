@@ -50,10 +50,12 @@ onto a check.
 - **Check 4 and 7 may be vacuous.** On `re2-tt-004` latency rose across many services, so a wrong path and a second
   source both confirmed a wrong root cause (check_definitions_draft.md, "Vacuous-path finding"; task 3.4 measures
   it). Mapping `M4`/`M6` to those checks says what they *could* catch by definition, not that they do.
-- **Negative finding vs data gap (metrics.md §12.5).** A `missing_evidence` item ending in `(negative finding)` means
-  the data was there and showed no onset. Code it as `M2`, not as a data gap. Items naming absent evidence are data
-  gaps and are not evidence for `M2`. Count items from the record's top-level union, once each, never by summing the
-  per-check lists.
+- **Negative finding vs data gap (metrics.md §12.5).** A `missing_evidence` item containing `(negative finding)`
+  (check 3 writes it mid-string, not at the end) means the data was there and showed no onset. A **root-cause-side**
+  one (it starts with `root-cause onset for`) is evidence for `M2`. A **symptom-side** one is not: a quiet symptom
+  says nothing about whether the blamed service was anomalous, so it is counted apart and is neither `M2` evidence
+  nor a data gap. Items naming absent evidence are data gaps and are not evidence for `M2`. Count items from the
+  record's top-level union, once each, never by summing the per-check lists.
 - **Missing `signal` (pre-v1.1.0 runs only).** Diagnosis schema v1.1.0 (issue #23; on dev) requires a non-empty
   `signal` on anomaly claims, and the agent submits it, so checks 2–3 no longer abstain for a missing signal on new
   runs. A run made before v1.1.0 (schema 1.0.0 is still accepted) can have an anomaly claim with no `signal`, and
@@ -87,7 +89,7 @@ A run is eligible iff all hold:
    check 5 does not get zero by construction.
 4. Its case is in the sweep split (default `splits/dev_sweep60.csv`) and **not reserved** (D6: failure-mode coding skips the
    reserved groups; `splits/reserved_remeasure.json`, loaded fail-closed). A run file whose name starts with a reserved
-   case ID is **not opened**; a record that still names a reserved case is dropped after reading. The script prints
+   case ID, or that sits in a folder named for one (`<case_id>/<run_id>.a1.opspilot.json`), is **not opened**; a record that still names a reserved case is dropped after reading. The script prints
    counts only, and removes reserved case IDs from its error messages.
 
 ### How many are coded (proposal, team sign-off pending)
@@ -150,7 +152,7 @@ Existing sheets are never overwritten by `sheet` or `second-sheet`.
 | Wrongness | `wrongness_level` = `service` or `strict_only` |
 | Manual | `primary_mode`, `secondary_modes` (`;`-separated, ≤ 2), `ambiguous` (0/1), `alt_mode`, `codable` (0/1), `coder`, `coded_at`, `evidence_note`, `final_mode` |
 | Second coder | `primary_mode_2`, `coder_2` (blank if not second-coded) |
-| Auto (records only) | `auto_confidence`, `auto_tool_calls_n`, `auto_unseen_n`, `auto_non_service`, `auto_check{1,2,3,4,5,7}_status` (blank if no verdict record lists it), `auto_missing_negative_n`, `auto_missing_gap_n` |
+| Auto (records only) | `auto_confidence`, `auto_tool_calls_n`, `auto_unseen_n`, `auto_non_service`, `auto_check{1,2,3,4,5,7}_status` (blank if no verdict record lists it), `auto_missing_negative_n` (root-cause side), `auto_missing_negative_other_n` (symptom side or no side), `auto_missing_gap_n` |
 | Versions | `codebook_version`, `verifier_config_sha256`, `store_schema_version` |
 
 Rules the script enforces on a saved row: `primary_mode` is one of the eight values (or empty with `codable = 0` and an
@@ -210,7 +212,9 @@ stage 2 summary in its place; that change is made on that branch, not here.
   `alt_mode` (whatever `final_mode` says) and also one run at a time.
 - Counts are of the coded runs; if the eligible runs were sampled they are not population counts. Groups with no coded run are not
   in the file, so the bootstrap is conditional on a group having at least one coded run.
-- Output: `failure_modes/g1c_summary_v1.json` (no case or run IDs; the CSV's SHA-256 is recorded).
+- Output: `failure_modes/g1c_summary_v1.json` (no case or run IDs; the CSV's SHA-256 is recorded). Stage 2 **refuses**
+  a CSV whose codable rows carry more than one `verifier_config_sha256` (one count, one frozen verifier config; rows
+  with no verdict record have a blank hash and are not a second config).
 
 ## 6. Pre-filled automatically, and what stays manual
 

@@ -35,7 +35,8 @@ def row(n, case, model, svc, mode, level="service", conf=0.9, alt=None, final=""
              codable="1", coder="sonika", coded_at="2026-11-14T10:00:00Z", evidence_note="note", final_mode=final,
              primary_mode_2=p2, coder_2="pavani" if p2 else "",
              auto_confidence=repr(conf), auto_tool_calls_n="3", auto_unseen_n="0", auto_non_service="0",
-             auto_missing_negative_n="0", auto_missing_gap_n="0", codebook_version="1",
+             auto_missing_negative_n="0", auto_missing_negative_other_n="0", auto_missing_gap_n="0",
+             codebook_version="1",
              verifier_config_sha256="h", store_schema_version="1.3.0")
     for k, v in status.items():
         r[f"auto_{k}_status"] = v
@@ -415,3 +416,16 @@ def test_summary_holds_no_case_or_run_ids(tmp_path):
     text = json.dumps(s)
     for needle in ("c01", "c06", "run01", "run07"):
         assert needle not in text
+
+
+def test_mixed_verifier_config_hashes_are_refused(tmp_path):
+    rs = rows()
+    rs[1]["verifier_config_sha256"] = "other"
+    with pytest.raises(RecordError, match="different verifier configs"):
+        run(tmp_path, rs)
+
+
+def test_blank_hash_rows_do_not_count_as_a_second_config(tmp_path):
+    rs = rows()
+    rs[1]["verifier_config_sha256"] = ""            # a run with no verdict record lists no config
+    assert run(tmp_path, rs)["input"]["verifier_config_sha256"] == ["", "h"]
