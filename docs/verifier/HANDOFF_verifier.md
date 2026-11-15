@@ -155,10 +155,7 @@ Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 
 ### Tests
 
-CI runs with no store. With a partial local store (only `re2-tt-004`), two of Pavani's tests fail
-because they assume the full store (`test_ingest.py::test_trace_path_from_symptom_reaches_services`,
-`test_poison.py::test_every_variant_poisons_every_case`). That's expected, not a bug. Before a PR,
-build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
+CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
 ## Interfaces I own
