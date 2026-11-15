@@ -140,9 +140,17 @@ class Label:
 
 
 def load_dev_labels(path=DEV_LABELS, *, final_test: bool = False,
-                    sealed: SealedPaths | None = None) -> dict[str, Label]:
+                    sealed: SealedPaths | None = None, cases=None) -> dict[str, Label]:
     """Dev labels by case_id. Sealed labels are refused by the guard unless final_test=True, and
-    outside the final test every case must be a dev case."""
+    outside the final test every case must be a dev case.
+
+    `cases` (optional): return only the labels for these case IDs. Outside the final test, any
+    requested case that is not a dev case is refused (SealedAccessError) before the file is
+    opened; a dev case with no label row raises JoinError. Default (None): all labels."""
+    wanted = None
+    if cases is not None:
+        wanted = list(dict.fromkeys(cases))
+        assert_dev_cases(wanted, final_test=final_test)
     with open_text(path, final_test=final_test, sealed=sealed, newline="") as fh:
         reader = csv.DictReader(fh)
         need = ("case_id", "dataset", "system", "root_cause_service", "fault_type")
@@ -156,6 +164,9 @@ def load_dev_labels(path=DEV_LABELS, *, final_test: bool = False,
                 raise RecordError(f"{path}: duplicate label row for {lab.case_id}.")
             labels[lab.case_id] = lab
     assert_dev_cases(labels, final_test=final_test)
+    if wanted is not None:
+        assert_labels_cover(wanted, labels)
+        labels = {c: labels[c] for c in wanted}
     return labels
 
 

@@ -83,7 +83,8 @@ class EvalConfig:
         return v
 
     def valid_services_exclusions(self, dataset: str) -> tuple[str, ...]:
-        """Names removed from cases.services for this dataset (D-7)."""
+        """Names removed, for this dataset, from the store's `valid_services` view (D-7). Valid
+        services are that view minus this exclusion; they no longer come from `cases.services`."""
         table = self.require("valid_services.exclude")
         if not isinstance(table, dict):
             raise ConfigError(f"{self.source}: valid_services.exclude must be a table keyed by dataset.")

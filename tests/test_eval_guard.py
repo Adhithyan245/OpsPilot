@@ -132,6 +132,21 @@ def test_real_dev_splits_and_labels_load_and_are_dev_only():
     assert not hasattr(lab, "raw_key") and not hasattr(lab, "root_cause_note")
 
 
+def test_load_dev_labels_cases_returns_only_requested_dev_labels():
+    full = io.load_dev_labels()
+    got = io.load_dev_labels(cases=["re2-tt-004"])
+    assert list(got) == ["re2-tt-004"] and got["re2-tt-004"] == full["re2-tt-004"]
+    assert io.load_dev_labels(cases=[]) == {}
+    assert len(io.load_dev_labels()) == len(full)                     # default unchanged
+
+
+def test_load_dev_labels_cases_refuses_non_dev_case_before_reading(tmp_path):
+    with pytest.raises(SealedAccessError):
+        io.load_dev_labels(cases=["re2-tt-004", "not-a-dev-case"])
+    with pytest.raises(SealedAccessError):                            # refused even if the file has it
+        io.load_dev_labels(tmp_path / "labels.csv", cases=["not-a-dev-case"])
+
+
 def test_real_test_split_is_refused_by_the_loaders():
     for fn in (io.load_split, io.load_dev_labels):
         with pytest.raises(SealedAccessError):
