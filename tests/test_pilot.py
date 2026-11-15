@@ -24,7 +24,7 @@ from opspilot.audit.config_archive import archived_config
 from opspilot.audit.log import parse_audit
 from opspilot.audit.replay import replay_audit
 from opspilot.eval import io as eval_io
-from opspilot.eval.errors import ConfigUnsetError, ReservedFileError, SealedAccessError
+from opspilot.eval.errors import ConfigUnsetError, RecordError, ReservedFileError, SealedAccessError
 from opspilot.ingest import config as ingest_config
 from opspilot.verifier import baro as B
 from opspilot.verifier import pilot as P
@@ -179,7 +179,7 @@ def test_unset_or_wrong_reserved_hash_refuses(tmp_path):
 def test_missing_pilot_list_refuses(tmp_path):
     env = Env(tmp_path, ["c1"])
     env.pilot.unlink()
-    with pytest.raises(P.PilotError, match="never draws"):
+    with pytest.raises(ReservedFileError, match="pilot list is not drawn"):
         env.go()
 
 
@@ -189,30 +189,36 @@ def test_pilot_list_pin_unset_refuses(tmp_path):
 
 
 def test_pilot_list_pin_mismatch_refuses(tmp_path):
-    with pytest.raises(P.PilotError, match=r"pilot\.sha256.*fail closed"):
+    with pytest.raises(ReservedFileError, match="changed after it was recorded"):
         Env(tmp_path / "a", ["c1"], pilot_sha="wrong").go()
     env = Env(tmp_path / "b", ["c1"])
     env.pilot.write_text(json.dumps(["c1", "c2"]))       # edited after its hash was recorded
-    with pytest.raises(P.PilotError, match="changed after it was recorded"):
+    with pytest.raises(ReservedFileError, match="changed after it was recorded"):
         env.go()
 
 
-def test_the_dev_eval_config_has_no_pilot_pin_yet_so_a_real_run_refuses():
-    # configs/eval.toml on this branch has no [pilot] sha256 until Sonika's PR #33 merges.
+def test_the_real_pilot_list_loads_through_sonikas_helper():
+    # PR #33: splits/pilot_cases.json and its [pilot] sha256 pin are on dev. The runner reads them with
+    # load_pilot_case_ids(), so this is the same list and hash the Gate 1 report sees.
     cfg = P.load_eval_config()
-    if "pilot" in cfg.data and "sha256" in cfg.data["pilot"]:
-        pytest.skip("[pilot] sha256 is set (PR #33 merged); the pin is exercised by the tests above")
-    with pytest.raises(ConfigUnsetError, match=r"pilot\.sha256"):
-        cfg.require("pilot.sha256")
+    ids, sha = P.load_pilot_cases(P.PILOT_CASES, cfg)
+    assert sha == cfg.require("pilot.sha256") == hashlib.sha256(P.PILOT_CASES.read_bytes()).hexdigest()
+    assert ids == sorted(json.loads(P.PILOT_CASES.read_text())) and len(ids) == len(set(ids))
 
 
-@pytest.mark.parametrize("content", ["[]", '{"cases": ["c1"]}', '["c1", "c1"]', '["c1", ""]', "not json"])
-def test_a_malformed_pilot_list_refuses(tmp_path, content):
+@pytest.mark.parametrize("content, error, match", [
+    ("[]", P.PilotError, "empty"),
+    ('{"cases": ["c1"]}', RecordError, "JSON array"),
+    ('["c1", "c1"]', RecordError, "JSON array"),
+    ('["c1", ""]', RecordError, "JSON array"),
+    ("not json", RecordError, "not valid JSON"),
+])
+def test_a_malformed_pilot_list_refuses(tmp_path, content, error, match):
     env = Env(tmp_path, ["c1"])
     env.pilot.write_text(content)
     env.eval_cfg.write_text(env.eval_cfg.read_text().replace(
         env.eval_cfg.read_text().split('[pilot]\nsha256 = "')[1][:64], hashlib.sha256(content.encode()).hexdigest()))
-    with pytest.raises(P.PilotError, match="JSON"):
+    with pytest.raises(error, match=match):
         env.go()
 
 

@@ -3,17 +3,18 @@
 Owner: Rohit. Code: `src/opspilot/verifier/pilot.py`. Tests: `tests/test_pilot.py`. PR
 [Adhithyan245/OpsPilot#30](https://github.com/Adhithyan245/OpsPilot/pull/30).
 
-**Status (2026-11-13):** built and tested on fixtures only. It has **never run on real pilot
-cases**. A real run needs Sonika's PR [Adhithyan245/OpsPilot#33](https://github.com/Adhithyan245/OpsPilot/pull/33)
-on dev. That PR adds `splits/reserved_remeasure.json`, `splits/pilot_cases.json`, and their pins
-`[reserved] sha256` and `[pilot] sha256` in `configs/eval.toml`. Until then the runner refuses
-(fail closed). #30 merges after #33.
+**Status (2026-11-15):** Sonika's PR [Adhithyan245/OpsPilot#33](https://github.com/Adhithyan245/OpsPilot/pull/33)
+is merged, so `splits/reserved_remeasure.json`, `splits/pilot_cases.json` and their pins
+`[reserved] sha256` and `[pilot] sha256` in `configs/eval.toml` are on dev, and dev is merged into
+#30. The runner reads the pilot list with Sonika's `load_pilot_case_ids()`. It is tested on
+fixtures and on the real list and pin. It has **never judged a real pilot case**: that needs the
+frontier sweep (task 1.4) and the team's choice of pilot model.
 
 ## Sonika's answers (rule 0.1: where each choice comes from)
 
 Sonika (evaluation owner) answered in writing in her
 [review on PR #30](https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702),
-2026-11-12:
+submitted 2026-11-13 (UTC):
 
 - **Pilot config.** `max_retries = 0`, one config for both arms (OpsPilot and BARO filter), and
   the config is archived. A rejected attempt 1 is then genuinely final, so R3 holds without a
@@ -50,10 +51,12 @@ Exit 0 prints the per-model counts and folders. Exit 2 prints `REFUSED: ...`.
 
 1. **Reserved groups first.** `load_reserved_case_ids()` runs before anything else. It fails
    closed if the file is missing, if `[reserved] sha256` is unset, or if the hash differs.
-2. **Pilot list.** `splits/pilot_cases.json` must hash to `[pilot] sha256` in
-   `configs/eval.toml` (fails closed if the key is unset, malformed or different). It must be
-   a non-empty JSON array of distinct dev case IDs. The runner never draws its own list. A
-   reserved case means a refusal.
+2. **Pilot list.** Read with Sonika's `load_pilot_case_ids()` (`opspilot.eval.reserved`, #33),
+   so the runner and the Gate 1 report share one loader. `splits/pilot_cases.json` must hash to
+   `[pilot] sha256` in `configs/eval.toml` (fails closed if the file is missing or the key is
+   unset, malformed or different). It must be a JSON array of distinct dev case IDs; the runner
+   also refuses an empty list. The runner never draws its own list. A reserved case means a
+   refusal.
 3. **Sweep provenance.** `<sweep_dir>/manifest.json` must exist, have `kind = "agent_sweep"`,
    and list every requested model key. Its SHA-256, `agent_version`, `roster_frozen` and
    start/resume times go into each summary, so a smoke sweep (`roster_frozen = false`) is
@@ -65,7 +68,7 @@ Exit 0 prints the per-model counts and folders. Exit 2 prints `REFUSED: ...`.
 5. **Checks.** The OpsPilot arm runs `[checks].opspilot` as configured (checks 1–3 until Gate 1).
    Checks 1–5 and 7 are wired, each reading the pilot config. Check 1 always gets the run
    record.
-6. **Per model, per case** (file order). The reserved list is reloaded and the case checked
+6. **Per model, per case** (sorted case-ID order; the committed list is already sorted). The reserved list is reloaded and the case checked
    again. Then the runner reads `<sweep_dir>/<model_key>/<case_id>.json`.
    - It **refuses** a malformed or foreign run: not an agent run; wrong case or model key; a
      missing `attempt` or `repeat`; `attempt` or `repeat` other than 1; a different
@@ -77,6 +80,15 @@ Exit 0 prints the per-model counts and folders. Exit 2 prints `REFUSED: ...`.
    folder that already exists causes a refusal. A ranker file that already exists (from an
    earlier model's run) must match the new one, apart from `produced_at`; otherwise the runner
    refuses.
+
+   **After a partial run.** Every case is judged and checked before the first file is written,
+   so a refusal in steps 1–6 leaves nothing behind. A failure *during* the write step (a disk
+   error, say), when several `--model-key`s are given, can leave the earlier models' folders
+   complete and the current model's folder partly written. A rerun with the same model keys is
+   then refused, because those folders exist. To redo it, move `<out>/<model_key>/` away by hand
+   for every model in the failed run (check its `summary.json`: a folder without one is
+   incomplete), then rerun. The shared `rankers/` can stay; a rerun reuses them if they match.
+   Never delete or edit a complete model folder whose records have already been handed on.
 
 ## Output layout
 
@@ -125,12 +137,6 @@ re2-tt-004 is ingested and RCAEval is installed.
 
 ## Open points
 
-- **DuckDB version.** With **duckdb 1.5.6**, `connect()` in `src/opspilot/ingest/store.py`
-  (Pavani's file; store v1.3.0 `valid_services` view) fails with
-  `ParserException: syntax error at or near "system"`. On that version it fails 23 tests on
-  clean `origin/dev` and every store-backed test. Adhi reports that **every store test passes
-  with duckdb 2.0.0**. `pyproject.toml` doesn't pin duckdb, so a version pin (or quoting the
-  column) is for Pavani.
 - `verifier_pilot.toml` must be re-copied whenever `verifier.toml` changes; the test fails until
   it is.
 - The pilot model is `[TBD: team]` (sync agenda item 33). The runner takes it as `--model-key`.

@@ -1,7 +1,8 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-14 (docs pass on `rohit/docs-pass`; `origin/dev` `7f0b1f5` merged in,
-after #25, #28, #29, #34 and #35 merged).
+**Last updated:** 2026-11-15 (on `rohit/pilot-runner`, PR #30: `origin/dev` `264ac5d` merged in
+after Sonika's #33 and the docs pass #36 merged; the runner now reads the pilot list with
+`load_pilot_case_ids()`).
 
 Read this first if you are picking up the verifier work. For what the pieces are and how they fit,
 start with the overview in [README.md](README.md#verifier-overview). The technical map of
@@ -31,7 +32,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 2.4 | Audit log, config archive, replay | **On dev** (#12). [AUDIT_REPLAY.md](AUDIT_REPLAY.md). `baro_filter` records are not replayed yet |
 | — | D5 provisional-values table and its checker | **On dev** (#19). `python scripts/check_provisional_values.py` |
 | — | Follow-ups (fixture `store_schema_version`, replay docstring, eval.toml text) | **On dev** (#27) |
-| 1.7 | BARO-agreement pilot runner | **Open, PR #30.** Approved by Adhi (2026-11-13) and Sonika (2026-11-14). Fixture-tested only, not run on real cases. Waits for #33 (see below) |
+| 1.7 | BARO-agreement pilot runner | **Open, PR #30.** Approved by Adhi (2026-11-13) and Sonika (2026-11-14); dev (with #33) merged in 2026-11-15, follow-ups pushed, needs a re-look. Tested on fixtures, the real pilot list and pin, and the real `re2-tt-004` checks and BARO. Has not judged a real pilot case (needs the sweep). [PILOT.md](PILOT.md) |
 | 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **Open, PR #26.** Approved by Adhi (2026-11-14); changes requested by Sonika (2026-11-14) |
 | 4.2 (prototype) | Hidden-fault test | **On dev** (#25). [HIDDEN_FAULT.md](HIDDEN_FAULT.md). The real test is Stage 4, after M2 |
 | 3.3 | BARO-onset ablation | Not started. RCAEval's `baro()` gives no onset (Q7h) |
@@ -40,16 +41,15 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 
 ### Not on dev (rule: a shared interface is available only once it is on dev)
 
-- `splits/reserved_remeasure.json` and `splits/pilot_cases.json`: in Sonika's **PR #33**
-  (approved by Pavani, Rohit and Adhi; not merged as of 2026-11-14).
-- `docs/verifier/PILOT.md` and `configs/verifier_pilot.toml`: in PR #30.
-- Sonika's `load_reserved_case_ids(config, path=None)` **is on dev** (`src/opspilot/eval/reserved.py`,
-  from PR #14). It fails closed: with no `splits/reserved_remeasure.json` it raises, so no
-  multi-case verifier or BARO run can start until #33 merges.
+- `docs/verifier/PILOT.md`, `configs/verifier_pilot.toml`, `src/opspilot/verifier/pilot.py`: in PR #30.
+- **Now on dev (since #33, 2026-11-15):** `splits/reserved_remeasure.json`, `splits/pilot_cases.json`
+  (32 cases), their pins `[reserved] sha256` and `[pilot] sha256` in `configs/eval.toml`, and
+  Sonika's `load_reserved_case_ids(config, path=None)` and `load_pilot_case_ids(config, path=None)`
+  in `src/opspilot/eval/reserved.py`. Both fail closed (missing file, unset or different hash).
 
 ## Pull requests
 
-| PR | Branch | Task | State (2026-11-14) |
+| PR | Branch | Task | State (2026-11-15) |
 |---|---|---|---|
 | [#1](https://github.com/Adhithyan245/OpsPilot/pull/1) | `rohit/setup` | interface map, fixtures | Merged 2026-11-09 (no GitHub review; Adhi approved outside GitHub) |
 | [#2](https://github.com/Adhithyan245/OpsPilot/pull/2) | `rohit/verdict-schema` | 0.4 | Merged 2026-11-09 |
@@ -72,13 +72,13 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#26](https://github.com/Adhithyan245/OpsPilot/pull/26) | `rohit/tuning-harness` | 2.9 prototype | **Open**, approved (Adhi), changes requested (Sonika) |
 | [#27](https://github.com/Adhithyan245/OpsPilot/pull/27) | `rohit/followups` | 0.4, 2.4, 1.6 | Merged 2026-11-12 |
 | [#29](https://github.com/Adhithyan245/OpsPilot/pull/29) | `rohit/check4-shared-onset` | 2.1 prototype | Merged 2026-11-15 (UTC) |
-| [#30](https://github.com/Adhithyan245/OpsPilot/pull/30) | `rohit/pilot-runner` | 1.7 | **Open**, approved (Adhi, Sonika); waits for #33 |
+| [#30](https://github.com/Adhithyan245/OpsPilot/pull/30) | `rohit/pilot-runner` | 1.7 | **Open**, approved (Adhi, Sonika); dev with #33 merged in 2026-11-15, needs a re-look |
 | [#35](https://github.com/Adhithyan245/OpsPilot/pull/35) | `rohit/baro-valid-services-view` | 1.6 / D-7 | Merged 2026-11-15 (UTC) |
-| [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | **Open** (this PR), approved (Adhi, Sonika) |
+| [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | Merged 2026-11-15 (UTC) |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
-with #35). Other people's open PRs that the verifier waits on: Sonika's **#33** (reserved groups
-and pilot list; approved by the other three; unblocks #30), **#22** (Gate 1 sign-off, still a
+with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
+that the verifier waits on: **#22** (Gate 1 sign-off, still a
 draft; approved by the other three), **#24** (Gate 1 report tool; changes requested by Adhi and
 Rohit) and **#39** (failure-mode codebook, task 1.8; asks Rohit to confirm the mode → check
 mapping).
@@ -150,13 +150,25 @@ python scripts/check_provisional_values.py         # D5 table still matches the 
 ```
 
 Every CLI takes exactly one `--case`. **Don't loop them over cases.** Multi-case runs go through
-the pilot runner (#30) once #33 is on dev, and call `load_reserved_case_ids()` first (rule V4).
+the pilot runner (#30), which calls `load_reserved_case_ids()` first (rule V4).
+
+```bash
+# Pilot runner (task 1.7, PR #30). No model calls. Needs the sweep folder (task 1.4) and the
+# team's pilot model key ([TBD: team], sync agenda item 33). Doc: PILOT.md
+python -m opspilot.verifier.pilot --model-key <sweep model key> --sweep-dir <sweep output folder>
+pytest -q tests/test_pilot.py        # fakes, plus the real pilot list; the re2-tt-004 test needs the store
+```
 Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 
 ### Tests
 
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
+
+Last full run (2026-11-15, `rohit/pilot-runner` after the dev merge, duckdb 2.0.0, Python 3.15):
+empty store → 836 passed, 52 skipped, 0 failed; `tests/test_pilot.py` 39 passed, 1 skipped; the
+real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed;
+`fixture_hashes --check` 0 stale (hash `bc5ad633…`); `check_provisional_values.py` OK.
 
 ## Interfaces I own
 
@@ -195,6 +207,13 @@ Messages to send now:
   the router rejects it (score 0, sent back); replay matches. Five earlier local runs (qwen3:4b, qwen3:14b, three gpt-oss:20b
   settings) ended invalid_submission, api_error or max_tokens. Details in
   docs/verifier/HANDOFF_verifier.md."
+
+- **To Sonika and Adhi (PR #30, after the dev merge):** "#33 is in, so I merged dev into #30
+  (only the handoff conflicted, docs). Since your approvals: the runner reads the pilot list with
+  load_pilot_case_ids(); check 4 in the pilot uses onset.py (the stand-in it imported is gone
+  since #29); verifier_pilot.toml is re-copied from dev's verifier.toml (#35 changed [baro]);
+  PILOT.md has a note on leftover folders after a partial run; your review date is fixed. Could
+  you take a quick look before it merges?"
 
 ## Open issues
 
@@ -255,12 +274,12 @@ to update its table in the same PR.
 
 ## Next step
 
-1. **#36 (this docs PR):** approved by Adhi and Sonika; merge once they've seen the dev merge
-   and the D5 update.
-2. **#30, pilot runner** (approved): it can't run until Sonika's **#33** is on dev
-   (`load_reserved_case_ids()` fails closed without the file). After #33 merges, merge dev into
-   #30, re-run the tests, merge, then run the 30-case pilot (task 1.7) from
-   `splits/pilot_cases.json`, non-reserved groups only.
+1. **#30, pilot runner:** dev (with #33) is merged in and the follow-ups are pushed. Wait for
+   Adhi's and Sonika's re-look, then merge (not before). After that, switch D5's pilot row `pr`
+   from `30` to `dev`.
+2. **Pilot run (task 1.7):** once the sweep exists (D3: on Pavani's machine) and the team picks
+   the pilot model (`[TBD: team]`), run `python -m opspilot.verifier.pilot` on the 32 cases of
+   `splits/pilot_cases.json`. Hand Sonika `<out>/<model_key>/verdicts/` for the Gate 1 report.
 3. **#26:** address Sonika's requested changes (Adhi has approved).
 4. **#39:** confirm Sonika's mode → check mapping for G1c.
 5. At the Gate 1 meeting, take the vacuous-path finding, Q7 and the check-definition questions.

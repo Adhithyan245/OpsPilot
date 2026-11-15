@@ -8,9 +8,10 @@ makes no model calls.
 
 Order. Each step refuses (exit 2) if its input is missing or wrong:
   1. `load_reserved_case_ids()` (Sonika, rule V4 / D4) runs before anything else. Fails closed.
-  2. The pilot case list `splits/pilot_cases.json` (Sonika, PR #33). The runner never draws its
-     own list. The file is a JSON array of distinct dev case IDs, and its SHA-256 must equal
-     `[pilot] sha256` in configs/eval.toml (fails closed when that key is unset or differs).
+  2. The pilot case list `splits/pilot_cases.json` (Sonika, PR #33), read with her
+     `load_pilot_case_ids()`. The runner never draws its own list. The file is a non-empty JSON
+     array of distinct dev case IDs, and its SHA-256 must equal `[pilot] sha256` in
+     configs/eval.toml (fails closed when that key is unset or differs).
      Every case is checked against the reserved IDs; any overlap -> refuse.
   3. The sweep's `manifest.json` must exist, be an agent sweep and list every requested model
      key. Its hash, agent_version and roster_frozen go into the summary.
@@ -18,7 +19,7 @@ Order. Each step refuses (exit 2) if its input is missing or wrong:
      max_retries = 0, so a rejected attempt 1 is final (R3). Any other difference -> refuse.
      It is archived with `archive_config`, and its hash is the one hash on every output of
      both arms.
-  5. Per model key (a required parameter, never discovered) and per case, in file order:
+  5. Per model key (a required parameter, never discovered) and per case, in case-ID order:
      - the reserved list is reloaded and the case checked again;
      - the run `<sweep_dir>/<model_key>/<case_id>.json` is read. A malformed run (wrong type,
        case, model key or agent_version; attempt or repeat missing or not 1; store version
@@ -46,7 +47,6 @@ import argparse
 import copy
 import hashlib
 import json
-import re
 import sys
 import tomllib
 from collections.abc import Callable
@@ -68,7 +68,6 @@ MARKER = "first pass, no retries"
 # G1a's denominator as decided in docs/eval/gate1_rules.md (G1a row) and opspilot.eval.agreement.
 DENOMINATOR = ("submitted attempt-1 diagnoses (repeat 1); non-submitted runs and pilot cases with no stored run "
                "are not in the rate and are counted separately (docs/eval/gate1_rules.md, G1a row)")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 class PilotError(RuntimeError):
@@ -84,33 +83,17 @@ def load_eval_config(eval_config_path=None):
 
 
 def load_pilot_cases(path: Path | str = PILOT_CASES, eval_config=None) -> tuple[list[str], str]:
-    """The pilot case IDs (file order) and the file's SHA-256, after checking it against
-    `[pilot] sha256` in the eval config (fails closed: unset, malformed or different -> refuse).
-    The file is a non-empty JSON array of distinct dev case ID strings and nothing else."""
-    from opspilot.eval.guards import assert_not_sealed
-    from opspilot.eval.io import assert_dev_cases
+    """The pilot case IDs (sorted) and the file's SHA-256, read with Sonika's `load_pilot_case_ids()`
+    (opspilot.eval.reserved, from PR #33), so there is one loader that can't drift. It checks the file
+    against `[pilot] sha256` and fails closed (missing file, unset, malformed or different hash, bad
+    content, a non-dev case). The runner adds one rule of its own: an empty list is refused."""
+    from opspilot.eval.reserved import load_pilot_case_ids
 
-    path = assert_not_sealed(Path(path))
-    if not path.is_file():
-        raise PilotError(f"{path} does not exist: Sonika publishes the pilot case list with the D4 reserved "
-                         "groups (PR #33). The runner never draws its own cases; refusing.")
     cfg = eval_config if eval_config is not None else load_eval_config()
-    expected = cfg.require("pilot.sha256")                    # ConfigUnsetError while unset (fail closed)
-    if not isinstance(expected, str) or not _SHA256.match(expected):
-        raise PilotError(f"{cfg.source}: pilot.sha256 must be 64 lowercase hex characters, got {expected!r}.")
-    data = path.read_bytes()
-    if (actual := hashlib.sha256(data).hexdigest()) != expected:
-        raise PilotError(f"{path} has SHA-256 {actual}, but {cfg.source} records pilot.sha256 = {expected}; "
-                         "the list changed after it was recorded. Refusing (fail closed).")
-    try:
-        ids = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
-        raise PilotError(f"{path}: not valid JSON ({e}).") from e
-    if (not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i for i in ids)
-            or len(set(ids)) != len(ids)):
-        raise PilotError(f"{path}: expected a non-empty JSON array of distinct, non-empty case ID strings.")
-    assert_dev_cases(ids)
-    return ids, actual
+    ids = load_pilot_case_ids(cfg, Path(path))
+    if not ids:
+        raise PilotError(f"{path}: the pilot list is empty; refusing.")
+    return sorted(ids), cfg.require("pilot.sha256")     # the helper has checked the file against this hash
 
 
 def load_reserved(eval_config_path=None, reserved_path=None) -> frozenset[str]:
