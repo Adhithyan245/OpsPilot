@@ -199,14 +199,16 @@ verdict_map = { pass = "accept", fail = "reject", abstain = "not_sure" }
 [baro.valid_services]
 # Which entities count as services: the ranker output's `ranked` must list exactly these, and the
 # filter's top-1 is the first BARO service among them.
-# valid_services(case) = cases.services (store v1.1.0, which already leaves out network_group
+# valid_services(case) = the case's rows in the store's valid_services view (store v1.3.0, Pavani's
+# PR #20; the agent (#28) and the harness (#34) read the same view) minus exclude[dataset].
+# Was: cases.services (store v1.1.0, which already leaves out network_group
 # entities) minus exclude[dataset].
 # PINNED COPY of Sonika's rule in configs/eval.toml [valid_services] (decision D-7, Sonika's
 # proposal, pending Pavani and team sign-off; on dev since PR #14). Same pattern as
 # the D-6b alias pin: our config hash covers it, and the BARO wrapper refuses to run if `exclude`
 # differs from eval.toml's. The wrapper reads eval.toml directly (or the copy given with
 # --eval-config); her helper is on dev too, and switching to it is a separate change.
-source = "cases.services"
+source = "valid_services"
 exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 
 # A copy of configs/ingest.toml [systems.service_aliases] (Pavani's), so our config hash covers

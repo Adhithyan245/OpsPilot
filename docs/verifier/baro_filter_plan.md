@@ -31,9 +31,12 @@ identical output apart from `produced_at`. About 1.2 s end to end, including imp
 
 - **Valid services: Sonika's D-7 rule, pinned (not five hard-coded names).** §1 (a) and §5 say
   "remove `ts, front, session, queue, loadgenerator`". The build uses D-7 (Sonika, provisional,
-  pending Pavani and team sign-off): **valid services = `cases.services` in store v1.1.0 (which
-  already leaves out `network_group` entities), minus `loadgenerator` for RE2 cases.** In
-  `configs/verifier.toml`: `[baro.valid_services]` with `source = "cases.services"` and
+  pending Pavani and team sign-off): **valid services = the case's rows in the store's
+  `valid_services` view (store v1.3.0: `cases.services` restricted to entities observed as a pod,
+  log source or span service in the system), minus `loadgenerator` for RE2 cases.** Since
+  RANKER_VERSION 0.5.0 (2026-11-13), paired with the agent (#28) and the harness (#34); before, it was
+  `cases.services` (store v1.1.0) minus the same exclude. A case with no view rows is refused. In
+  `configs/verifier.toml`: `[baro.valid_services]` with `source = "valid_services"` and
   `exclude = { RE2 = ["loadgenerator"], RE3 = [] }`. It is a **pinned copy** of Sonika's
   `configs/eval.toml [valid_services]` rule, using the same pattern as the D-6b alias check: our config
   hash covers it, and the wrapper **refuses to run if the copy differs from her file**. Her helper
