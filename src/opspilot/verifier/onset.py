@@ -1,4 +1,4 @@
-"""Onset detector shared by check 2, check 3 and later check 4 (task 1.6, owner Rohit).
+"""Onset detector shared by checks 2, 3, 4 and 7 (task 1.6, owner Rohit).
 
 Settings: configs/verifier.toml [onset], all PROVISIONAL (Rohit, 2026-11-11). Doc:
 docs/verifier/CHECKS_2_3.md.

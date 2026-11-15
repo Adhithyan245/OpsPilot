@@ -38,6 +38,29 @@ judge_order = "tier_first"
 # loadgenerator, a separate judgment exclusion.
 exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 
+[reserved]
+# Decision D6 (docs/DECISIONS.md; proposal in docs/eval/sync_agenda.md; scripts/draw_reserved_groups.py). The seed of the draw of the
+# extra reserved groups: fixed before any pilot results; the value is arbitrary.
+seed = 20261114
+# D6 was agreed on PR #22 by Adhi, Rohit and Pavani; the RE3-only pool for the 4 extra groups is pending explicit team
+# confirmation on PR #33. SHA-256 of splits/reserved_remeasure.json, printed by
+# scripts/draw_reserved_groups.py at the real run (2026-11-12): 10 groups, 32 cases. load_reserved_case_ids
+# refuses the file if its hash differs.
+sha256 = "286bd554f821e571ecabc9ff47a94ba89c85844ff6d7da12bbe8b19ca7fa8ddb"
+
+[pilot]
+# Decision D6 (docs/DECISIONS.md; agreed on PR #22). The seed of the draw of the pilot list splits/pilot_cases.json
+# (scripts/draw_reserved_groups.py): 22 groups (sweep cases only): groups with a case in the sweep, none of them
+# reserved; only each group's cases that are in the sweep are listed. Fixed before any pilot results; the value is arbitrary.
+seed = 20261115
+# docs/eval/gate1_rules.md G1a: "30-case BARO-agreement pilot" (plan task 1.7); the request for this draw says "at
+# least 30 cases". Groups are added in seeded rank order until at least this many sweep cases are held, so the last group can overshoot
+# (the pilot holds 32 cases, not 30).
+min_cases = 30
+# SHA-256 of splits/pilot_cases.json, printed by the same real run (D6, PR #22; redrawn once with the sweep-only rule: 22 groups (sweep cases only), 32 cases).
+# load_pilot_case_ids refuses the file if its hash differs.
+sha256 = "807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce"
+
 # Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:
 #
 # [bootstrap]
@@ -46,10 +69,6 @@ exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 # percentile_interpolation = ...   # metrics.md section 7 proposes numpy's default (linear), sign-off pending
 # max_undefined_fraction = ...    # [TBD: team]; a fraction of the B resamples (sync_agenda.md item 17 proposes 5%)
 # min_groups_for_cluster_ci = ...  # [TBD: team]
-#
-# [reserved]
-# sha256 = ...                     # SHA-256 of splits/reserved_remeasure.json, recorded when the D4 draw is
-#                                  # made and signed off (sync_agenda.md, proposal for D4)
 #
 # [chance]
 # seed = ...                       # [TBD: team], separate from the bootstrap seed

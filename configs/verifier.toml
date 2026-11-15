@@ -84,7 +84,7 @@ S = "service"
 B = "signal"
 K = "metric"
 M = "metric"
-# Onset detector (task 1.6), shared by check 2, check 3 and later check 4, so every onset is
+# Onset detector (task 1.6), shared by checks 2, 3, 4 and 7, so every onset is
 # measured the same way. Code: src/opspilot/verifier/onset.py. Doc: docs/verifier/CHECKS_2_3.md.
 # Every value is PROVISIONAL (Rohit, 2026-11-11), pending team confirmation (V6). The plans
 # don't set these values: tuning thresholds on dev is task 2.9, and all parameters freeze at M2
@@ -117,8 +117,7 @@ search_end_after_alert_s = 600
 # PRE-GATE-1 PROTOTYPE: the plan puts task 2.1 after Gate 1 (Stage 2), and rule G1c may reorder or
 # change it. Built early at Rohit's request (2026-11-11). DRAFT definition
 # (check_definitions_draft.md "Check 4"); every value PROVISIONAL (Rohit, 2026-11-11).
-# Per-hop anomaly uses [onset] above through a stand-in detector (check4_onset_standin.py) until
-# the shared onset.py (checks 2-3, rohit/check2-3) is on dev; then the stand-in is deleted.
+# Per-hop anomaly uses [onset] above through the shared detector (onset.py), as checks 2, 3 and 7.
 [check4]
 # Edges that count. shared_host edges never count (plan: "using caller/callee direction from
 # spans"). entry_call is Train Ticket's untraced gateway call (Q4b, Rohit 2026-11-11: counts).

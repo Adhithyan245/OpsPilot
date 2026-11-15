@@ -172,9 +172,9 @@ this case, the result on it is not an independent test of the rule; that needs o
 4. **Symptom signal names** come from one Train Ticket case. Online Boutique and Sock Shop names were
    not inspected, and Sock Shop has no istio metrics at all (no traces); there, check 3 would abstain.
 5. One case only. Multi-case runs wait for D4 and `load_reserved_case_ids()` (V4).
-6. Check 4 is meant to reuse `[onset]` for its every-hop-anomalous test. **Its stand-in detector
-   (PR #16) must get the same cut-off rule when #16 is updated**, so all checks treat a run that is
-   under way at the window start the same way.
+6. Check 4 uses this detector (`onset.load_signal` + `scan_signals`) for its every-hop-anomalous
+   test, so all checks treat a run that is under way at the window start the same way (cut-off
+   rule). Its earlier stand-in detector (PR #16) is deleted.
 7. **Known bias (Sonika's review, point 2):** when the root cause is the symptom service, check 3 is
    not applicable (neutral abstain), so such a diagnosis can score at most 2 of 3 and always ranks
    below a 3-pass accept. Sonika is documenting it and taking it to the team.
