@@ -27,7 +27,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 2.1 (prototype) | Check 4: directed propagation path | **On dev** (#16; #29 moved it to the shared `onset.py` and deleted the stand-in `check4_onset_standin.py`) |
 | 2.2 (prototype) | Check 5 and the DRAFT fault signature library | **On dev** (#17). [CHECK5.md](CHECK5.md) |
 | 2.2 (prototype) | Check 7: second source | **On dev** (#18) |
-| 1.6 / 2.2 | Checks 2 and 7 list quiet signals/families as `(negative finding)` items in `missing_evidence` (for #39's coding) | **Open PR** from `rohit/negative-findings`, review requested from Sonika. Verdicts and retry feedback unchanged on `re2-tt-004` (before/after in the PR) |
+| 1.6 / 2.2 | Checks 2 and 7 list quiet signals/families as `(negative finding)` items in `missing_evidence` (for #39's coding) | **Open, PR #41** (`rohit/negative-findings`), review requested from Sonika. Verdicts and retry feedback unchanged on `re2-tt-004` (before/after in the PR) |
 | 2.3 | Verdict router and retry loop | **On dev** (#10). Provisional `[router]`. [ROUTER.md](ROUTER.md) |
 | 2.4 | Audit log, config archive, replay | **On dev** (#12). [AUDIT_REPLAY.md](AUDIT_REPLAY.md). `baro_filter` records are not replayed yet |
 | — | D5 provisional-values table and its checker | **On dev** (#19). `python scripts/check_provisional_values.py` |
@@ -76,7 +76,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#30](https://github.com/Adhithyan245/OpsPilot/pull/30) | `rohit/pilot-runner` | 1.7 | **Open**, approved (Adhi, Sonika); waits for #33 |
 | [#35](https://github.com/Adhithyan245/OpsPilot/pull/35) | `rohit/baro-valid-services-view` | 1.6 / D-7 | Merged 2026-11-15 (UTC) |
 | [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | Merged 2026-11-15 (UTC) |
-| (new) | `rohit/negative-findings` | 1.6 / 2.2 | **Open**, review requested from Sonika |
+| [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | **Open**, review requested from Sonika |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Other people's open PRs that the verifier waits on: Sonika's **#33** (reserved groups
@@ -188,7 +188,7 @@ Messages to send now:
   brought up to date (#25, #28, #29, #34, #35 merged; #26, #30 open), and D5's check 4 sentence
   updated now that #29 has replaced the stand-in. Docs only, no code or config. Not merged; a
   quick re-look would be welcome."
-- **To Sonika (negative-findings PR):** "Checks 2 and 7 now list quiet signals as
+- **To Sonika (PR #41):** "Checks 2 and 7 now list quiet signals as
   `(negative finding)` items, as check 3 does, so #39 counts them. Check 2 uses check 3's exact text
   when no claimed signal has an onset (the union holds it once). On a pass (check 2) or when another
   family supports (check 7), the item has no `root-cause ` prefix, so `classify_missing` counts it as
@@ -270,7 +270,7 @@ to update its table in the same PR.
 
 ## Next step
 
-1. **Negative-findings PR:** wait for Sonika's review; merge into dev after it.
+1. **#41, negative findings:** wait for Sonika's review; merge into dev after it.
 2. **#30, pilot runner** (approved): #33 is now on dev, so merge dev into #30, re-run the tests,
    merge, then run the 30-case pilot (task 1.7) from `splits/pilot_cases.json`, non-reserved groups
    only.
