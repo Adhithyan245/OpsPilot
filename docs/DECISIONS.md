@@ -38,8 +38,9 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 - **Date:** 2026-11-13 (recorded; the draw was made 2026-11-12)
 - **Status:** Decided by the team on PR #22 (Adhi, Rohit and Pavani agreed; Sonika proposed) and reviewed on PR #33.
-  The **RE3-only pool for the 4 extra groups is pending explicit team confirmation on #33**: the agenda said
-  "about 4 drawn by seed" and did not say RE3 only.
+  The **RE3-only pool for the 4 extra groups** (the agenda said "about 4 drawn by seed" and did not say RE3
+  only) was confirmed on #33 after the draw by all three: Pavani and Rohit on #33, and Adhi in his 2026-11-14 review ("Yes, RE3-only"). The
+  draw was not redone: the result was already known, so a redraw would look like cherry-picking.
 - **Decision:**
   1. **Grouping key:** `(dataset, system, root_cause_service, fault_type)`. Whole groups are reserved.
   2. **Reserved set:** 10 groups, 32 cases: the 6 dev groups outside `dev_sweep60.csv` (18 RE2 cases), plus 4
@@ -117,8 +118,9 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 - **Behaviour rules in code, not in a config key:** the cut-off rule (from #15: an onset whose run
   starts at the window's first point is missing evidence, so the check abstains). It applies to
   checks 2 and 3 (#15) and, through #15's `onset.py` fixes, to check 5 (#17) and check 7 (#18);
-  check 4's stand-in detector on #16 is to get the same rule. It is covered by this decision the
-  same way. Other code-level rules are not listed here; they are documented per check in
+  check 4 (#16) applied the same rule through its stand-in detector `check4_onset_standin.py`
+  until PR #29 moved it to `onset.py` and deleted the stand-in (docs pass, 2026-11-13; updated
+  2026-11-14 after #29 merged). It is covered by this decision the same way. Other code-level rules are not listed here; they are documented per check in
   `docs/verifier/`.
 - **Open behaviour choices, not decided by this entry** (each needs a team decision before it can
   become a value):
