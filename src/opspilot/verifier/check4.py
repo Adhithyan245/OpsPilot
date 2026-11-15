@@ -22,9 +22,8 @@ fail     a hop (a, b) of a full path has no call/entry_call edge with src = b, d
 pass     every hop of every full path has a directed edge and every service on it shows an onset.
 missing_evidence is kept on every status. The diagnosis is validated on entry (validate_diagnosis).
 
-Per-hop anomaly goes through `hop_onset`, which today calls a STAND-IN detector
-(check4_onset_standin.py) using the shared [onset] settings, aligned with onset.py's PR #15 fixes.
-FOLLOW-UP (after PR #15 merges): point `hop_onset` at onset.scan_signals and delete the stand-in.
+Per-hop anomaly goes through `hop_onset`, which uses the shared onset detector (onset.py:
+load_signal + scan_signals with the [onset] settings), the same one checks 2, 3 and 7 use.
 Single case per call; dev cases only. Reads the store only.
 """
 from __future__ import annotations
@@ -173,9 +172,25 @@ def hop_signals_for(service: str, diagnosis: dict, cfg: Check4Config) -> list[st
 
 
 def hop_onset(con, case_id: str, service: str, signals: list[str], alert_ts, onset_cfg) -> dict:
-    """Per-service anomaly on `signals`. SWAP POINT: today the stand-in; later the shared onset.py."""
-    from .check4_onset_standin import service_onset
-    return service_onset(con, case_id, service, alert_ts, onset_cfg, signals)
+    """Per-service anomaly on `signals`, through the shared detector (onset.load_signal + scan_signals).
+    Returns {"status", "onset", "signal", "evidence_ids", "n_signals", "missing"}:
+      anomalous  at least one signal has a real (not cut-off) onset; the earliest (ts, signal) wins;
+      normal     every signal was judged (usable baseline + points in the window) and none has an onset;
+      no_data    otherwise: no real onset, and some signal is missing or cut off (can't judge).
+    A signal without a usable baseline, without points in the window, or whose onset is cut off by the
+    window start is missing evidence (scan_signals). n_signals counts the signals that were judged."""
+    from .onset import load_signal, scan_signals, search_window
+
+    window = search_window(alert_ts, onset_cfg)
+    scan = scan_signals(service, {s: load_signal(con, case_id, service, s, window) for s in signals},
+                        window, onset_cfg)
+    base = {"n_signals": len(scan.onsets) + len(scan.quiet) + len(scan.cut_off), "missing": list(scan.missing)}
+    first = scan.earliest
+    if first is not None:
+        return {"status": "anomalous", "onset": first.ts, "signal": first.signal,
+                "evidence_ids": list(first.evidence_ids), **base}
+    status = "normal" if not scan.missing else "no_data"
+    return {"status": status, "onset": None, "signal": None, "evidence_ids": [], **base}
 
 
 def _validate(diagnosis: dict, case_id: str) -> None:
@@ -196,7 +211,7 @@ def run_check4(case_id: str, diagnosis: dict, *, con=None, cfg: Check4Config | N
     """Check 4 on ONE dev case, reading the store (read-only)."""
     from opspilot.agent.guards import assert_dev_cases
 
-    from .check4_onset_standin import load_onset_config
+    from .onset import load_onset_config
 
     if not isinstance(case_id, str):
         raise TypeError("run_check4 takes one case_id")
