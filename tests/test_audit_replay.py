@@ -37,7 +37,8 @@ def store(tmp_path):
 
 def _run(name: str, store_version: str | None = None) -> dict:
     """A hand-made joinable agent run with the store version the code expects (rule 7.6). The
-    fixtures carry "1.2.0"; this keeps the audit tests on the code's value if the store moves on."""
+    fixtures carry the version fixture_hashes last set; this keeps the audit tests on the code's
+    value (ingest.config.SCHEMA_VERSION) if the store moves on."""
     from opspilot.ingest import config as ingest_config
     return dict(_read(JOIN / f"agent_run.{name}.json"),
                 store_schema_version=store_version or ingest_config.SCHEMA_VERSION)
