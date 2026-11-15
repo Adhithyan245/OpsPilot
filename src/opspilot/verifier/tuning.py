@@ -10,10 +10,16 @@ already in its verdict record, so it makes no model calls and doesn't re-run che
   - check-level keys ([onset], [check1], ...) are refused until that check is on dev and has a
     re-run hook here.
 
-Guards, before any work (CLAUDE.md §7.1; V4):
+Guards, before any file about a case is opened (CLAUDE.md §7.1; V4; D6, Sonika's PR #26 review):
+  - case IDs come from paths only: verdict records from `records/<case_id>/` folder names
+    (collect_record_files), agent runs from their file or folder names (collect_run_files);
   - every case passes Sonika's assert_dev_cases (splits/dev.csv), so no test case is ever read;
   - then Sonika's load_reserved_case_ids(EvalConfig); any reserved case is refused, and so is any
-    error from the helper (it fails closed while the D4 draw doesn't exist);
+    error from the helper (it fails closed while the D6 reserved draw isn't recorded);
+  - then load_pilot_case_ids(EvalConfig) (D6; Sonika's PR #33, matched by name and signature, not
+    required to be on this checkout): it fails closed, and pilot cases are refused until the G1a
+    pilot result is recorded and named with `g1a_result`; once allowed, the pilot cases and groups
+    being tuned are counted in the report;
   - the real configs/verifier.toml is only read; each setting goes to a temporary copy, parsed by
     the real fail-closed loader, and the real file's SHA-256 is checked before and after.
 
@@ -24,9 +30,9 @@ Inputs (Adhi's PR #26 review):
     a verifier `runs/` folder (`<case_id>/<run_id>.json`). With first-pass sharing, attempt 1 lives
     only in the sweep (router.run_retry_loop(sweep_run=...)), so `--runs` takes several paths;
   - verdict records are schema-checked (verdict_record.v1.json) before anything is read from them;
-  - results are per model_key, on repeat 1 only unless all repeats are asked for (then per
-    model_key and repeat); attempt 1 only;
-  - the distinct versions.verifier_config_sha256 values seen are reported.
+  - results are per verifier_config_sha256 and model_key, on repeat 1 only unless all repeats are
+    asked for (then also per repeat); attempt 1 only;
+  - the current config's hash, and the hash each swept setting would give, are reported.
 
 It decides nothing: freezing values at M2 stays a manual, reviewed step.
 """
@@ -45,7 +51,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .record import CONFIG_PATH, PROJECT_ROOT
+from .record import CONFIG_PATH, PROJECT_ROOT, config_hash
 
 SWEEPABLE = {("router", k) for k in ("on_fail", "on_abstain_missing", "on_abstain_not_applicable",
                                        "on_all_pass", "accept_requires_pass")}
@@ -146,8 +152,9 @@ def config_with(text: str, overrides: Mapping[tuple[str, str], object]) -> str:
 
 @dataclass
 class SettingResult:
-    group: dict        # {"model_key": ...} or, with all repeats, {"model_key": ..., "repeat": ...}
+    group: dict        # {"verifier_config_sha256": ..., "model_key": ...} (+ "repeat" with all repeats)
     setting: dict
+    config_sha256: str  # config_hash() of the setting's config (what freezing this setting would record)
     n: int
     accepted: int
     rejected: int
@@ -174,7 +181,8 @@ class SettingResult:
         return self.not_sure / self.n if self.n else None
 
     def to_dict(self) -> dict:
-        return {"group": self.group, "setting": self.setting, "n": self.n, "accepted": self.accepted, "rejected": self.rejected,
+        return {"group": self.group, "setting": self.setting, "config_sha256": self.config_sha256,
+                "n": self.n, "accepted": self.accepted, "rejected": self.rejected,
                 "not_sure": self.not_sure, "correct": self.correct, "coverage": self.coverage,
                 "accepted_precision": self.accepted_precision, "false_rejection_rate": self.false_rejection_rate,
                 "not_sure_rate": self.not_sure_rate, "verdict_changes_vs_stored": self.verdict_changes}
@@ -187,24 +195,43 @@ class TuningReport:
     records: int
     repeats: list[int] | None = None        # repeats included; None = all
     config_hashes: dict[str, int] = field(default_factory=dict)   # versions.verifier_config_sha256 -> records
+    current_config_sha256: str | None = None   # config_hash() of the real configs/verifier.toml
+    pilot: dict = field(default_factory=dict)  # G1a pilot cases among those tuned (D6)
     results: list[SettingResult] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {"sweeps": self.sweeps, "cases": self.cases, "records": self.records, "repeats": self.repeats,
-                "config_hashes": self.config_hashes,
-                "results": [r.to_dict() for r in self.results], "notes": self.notes}
+                "current_config_sha256": self.current_config_sha256, "config_hashes": self.config_hashes,
+                "pilot": self.pilot, "results": [r.to_dict() for r in self.results], "notes": self.notes}
 
 
 def _sha(p: Path) -> str:
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
-def guard_cases(case_ids: Iterable[str], reserved_loader) -> None:
-    """Dev cases only, then the reserved list (fail closed). reserved_loader() returns the reserved
-    case IDs; any error it raises stops the run."""
+def g1a_result_marker(path: Path | str) -> dict:
+    """The explicit marker that the G1a pilot result is recorded (D6): a path to the recorded result
+    (Sonika's Gate 1 decision record). Its format isn't fixed yet, so it is only checked to be an
+    existing, non-empty, unsealed file, and its path and SHA-256 go in the report."""
+    from opspilot.eval.guards import assert_not_sealed
+
+    p = Path(path)
+    assert_not_sealed(p)
+    if not p.is_file() or p.stat().st_size == 0:
+        raise TuningError(f"--g1a-result {p}: not an existing, non-empty file (the recorded G1a pilot result)")
+    return {"g1a_result": str(p), "g1a_result_sha256": _sha(p)}
+
+
+def guard_cases(case_ids: Iterable[str], reserved_loader, pilot_loader=None, *,
+                g1a_result: Path | str | None = None) -> frozenset[str]:
+    """Dev cases only, then the reserved list, then the pilot list (both fail closed). Each loader
+    returns case IDs; any error it raises stops the run. Pilot cases are refused unless `g1a_result`
+    names the recorded G1a pilot result. Returns the pilot cases among `case_ids`."""
     from opspilot.eval.io import assert_dev_cases
 
+    if pilot_loader is None:
+        pilot_loader = default_pilot_loader
     ids = sorted(set(case_ids))
     if not ids:
         raise TuningError("no cases to tune on")
@@ -213,14 +240,38 @@ def guard_cases(case_ids: Iterable[str], reserved_loader) -> None:
         reserved = reserved_loader()
     except Exception as e:  # any failure of the helper stops the run (fail closed)
         raise TuningError(f"load_reserved_case_ids() failed, refusing to run: {e}") from e
-    if hit := sorted(set(ids) & set(reserved)):
-        raise TuningError(f"{len(hit)} case(s) are in the reserved re-measurement groups (e.g. {hit[:3]}); refusing")
+    if hit := set(ids) & set(reserved):     # a count only: reserved case IDs are never printed (D6)
+        raise TuningError(f"{len(hit)} case(s) are in the reserved re-measurement groups; refusing")
+    try:
+        pilot = pilot_loader()
+    except Exception as e:  # fail closed, including when the helper isn't on this checkout
+        raise TuningError(f"load_pilot_case_ids() failed, refusing to run: {e}") from e
+    hits = frozenset(ids) & frozenset(pilot)
+    if hits and g1a_result is None:
+        raise TuningError(f"{len(hits)} case(s) are G1a pilot cases; refusing until the G1a pilot result is "
+                          "recorded (name it with --g1a-result)")
+    if g1a_result is not None:
+        g1a_result_marker(g1a_result)
+    return hits
 
 
-def default_reserved_loader():
+def default_reserved_loader(config=None, path=None):
     from opspilot.eval.config import EvalConfig
     from opspilot.eval.reserved import load_reserved_case_ids
-    return load_reserved_case_ids(EvalConfig.load())
+    return load_reserved_case_ids(EvalConfig.load() if config is None else config, path)
+
+
+def default_pilot_loader(config=None, path=None):
+    """Sonika's load_pilot_case_ids(config, path=None) -> frozenset[str] (D6, PR #33), looked up by
+    name so this module doesn't need it to import. If it isn't on this checkout, refuse (fail closed)."""
+    from opspilot.eval import reserved
+    from opspilot.eval.config import EvalConfig
+
+    load = getattr(reserved, "load_pilot_case_ids", None)
+    if load is None:
+        raise TuningError("opspilot.eval.reserved.load_pilot_case_ids is not on this checkout "
+                          "(Sonika's PR #33, decision D6)")
+    return load(EvalConfig.load() if config is None else config, path)
 
 
 # ---------------------------------------------------------------- inputs
@@ -261,18 +312,76 @@ def _sweep_model_files(model_dir: Path, cases: frozenset[str], skipped: set[Path
     return out
 
 
+def collect_record_files(paths: Iterable[Path | str]) -> list[tuple[Path, str]]:
+    """Verdict-record files and their case IDs, taken from the path alone: nothing is opened (D6,
+    Sonika's PR #26 point 1). Each path is a records folder as written by opspilot.audit.records
+    (`<case_id>/<run_id>.a<attempt>.<arm>[.<variant>].json`) or one record file inside it, whose
+    case is its folder's name. Guard the cases (guard_cases) before reading any of the files."""
+    from opspilot.eval.guards import assert_not_sealed
+
+    found: list[tuple[Path, str]] = []
+    for raw in paths:
+        p = assert_not_sealed(raw)
+        if p.is_file():
+            if p.suffix != ".json":
+                raise TuningError(f"--records {p}: not a .json verdict record")
+            found.append((p, p.parent.name))
+        elif not p.is_dir():
+            raise TuningError(f"--records {p}: does not exist")
+        else:
+            for child in sorted(p.iterdir()):
+                if not child.is_dir():
+                    raise TuningError(f"--records {p}: {child.name} is not a case folder (expected "
+                                      "records/<case_id>/<record>.json); nothing was opened")
+                found += [(f, child.name) for f in sorted(child.glob("*.json")) if f.is_file()]
+    seen, unique = set(), []
+    for f, case in found:
+        if (key := f.resolve()) not in seen:
+            seen.add(key)
+            unique.append((f, case))
+    if not unique:
+        raise TuningError("--records: no verdict record files")
+    return unique
+
+
+def load_verdict_records(files: list[tuple[Path, str]]) -> list:
+    """Read the files from collect_record_files (after guard_cases) with Sonika's loader; each record's
+    case_id must match its folder."""
+    from opspilot.eval.io import load_records
+
+    records = load_records([f for f, _ in files])
+    for rec, (f, case) in zip(records, files, strict=True):
+        if rec.data.get("case_id") != case:
+            raise TuningError(f"{f}: case_id {rec.data.get('case_id')!r} differs from its folder ({case!r})")
+    return records
+
+
+def _run_file_slot(p: Path):
+    """(case_id, model_key|None, repeat|None) of a run file, from its path alone: a sweep run file
+    (`<sweep>/<model_key>/<case_id>[.rN].json`) or a verifier runs/ file (`<case_id>/<run_id>.json`)."""
+    m = _SWEEP_FILE.match(p.name)
+    if m and _is_sweep_root(p.parent.parent):
+        return m["case"], p.parent.name, int(m["rep"]) if m["rep"] else 1
+    return p.parent.name, None, None
+
+
 def collect_run_files(paths: Iterable[Path | str], case_ids: Iterable[str]):
     """Agent-run files for `case_ids` only, picked by path so no other case's run is opened (V4).
 
     Each path is one of: a sweep folder (manifest.json kind agent_sweep; `judge/` and the side files
     are skipped), one model folder of a sweep, a verifier runs/ folder (`<case_id>/<run_id>.json`), or
-    a run file (read as given). Returns ([(path, case_id|None, model_key|None, repeat|None)], skipped)."""
+    one run file in either layout, whose case is read from its path and checked before it is opened.
+    Returns ([(path, case_id, model_key|None, repeat|None)], skipped)."""
     cases = frozenset(case_ids)
     found, skipped = [], set()
     for raw in paths:
         p = Path(raw)
         if p.is_file():
-            found.append((p, None, None, None))
+            case, model_key, repeat = _run_file_slot(p)
+            if case not in cases:
+                raise TuningError(f"--runs {p}: its case (from the path) has no verdict record being tuned; "
+                                  "not opened")
+            found.append((p, case, model_key, repeat))
         elif not p.is_dir():
             raise TuningError(f"--runs {p}: does not exist")
         elif _is_sweep_root(p):
@@ -316,9 +425,7 @@ def load_agent_runs(paths: Iterable[Path | str], case_ids: Iterable[str]) -> tup
         d = rec.data
         if d.get("record_type") != "agent_run":
             raise TuningError(f"{f}: record_type {d.get('record_type')!r}, expected 'agent_run'")
-        if case is None and d.get("case_id") not in cases:
-            raise TuningError(f"{f}: case {d.get('case_id')!r} has no verdict record being tuned")
-        if case is not None and d.get("case_id") != case:
+        if d.get("case_id") != case:
             raise TuningError(f"{f}: case_id {d.get('case_id')!r} differs from its file name or folder ({case!r})")
         if model_key is not None and d.get("model_key") != model_key:
             raise TuningError(f"{f}: model_key {d.get('model_key')!r} differs from its sweep folder ({model_key!r})")
@@ -353,19 +460,23 @@ def tuned_case_ids(verdict_records) -> list[str]:
 
 def tune(verdict_records, agent_records, labels, valid: Mapping[str, frozenset[str]], sweeps: list[Sweep], *,
          repeats: Iterable[int] | None = (1,), reserved_loader=default_reserved_loader,
+         pilot_loader=default_pilot_loader, g1a_result: Path | str | None = None,
          config_path: Path = CONFIG_PATH) -> TuningReport:
     """Sweep `sweeps` (every combination) over the stored attempt-1 opspilot verdict records, per
-    model_key (and per repeat when `repeats` is None = all repeats; default repeat 1 only).
-    verdict_records / agent_records: Sonika's io.Record lists. labels: io.load_dev_labels(). valid:
-    valid services per case (eval.services.valid_services_by_case)."""
+    verifier_config_sha256 and model_key (and per repeat when `repeats` is None = all repeats; default
+    repeat 1 only). verdict_records / agent_records: Sonika's io.Record lists. labels:
+    io.load_dev_labels(). valid: valid services per case (eval.services.valid_services_by_case).
+    g1a_result: the recorded G1a pilot result, without which pilot cases are refused (D6)."""
     from opspilot.eval.adapters import parse_agent_answers, parse_agent_runs
+    from opspilot.eval.bootstrap import case_groups
     from opspilot.eval.correctness import agent_credit
     from opspilot.router import decide_verdict, load_router_config
 
     recs = validate_verdict_records(verdict_records)
     if not recs:
         raise TuningError(f"no attempt-1 {ARM} verdict records to tune on")
-    guard_cases([r.data["case_id"] for r in recs], reserved_loader)   # before reading anything else about them
+    pilot_hits = guard_cases([r.data["case_id"] for r in recs], reserved_loader, pilot_loader,
+                             g1a_result=g1a_result)   # before reading anything else about them
     keys = [(r.data["case_id"], r.data["diagnosis"]["run_id"]) for r in recs]
     if len(set(keys)) != len(keys):
         raise TuningError("duplicate (case_id, run_id) among the verdict records")
@@ -390,19 +501,26 @@ def tune(verdict_records, agent_records, labels, valid: Mapping[str, frozenset[s
         raise TuningError(f"{len(missing)} case(s) have no label or valid services (e.g. {missing[:3]})")
     correct = {(c, run): agent_credit(answers[run], labels[c], valid[c]).ac1 == 1.0 for _, (c, run) in used}
 
-    def group_of(key) -> tuple:
+    def group_of(rec, key) -> tuple:
         run = runs[key[1]]
-        return (run.model_key,) if wanted is not None else (run.model_key, run.repeat)
+        h = rec.data["versions"]["verifier_config_sha256"]
+        return (h, run.model_key) if wanted is not None else (h, run.model_key, run.repeat)
 
     groups: dict[tuple, list] = {}
     for r, k in used:
-        groups.setdefault(group_of(k), []).append((r, k))
+        groups.setdefault(group_of(r, k), []).append((r, k))
 
     config_path = Path(config_path)
     before, text = _sha(config_path), config_path.read_text(encoding="utf-8")
+    current = config_hash(config_path)
     report = TuningReport([s.name for s in sweeps], len(cases), len(used),
                           None if wanted is None else sorted(wanted),
-                          dict(sorted(Counter(r.data["versions"]["verifier_config_sha256"] for r, _ in used).items())))
+                          dict(sorted(Counter(r.data["versions"]["verifier_config_sha256"] for r, _ in used).items())),
+                          current)
+    pilot_used = sorted(pilot_hits & set(cases))
+    report.pilot = {"cases": len(pilot_used),
+                    "groups": len(set(case_groups(pilot_used, labels)[0].tolist())) if pilot_used else 0,
+                    **(g1a_result_marker(g1a_result) if g1a_result is not None else {"g1a_result": None})}
     combos = list(itertools.product(*[s.values for s in sweeps])) if sweeps else [()]
     with tempfile.TemporaryDirectory(prefix="opspilot-tuning-") as d:
         cfgs = []
@@ -411,11 +529,12 @@ def tune(verdict_records, agent_records, labels, valid: Mapping[str, frozenset[s
             tmp = Path(d) / f"verifier.{i}.toml"
             tmp.write_text(config_with(text, overrides) if overrides else text, encoding="utf-8")
             cfgs.append(({"current config": True} if combo is None else
-                         {f"{s}.{k}": v for (s, k), v in overrides.items()}, load_router_config(tmp)))  # fail-closed parser
+                         {f"{s}.{k}": v for (s, k), v in overrides.items()},
+                         load_router_config(tmp), config_hash(tmp)))  # fail-closed parser; hash as frozen
         for g in sorted(groups):
-            gname = {"model_key": g[0]} if len(g) == 1 else {"model_key": g[0], "repeat": g[1]}
-            for setting, cfg in cfgs:
-                res = SettingResult(gname, setting, 0, 0, 0, 0, 0, 0, 0, 0)
+            gname = {"verifier_config_sha256": g[0], "model_key": g[1], **({"repeat": g[2]} if len(g) == 3 else {})}
+            for setting, cfg, cfg_sha in cfgs:
+                res = SettingResult(gname, setting, cfg_sha, 0, 0, 0, 0, 0, 0, 0, 0)
                 for r, key in groups[g]:
                     v = decide_verdict(r.data["checks"], cfg)
                     ok = correct[key]
@@ -435,7 +554,14 @@ def tune(verdict_records, agent_records, labels, valid: Mapping[str, frozenset[s
             report.notes.append(f"{res.group}: {res.verdict_changes} stored verdict(s) differ from the current "
                                 "config's verdict: those records were made with another router config")
     if len(report.config_hashes) > 1:
-        report.notes.append(f"{len(report.config_hashes)} distinct verifier_config_sha256 values in the input")
+        report.notes.append(f"{len(report.config_hashes)} distinct verifier_config_sha256 values in the input; "
+                            "results are reported per hash, never pooled")
+    if stale := sorted(h for h in report.config_hashes if h != current):
+        report.notes.append(f"{len(stale)} input hash(es) differ from the current config ({current[:12]}…): "
+                            "those records were made with another verifier config")
+    if pilot_used:
+        report.notes.append(f"{report.pilot['cases']} G1a pilot case(s) in {report.pilot['groups']} group(s) tuned on, "
+                            f"allowed by the recorded G1a result {report.pilot['g1a_result']}")
     if wanted is not None and (left := len(recs) - len(used)):
         report.notes.append(f"{left} verdict record(s) for other repeats left out (repeat {sorted(wanted)} only)")
     report.notes.append("attempt-1 verdicts only; retries are not simulated (they need new agent runs)")

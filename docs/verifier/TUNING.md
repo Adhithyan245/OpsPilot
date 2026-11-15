@@ -6,8 +6,10 @@ Tests: `tests/test_tuning.py` (fixtures only). Reviewer: Sonika (it uses her gua
 > **Prototype, dev only.** Task 2.9 tunes thresholds on dev, tracks false rejection, and freezes all
 > parameters at M2. This harness only **reports** results per setting. It never writes
 > `configs/verifier.toml`; choosing and freezing values stays a manual, reviewed step (D5,
-> condition 2). It can't run on real data yet: Sonika's `load_reserved_case_ids()` fails closed until
-> the D4 reserved groups are drawn and their hash is recorded in `configs/eval.toml [reserved]`.
+> condition 2). It runs on real data only when both of Sonika's list loaders succeed:
+> `load_reserved_case_ids()` and `load_pilot_case_ids()` (decision D6, PR #33). Each fails closed
+> (missing file, unset or different hash), and the harness also refuses while `load_pilot_case_ids`
+> isn't on the checkout.
 
 ## What it sweeps (v1)
 
@@ -30,17 +32,44 @@ fail-closed `load_router_config`, so an invalid value is refused. The real file'
 before and after. The first result is always the current config, as a reference; it also counts
 stored verdicts that differ from it (records made with another router config).
 
-## Guards (before anything else is read)
+## Guards (before any file about a case is opened)
 
-1. Every verdict record in `--records` is checked against `verdict_record.v1.json` first, so a
-   malformed record stops the run with exit 2 and names its file (Adhi's PR #26 point 3).
+1. **Case IDs come from paths, not files** (Sonika's PR #26 point 1). `--records` is the records
+   folder as `opspilot.audit.records` writes it (`<case_id>/<run_id>.a<attempt>.<arm>[.<variant>].json`)
+   or record files inside it; each file's case is its folder's name. A file directly under the
+   records folder is refused without being opened. A run file named directly in `--runs` gets its
+   case from its path the same way (see below) and is refused, unopened, if that case isn't tuned.
 2. Every case passes Sonika's `opspilot.eval.io.assert_dev_cases` (`splits/dev.csv`), so no test
    case is read (rule 7.1).
 3. Then Sonika's `opspilot.eval.reserved.load_reserved_case_ids(EvalConfig.load())`. Any reserved
    case is refused, and so is any error from the helper (missing file, hash mismatch, unset hash).
-4. Only after that does the CLI read agent runs, the dev labels (kept for those cases only) and valid
-   services (`opspilot.eval.services.valid_services_by_case`). Agent-run files are picked **by path**
-   for the guarded cases only, so no other case's run file is opened (see below).
+   The refusal gives a count only, never reserved case IDs.
+4. Then `load_pilot_case_ids(EvalConfig.load())`, Sonika's helper for `splits/pilot_cases.json`
+   (D6). See "G1a pilot cases" below.
+5. Only then are the verdict records opened. Each must match its folder (`case_id`) and pass
+   `verdict_record.v1.json`, so a malformed record stops the run with exit 2 and names its file
+   (Adhi's PR #26 point 3). After that come the agent runs, the dev labels (kept for those cases
+   only) and valid services (`opspilot.eval.services.valid_services_by_case`). Agent-run files are
+   picked **by path** for the guarded cases only, so no other case's run file is opened.
+
+`tune()` runs steps 2–4 again on the cases of the records it is given.
+
+## G1a pilot cases (decision D6, Sonika's PR #26 point 2)
+
+The G1a pilot measures how the **prototype** verifier agrees with the BARO filter. If router values
+were tuned on the pilot cases first, the pilot would measure something already fitted to those
+cases. So, as intended under D6:
+
+- `load_pilot_case_ids()` is always called and fails closed. It is looked up by name in
+  `opspilot.eval.reserved`, with the signature on Sonika's PR #33 branch
+  (`load_pilot_case_ids(config, path=None) -> frozenset[str]`). This module doesn't import it at
+  load time, and the harness refuses to run while the helper isn't on the checkout.
+- Any pilot case is **refused** unless `--g1a-result <path>` names the recorded G1a pilot result
+  (Sonika's Gate 1 decision record). Its format isn't fixed, so the harness only checks that it is an
+  existing, non-empty, unsealed file and records its path and SHA-256 in the report.
+- Once allowed, the report gives `pilot.cases` and `pilot.groups` (groups as in Sonika's
+  `opspilot.eval.bootstrap.case_groups`: dataset, system, root-cause service, fault type) and adds a
+  note.
 
 ## Where the agent runs are (`--runs`, Adhi's PR #26 point 1)
 
@@ -52,7 +81,7 @@ the sweep, not under the verifier `runs/` folder. `--runs` takes one or more of:
 | a sweep folder `data/runs/<sweep_id>/` | `manifest.json` (`kind = "agent_sweep"`), `summary.json`, `cost_log.jsonl`, `<model_key>/<case_id>.json` (repeat 1) and `<model_key>/<case_id>.rN.json` (repeat N), `judge/` (skipped) |
 | one sweep model folder `data/runs/<sweep_id>/<model_key>/` | the run files above |
 | the verifier runs folder `data/verifier/runs/` | `<case_id>/<run_id>.json` (retries, and attempt 1 without sharing) |
-| a run file | read as given; its case must be one being tuned |
+| a run file | its case, model and repeat from its path (`<sweep>/<model_key>/<case_id>[.rN].json` or `runs/<case_id>/<run_id>.json`); refused unopened unless that case is being tuned |
 
 Each record must match its path (case from the file or folder name, `model_key` from the sweep
 folder, `repeat` from `.rN`) and be an `agent_run`; anything else is refused. The same file named
@@ -74,13 +103,28 @@ python scripts/tune_provisional.py --records data/verifier/records \
     --sweep router.on_abstain_missing '"not_sure"' '"reject"'
 ```
 
-Results are **per `model_key`, on repeat 1 only** (Adhi's point 2). `--all-repeats` uses every
-repeat and reports per `model_key` and repeat. Each verdict record's `diagnosis.model_id` must match
-its agent run's. The report also lists the distinct `versions.verifier_config_sha256` values seen,
-with record counts (point 4), and notes when there is more than one.
+Results are **per `versions.verifier_config_sha256` and `model_key`, on repeat 1 only** (Adhi's
+point 2; Sonika's point 3). `--all-repeats` uses every repeat and also splits by repeat. Records
+made with different configs are never pooled. Each verdict record's `diagnosis.model_id` must match
+its agent run's.
+
+The report gives `current_config_sha256` (the `config_hash()` of the real `configs/verifier.toml`),
+the distinct input hashes with record counts, and, for each result, `config_sha256`: the hash that
+setting's config would have (what freezing it would record). Notes flag input hashes that differ
+from the current one. The printed table marks the current hash.
 
 It prints one table per group and writes a JSON report to `data/verifier/tuning/<utc>.json` (git-ignored).
-Exit 0 when done, 2 when refused or unable to run. Today it exits 2 on real data (no reserved list).
+Exit 0 when done, 2 when refused or unable to run (including whenever either list loader fails).
+
+## Freezing a value (after tuning; a manual, reviewed step)
+
+The harness never writes `configs/verifier.toml`. To freeze a tuned value, one PR:
+1. edits the value in `configs/verifier.toml` and its D5 row in `docs/DECISIONS.md`, and keeps
+   `scripts/check_provisional_values.py` passing;
+2. runs `python -m opspilot.verifier.fixture_hashes` so the committed fixtures carry the new hash;
+3. archives the new config with `opspilot.audit.config_archive.archive_config` (kept under
+   `data/verifier/configs/<sha256>.toml`), so records made with the earlier config can still be
+   validated through `resolve_verifier_config`.
 
 ## Limits
 

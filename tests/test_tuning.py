@@ -10,10 +10,11 @@ import tomllib
 import pytest
 
 from opspilot.eval import io
+from opspilot.eval.config import EvalConfig
 from opspilot.eval.errors import SealedAccessError
 from opspilot.eval.io import Label, Record
 from opspilot.verifier import tuning
-from opspilot.verifier.record import CONFIG_PATH, PROJECT_ROOT
+from opspilot.verifier.record import CONFIG_PATH, PROJECT_ROOT, config_hash
 from opspilot.verifier.tuning import (
     TuningError,
     config_with,
@@ -85,10 +86,12 @@ RUNS = [_run("c1", "r1", "svc-a"), _run("c2", "r2", "svc-a"), _run("c3", "r3", "
 LABELS = {c: Label(c, "RE2", "TT", "svc-a", "cpu") for c in sorted(DEV)}
 VALID = {c: frozenset({"svc-a", "svc-b"}) for c in sorted(DEV)}
 NONE_RESERVED = frozenset
+NO_PILOT = frozenset
 
 
 def _tune(sweeps, **kw):
     kw.setdefault("reserved_loader", NONE_RESERVED)
+    kw.setdefault("pilot_loader", NO_PILOT)
     return tune(VERDICTS, RUNS, LABELS, VALID, sweeps, **kw)
 
 
@@ -132,10 +135,11 @@ def test_an_invalid_value_is_refused_by_the_real_loader():
 # ---------------------------------------------------------------- guards
 
 
-def test_reserved_case_is_refused():
+def test_reserved_case_is_refused_with_a_count_only():
     s = parse_sweep("router.on_abstain_missing", ['"accept"'], D5, TREE)
-    with pytest.raises(TuningError, match="reserved"):
+    with pytest.raises(TuningError, match="1 case\\(s\\) are in the reserved") as e:
         _tune([s], reserved_loader=lambda: frozenset({"c3"}))
+    assert "c3" not in str(e.value)       # reserved case IDs are never printed (Sonika's point 4)
 
 
 def test_reserved_helper_failure_stops_the_run():
@@ -149,10 +153,88 @@ def test_reserved_helper_failure_stops_the_run():
         _tune([s], reserved_loader=missing)
 
 
-def test_the_real_reserved_helper_fails_closed_today():
-    # With no reserved file and no [reserved] sha in configs/eval.toml, the default loader refuses.
-    with pytest.raises(TuningError, match="load_reserved_case_ids"):
-        guard_cases(["c1"], tuning.default_reserved_loader)
+# The default loaders on explicit temp files (Sonika's point 5): these don't depend on whether the real
+# splits/reserved_remeasure.json or configs/eval.toml [reserved] exist on this checkout.
+
+
+def _list_file(tmp_path, ids, name="reserved.json"):
+    f = tmp_path / name
+    f.write_text(json.dumps(sorted(ids)), encoding="utf-8")
+    return f, hashlib.sha256(f.read_bytes()).hexdigest()
+
+
+def _reserved_loader(path, sha):
+    return lambda: tuning.default_reserved_loader(EvalConfig({"reserved": {"sha256": sha}}, "test.toml"), path)
+
+
+def test_default_reserved_loader_refuses_a_missing_file(tmp_path):
+    with pytest.raises(TuningError, match="load_reserved_case_ids\\(\\) failed.*does not exist"):
+        guard_cases(["c1"], _reserved_loader(tmp_path / "nope.json", "0" * 64), NO_PILOT)
+
+
+def test_default_reserved_loader_refuses_a_hash_mismatch(tmp_path):
+    f, _ = _list_file(tmp_path, {"c3"})
+    with pytest.raises(TuningError, match="load_reserved_case_ids\\(\\) failed.*SHA-256"):
+        guard_cases(["c1"], _reserved_loader(f, "0" * 64), NO_PILOT)
+
+
+def test_default_reserved_loader_reads_a_valid_file(tmp_path):
+    f, sha = _list_file(tmp_path, {"c3"})
+    assert guard_cases(["c1", "c2"], _reserved_loader(f, sha), NO_PILOT) == frozenset()
+    with pytest.raises(TuningError, match="1 case\\(s\\) are in the reserved"):
+        guard_cases(["c1", "c3"], _reserved_loader(f, sha), NO_PILOT)
+
+
+# ---------------------------------------------------------------- G1a pilot cases (Sonika's point 2, D6)
+
+
+def test_pilot_cases_are_refused_until_the_g1a_result_is_recorded():
+    s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
+    with pytest.raises(TuningError, match="2 case\\(s\\) are G1a pilot cases; refusing until the G1a pilot result"):
+        _tune([s], pilot_loader=lambda: frozenset({"c1", "c2", "c-other"}))
+
+
+def test_pilot_cases_are_allowed_and_counted_with_the_recorded_g1a_result(tmp_path):
+    g1a = tmp_path / "gate1_decision.md"
+    g1a.write_text("hand-made stand-in for the recorded G1a result\n", encoding="utf-8")
+    s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
+    rep = _tune([s], pilot_loader=lambda: frozenset({"c1", "c2"}), g1a_result=g1a)
+    assert rep.pilot == {"cases": 2, "groups": 1, "g1a_result": str(g1a),
+                         "g1a_result_sha256": hashlib.sha256(g1a.read_bytes()).hexdigest()}
+    assert any("2 G1a pilot case(s) in 1 group(s)" in n for n in rep.notes)
+    assert _tune([s]).pilot == {"cases": 0, "groups": 0, "g1a_result": None}
+
+
+@pytest.mark.parametrize("make", [lambda p: p / "nope.md", lambda p: (p / "empty.md").touch() or p / "empty.md"])
+def test_the_g1a_marker_must_be_an_existing_non_empty_file(tmp_path, make):
+    with pytest.raises(TuningError, match="--g1a-result"):
+        guard_cases(["c1"], NONE_RESERVED, lambda: frozenset({"c1"}), g1a_result=make(tmp_path))
+
+
+def test_pilot_helper_failure_stops_the_run():
+    def broken():
+        raise RuntimeError("pilot.sha256 is not set")
+    with pytest.raises(TuningError, match="load_pilot_case_ids\\(\\) failed.*pilot.sha256"):
+        guard_cases(["c1"], NONE_RESERVED, broken)
+
+
+def test_default_pilot_loader_fails_closed_without_the_helper(monkeypatch):
+    # Until Sonika's PR #33 is on this checkout there is no load_pilot_case_ids; remove it if present,
+    # so this test checks the missing-helper path on any checkout.
+    from opspilot.eval import reserved
+    monkeypatch.delattr(reserved, "load_pilot_case_ids", raising=False)
+    with pytest.raises(TuningError, match="load_pilot_case_ids\\(\\) failed.*not on this checkout"):
+        guard_cases(["c1"], NONE_RESERVED, tuning.default_pilot_loader)
+
+
+def test_default_pilot_loader_calls_the_helper_with_config_and_path(monkeypatch, tmp_path):
+    from opspilot.eval import reserved
+    seen = []
+    monkeypatch.setattr(reserved, "load_pilot_case_ids",
+                        lambda config, path=None: seen.append((config, path)) or frozenset({"c2"}), raising=False)
+    cfg = EvalConfig({}, "test.toml")
+    assert tuning.default_pilot_loader(cfg, tmp_path / "p.json") == frozenset({"c2"})
+    assert seen == [(cfg, tmp_path / "p.json")]
 
 
 def test_non_dev_case_is_refused_before_the_reserved_check():
@@ -165,7 +247,7 @@ def test_non_dev_case_is_refused_before_the_reserved_check():
 def test_records_without_an_agent_run_are_refused():
     s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
     with pytest.raises(TuningError, match="have no agent run.*sweep folder"):
-        tune(VERDICTS, RUNS[:3], LABELS, VALID, [s], reserved_loader=NONE_RESERVED)
+        tune(VERDICTS, RUNS[:3], LABELS, VALID, [s], reserved_loader=NONE_RESERVED, pilot_loader=NO_PILOT)
 
 
 def test_only_attempt_1_opspilot_records_count():
@@ -173,7 +255,7 @@ def test_only_attempt_1_opspilot_records_count():
              _verdict("c2", "r8", "accept", [_chk("baro_agreement", "pass")], arm="baro_filter"),
              RUNS[0]]   # a run record in the records input is left out, not read as a verdict
     s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
-    rep = tune(VERDICTS + extra, RUNS, LABELS, VALID, [s], reserved_loader=NONE_RESERVED)
+    rep = tune(VERDICTS + extra, RUNS, LABELS, VALID, [s], reserved_loader=NONE_RESERVED, pilot_loader=NO_PILOT)
     assert rep.records == 4
 
 
@@ -215,7 +297,7 @@ def test_two_sweeps_give_every_combination():
 def test_stored_verdicts_from_another_config_are_noted():
     odd = [_verdict("c1", "r1", "reject", VERDICTS[0].data["checks"]), *VERDICTS[1:]]
     s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
-    rep = tune(odd, RUNS, LABELS, VALID, [s], reserved_loader=NONE_RESERVED)
+    rep = tune(odd, RUNS, LABELS, VALID, [s], reserved_loader=NONE_RESERVED, pilot_loader=NO_PILOT)
     assert rep.results[0].verdict_changes == 1 and "another router config" in rep.notes[0]
 
 
@@ -230,26 +312,27 @@ def test_results_are_per_model_key_on_repeat_1_by_default():
     runs = RUNS[:2] + [_run("c3", "r3", "svc-b", "mk-y", "model-y"), _run("c4", "r4", "svc-b", "mk-y", "model-y"),
                        _run("c1", "r1b", "svc-a", repeat=2)]
     s = parse_sweep("router.on_abstain_missing", ['"accept"'], D5, TREE)
-    rep = tune(verdicts, runs, LABELS, VALID, [s], reserved_loader=NONE_RESERVED)
+    rep = tune(verdicts, runs, LABELS, VALID, [s], reserved_loader=NONE_RESERVED, pilot_loader=NO_PILOT)
     assert rep.repeats == [1] and rep.records == 4
-    assert [(r.group, r.n) for r in rep.results] == [({"model_key": "mk-x"}, 2)] * 2 + [({"model_key": "mk-y"}, 2)] * 2
+    gx, gy = {"verifier_config_sha256": HASH_A, "model_key": "mk-x"}, {"verifier_config_sha256": HASH_A, "model_key": "mk-y"}
+    assert [(r.group, r.n) for r in rep.results] == [(gx, 2)] * 2 + [(gy, 2)] * 2
     x_acc, y_acc = rep.results[1], rep.results[3]
     assert (x_acc.accepted, x_acc.accepted_precision) == (2, 1.0)     # c1, c2: both correct
     assert (y_acc.accepted, y_acc.accepted_precision) == (1, 0.0)     # c4 accepted, wrong; c3 rejected
     assert any("other repeats left out" in n for n in rep.notes)
 
-    every = tune(verdicts, runs, LABELS, VALID, [s], repeats=None, reserved_loader=NONE_RESERVED)
+    every = tune(verdicts, runs, LABELS, VALID, [s], repeats=None, reserved_loader=NONE_RESERVED, pilot_loader=NO_PILOT)
     assert every.repeats is None and every.records == 5
-    assert [r.group for r in every.results[::2]] == [{"model_key": "mk-x", "repeat": 1},
-                                                     {"model_key": "mk-x", "repeat": 2},
-                                                     {"model_key": "mk-y", "repeat": 1}]
+    assert [r.group for r in every.results[::2]] == [{"verifier_config_sha256": HASH_A, "model_key": "mk-x", "repeat": 1},
+                                                     {"verifier_config_sha256": HASH_A, "model_key": "mk-x", "repeat": 2},
+                                                     {"verifier_config_sha256": HASH_A, "model_key": "mk-y", "repeat": 1}]
 
 
 def test_a_verdict_whose_run_has_another_model_is_refused():
     runs = [_run("c1", "r1", "svc-a", model_id="model-other"), *RUNS[1:]]
     s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
     with pytest.raises(TuningError, match="differs in case_id, attempt or model_id"):
-        tune(VERDICTS, runs, LABELS, VALID, [s], reserved_loader=NONE_RESERVED)
+        tune(VERDICTS, runs, LABELS, VALID, [s], reserved_loader=NONE_RESERVED, pilot_loader=NO_PILOT)
 
 
 # ---------------------------------------------------------------- malformed records (point 3)
@@ -260,7 +343,7 @@ def test_a_malformed_verdict_record_is_a_tuning_error(drop):
     bad = Record("bad.json", {k: v for k, v in VERDICTS[0].data.items() if k != drop})
     s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
     with pytest.raises(TuningError, match="bad.json: not a valid verdict record"):
-        tune([bad, *VERDICTS[1:]], RUNS, LABELS, VALID, [s], reserved_loader=NONE_RESERVED)
+        tune([bad, *VERDICTS[1:]], RUNS, LABELS, VALID, [s], reserved_loader=NONE_RESERVED, pilot_loader=NO_PILOT)
     with pytest.raises(TuningError, match="bad.json"):
         tuning.tuned_case_ids([bad])
 
@@ -268,13 +351,30 @@ def test_a_malformed_verdict_record_is_a_tuning_error(drop):
 # ---------------------------------------------------------------- config hashes (point 4)
 
 
-def test_distinct_config_hashes_are_reported():
+def test_results_are_grouped_by_config_hash():
     mixed = VERDICTS[:3] + [_verdict("c4", "r4", "not_sure", VERDICTS[3].data["checks"], config_hash=HASH_B)]
     s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
-    rep = tune(mixed, RUNS, LABELS, VALID, [s], reserved_loader=NONE_RESERVED)
+    rep = tune(mixed, RUNS, LABELS, VALID, [s], reserved_loader=NONE_RESERVED, pilot_loader=NO_PILOT)
     assert rep.config_hashes == {HASH_A: 3, HASH_B: 1}
     assert rep.to_dict()["config_hashes"] == {HASH_A: 3, HASH_B: 1}
-    assert any("2 distinct verifier_config_sha256" in n for n in rep.notes)
+    # never pooled: one block of results per hash (current config + 1 setting each)
+    assert [(r.group["verifier_config_sha256"], r.n) for r in rep.results] == [(HASH_A, 3)] * 2 + [(HASH_B, 1)] * 2
+    assert any("2 distinct verifier_config_sha256" in n and "never pooled" in n for n in rep.notes)
+    assert any("2 input hash(es) differ from the current config" in n for n in rep.notes)
+
+
+def test_current_hash_and_each_settings_hash_are_reported():
+    s = parse_sweep("router.on_abstain_missing", ['"not_sure"', '"reject"'], D5, TREE)
+    rep = _tune([s])
+    current = config_hash(CONFIG_PATH)
+    assert rep.current_config_sha256 == current == rep.to_dict()["current_config_sha256"]
+    ref, *swept = rep.results
+    assert ref.config_sha256 == current
+    assert all(len(r.config_sha256) == 64 for r in swept)
+    # a setting equal to the current value gives the current hash; a different value gives another
+    same = [r for r in swept if r.setting["router.on_abstain_missing"] == TREE["router"]["on_abstain_missing"]]
+    other = [r for r in swept if r.setting["router.on_abstain_missing"] != TREE["router"]["on_abstain_missing"]]
+    assert all(r.config_sha256 == current for r in same) and all(r.config_sha256 != current for r in other)
 
 
 # ---------------------------------------------------------------- run layouts (point 1)
@@ -309,8 +409,8 @@ def test_runs_are_read_from_the_real_sweep_layout(tmp_path):
     assert sorted(r.data["run_id"] for r in recs) == ["r1", "r1b", "r2", "r3", "r4"]
     assert notes == ["1 run file(s) for cases not being tuned were not opened"]
     s = parse_sweep("router.on_abstain_missing", ['"accept"'], D5, TREE)
-    rep = tune(VERDICTS, recs, LABELS, VALID, [s], reserved_loader=NONE_RESERVED)
-    assert rep.records == 4 and rep.results[0].group == {"model_key": "mk-x"}
+    rep = tune(VERDICTS, recs, LABELS, VALID, [s], reserved_loader=NONE_RESERVED, pilot_loader=NO_PILOT)
+    assert rep.records == 4 and rep.results[0].group == {"verifier_config_sha256": HASH_A, "model_key": "mk-x"}
 
 
 def test_a_sweep_model_folder_and_the_verifier_runs_folder_combine(tmp_path):
@@ -323,7 +423,7 @@ def test_a_sweep_model_folder_and_the_verifier_runs_folder_combine(tmp_path):
     assert sorted(r.data["run_id"] for r in recs) == ["r1", "r1b", "r2", "r3", "r3-a2", "r4"]
     assert "2 run file(s)" in notes[0]
     s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
-    assert tune(VERDICTS, recs, LABELS, VALID, [s], reserved_loader=NONE_RESERVED).records == 4
+    assert tune(VERDICTS, recs, LABELS, VALID, [s], reserved_loader=NONE_RESERVED, pilot_loader=NO_PILOT).records == 4
 
 
 @pytest.mark.parametrize("make, msg", [
@@ -353,6 +453,63 @@ def test_judge_folder_and_unknown_layouts_are_refused(tmp_path):
         tuning.load_agent_runs([tmp_path / "nope"], DEV)
 
 
+# ---------------------------------------------------------------- records and run files picked by path (Sonika's point 1)
+
+
+def _records_folder(root, verdicts=VERDICTS):
+    """The layout opspilot.audit.records.write_records writes: records/<case_id>/<file>.json."""
+    rec = root / "records"
+    for r in verdicts:
+        _write(rec / r.data["case_id"] / r.source, r.data)
+    return rec
+
+
+def test_record_cases_come_from_folder_names_without_opening_files(tmp_path):
+    rec = _records_folder(tmp_path, VERDICTS[:3])
+    _write(rec / "c4" / "c4.r4.verdict.json", "not json")       # would fail if it were opened
+    files = tuning.collect_record_files([rec])
+    assert sorted({c for _, c in files}) == ["c1", "c2", "c3", "c4"]
+
+
+def test_a_reserved_cases_invalid_record_is_never_opened(tmp_path):
+    rec = _records_folder(tmp_path, VERDICTS[:3])
+    _write(rec / "c4" / "c4.r4.verdict.json", "not json")       # reserved case, not valid JSON
+    files = tuning.collect_record_files([rec])
+    with pytest.raises(TuningError, match="1 case\\(s\\) are in the reserved"):
+        guard_cases({c for _, c in files}, lambda: frozenset({"c4"}), NO_PILOT)
+    # and a single record file is guarded the same way: its case is its folder's name
+    (only,) = tuning.collect_record_files([rec / "c4" / "c4.r4.verdict.json"])
+    assert only[1] == "c4"
+
+
+def test_a_record_must_match_its_folder(tmp_path):
+    rec = tmp_path / "records"
+    _write(rec / "c2" / "x.json", VERDICTS[0].data)              # c1's record in c2's folder
+    with pytest.raises(TuningError, match="differs from its folder"):
+        tuning.load_verdict_records(tuning.collect_record_files([rec]))
+
+
+def test_records_outside_a_case_folder_are_refused(tmp_path):
+    rec = _records_folder(tmp_path)
+    _write(rec / "stray.json", "not json")
+    with pytest.raises(TuningError, match="stray.json is not a case folder.*nothing was opened"):
+        tuning.collect_record_files([rec])
+
+
+def test_a_single_run_file_is_checked_by_path_before_it_is_opened(tmp_path):
+    sweep = _sweep_folder(tmp_path)
+    vruns = tmp_path / "verifier" / "runs"
+    _write(vruns / "c9" / "x.json", "not json")                  # a case not being tuned (e.g. reserved)
+    with pytest.raises(TuningError, match="has no verdict record being tuned; not opened"):
+        tuning.collect_run_files([vruns / "c9" / "x.json"], DEV)
+    with pytest.raises(TuningError, match="not opened"):
+        tuning.collect_run_files([sweep / "mk-x" / "c-untuned.json"], DEV)   # sweep file, invalid JSON
+    files, _ = tuning.collect_run_files([sweep / "mk-x" / "c1.r2.json"], DEV)
+    assert [(c, mk, rp) for _, c, mk, rp in files] == [("c1", "mk-x", 2)]
+    recs, _ = tuning.load_agent_runs([sweep / "mk-x" / "c1.r2.json"], DEV)
+    assert [r.data["run_id"] for r in recs] == ["r1b"]
+
+
 # ---------------------------------------------------------------- CLI
 
 
@@ -367,16 +524,20 @@ def _cli():
 
 
 def _cli_inputs(tmp_path, verdicts=VERDICTS):
-    rec, labels = tmp_path / "rec", tmp_path / "labels.csv"
-    for r in verdicts:
-        _write(rec / r.source, r.data)
+    rec, labels = _records_folder(tmp_path, verdicts), tmp_path / "labels.csv"
     labels.write_text("case_id,dataset,system,root_cause_service,fault_type\n"
                       + "".join(f"{c},RE2,TT,svc-a,cpu\n" for c in sorted(DEV)))
     return rec, _sweep_folder(tmp_path), labels
 
 
-def test_cli_refuses_while_the_reserved_list_is_missing(tmp_path, capsys):
+def _no_reserved_list():
+    from opspilot.eval.errors import ReservedFileError
+    raise ReservedFileError("splits/reserved_remeasure.json does not exist")
+
+
+def test_cli_refuses_when_the_reserved_helper_fails(tmp_path, capsys, monkeypatch):
     mod = _cli()
+    monkeypatch.setattr(mod, "default_reserved_loader", _no_reserved_list)
     rec, sweep, labels = _cli_inputs(tmp_path)
     rc = mod.main(["--records", str(rec), "--runs", str(sweep), "--labels", str(labels),
                    "--sweep", "router.on_abstain_missing", '"accept"', "--out", str(tmp_path / "r.json")])
@@ -384,9 +545,35 @@ def test_cli_refuses_while_the_reserved_list_is_missing(tmp_path, capsys):
     assert not (tmp_path / "r.json").exists()
 
 
-def test_cli_exits_2_on_a_malformed_verdict_record(tmp_path, capsys):
+def test_cli_never_opens_a_reserved_cases_record(tmp_path, capsys, monkeypatch):
     mod = _cli()
-    bad = Record("bad.json", {k: v for k, v in VERDICTS[0].data.items() if k != "case_id"})
+    monkeypatch.setattr(mod, "default_reserved_loader", lambda: frozenset({"c4"}))
+    monkeypatch.setattr(mod, "default_pilot_loader", NO_PILOT)
+    rec, sweep, labels = _cli_inputs(tmp_path, VERDICTS[:3])
+    _write(rec / "c4" / "c4.r4.verdict.json", "not json")
+    rc = mod.main(["--records", str(rec), "--runs", str(sweep), "--labels", str(labels),
+                   "--sweep", "router.on_fail", '"reject"', "--out", str(tmp_path / "r.json")])
+    err = capsys.readouterr().err
+    assert rc == 2 and "1 case(s) are in the reserved" in err
+    assert "not valid JSON" not in err and "c4" not in err
+
+
+def test_cli_refuses_pilot_cases_without_the_g1a_result(tmp_path, capsys, monkeypatch):
+    mod = _cli()
+    monkeypatch.setattr(mod, "default_reserved_loader", NONE_RESERVED)
+    monkeypatch.setattr(mod, "default_pilot_loader", lambda: frozenset({"c1"}))
+    rec, sweep, labels = _cli_inputs(tmp_path)
+    rc = mod.main(["--records", str(rec), "--runs", str(sweep), "--labels", str(labels),
+                   "--sweep", "router.on_fail", '"reject"', "--out", str(tmp_path / "r.json")])
+    assert rc == 2 and "G1a pilot cases" in capsys.readouterr().err
+    assert not (tmp_path / "r.json").exists()
+
+
+def test_cli_exits_2_on_a_malformed_verdict_record(tmp_path, capsys, monkeypatch):
+    mod = _cli()
+    monkeypatch.setattr(mod, "default_reserved_loader", NONE_RESERVED)
+    monkeypatch.setattr(mod, "default_pilot_loader", NO_PILOT)
+    bad = Record("bad.json", {k: v for k, v in VERDICTS[0].data.items() if k != "missing_evidence"})
     rec, sweep, labels = _cli_inputs(tmp_path, [bad, *VERDICTS[1:]])
     rc = mod.main(["--records", str(rec), "--runs", str(sweep), "--labels", str(labels),
                    "--sweep", "router.on_fail", '"reject"', "--out", str(tmp_path / "r.json")])
@@ -397,7 +584,8 @@ def test_cli_exits_2_on_a_malformed_verdict_record(tmp_path, capsys):
 def test_cli_end_to_end_on_the_sweep_layout(tmp_path, capsys, monkeypatch):
     from opspilot.eval import services
     mod = _cli()
-    monkeypatch.setattr(mod, "default_reserved_loader", NONE_RESERVED)   # the real list doesn't exist yet
+    monkeypatch.setattr(mod, "default_reserved_loader", NONE_RESERVED)   # fixtures: c1-c4 aren't real cases
+    monkeypatch.setattr(mod, "default_pilot_loader", NO_PILOT)
     monkeypatch.setattr(services, "valid_services_by_case", lambda cases, config: {c: VALID[c] for c in cases})
     rec, sweep, labels = _cli_inputs(tmp_path)
     out = tmp_path / "r.json"
@@ -408,5 +596,8 @@ def test_cli_end_to_end_on_the_sweep_layout(tmp_path, capsys, monkeypatch):
     assert rc == 0, cap.err
     rep = json.loads(out.read_text())
     assert rep["records"] == 4 and rep["repeats"] == [1] and rep["config_hashes"] == {HASH_A: 4}
-    assert {json.dumps(r["group"]) for r in rep["results"]} == {json.dumps({"model_key": "mk-x"})}
+    assert {json.dumps(r["group"]) for r in rep["results"]} == {
+        json.dumps({"verifier_config_sha256": HASH_A, "model_key": "mk-x"})}
+    assert rep["current_config_sha256"] == config_hash(CONFIG_PATH) and rep["pilot"]["cases"] == 0
     assert "model_key=mk-x" in printed and "verifier_config_sha256 seen: aaaaaaaaaaaa" in printed
+    assert "current verifier_config_sha256: " + config_hash(CONFIG_PATH)[:12] in printed
