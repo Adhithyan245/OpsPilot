@@ -118,7 +118,7 @@ cache_write_per_mtok = 0.0
 # `digest` pins the exact weights: the 64-hex digest that GET /api/tags reports for the tag
 # (`ollama list` shows its first 12 characters). Empty = not pinned yet: every run still records
 # the digest it was served, and once it is filled in, the adapter refuses any other digest.
-# Pin it from the machine that runs the sweep before the first sweep run.
+# Pinned 2026-11-16 from Rohit's roster test runs on #42 (the sweep machine).
 # `num_ctx` (Ollama options.num_ctx) per model; unset = [ollama] num_ctx below. A roster model's own
 # num_ctx always wins over OPSPILOT_OLLAMA_NUM_CTX, which only changes the [ollama] default (frozen
 # settings can't be changed per machine). A run whose prompt Ollama cuts or fills stops as api_error
@@ -132,7 +132,7 @@ key = "gpt-oss-20b"
 provider = "ollama"
 model_id = "gpt-oss:20b"
 num_ctx = 131072
-digest = ""
+digest = "f38aa0c53da5f8c49d08c43a99df24ff53167fe68e24664a7777288e7656fdfe"   # Rohit's Mac, Ollama 0.40.11, roster test on #42 (2026-11-16)
 input_per_mtok = 0.0
 output_per_mtok = 0.0
 cache_read_per_mtok = 0.0
@@ -146,7 +146,7 @@ key = "qwen3-14b"
 provider = "ollama"
 model_id = "qwen3:14b"
 num_ctx = 32768
-digest = ""
+digest = "bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8"   # Rohit's Mac, Ollama 0.40.11, roster test on #42 (2026-11-16)
 input_per_mtok = 0.0
 output_per_mtok = 0.0
 cache_read_per_mtok = 0.0
@@ -160,7 +160,7 @@ key = "qwen3-8b"
 provider = "ollama"
 model_id = "qwen3:8b"
 num_ctx = 32768
-digest = ""
+digest = "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"   # Rohit's Mac, Ollama 0.40.11, roster test on #42 (2026-11-16)
 input_per_mtok = 0.0
 output_per_mtok = 0.0
 cache_read_per_mtok = 0.0

@@ -179,8 +179,9 @@ def test_frozen_roster_is_the_three_ollama_models():
 
 
 def test_roster_entry_num_ctx_is_requested():
-    h = FakeHTTP([reply("x")])
-    s = OllamaSession(config.MODELS["gpt-oss-20b"], "sys", TOOL_SPECS, 100, client=h)
+    spec = config.MODELS["gpt-oss-20b"]
+    h = TagsHTTP([reply("x")], {"gpt-oss:20b": spec.digest})
+    s = OllamaSession(spec, "sys", TOOL_SPECS, 100, client=h)
     s.send(user_text="a")
     assert h.requests[0]["json"]["options"]["num_ctx"] == 131072
     assert h.requests[0]["json"]["model"] == "gpt-oss:20b"
@@ -188,10 +189,10 @@ def test_roster_entry_num_ctx_is_requested():
 
 def test_served_digest_is_recorded(tmp_path):
     spec = config.MODELS["qwen3-8b"]
-    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": "ab" * 32, "other:1b": "cd" * 32})
+    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": spec.digest, "other:1b": "cd" * 32})
     factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
     rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
-    assert rec["status"] == "submitted" and rec["ollama"]["digest"] == "ab" * 32
+    assert rec["status"] == "submitted" and rec["ollama"]["digest"] == spec.digest
     assert rec["roster_frozen"] is True and rec["model_key"] == "qwen3-8b"
 
 
@@ -256,10 +257,22 @@ def test_roster_num_ctx_beats_the_environment_override(monkeypatch):
     monkeypatch.setenv("OPSPILOT_OLLAMA_NUM_CTX", "8192")
     cfg = importlib.reload(config)
     try:
-        h = FakeHTTP([reply("x")])
+        h = TagsHTTP([reply("x")], {"qwen3:8b": cfg.MODELS["qwen3-8b"].digest})
         OllamaSession(cfg.MODELS["qwen3-8b"], "s", TOOL_SPECS, 10, client=h).send(user_text="a")
         assert h.requests[0]["json"]["options"]["num_ctx"] == 32768      # frozen value wins
         assert cfg.OLLAMA["num_ctx"] == 8192                              # the default is overridden
     finally:
         monkeypatch.delenv("OPSPILOT_OLLAMA_NUM_CTX")
         importlib.reload(config)
+
+
+def test_roster_digests_are_pinned():
+    """Pinned from Rohit's roster test on #42; a different download of the tag is refused."""
+    for k in config.FROZEN_KEYS:
+        d = config.MODELS[k].digest
+        assert d and len(d) == 64 and all(c in "0123456789abcdef" for c in d)
+    with pytest.raises(RuntimeError, match="refusing other weights"):
+        OllamaSession(config.MODELS["qwen3-14b"], "s", TOOL_SPECS, 10,
+                      client=TagsHTTP([reply("x")], {"qwen3:14b": "0" * 64})).send(user_text="a")
+    with pytest.raises(RuntimeError):     # a pinned model whose digest can't be read is refused too
+        OllamaSession(config.MODELS["qwen3-14b"], "s", TOOL_SPECS, 10, client=FakeHTTP([reply("x")])).send(user_text="a")
