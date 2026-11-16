@@ -36,7 +36,7 @@ KEY_SOURCES = {
     "failure_modes.seed": "docs/eval/failure_modes.md section 2 (proposal, team sign-off pending)",
     "failure_modes.second_coder_fraction": "docs/eval/failure_modes.md section 4 (proposal, team sign-off pending)",
     "failure_modes.second_coder_min": "docs/eval/failure_modes.md section 4 (proposal, team sign-off pending)",
-    "gate1.tau": "docs/eval/gate1_rules.md section 1 (G1b); proposed as 0.8 on PR #22, [gate1] not on this branch until it merges",
+    "gate1.tau": "docs/eval/gate1_rules.md section 1 (G1b); signed off 2026-11-15 (#22); [gate1] is in configs/eval.toml",
     "chance.seed":"docs/eval/metrics.md section 7 [TBD: team]",
     "coverage.target": "docs/eval/metrics.md section 6 [TBD: team] (plan section 1, [NEEDS])",
     "coverage.match_tolerance": "docs/eval/metrics.md section 6 [TBD: team]",
