@@ -5,6 +5,31 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D8: $0 budget; Stage 1 is an open-weights sweep on local Ollama models (D3 amended)
+
+- **Date:** 2026-11-15
+- **Decided by:** the team, at the team sync (recorded by Sonika). The roster freeze (task 1.3) is Adhi's, dated 2026-11-15.
+- **Decision:**
+  1. **Budget = $0.** This closes the CLAUDE.md §10 open item "API budget".
+  2. **Stage 1 becomes an open-weights sweep** on local Ollama models, instead of frontier models. The plan's
+     frontier sweep is replaced (see [docs/eval/deviations.md](eval/deviations.md), "Frontier sweep replaced by an
+     open-weights sweep").
+  3. **The roster is frozen as of 2026-11-15 (Adhi):** `gpt-oss:20b`, `qwen3:14b` and `qwen3:8b`, each its own
+     roster key. The keys in `configs/agent.toml [roster] frozen_keys` are `gpt-oss-20b`, `qwen3-14b` and
+     `qwen3-8b` (model IDs `gpt-oss:20b`, `qwen3:14b`, `qwen3:8b`). Only these may be used in the sweep and the judge passes.
+  4. **The sweep and judge runs happen on Rohit's Mac.** This amends D3, which put them on Pavani's machine.
+  5. **Next:** Rohit runs test runs on `re2-tt-004`. Adhi then pins each model's digest in
+     `configs/agent.toml` (`digest`, currently empty for all three), and then the 60-case sweep runs.
+- **Why:** there is no API budget (issue #37). Local models cost no API money.
+- **Consequences, not decided here:**
+  - The study's answer applies to open-weights agents, not to frontier models. The report must say so as a limitation.
+  - Every model costs $0, so G1d's cost tie-break and RQ3's cost-precision comparison have no cost signal. Both are
+    **open: to be decided** (proposal, not decided: time per case instead of cost). See
+    [docs/eval/gate1_rules.md](eval/gate1_rules.md).
+  - The Gate 1 rules and success thresholds signed off on 2026-11-15 (#22) apply to this roster.
+
+---
+
 ## D7: Gate 0 met
 
 (D6 is taken by PR #33, the reserved re-measurement groups, which is still open.)
