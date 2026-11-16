@@ -119,14 +119,19 @@ cache_write_per_mtok = 0.0
 # (`ollama list` shows its first 12 characters). Empty = not pinned yet: every run still records
 # the digest it was served, and once it is filled in, the adapter refuses any other digest.
 # Pin it from the machine that runs the sweep before the first sweep run.
-# `num_ctx` (Ollama options.num_ctx) per model; unset = [ollama] num_ctx below.
+# `num_ctx` (Ollama options.num_ctx) per model; unset = [ollama] num_ctx below. A roster model's own
+# num_ctx always wins over OPSPILOT_OLLAMA_NUM_CTX, which only changes the [ollama] default (frozen
+# settings can't be changed per machine). A run whose prompt Ollama cuts or fills stops as api_error
+# with "ContextLimitError" (models.OllamaSession._check_context).
 [[roster.models]]
-# Completed Gate 0 on Rohit's Mac with num_ctx 65536 (run agent-ollama-local-20261113T050848Z-37bd5e;
-# at 16384 it ran out of context: agent-ollama-local-20261112T171835Z-e0a910).
+# Completed Gate 0 on Rohit's Mac with num_ctx 65536 (run agent-ollama-local-20261113T050848Z-37bd5e,
+# peak 44k), but the roster test on #42 filled all 65,536 (agent-gpt-oss-20b-20261116T012411Z-f951fb):
+# the same tool results (Pavani, #42), just broader queries that run. 131072 is the model's 128K
+# context (ollama.com); Rohit measured it on his 24 GB Mac: about 15.6 GB in use, 100% GPU (#42).
 key = "gpt-oss-20b"
 provider = "ollama"
 model_id = "gpt-oss:20b"
-num_ctx = 65536
+num_ctx = 131072
 digest = ""
 input_per_mtok = 0.0
 output_per_mtok = 0.0
@@ -135,11 +140,12 @@ cache_write_per_mtok = 0.0
 
 [[roster.models]]
 # Ran at Gate 0 on Rohit's Mac (num_ctx 16384); its duplicate-candidate submission led to the
-# agent 0.3.2 rejection message. The model's context is 40K (ollama.com); num_ctx is left at the
-# [ollama] default until the smoke test on re2-tt-004 shows whether it needs more.
+# agent 0.3.2 rejection message. Roster test on #42: submitted, peak 13,462 of 16,384, too close
+# to the limit for a 60-case sweep. 32768 fits inside the model's 40K context (ollama.com).
 key = "qwen3-14b"
 provider = "ollama"
 model_id = "qwen3:14b"
+num_ctx = 32768
 digest = ""
 input_per_mtok = 0.0
 output_per_mtok = 0.0
@@ -147,11 +153,13 @@ cache_read_per_mtok = 0.0
 cache_write_per_mtok = 0.0
 
 [[roster.models]]
-# Not run yet. The small, fast model for G1d's "cheapest within delta". qwen3:4b gave invalid
-# service names at Gate 0, so this one must pass the re2-tt-004 smoke test before the sweep.
+# The small, fast model for G1d's "cheapest within delta". Roster test on #42 at 16384: Ollama cut
+# its prompt three times without saying so, and it then invented services and an evidence ID
+# (agent-qwen3-8b-20261116T012917Z-778684). 32768 (Rohit's suggestion) fits inside its 40K context.
 key = "qwen3-8b"
 provider = "ollama"
 model_id = "qwen3:8b"
+num_ctx = 32768
 digest = ""
 input_per_mtok = 0.0
 output_per_mtok = 0.0
@@ -226,7 +234,7 @@ max_tokens = 16000
 # How many times the agent may resubmit a diagnosis that fails schema validation.
 max_submit_attempts = 3
 # Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
-agent_version = "0.4.1"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
+agent_version = "0.4.2"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
                           # retries told to cite only evidence re-fetched in that attempt; path order
                           # and exact signal names spelled out (PR #15/#16 reviews)
                           # 0.3.1: an unknown-service rejection lists the closest and all valid names
@@ -236,6 +244,7 @@ agent_version = "0.4.1"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hi
                           # 0.3.5: diagnosis schema v1.1.0 (anomaly claims need `signal`; issue #23)
                           # 0.4.0: case services = the store's valid_services view minus the D-7 exclusions
                           # 0.4.1: frozen roster (3 Ollama models); per-model num_ctx; served digest recorded
+                          # 0.4.2: a cut or full Ollama context stops the run (ContextLimitError); num_ctx 131072/32768/32768
 
 [tools]
 # Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.

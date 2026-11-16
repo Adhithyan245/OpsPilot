@@ -128,9 +128,19 @@ Ollama models, $0.
 
 | Key | Ollama tag | `num_ctx` |
 |---|---|---|
-| `gpt-oss-20b` | `gpt-oss:20b` | 65536 (what Gate 0 needed) |
-| `qwen3-14b` | `qwen3:14b` | `[ollama]` default (16384) |
-| `qwen3-8b` | `qwen3:8b` | `[ollama]` default (16384) |
+| `gpt-oss-20b` | `gpt-oss:20b` | 131072 (65536 filled up in the roster test on #42) |
+| `qwen3-14b` | `qwen3:14b` | 32768 (peaked at 13,462 of 16,384 on #42) |
+| `qwen3-8b` | `qwen3:8b` | 32768 (Ollama cut its prompt at 16,384 on #42) |
+
+These are fixed in `configs/agent.toml`. `OPSPILOT_OLLAMA_NUM_CTX` does **not** change them; it only
+changes the default for models without their own `num_ctx` (such as `ollama-local`).
+
+Ollama's chat API doesn't report when it cuts a prompt to fit `num_ctx`. The agent works it out
+from each response (prompt size = `prompt_eval_count` + `prompt_eval_cached_count`). If the prompt
+shrinks between requests, or prompt plus output reaches `num_ctx`, the run stops as `api_error`,
+with `error` starting `ContextLimitError`. That's a setup problem to fix before the sweep, not a
+model mistake. Every Ollama run record has `ollama.prompt_tokens` (per request) and
+`ollama.peak_prompt_tokens`.
 
 The sweep refuses any other model key unless `--allow-unfrozen` is given, and that run is then
 marked `roster_frozen: false` in its records and manifest (a smoke test, not a study run).

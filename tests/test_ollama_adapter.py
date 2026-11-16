@@ -83,7 +83,7 @@ def test_tool_calls_and_results_matched_by_name_in_order():
 
 
 def test_usage_cost_and_stop_reasons():
-    s, _ = session([reply("x", p=1234, e=56), reply("cut", reason="length")])
+    s, _ = session([reply("x", p=1234, e=56), reply("cut", reason="length", p=1300)])
     t = s.send(user_text="a")
     assert (t.usage.input_tokens, t.usage.output_tokens, t.stop_reason) == (1234, 56, "end_turn")
     assert call_cost(SPEC, t.usage) == 0.0   # local inference, no API cost
@@ -148,7 +148,7 @@ def test_num_ctx_from_environment_and_recorded(monkeypatch, tmp_path):
         factory = lambda spec, system, tools, max_tokens: OllamaSession(spec, system, tools, max_tokens, client=h)
         rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
         assert h.requests[0]["json"]["options"]["num_ctx"] == 65536
-        assert rec["ollama"] == {"num_ctx": 65536, "think": False, "digest": None}   # what the model could see
+        assert {k: rec["ollama"][k] for k in ("num_ctx", "think", "digest")} == {"num_ctx": 65536, "think": False, "digest": None}
     finally:
         monkeypatch.delenv("OPSPILOT_OLLAMA_NUM_CTX")
         importlib.reload(config)
@@ -174,7 +174,7 @@ def test_frozen_roster_is_the_three_ollama_models():
     for k in config.FROZEN_KEYS:
         s = config.MODELS[k]
         assert s.provider == "ollama" and call_cost(s, Usage(10, 10)) == 0.0
-    assert config.MODELS["gpt-oss-20b"].num_ctx == 65536          # what Gate 0 needed
+    assert [config.MODELS[k].num_ctx for k in config.FROZEN_KEYS] == [131072, 32768, 32768]   # roster test, #42
     assert not config.in_frozen_roster("opus-5.5") and not config.in_frozen_roster("ollama-local")
 
 
@@ -182,7 +182,7 @@ def test_roster_entry_num_ctx_is_requested():
     h = FakeHTTP([reply("x")])
     s = OllamaSession(config.MODELS["gpt-oss-20b"], "sys", TOOL_SPECS, 100, client=h)
     s.send(user_text="a")
-    assert h.requests[0]["json"]["options"]["num_ctx"] == 65536
+    assert h.requests[0]["json"]["options"]["num_ctx"] == 131072
     assert h.requests[0]["json"]["model"] == "gpt-oss:20b"
 
 
@@ -211,3 +211,55 @@ def test_run_record_marks_models_outside_the_frozen_roster(tmp_path):
     factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
     rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
     assert rec["roster_frozen"] is False          # ollama-local smoke test, not a roster model
+
+
+# ---------------------------------------------------------------- cut or full context (roster test, #42)
+def cached_reply(new, cached, out=40, **kw):
+    r = reply(**kw, p=new, e=out)
+    r["prompt_eval_cached_count"] = cached
+    return r
+
+
+def _run(tmp_path, replies, spec=None):
+    h = FakeHTTP(replies)
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    return run_agent(CID, backend=FakeBackend(), spec=spec or SPEC, cost_log=CostLog(tmp_path / "c"),
+                     session_factory=factory)
+
+
+def test_cached_prompt_growth_is_not_a_cut(tmp_path):
+    """Uncached counts can fall while the prompt grows (Gate 0: 2678, 8194, 2495); new + cached is the size."""
+    rec = _run(tmp_path, [cached_reply(2678, 0, calls=[("search_logs", {"query": "e"})]),
+                          cached_reply(8194, 2700, calls=[("search_logs", {"query": "f"})]),
+                          cached_reply(2495, 10900, calls=[("submit_diagnosis", good_diag())])])
+    assert rec["status"] == "submitted"
+    assert rec["ollama"]["prompt_tokens"] == [[2678, 0], [8194, 2700], [2495, 10900]]
+    assert rec["ollama"]["peak_prompt_tokens"] == 13395
+
+
+def test_a_cut_prompt_stops_the_run(tmp_path):
+    """qwen3:8b at 16k on #42: Ollama dropped about 8k tokens without saying so."""
+    rec = _run(tmp_path, [cached_reply(15000, 0, calls=[("search_logs", {"query": "e"})]),
+                          cached_reply(7000, 0, calls=[("submit_diagnosis", good_diag())])])
+    assert rec["status"] == "api_error" and rec["error"].startswith("ContextLimitError")
+    assert "cut the prompt" in rec["error"] and rec["diagnosis"] is None
+
+
+def test_a_full_window_stops_the_run(tmp_path):
+    """gpt-oss:20b at 64k on #42: the prompt reached 65,524 of 65,536."""
+    rec = _run(tmp_path, [cached_reply(16000, 300, out=100, calls=[("search_logs", {"query": "e"})])])
+    assert rec["status"] == "api_error" and "context window is full" in rec["error"]   # 16,400 >= 16,384
+
+
+def test_roster_num_ctx_beats_the_environment_override(monkeypatch):
+    import importlib
+    monkeypatch.setenv("OPSPILOT_OLLAMA_NUM_CTX", "8192")
+    cfg = importlib.reload(config)
+    try:
+        h = FakeHTTP([reply("x")])
+        OllamaSession(cfg.MODELS["qwen3-8b"], "s", TOOL_SPECS, 10, client=h).send(user_text="a")
+        assert h.requests[0]["json"]["options"]["num_ctx"] == 32768      # frozen value wins
+        assert cfg.OLLAMA["num_ctx"] == 8192                              # the default is overridden
+    finally:
+        monkeypatch.delenv("OPSPILOT_OLLAMA_NUM_CTX")
+        importlib.reload(config)

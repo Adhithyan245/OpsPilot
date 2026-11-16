@@ -196,7 +196,10 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
         # Local-model settings that change what the model can see (e.g. a truncated context).
         # num_ctx is what was actually requested; digest is the exact weights served (None if unknown).
         "ollama": ({"num_ctx": getattr(session, "options", {}).get("num_ctx", spec.num_ctx or config.OLLAMA.get("num_ctx")),
-                    "think": config.OLLAMA.get("think"), "digest": getattr(session, "digest", None)}
+                    "think": config.OLLAMA.get("think"), "digest": getattr(session, "digest", None),
+                    # [prompt_eval_count, prompt_eval_cached_count] per request, and the largest prompt.
+                    "prompt_tokens": getattr(session, "prompt_tokens", None),
+                    "peak_prompt_tokens": getattr(session, "peak_prompt_tokens", None)}
                    if spec.provider == "ollama" else None),
         "status": res.status, "diagnosis": diagnosis,
         "rejected_submission": res.submission if res.status == "invalid_submission" else None,
