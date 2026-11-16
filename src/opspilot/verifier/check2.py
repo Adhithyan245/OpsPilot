@@ -15,10 +15,23 @@ abstain  (missing evidence) no anomaly claim with a signal on the root-cause ser
          the window start, and no other one shows an onset.
 
 missing_evidence is kept on every status (Sonika's PR #15 review, points 1 and 4; as check 1).
-Signals with data but no onset ("quiet") are a negative finding, not missing data, so they are
-named only in reason. The agent's claims[].onset_ts is NOT read or verified: the onset is always
-recomputed by the detector (Adhi's point 2). claims[].signal must be an exact metric name
-(agent >= v0.3.0 asks for that; Adhi's point 1).
+Signals with data but no onset ("quiet") are a negative finding, not missing data. They are listed
+in missing_evidence as one item marked "(negative finding)", worded as check 3 words a quiet root
+cause, so failure-mode coding (docs/eval/metrics.md section 12.5) counts them apart from data gaps:
+  fail             "root-cause onset for X (signals [...]) in W: data present, no onset (negative
+                   finding) for [...]"  (every claimed signal is quiet and none is missing: identical
+                   to check 3's item, so the record-level union holds it once)
+  pass             "claimed signal(s) on X besides the onset in S (W): data present, no onset
+                   (negative finding) for [...]"  (no "root-cause " prefix: the root cause did show
+                   an onset, so this is not evidence that it was quiet)
+  abstain          not listed; quiet signals are named in reason only. Some claimed signal lacks
+                   data or has a cut-off onset, so the root cause may well have been anomalous: this
+                   is not M2 evidence (docs/eval/failure_modes.md, "not check 2 abstain with a data
+                   gap"; Sonika's PR #41 review, B1). As check 3, which says "not found" here.
+Routing is unchanged: the router reads missing_evidence only on abstain, and the abstain items are
+exactly as before. Real data gaps keep their wording. The agent's claims[].onset_ts is NOT read or
+verified: the onset is always recomputed by the detector (Adhi's point 2). claims[].signal must be
+an exact metric name (agent >= v0.3.0 asks for that; Adhi's point 1).
 
 Single case per call; dev cases only; read-only. Returns a CheckResult, not a verdict record.
 """
@@ -43,6 +56,9 @@ from .onset import (
 from .record import CONFIG_PATH, CheckResult
 
 _KEYS = ("signals", "signal_type")
+# Marks a quiet signal (data present, no onset) in missing_evidence; Sonika's failure-mode coding
+# (docs/eval/metrics.md section 12.5) looks for "(negative finding)". Same text as check 3.
+_NEGATIVE = "data present, no onset (negative finding)"
 
 
 class Check2ConfigError(ValueError):
@@ -116,9 +132,12 @@ def check2(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Ch
                   + (f"; no onset in {scan.quiet}" if scan.quiet else "")
                   + (f"; missing {scan.missing}" if scan.missing else ""))
         ids = [i for o in [first, *[o for o in scan.onsets if o is not first]] for i in o.evidence_ids]
+        quiet = ([(f"claimed signal(s) on {rc} besides the onset in {first.signal} ({window}): "
+                   f"{_NEGATIVE} for {scan.quiet}")] if scan.quiet else [])
         return CheckResult(check_id="check2", status="pass", reason=reason,
-                           evidence_ids_used=list(dict.fromkeys(ids)), missing_evidence=scan.missing)
+                           evidence_ids_used=list(dict.fromkeys(ids)), missing_evidence=[*quiet, *scan.missing])
     if scan.missing:
+        # A data gap next to the quiet signals: not M2 evidence, so quiet signals stay in reason only (B1).
         return CheckResult(check_id="check2", status="abstain",
                            reason=f"{rc}: no onset in {scan.quiet or 'any signal with data'}, and "
                                   f"{len(scan.missing)} claimed signal(s) lack a usable baseline or data, or "
@@ -127,7 +146,9 @@ def check2(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Ch
     return CheckResult(check_id="check2", status="fail",
                        reason=f"{rc}: no run of {cfg.onset.persistence_points} anomalous points in {window} "
                               f"for claimed signal(s) {scan.quiet}",
-                       evidence_ids_used=scan.baseline_ids, missing_evidence=scan.missing)
+                       evidence_ids_used=scan.baseline_ids,
+                       missing_evidence=[(f"root-cause onset for {rc} (signals {signals}) in {window}: "
+                                         f"{_NEGATIVE} for {scan.quiet}")])
 
 
 def _con(tools):

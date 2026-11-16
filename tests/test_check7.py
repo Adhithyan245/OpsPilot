@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from opspilot.agent.guards import SplitGuardError
+from opspilot.eval.failure_modes import classify_missing
 from opspilot.ingest import config as ingest_config
 from opspilot.verifier.check7 import (
     Check7ConfigError,
@@ -106,9 +107,16 @@ def test_two_families_pass(cfg, ocfg):
     assert r.status == "pass" and "2 families" in r.reason and r.evidence_ids_used
 
 
+NEG = "data present, no onset (negative finding)"
+
+
 def test_one_family_supports_abstains(cfg, ocfg):
+    # quiet families are a negative finding, in one item; metrics supports, so no "root-cause " prefix
     r = check7(_diag(), [_series("metrics", True), _series("spans", False), _series("logs", False)], ALL, WIN, ocfg, cfg)
-    assert r.status == "abstain" and r.missing_evidence == ["an onset in spans for svc", "an onset in logs for svc"]
+    assert r.status == "abstain" and r.missing_evidence == [
+        (f"quiet families ['spans', 'logs'] for svc (signals ['spans', 'logs']) in {WIN}, besides the onset in "
+        f"['metrics']: {NEG} for ['spans', 'logs']")]
+    assert classify_missing(r.missing_evidence[0]) == "negative_other"
 
 
 def test_none_supporting_fails(cfg, ocfg):
@@ -116,7 +124,61 @@ def test_none_supporting_fails(cfg, ocfg):
     assert r.status == "fail"
     # Adhi's PR #18 point 3: the judged baselines are cited even on fail; missing evidence is kept.
     assert r.evidence_ids_used == [f"{CASE}/B/1", f"{CASE}/B/2"]
-    assert r.missing_evidence == ["an onset in metrics for svc", "an onset in spans for svc"]
+    # quiet families, nothing missing: ONE root-cause negative finding, not one per family (Sonika's #41 NB2)
+    assert r.missing_evidence == [
+        (f"root-cause onset for svc in ['metrics', 'spans'] (signals ['metrics', 'spans']) in {WIN}: "
+        f"{NEG} for ['metrics', 'spans']")]
+    assert classify_missing(r.missing_evidence[0]) == "negative"
+
+
+def test_none_supporting_with_a_data_gap_is_not_root_cause_side(cfg, ocfg):
+    # B1: a fail that still lists a data gap (here an unusable baseline in a family the case has no source
+    # for) is not M2 evidence, so no "root-cause " prefix
+    bad = _series("logs", True, baseline=False, problem="baseline row re2-tt-004/B/9 has NULL or non-finite ['mad']")
+    srcs = {"metrics": True, "spans": True, "logs": False}
+    r = check7(_diag(), [_series("metrics", False), _series("spans", False), bad], srcs, WIN, ocfg, cfg)
+    assert r.status == "fail"
+    assert [classify_missing(m) for m in r.missing_evidence] == ["gap", "negative_other"]
+
+
+def test_none_supporting_as_abstain_is_not_root_cause_side(cfg, ocfg):
+    # the root-cause prefix is for a fail only; [check7] none_supporting = "abstain" gets the plain wording
+    r = check7(_diag(), [_series("metrics", False), _series("spans", False)], ALL, WIN, ocfg,
+               dataclasses.replace(cfg, none_supporting="abstain"))
+    assert r.status == "abstain" and [classify_missing(m) for m in r.missing_evidence] == ["negative_other"]
+
+
+def test_pass_lists_a_quiet_third_family(cfg, ocfg):
+    r = check7(_diag(), [_series("metrics", True), _series("spans", True), _series("logs", False)], ALL, WIN, ocfg, cfg)
+    assert r.status == "pass" and r.missing_evidence == [
+        (f"quiet families ['logs'] for svc (signals ['logs']) in {WIN}, besides the onset in ['metrics', 'spans']: "
+        f"{NEG} for ['logs']")]
+
+
+def test_one_supporting_keeps_the_gap_wording_for_an_unjudgeable_family(cfg, ocfg):
+    r = check7(_diag(), [_series("metrics", True), _series("spans", False, cut_off=True), _series("logs", False)],
+               ALL, WIN, ocfg, cfg)
+    assert r.status == "abstain"
+    assert "an onset in spans for svc" in r.missing_evidence                         # cut off: a data gap
+    assert any(m.startswith("quiet families ['logs'] for svc") and NEG in m for m in r.missing_evidence)   # quiet
+
+
+def test_unsure_family_stays_a_gap_and_quiet_one_is_negative(cfg, ocfg):
+    # B1 (Sonika's #41 review): nothing supports, but spans is cut off, so the root cause may well have been
+    # anomalous. The quiet family is still a negative finding, but not root-cause side (not M2 evidence).
+    r = check7(_diag(), [_series("metrics", False), _series("spans", False, cut_off=True)], ALL, WIN, ocfg, cfg)
+    assert r.status == "abstain"
+    assert f"quiet families ['metrics'] for svc (signals ['metrics']) in {WIN}: {NEG} for ['metrics']" in r.missing_evidence
+    assert "an onset in spans for svc" in r.missing_evidence
+    assert not any(NEG in m for m in r.missing_evidence if "spans" in m)
+    assert "negative" not in [classify_missing(m) for m in r.missing_evidence]
+
+
+def test_too_few_families_lists_no_negative_finding(cfg, ocfg):
+    # an item here could turn a neutral abstain (no missing evidence) into not_sure: routing must not change
+    srcs = {"metrics": True, "spans": False, "logs": False}
+    r = check7(_diag(), [_series("metrics", False)], srcs, WIN, ocfg, cfg)
+    assert r.status == "abstain" and r.missing_evidence == []
 
 
 def test_only_one_family_exists_is_not_applicable(cfg, ocfg):

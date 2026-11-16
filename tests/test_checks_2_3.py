@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from opspilot.eval.failure_modes import classify_missing
 from opspilot.verifier.check2 import (
     Check2ConfigError,
     check2,
@@ -91,10 +92,32 @@ def test_check2_pass():
     assert r.evidence_ids_used[0] == "x-001/B/1" and len(r.evidence_ids_used) == 6
 
 
-def test_check2_fail_names_no_quiet_signal_as_missing():
-    # quiet = data present, no onset: a negative finding, named in reason only (Sonika's point 1)
+NEG = "data present, no onset (negative finding)"
+
+
+def test_check2_fail_lists_quiet_signals_as_a_negative_finding():
+    # quiet = data present, no onset: a negative finding, not a data gap. Worded as check 3 words a quiet
+    # root cause, so failure-mode coding (metrics.md 12.5) counts it as a root-cause negative finding.
     r = check2(_hand(), {"sig1": QUIET}, WIN, C2)
-    assert r.status == "fail" and r.missing_evidence == [] and "sig1" in r.reason
+    assert r.status == "fail" and "sig1" in r.reason
+    assert r.missing_evidence == [f"root-cause onset for svc-a (signals ['sig1']) in {WIN}: {NEG} for ['sig1']"]
+
+
+def test_check2_quiet_item_is_identical_to_check3s():
+    # same text, so the record-level union (VERDICT_RECORD.md) holds it once, not twice
+    c2 = check2(_hand(), {"sig1": QUIET}, WIN, C2)
+    c3 = check3(_hand(), {"sig1": QUIET}, "svc-b", _sym(10), WIN, C3)
+    assert c2.missing_evidence[0] == c3.missing_evidence[0]
+
+
+def test_check2_pass_lists_quiet_signals_without_the_root_cause_prefix():
+    # the root cause has an onset in sig1, so quiet sig2 is a negative finding but not evidence that
+    # the root cause was quiet: no "root-cause " prefix (failure_modes.classify_missing -> negative_other)
+    quiet2 = SignalData(b(signal="sig2"), tuple(pts([10] * 10)))
+    r = check2(_hand(signals=("sig1", "sig2")), {"sig1": HOT, "sig2": quiet2}, WIN, C2)
+    assert r.status == "pass"
+    assert r.missing_evidence == [f"claimed signal(s) on svc-a besides the onset in sig1 ({WIN}): {NEG} for ['sig2']"]
+    assert not r.missing_evidence[0].startswith("root-cause ")
 
 
 def test_check2_abstains_on_a_cut_off_onset():
@@ -126,8 +149,25 @@ def test_check2_abstain_without_anomaly_claim():
 
 
 def test_check2_abstain_when_a_claimed_signal_has_no_data_and_others_are_quiet():
+    # B1 (Sonika's #41 review): sig2 has no data, so the root cause may well have been anomalous. The quiet
+    # signal is named in reason only, never as a root-cause negative finding next to a data gap (not M2).
     r = check2(_hand(signals=("sig1", "sig2")), {"sig1": QUIET}, WIN, C2)
-    assert r.status == "abstain" and r.missing_evidence == ["metric baseline for svc-a sig2"]
+    assert r.status == "abstain" and "sig1" in r.reason
+    assert r.missing_evidence == ["metric baseline for svc-a sig2"]
+    assert [classify_missing(m) for m in r.missing_evidence] == ["gap"]
+
+
+def test_check2_abstain_with_a_cut_off_and_a_quiet_signal_lists_no_negative_finding():
+    r = check2(_hand(signals=("sig1", "sig2")), {"sig1": CUT, "sig2": SignalData(b(signal="sig2"), tuple(pts([10] * 10)))},
+               WIN, C2)
+    assert r.status == "abstain" and "sig2" in r.reason
+    assert all(classify_missing(m) == "gap" for m in r.missing_evidence)
+
+
+def test_check2_data_gaps_carry_no_negative_mark():
+    cut = check2(_hand(), {"sig1": CUT}, WIN, C2)
+    gap = check2(_hand(signals=("sig2", "sig1")), {"sig1": HOT}, WIN, C2)
+    assert all("(negative finding)" not in m for m in [*cut.missing_evidence, *gap.missing_evidence])
 
 
 def test_check2_pass_even_if_another_claimed_signal_is_missing():
