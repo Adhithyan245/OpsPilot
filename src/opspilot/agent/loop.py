@@ -30,7 +30,7 @@ from opspilot.tools.interface import (
 
 from . import config, prompts
 from .config import Caps, ModelSpec
-from .cost import CostLog
+from .cost import CostLog, budget_reached
 from .diagnosis import (
     SCHEMA_VERSION,
     cited_evidence_ids,
@@ -92,7 +92,7 @@ def tool_loop(*, session: ModelSession, tools: CaseTools, submit_name: str,
                             request_id=turn.request_id, latency_s=turn.latency_s, served_model=turn.model)
         res.cost_usd = None if (c is None or res.cost_usd is None) else round(res.cost_usd + c, 6)
         pending_text, pending_results = None, []
-        if max_cost_usd is not None and (res.cost_usd is None or res.cost_usd >= max_cost_usd):
+        if max_cost_usd is not None and (res.cost_usd is None or budget_reached(res.cost_usd, max_cost_usd)):
             res.status = "cost_limit"
             break
 

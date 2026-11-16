@@ -414,6 +414,22 @@ def test_manifest_roster_frozen_only_when_every_model_is_in_the_roster(tmp_path,
         assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["roster_frozen"] is expect
 
 
+def test_zero_budget_runs_free_models_and_stops_paid_ones(tmp_path, monkeypatch):
+    """--max-cost-usd 0 (the $0 open-weights sweep): 0 >= 0 must not stop a free local run."""
+    from opspilot.agent.cost import budget_reached
+    assert not budget_reached(0.0, 0.0) and budget_reached(0.000001, 0.0)
+    assert budget_reached(1.0, 1.0) and not budget_reached(0.5, 1.0)        # paid budgets unchanged
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
+    fac = lambda spec, system, tools, max_tokens: ScriptedSession(spec, [turn([("submit_diagnosis", good_diag())])])
+    free = run_sweep(case_ids=[CID], model_keys=["qwen3-8b"], out_dir=tmp_path / "free", max_cost_usd=0.0,
+                     backend_factory=lambda rid: FakeBackend(), session_factory=fac, log=lambda m: None)
+    assert free["status_counts"] == {"submitted": 1} and free["stopped"] is None
+    paid = run_sweep(case_ids=[CID], model_keys=["opus-5.5"], out_dir=tmp_path / "paid", max_cost_usd=0.0,
+                     allow_unfrozen=True, backend_factory=lambda rid: FakeBackend(), session_factory=fac,
+                     log=lambda m: None)
+    assert paid["stopped"] and "budget reached" in paid["stopped"] and paid["status_counts"] == {}
+
+
 def test_default_sweep_cases_are_dev_only():
     dev = set(read_case_ids(config.SPLITS_DIR / "dev.csv"))
     sweep = read_case_ids(config.SPLITS_DIR / "dev_sweep60.csv")

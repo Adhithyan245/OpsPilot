@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import config
-from .cost import CostLog
+from .cost import CostLog, budget_reached
 from .guards import SplitGuardError, StoreVersionError, assert_dev_cases
 from .loop import new_run_id, run_agent, save_record
 
@@ -126,7 +126,7 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
                 path = out_dir / spec.key / (f"{cid}.json" if rep == 1 else f"{cid}.r{rep}.json")
                 if path.exists():
                     continue
-                if spent >= max_cost_usd:
+                if budget_reached(spent, max_cost_usd):
                     stopped = f"budget reached: ${spent:.4f} >= ${max_cost_usd:.4f}"
                     break
                 rid = new_run_id(f"agent-{spec.key}")
@@ -188,7 +188,7 @@ def run_judges(*, sweep_dir: Path, judge_keys: list[str], max_cost_usd: float,
             path = sweep_dir / "judge" / spec.key / f"{d['produced_by']['run_id']}.json"
             if path.exists():
                 continue
-            if spent >= max_cost_usd:
+            if budget_reached(spent, max_cost_usd):
                 stopped = f"budget reached: ${spent:.4f} >= ${max_cost_usd:.4f}"
                 break
             rid = new_run_id(f"judge-{spec.key}")

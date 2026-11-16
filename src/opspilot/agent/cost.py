@@ -16,6 +16,13 @@ from .config import ModelSpec
 from .models import Usage
 
 
+def budget_reached(spent: float, cap: float) -> bool:
+    """True once spending has used up the budget. A $0 budget (the open-weights sweep, issue #37)
+    allows free local calls and stops at the first call that costs anything: with `spent >= cap`
+    alone, 0 >= 0 would stop a $0 run before its first case."""
+    return spent > cap or (cap > 0 and spent >= cap)
+
+
 def call_cost(spec: ModelSpec, u: Usage) -> float | None:
     """USD cost of one request, or None if any needed price is missing.
 
