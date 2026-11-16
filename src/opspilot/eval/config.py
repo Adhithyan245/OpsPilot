@@ -80,6 +80,14 @@ class EvalConfig:
                                    "guess a value; set it in the config once the team has decided.")
         return node
 
+    def get(self, key: str) -> Any:
+        """The value at a dotted key, or None if it is unset (or still a `[TBD` placeholder). For optional
+        keys only; a value the harness needs goes through `require`."""
+        try:
+            return self.require(key)
+        except ConfigUnsetError:
+            return None
+
     def store_schema_version(self) -> str:
         v = self.require("store.schema_version")
         if not isinstance(v, str) or not v:
