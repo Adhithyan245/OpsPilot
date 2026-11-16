@@ -23,7 +23,7 @@ from . import config, prompts
 from .config import Caps, ModelSpec
 from .cost import CostLog
 from .guards import assert_dev_cases, assert_store_version
-from .loop import SessionFactory, new_run_id, tool_loop
+from .loop import SessionFactory, new_run_id, ollama_block, tool_loop
 from .models import open_session
 
 VERDICT_SCHEMA_PATH = config.SCHEMAS_DIR / "judge_verdict.v1.json"
@@ -71,6 +71,8 @@ def run_judge(diagnosis: dict, *, backend: Any, spec: ModelSpec, run_id: str | N
         "judged_run_id": produced.get("run_id"), "judged_model_id": produced.get("model_id"),
         "judge_model_key": spec.key, "judge_model_id": spec.model_id, "provider": spec.provider,
         "served_models": res.served_models, "effort": spec.effort,
+        "roster_frozen": config.in_frozen_roster(spec.key),
+        "ollama": ollama_block(session, spec),
         "judge_version": config.JUDGE_VERSION, "interface_version": INTERFACE_VERSION,
         "store_schema_version": alert.get("case", {}).get("schema_version"),
         "status": res.status, "verdict": res.submission if res.status == "submitted" else None,

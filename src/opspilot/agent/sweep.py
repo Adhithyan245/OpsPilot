@@ -3,6 +3,7 @@
     python -m opspilot.agent sweep  --models gpt-oss-20b qwen3-14b qwen3-8b --max-cost-usd 0
     python -m opspilot.agent judge  --sweep-dir data/runs/<sweep_id> --judge-models gpt-oss-20b --max-cost-usd 0
     python -m opspilot.agent costs
+    python -m opspilot.agent latency --sweep-dir data/runs/<sweep_id>
 
 Guards (each maps to a team rule):
 - Only cases listed in splits/dev.csv may run (allowlist, fail closed; rule 7.1). Held-out runs
@@ -160,6 +161,56 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
     return summary
 
 
+def latency_table(sweep_dir: Path, repeat: int = 1) -> dict:
+    """Wall-clock time per saved run, per model_key (agent runs) and per judge model (judge runs).
+
+    Cost and latency analysis for RQ3 (Adhi, TEAM_PLAN). Under D8 every roster model costs $0, so
+    time is the only resource signal; using it in G1d or RQ3 is still open (gate1_rules.md, D8), so
+    this only REPORTS it. `latency_s` is each saved run record's wall-clock time (loop.py), so runs
+    cut off by the budget (not saved) are not counted. Only `repeat` (default 1) is used for agent
+    runs. Times are comparable across models only if they ran on the same machine under the same load.
+    """
+    import statistics
+
+    def stats(times: list[float]) -> dict:
+        return {"runs": len(times), "total_s": round(sum(times), 3),
+                "mean_s": round(statistics.fmean(times), 3) if times else None,
+                "median_s": round(statistics.median(times), 3) if times else None,
+                "max_s": round(max(times), 3) if times else None}
+
+    agent: dict[str, dict] = {}
+    for p in sorted(sweep_dir.glob("*/*.json")):
+        if p.parent.name == "judge":
+            continue
+        rec = json.loads(p.read_text(encoding="utf-8"))
+        if rec.get("record_type") != "agent_run" or rec.get("repeat", 1) != repeat:
+            continue
+        a = agent.setdefault(rec["model_key"], {"times": [], "status_counts": {}, "submitted_times": []})
+        a["times"].append(float(rec.get("latency_s") or 0.0))
+        a["status_counts"][rec["status"]] = a["status_counts"].get(rec["status"], 0) + 1
+        if rec["status"] == "submitted":
+            a["submitted_times"].append(float(rec.get("latency_s") or 0.0))
+    judge: dict[str, list[float]] = {}
+    for p in sorted((sweep_dir / "judge").glob("*/*.json")):
+        rec = json.loads(p.read_text(encoding="utf-8"))
+        if rec.get("record_type") == "judge_run":
+            judge.setdefault(rec["judge_model_key"], []).append(float(rec.get("latency_s") or 0.0))
+    out = {"sweep_dir": str(sweep_dir), "repeat": repeat, "agent": {}, "judge": {}}
+    for k, a in sorted(agent.items()):
+        out["agent"][k] = stats(a["times"]) | {
+            "status_counts": a["status_counts"],
+            # time per submitted diagnosis = all saved runs' time / number submitted (time spent on
+            # runs that did not submit still counts, as cost would)
+            "seconds_per_submitted": round(sum(a["times"]) / len(a["submitted_times"]), 3)
+            if a["submitted_times"] else None}
+    for k, t in sorted(judge.items()):
+        out["judge"][k] = stats(t)
+    out["note"] = ("Wall-clock seconds from saved run records (latency_s). Comparable across models only "
+                   "if they ran on the same machine under the same load. Whether time replaces cost in "
+                   "G1d or RQ3 is open (D8, docs/eval/gate1_rules.md).")
+    return out
+
+
 def load_diagnoses(sweep_dir: Path, model_key: str | None = None) -> list[dict]:
     """Stored first-pass diagnoses (task 2.6: every arm verifies the same ones)."""
     out = []
@@ -233,6 +284,10 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("costs", help="Cost totals (rule 7.3)")
     c.add_argument("--log", default=None, help="cost_log.jsonl (default: all under data/runs)")
 
+    lt = sub.add_parser("latency", help="Wall-clock time per run and per model (RQ3 analysis; D8)")
+    lt.add_argument("--sweep-dir", required=True)
+    lt.add_argument("--repeat", type=int, default=1)
+
     a = ap.parse_args(argv)
     try:
         if a.cmd == "sweep":
@@ -248,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "judge":
             print(json.dumps(run_judges(sweep_dir=Path(a.sweep_dir), judge_keys=a.judge_models,
                                         max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen), indent=2))
+        elif a.cmd == "latency":
+            print(json.dumps(latency_table(Path(a.sweep_dir), repeat=a.repeat), indent=2))
         elif a.cmd == "costs":
             logs = [Path(a.log)] if a.log else sorted(config.RUNS_DIR.rglob("cost_log.jsonl"))
             print(json.dumps({str(p): CostLog(p).summary() for p in logs}, indent=2))

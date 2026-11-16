@@ -32,8 +32,6 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ## D7: Gate 0 met
 
-(D6 is taken by PR #33, the reserved re-measurement groups, which is still open.)
-
 - **Date:** 2026-11-14
 - **Decided by:** Adhi (proposed on issue #23, 2026-11-13), Pavani, Rohit and Sonika (agreed on
   issue #23).

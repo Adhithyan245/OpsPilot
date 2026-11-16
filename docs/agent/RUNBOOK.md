@@ -178,6 +178,17 @@ python -m opspilot.agent sweep --models gpt-oss-20b qwen3-14b qwen3-8b --max-cos
 If it stops partway (budget or an interruption), run the same command with `--out data/runs/<sweep_id>`
 to resume. Finished cases are skipped.
 
+After the sweep, wall-clock time per model (RQ3 analysis; every roster model costs $0 under D8):
+
+```bash
+python -m opspilot.agent latency --sweep-dir data/runs/<sweep_id>
+```
+
+It reads the saved run records only (repeat 1 by default) and reports runs, total, mean, median and
+max seconds per model, time per submitted diagnosis, and the judge runs. Times are only comparable
+across models that ran on the same machine under the same load. Whether time replaces cost in G1d
+or RQ3 is still open (D8).
+
 ### Reserved re-measurement cases inside the sweep
 
 Seven cases in `splits/dev_sweep60.csv` belong to reserved re-measurement groups (D4 in

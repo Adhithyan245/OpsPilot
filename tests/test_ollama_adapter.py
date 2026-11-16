@@ -276,3 +276,41 @@ def test_roster_digests_are_pinned():
                       client=TagsHTTP([reply("x")], {"qwen3:14b": "0" * 64})).send(user_text="a")
     with pytest.raises(RuntimeError):     # a pinned model whose digest can't be read is refused too
         OllamaSession(config.MODELS["qwen3-14b"], "s", TOOL_SPECS, 10, client=FakeHTTP([reply("x")])).send(user_text="a")
+
+
+# ---------------------------------------------------------------- judge records and latency (pending work)
+def test_ollama_judge_record_has_version_and_context(tmp_path):
+    """Rule 7.6: a local judge run records the weights it was served, like an agent run."""
+    from opspilot.agent.judge import run_judge
+    spec = config.MODELS["qwen3-14b"]
+    h = TagsHTTP([reply(calls=[("submit_verdict", {"verdict": "reject", "confidence": 0.7, "reasons": ["x"]})])],
+                 {"qwen3:14b": spec.digest})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    d = good_diag()
+    d["produced_by"] = {"model_id": "gpt-oss:20b", "run_id": "agent-x", "attempt": 1}
+    rec = run_judge(d, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted" and rec["roster_frozen"] is True
+    assert rec["ollama"]["digest"] == spec.digest and rec["ollama"]["num_ctx"] == 32768
+    assert rec["ollama"]["prompt_tokens"] == [[500, 0]]
+
+
+def test_latency_table_reports_time_per_model(tmp_path):
+    import json as _json
+
+    from opspilot.agent.sweep import latency_table
+
+    def write(path, rec):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_json.dumps(rec), encoding="utf-8")
+    base = {"record_type": "agent_run", "model_key": "qwen3-8b", "repeat": 1}
+    write(tmp_path / "qwen3-8b" / "a.json", base | {"status": "submitted", "latency_s": 100.0})
+    write(tmp_path / "qwen3-8b" / "b.json", base | {"status": "invalid_submission", "latency_s": 300.0})
+    write(tmp_path / "qwen3-8b" / "a.r2.json", base | {"repeat": 2, "status": "submitted", "latency_s": 999.0})
+    write(tmp_path / "judge" / "gpt-oss-20b" / "j.json",
+          {"record_type": "judge_run", "judge_model_key": "gpt-oss-20b", "latency_s": 50.0})
+    (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")
+    t = latency_table(tmp_path)
+    a = t["agent"]["qwen3-8b"]
+    assert (a["runs"], a["total_s"], a["median_s"], a["max_s"]) == (2, 400.0, 200.0, 300.0)   # repeat 2 left out
+    assert a["seconds_per_submitted"] == 400.0 and a["status_counts"] == {"submitted": 1, "invalid_submission": 1}
+    assert t["judge"]["gpt-oss-20b"]["runs"] == 1 and "open" in t["note"]
