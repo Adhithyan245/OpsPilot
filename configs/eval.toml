@@ -61,6 +61,23 @@ min_cases = 30
 # load_pilot_case_ids refuses the file if its hash differs.
 sha256 = "807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce"
 
+[failure_modes]
+# Failure-mode coding of wrong sweep runs (task 1.8, rule G1c; docs/eval/failure_modes.md section 2).
+# Proposals, team sign-off pending (Sonika, 2026-11-13): code every eligible run if there are at most
+# census_max of them; otherwise code a seeded sample of sample_size runs, stratified by model_key.
+# The plan says "sample of wrong runs" and gives no size.
+census_max = 60
+sample_size = 60
+
+# Fixed before the number of wrong runs is known; the value is arbitrary; proposal pending sign-off.
+# Used to draw the sample (only when there are more than census_max eligible runs) and the second coder's subset.
+seed = 20261116
+
+# The second coder's subset (docs/eval/failure_modes.md section 4). Proposal pending sign-off (Sonika, 2026-11-13):
+# a quarter of the coded runs (rounded up), but at least second_coder_min, and never more than were coded.
+second_coder_fraction = 0.25
+second_coder_min = 15
+
 # Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:
 #
 # [bootstrap]

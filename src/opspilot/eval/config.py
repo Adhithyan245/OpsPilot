@@ -31,7 +31,13 @@ KEY_SOURCES = {
     "pilot.seed": "docs/DECISIONS.md D6; PR #22 (scripts/draw_reserved_groups.py)",
     "pilot.min_cases": "docs/eval/gate1_rules.md G1a (the 30-case BARO-agreement pilot, plan task 1.7)",
     "pilot.sha256": "docs/DECISIONS.md D6 (set: hash of splits/pilot_cases.json)",
-    "chance.seed": "docs/eval/metrics.md section 7 [TBD: team]",
+    "failure_modes.census_max": "docs/eval/failure_modes.md section 2 (proposal, team sign-off pending)",
+    "failure_modes.sample_size": "docs/eval/failure_modes.md section 2 (proposal, team sign-off pending)",
+    "failure_modes.seed": "docs/eval/failure_modes.md section 2 (proposal, team sign-off pending)",
+    "failure_modes.second_coder_fraction": "docs/eval/failure_modes.md section 4 (proposal, team sign-off pending)",
+    "failure_modes.second_coder_min": "docs/eval/failure_modes.md section 4 (proposal, team sign-off pending)",
+    "gate1.tau": "docs/eval/gate1_rules.md section 1 (G1b); proposed as 0.8 on PR #22, [gate1] not on this branch until it merges",
+    "chance.seed":"docs/eval/metrics.md section 7 [TBD: team]",
     "coverage.target": "docs/eval/metrics.md section 6 [TBD: team] (plan section 1, [NEEDS])",
     "coverage.match_tolerance": "docs/eval/metrics.md section 6 [TBD: team]",
 }
@@ -156,6 +162,14 @@ class EvalConfig:
         if isinstance(v, bool) or not isinstance(v, int) or v < 1:
             raise ConfigError(f"{self.source}: pilot.min_cases must be an integer >= 1, got {v!r}.")
         return v
+
+    def gate1_tau(self) -> float:
+        """tau for 'wrong but confident' (confidence >= tau): the one `gate1.tau` shared by G1b and the G1c tie-break.
+        Unset until PR #22 (which adds [gate1]) merges and the team signs it off."""
+        v = self.require("gate1.tau")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1:
+            raise ConfigError(f"{self.source}: gate1.tau must be a number in [0, 1], got {v!r}.")
+        return float(v)
 
     def chance_seed(self) -> int:
         v = self.require("chance.seed")

@@ -1,0 +1,488 @@
+"""Failure-mode coding of wrong sweep runs (task 1.8, rule G1c). Codebook: docs/eval/failure_modes.md.
+
+Owner: Sonika. Dev data only; nothing here reads splits/test* or data/sealed/ (every read goes through the
+harness guards), and the D6 reserved cases are skipped before their records are read.
+
+Stage 1 (this module): the mode table, which runs are eligible, which of them are coded (census or seeded
+sample), and the coding sheet. The sheet holds only what the coder may see while coding. Everything computed
+from the records (check statuses, unseen citations, ...) goes to a separate auto file and is merged in by
+`reveal` only for rows whose manual coding has been saved.
+
+Console output of the script built on this is counts only; error messages are redacted of reserved case IDs.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Mapping
+
+from . import adapters as ad
+from .config import EvalConfig
+from .correctness import agent_credit
+from .errors import ConfigError, HarnessError, RecordError
+from .guards import assert_not_sealed, open_text
+from .io import Label, Record
+
+CODEBOOK_VERSION = "1"
+
+# ---------------------------------------------------------------------------------------------
+# The modes (docs/eval/failure_modes.md section 1). `check` is the check that could catch the mode by
+# design; `also` are checks that could catch it in part. Mode -> check mapping: Sonika's draft, Rohit to
+# confirm before any coded run is counted (gate1_rules.md G1c).
+# ---------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Mode:
+    code: str
+    name: str
+    check: str | None            # primary check, or None: no check is expected to catch it
+    also: tuple[str, ...] = ()
+
+
+MODES: tuple[Mode, ...] = (
+    Mode("M1", "unsupported_citation", "check1"),
+    Mode("M2", "cause_not_anomalous", "check2", ("check7",)),
+    Mode("M3", "onset_after_symptom", "check3"),
+    Mode("M4", "broken_path", "check4"),
+    Mode("M5", "fault_type_mismatch", "check5"),
+    Mode("M6", "single_source_only", "check7"),
+    Mode("M7", "plausible_neighbor", None),
+    Mode("M8", "scope_or_label_issue", None),
+)
+MODE_NAMES = tuple(m.name for m in MODES)
+MODE_BY_NAME = {m.name: m for m in MODES}
+CHECK_IDS = ("check1", "check2", "check3", "check4", "check5", "check7")
+
+WRONG_SERVICE = "service"          # service-level AC@1 = 0 (metrics.md section 2), non-service answers included
+WRONG_STRICT_ONLY = "strict_only"  # right service, wrong fault type
+MAX_SECONDARY = 2
+
+KEY_COLS = ("case_id", "model_key", "repeat", "attempt", "run_id")
+GROUP_COLS = ("dataset", "system", "root_cause_service", "fault_type")
+MANUAL_COLS = ("primary_mode", "secondary_modes", "ambiguous", "alt_mode", "codable", "coder", "coded_at",
+               "evidence_note", "final_mode")
+SHEET_COLS = KEY_COLS + GROUP_COLS + ("wrongness_level",) + MANUAL_COLS
+AUTO_COLS = ("auto_confidence", "auto_tool_calls_n", "auto_unseen_n", "auto_non_service") + tuple(
+    f"auto_{c}_status" for c in CHECK_IDS) + (
+    "auto_missing_negative_n", "auto_missing_negative_other_n", "auto_missing_gap_n")
+SECOND_COLS = ("primary_mode_2", "coder_2")
+VERSION_COLS = ("codebook_version", "verifier_config_sha256", "store_schema_version")
+FINAL_COLS = SHEET_COLS + SECOND_COLS + AUTO_COLS + VERSION_COLS
+NEGATIVE_MARK = "(negative finding)"        # metrics.md section 12.5: appears inside the item, not at its end
+ROOT_CAUSE_SIDE = "root-cause "             # check 3 starts a root-cause-side item with "root-cause onset for ..."
+
+
+def classify_missing(item: str) -> str:
+    """'negative' (root-cause side: evidence for M2), 'negative_other' (a quiet symptom or an item with no
+    side: says nothing about whether the blamed service was anomalous, so not M2 evidence) or 'gap'."""
+    if NEGATIVE_MARK not in item:
+        return "gap"
+    return "negative" if item.lstrip().startswith(ROOT_CAUSE_SIDE) else "negative_other"
+
+
+# ---------------------------------------------------------------------------------------------
+# Reading records, with the D6 reserved cases skipped before they are read
+# ---------------------------------------------------------------------------------------------
+
+def redact(message: str, reserved: Iterable[str]) -> str:
+    """Remove reserved case IDs from a message (file names carry case IDs)."""
+    for cid in sorted(reserved, key=len, reverse=True):
+        message = message.replace(cid, "<reserved>")
+    return message
+
+
+@dataclass
+class Loaded:
+    records: list[Record]
+    skipped_reserved_files: int = 0      # skipped by file name or case folder, never opened
+    skipped_reserved_records: int = 0    # opened, but the record's case is reserved: dropped
+    skipped_not_agent: int = 0           # other JSON (manifest, judge runs, ...): not agent runs
+    skipped_not_in_split: int = 0
+
+
+def _files(path) -> list[Path]:
+    p = assert_not_sealed(path)
+    if p.is_dir():
+        files = sorted(f for f in p.rglob("*.json") if f.is_file())
+    elif p.is_file():
+        files = [p]
+    else:
+        raise RecordError(f"{path} does not exist.")
+    for f in files:
+        assert_not_sealed(f)
+    return files
+
+
+def load_non_reserved(paths, reserved: frozenset[str], split_cases: frozenset[str], *,
+                      want: str) -> Loaded:
+    """Records of `want` ('agent_run' or 'verdict') for cases in the split and not reserved.
+
+    A file is not opened if its name starts with a reserved case ID (`<case_id>.json`, `<case_id>.r2.json`) or if
+    any folder between the given path and the file is named for one (`<case_id>/<run_id>.a1.opspilot.json`).
+    A record that still names a reserved case is dropped after reading. Nothing is printed.
+    """
+    if isinstance(paths, (str, Path)):
+        paths = [paths]
+    out = Loaded([])
+    for path in paths:
+        for f in _files(path):
+            base = Path(path)
+            rel = f.relative_to(base) if base.is_dir() else Path(f.name)
+            if f.name.split(".")[0] in reserved or any(part in reserved for part in rel.parts[:-1]):
+                out.skipped_reserved_files += 1
+                continue
+            try:
+                with open_text(f) as fh:
+                    data = json.load(fh)
+            except json.JSONDecodeError as e:
+                raise RecordError(f"{f}: not valid JSON ({e}).") from e
+            if not isinstance(data, dict):
+                out.skipped_not_agent += 1
+                continue
+            is_agent = data.get("record_type") == "agent_run"
+            is_verdict = {"arm", "verdict", "checks", "diagnosis"} <= data.keys()
+            if (want == "agent_run" and not is_agent) or (want == "verdict" and not is_verdict):
+                out.skipped_not_agent += 1
+                continue
+            case = data.get("case_id")
+            if case in reserved:
+                out.skipped_reserved_records += 1
+                continue
+            if case not in split_cases:
+                out.skipped_not_in_split += 1
+                continue
+            out.records.append(Record(str(f), data))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Eligible runs
+# ---------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class EligibleRun:
+    case_id: str
+    model_key: str
+    repeat: int
+    attempt: int
+    run_id: str
+    dataset: str
+    system: str
+    root_cause_service: str
+    fault_type: str
+    wrongness_level: str
+    non_service: bool
+
+    def key(self) -> tuple:
+        return (self.case_id, self.model_key, self.repeat, self.attempt, self.run_id)
+
+
+@dataclass
+class Eligibility:
+    eligible: list[EligibleRun]
+    not_submitted: dict[str, int]        # status -> count (first-pass runs that are not diagnoses)
+    n_first_pass: int
+    n_correct: int                       # submitted, right service and right fault type
+
+
+def eligible_runs(runs: list[ad.AgentRun], answers: Mapping[str, ad.Answer], labels: Mapping[str, Label],
+                  valid: Mapping[str, frozenset[str]]) -> Eligibility:
+    """Wrong first-pass runs: attempt 1, repeat 1, submitted, service-level AC@1 = 0, or right service with the
+    wrong fault type (tagged strict_only). Non-submitted runs are counted by status, not coded."""
+    elig: list[EligibleRun] = []
+    not_sub: dict[str, int] = {}
+    n_first = n_correct = 0
+    for r in sorted(runs, key=lambda r: (r.case_id, r.model_key, r.run_id)):
+        if r.attempt != 1 or r.repeat != 1:
+            continue
+        n_first += 1
+        if r.status != "submitted":
+            not_sub[r.status] = not_sub.get(r.status, 0) + 1
+            continue
+        lab = labels[r.case_id]
+        credit = agent_credit(answers[r.run_id], lab, valid[r.case_id])
+        if credit.ac1 == 1.0 and credit.ac1_strict == 1.0:
+            n_correct += 1
+            continue
+        level = WRONG_STRICT_ONLY if credit.ac1 == 1.0 else WRONG_SERVICE
+        elig.append(EligibleRun(r.case_id, r.model_key, r.repeat, r.attempt, r.run_id, lab.dataset, lab.system,
+                                lab.root_cause_service, lab.fault_type, level, credit.non_service))
+    return Eligibility(elig, not_sub, n_first, n_correct)
+
+
+# ---------------------------------------------------------------------------------------------
+# Census or seeded sample
+# ---------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class SelectionSettings:
+    census_max: int       # code every eligible run if there are at most this many
+    sample_size: int      # otherwise a seeded sample of this size, stratified by model_key
+
+
+def selection_settings(config: EvalConfig) -> SelectionSettings:
+    def pos_int(key):
+        v = config.require(key)
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            raise ConfigError(f"{config.source}: {key} must be an integer >= 1, got {v!r}.")
+        return v
+    return SelectionSettings(pos_int("failure_modes.census_max"), pos_int("failure_modes.sample_size"))
+
+
+def _rank(seed: int, *parts) -> int:
+    """SHA-256 of the JSON encoding, read as an integer: the same rule as the D6 draw (the order of the
+    input and the Python version do not matter)."""
+    return int.from_bytes(hashlib.sha256(json.dumps([seed, *parts]).encode("ascii")).digest(), "big")
+
+
+def allocate(sizes: Mapping[str, int], n: int) -> dict[str, int]:
+    """Proportional allocation of `n` over strata (largest remainder; ties by stratum name), each at most its size."""
+    total = sum(sizes.values())
+    if n >= total:
+        return dict(sizes)
+    quota = {k: v * n // total for k, v in sizes.items()}
+    rem = sorted(sizes, key=lambda k: (-(sizes[k] * n % total), k))
+    for k in rem[: n - sum(quota.values())]:
+        quota[k] += 1
+    return quota
+
+
+def select_runs(eligible: list[EligibleRun], config: EvalConfig) -> tuple[list[EligibleRun], str]:
+    """(runs to code, 'census' | 'sample'). The seed (`failure_modes.seed`) is read only when sampling."""
+    s = selection_settings(config)
+    if len(eligible) <= s.census_max:
+        return list(eligible), "census"
+    seed = config.require("failure_modes.seed")
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ConfigError(f"{config.source}: failure_modes.seed must be a non-negative integer, got {seed!r}.")
+    by_model: dict[str, list[EligibleRun]] = {}
+    for r in eligible:
+        by_model.setdefault(r.model_key, []).append(r)
+    quota = allocate({k: len(v) for k, v in by_model.items()}, s.sample_size)
+    chosen: list[EligibleRun] = []
+    for model, rs in by_model.items():
+        ranked = sorted(rs, key=lambda r: (_rank(seed, model, r.case_id), r.case_id))
+        chosen.extend(ranked[: quota[model]])
+    return sorted(chosen, key=lambda r: r.key()), "sample"
+
+
+# ---------------------------------------------------------------------------------------------
+# Auto columns (records only; hidden from the coder until the manual coding is saved)
+# ---------------------------------------------------------------------------------------------
+
+def auto_values(run: EligibleRun, run_rec: dict, verdict_rec: dict | None) -> dict[str, str]:
+    """Everything the coder must not see while coding. Check 4, 5 and 7 statuses are read from a verdict
+    record when one lists them; nothing is run here, so a missing check is an empty cell."""
+    diag = run_rec.get("diagnosis") or {}
+    conf = (diag.get("root_cause") or {}).get("confidence")
+    calls = run_rec.get("tool_calls_used")
+    if calls is None:
+        calls = len(run_rec.get("tool_calls") or [])
+    row = {"auto_confidence": "" if conf is None else repr(float(conf)),
+           "auto_tool_calls_n": str(calls),
+           "auto_unseen_n": str(len(run_rec.get("cited_but_unseen_evidence_ids") or [])),
+           "auto_non_service": "1" if run.non_service else "0"}
+    statuses = {c["check_id"]: c["status"] for c in (verdict_rec or {}).get("checks", [])}
+    for c in CHECK_IDS:
+        row[f"auto_{c}_status"] = statuses.get(c, "")
+    # record level (the union, once per item; metrics.md section 12.5), never the per-check lists
+    items = (verdict_rec or {}).get("missing_evidence") or []
+    kinds = [classify_missing(i) if isinstance(i, str) else "gap" for i in items]
+    for col, kind in (("auto_missing_negative_n", "negative"), ("auto_missing_negative_other_n", "negative_other"),
+                      ("auto_missing_gap_n", "gap")):
+        row[col] = str(kinds.count(kind)) if verdict_rec is not None else ""
+    return row
+
+
+def verdict_for_run(verdicts: Iterable[Record]) -> dict[str, dict]:
+    """Opspilot-arm main-variant verdict record by diagnosis run_id. Two records for one run is an error."""
+    out: dict[str, dict] = {}
+    for rec in verdicts:
+        d = rec.data
+        if d.get("arm") != "opspilot" or d.get("variant") not in (None, ""):
+            continue
+        rid = (d.get("diagnosis") or {}).get("run_id")
+        if rid in out:
+            raise RecordError("two opspilot verdict records for one agent run_id.")
+        out[rid] = d
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Sheet files
+# ---------------------------------------------------------------------------------------------
+
+def _write_csv(path: Path, cols: tuple[str, ...], rows: Iterable[Mapping[str, str]], *, overwrite=False) -> int:
+    path = Path(path)
+    if path.exists() and not overwrite:
+        raise HarnessError(f"{path} already exists; refusing to overwrite (it may hold coding work).")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    n = 0
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=cols, extrasaction="raise")
+        w.writeheader()
+        for r in rows:
+            w.writerow(r)
+            n += 1
+    return n
+
+
+def _read_csv(path, cols: tuple[str, ...]) -> list[dict[str, str]]:
+    with open_text(path, newline="") as fh:
+        rd = csv.DictReader(fh)
+        missing = [c for c in cols if c not in (rd.fieldnames or [])]
+        if missing:
+            raise RecordError(f"{path}: missing column(s) {missing}.")
+        return list(rd)
+
+
+def _key_of(row: Mapping[str, str]) -> tuple:
+    return tuple(row[c] for c in KEY_COLS)
+
+
+def sheet_row(r: EligibleRun) -> dict[str, str]:
+    row = {"case_id": r.case_id, "model_key": r.model_key, "repeat": str(r.repeat), "attempt": str(r.attempt),
+           "run_id": r.run_id, "dataset": r.dataset, "system": r.system,
+           "root_cause_service": r.root_cause_service, "fault_type": r.fault_type,
+           "wrongness_level": r.wrongness_level}
+    row.update({c: "" for c in MANUAL_COLS})
+    return row
+
+
+def write_sheets(chosen: list[EligibleRun], run_recs: Mapping[str, dict], verdicts: Mapping[str, dict],
+                 sheet_path, auto_path) -> int:
+    """The coding sheet (manual columns only) and the auto file. Neither is overwritten."""
+    _write_csv(sheet_path, SHEET_COLS, (sheet_row(r) for r in chosen))
+    auto_rows = []
+    for r in chosen:
+        a = auto_values(r, run_recs[r.run_id], verdicts.get(r.run_id))
+        a.update(dict(zip(KEY_COLS, map(str, r.key()))))
+        a["verifier_config_sha256"] = ((verdicts.get(r.run_id) or {}).get("versions") or {}).get(
+            "verifier_config_sha256", "")
+        a["store_schema_version"] = str(run_recs[r.run_id].get("store_schema_version", ""))
+        auto_rows.append(a)
+    return _write_csv(auto_path, KEY_COLS + AUTO_COLS + ("verifier_config_sha256", "store_schema_version"),
+                      auto_rows)
+
+
+# ---------------------------------------------------------------------------------------------
+# Validating saved coding, and the reveal
+# ---------------------------------------------------------------------------------------------
+
+def _split_modes(text: str) -> list[str]:
+    return [t.strip() for t in text.split(";") if t.strip()]
+
+
+def validate_manual(row: Mapping[str, str], where: str) -> bool:
+    """True if the row's manual coding is saved (valid), False if it is still blank. Anything half-done or
+    invalid raises, naming the row number, never the case."""
+    primary = row["primary_mode"].strip()
+    codable = row["codable"].strip()
+    if not primary and not codable:
+        return False
+    if codable not in ("0", "1"):
+        raise RecordError(f"{where}: codable must be 0 or 1 once a row is coded (got {codable!r}).")
+    if not row["coder"].strip():
+        raise RecordError(f"{where}: coder is empty.")
+    if codable == "0":
+        if primary:
+            raise RecordError(f"{where}: codable = 0 but primary_mode is set.")
+        if not row["evidence_note"].strip():
+            raise RecordError(f"{where}: codable = 0 needs an evidence_note saying why.")
+        return True
+    if primary not in MODE_BY_NAME:
+        raise RecordError(f"{where}: primary_mode {primary!r} is not one of {MODE_NAMES}.")
+    sec = _split_modes(row["secondary_modes"])
+    if len(sec) > MAX_SECONDARY or any(s not in MODE_BY_NAME or s == primary for s in sec) or len(set(sec)) != len(sec):
+        raise RecordError(f"{where}: secondary_modes must be at most {MAX_SECONDARY} distinct modes from the list, "
+                          "not the primary.")
+    amb = row["ambiguous"].strip()
+    if amb not in ("0", "1"):
+        raise RecordError(f"{where}: ambiguous must be 0 or 1.")
+    alt = row["alt_mode"].strip()
+    if amb == "1" and (alt not in MODE_BY_NAME or alt == primary):
+        raise RecordError(f"{where}: ambiguous = 1 needs an alt_mode that is a different mode.")
+    if amb == "0" and alt:
+        raise RecordError(f"{where}: alt_mode is set but ambiguous = 0.")
+    if not row["coded_at"].strip():
+        raise RecordError(f"{where}: coded_at is empty.")
+    final = row["final_mode"].strip()
+    if final and final not in MODE_BY_NAME:
+        raise RecordError(f"{where}: final_mode {final!r} is not one of {MODE_NAMES}.")
+    return True
+
+
+def reveal(sheet_path, auto_path, out_path, second_path=None, *, overwrite=False) -> dict[str, int]:
+    """coding_v1.csv: the sheet, with the auto columns filled in **only for rows whose manual coding is saved**.
+    Rows still blank keep empty auto cells, so the file can be rebuilt as coding goes on (`overwrite=True`)."""
+    sheet = _read_csv(sheet_path, SHEET_COLS)
+    auto = {_key_of(r): r for r in _read_csv(auto_path, KEY_COLS + AUTO_COLS)}
+    second: dict[tuple, dict] = {}
+    if second_path is not None:
+        for i, r in enumerate(_read_csv(second_path, KEY_COLS + SECOND_COLS), start=2):
+            p2 = r["primary_mode_2"].strip()
+            if p2 and p2 not in MODE_BY_NAME and p2 != "uncodable":
+                raise RecordError(f"second sheet row {i}: primary_mode_2 {p2!r} is not one of {MODE_NAMES}.")
+            if p2 and not r["coder_2"].strip():
+                raise RecordError(f"second sheet row {i}: coder_2 is empty.")
+            second[_key_of(r)] = r
+    if len({_key_of(r) for r in sheet}) != len(sheet):
+        raise RecordError(f"{sheet_path}: duplicate run in the sheet.")
+    out_rows, n_saved = [], 0
+    for i, row in enumerate(sheet, start=2):
+        saved = validate_manual(row, f"sheet row {i}")
+        k = _key_of(row)
+        if k not in auto:
+            raise RecordError(f"sheet row {i}: no matching row in the auto file.")
+        out = {c: row[c] for c in SHEET_COLS}
+        out.update({c: "" for c in SECOND_COLS + AUTO_COLS + VERSION_COLS})
+        if saved:
+            n_saved += 1
+            out.update({c: auto[k][c] for c in AUTO_COLS})
+            out["codebook_version"] = CODEBOOK_VERSION
+            out["verifier_config_sha256"] = auto[k].get("verifier_config_sha256", "")
+            out["store_schema_version"] = auto[k].get("store_schema_version", "")
+            if k in second:
+                out["primary_mode_2"] = second[k]["primary_mode_2"].strip()
+                out["coder_2"] = second[k]["coder_2"].strip()
+        out_rows.append(out)
+    _write_csv(Path(out_path), FINAL_COLS, out_rows, overwrite=overwrite)
+    return {"rows": len(out_rows), "saved": n_saved, "pending": len(out_rows) - n_saved}
+
+
+def second_coder_size(n_coded: int, config: EvalConfig) -> int:
+    """Rule: ceil(second_coder_fraction * n_coded), at least second_coder_min, never more than n_coded."""
+    frac = config.require("failure_modes.second_coder_fraction")
+    mn = config.require("failure_modes.second_coder_min")
+    if isinstance(frac, bool) or not isinstance(frac, (int, float)) or not 0 < frac <= 1:
+        raise ConfigError(f"{config.source}: failure_modes.second_coder_fraction must be in (0, 1], got {frac!r}.")
+    if isinstance(mn, bool) or not isinstance(mn, int) or mn < 1:
+        raise ConfigError(f"{config.source}: failure_modes.second_coder_min must be an integer >= 1, got {mn!r}.")
+    return min(n_coded, max(mn, math.ceil(frac * n_coded)))
+
+
+def second_coder_rows(sheet_path, config: EvalConfig) -> list[dict[str, str]]:
+    """The rows for the second coder: a seeded random subset of the saved, codable rows (size by
+    `second_coder_size`, seed `failure_modes.seed`), with key, group and wrongness only: no mode, no note,
+    no auto column."""
+    seed = config.require("failure_modes.seed")
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ConfigError(f"{config.source}: failure_modes.seed must be a non-negative integer, got {seed!r}.")
+    rows = _read_csv(sheet_path, SHEET_COLS)
+    saved = [r for i, r in enumerate(rows, start=2) if validate_manual(r, f"sheet row {i}") and r["codable"] == "1"]
+    n = second_coder_size(len(saved), config)
+    saved.sort(key=lambda r: (_rank(seed, "second", r["run_id"]), r["run_id"]))
+    pick = sorted(saved[:n], key=_key_of)
+    return [{**{c: r[c] for c in KEY_COLS + GROUP_COLS + ("wrongness_level",)},
+             "primary_mode_2": "", "coder_2": ""} for r in pick]
+
+
+SECOND_SHEET_COLS = KEY_COLS + GROUP_COLS + ("wrongness_level",) + SECOND_COLS
+
+
+def write_second_sheet(sheet_path, out_path, config: EvalConfig) -> int:
+    return _write_csv(out_path, SECOND_SHEET_COLS, second_coder_rows(sheet_path, config))

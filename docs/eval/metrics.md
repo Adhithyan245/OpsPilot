@@ -762,9 +762,16 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
 For the failure-mode coding of wrong sweep runs (task 1.8, rule G1c) and any count of what the verifier
 could not find:
 
-- A `missing_evidence` item that ends in **"(negative finding)"** means the data **was present** but
-  showed no onset (nothing unusual to find), **not a data gap**. Code it apart from the items that name
+- A `missing_evidence` item that **contains "(negative finding)"** means the data **was present** but
+  showed no onset (nothing unusual to find), **not a data gap**. Check 3 writes the marker in the middle of the
+  item, e.g. `root-cause onset for X (signals [...]) in W: data present, no onset (negative finding) for [...]`,
+  so match the marker anywhere in the string, never as a suffix. Code it apart from the items that name
   evidence that was absent.
+- **Side matters.** Only a **root-cause-side** item (it starts with `root-cause onset for`) says the blamed
+  service showed nothing unusual, which is evidence for failure mode M2. A quiet **symptom** says nothing about
+  whether the blamed service was anomalous; count it apart (`auto_missing_negative_other_n`), not as M2 and not
+  as a data gap. Check 2 and check 7 do not yet use the marker (their quiet signals sit in the reason text, or
+  read like data gaps), so their items count as data gaps until the verifier writes the marker.
 - **Count from the record level.** A check's own `missing_evidence` list can repeat an item that another
   check also lists (for example check 2 and check 3), so adding the per-check counts **double-counts** it.
   The record's top-level `missing_evidence` is the union of the checks' lists, in check order and without
