@@ -93,6 +93,14 @@ Owners are assigned by workstream. If someone is stronger in another area, swap 
 
 - **Rohit and Pavani:** package, tests, README, replay script.
 - **Adhi:** documentation for the diagnosis schema and the enterprise roadmap section.
+
+### Stage E: Showing the gap (Could; Adhi, alongside the stages above)
+
+- **Adhi:** all of Stage E (PROJECT_PLAN section 3): the motivating case (E.1) now; the headline view per model (E.2)
+  and the agent-agnostic view (E.4) once the sweep and the prototype verdicts exist; the verification card (E.3) once
+  the audit log is in (2.4). It reads the other workstreams' records and changes none of their code.
+- **Everyone:** E.5 (a frontier spot-check) is a proposal for the team to decide, not an assignment.
+- Stage E is cut first if we fall behind.
 - **Sonika:** assemble the report; everyone writes their own section.
 
 ---
