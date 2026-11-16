@@ -1,8 +1,10 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-15 (`rohit/negative-findings`, from `origin/dev` `264ac5d`: checks 2 and 7
-list quiet signals as negative findings. #33 and #36 are merged.)
-**Last updated:** 2026-11-15 (PR #26, `rohit/tuning-harness`: approved by Adhi and Sonika;
+**Last updated:** 2026-11-15 (PR #41, `rohit/negative-findings`: Sonika's review points B1 and
+non-blocking 1 and 2 addressed, `origin/dev` `aa3cd5c` merged in, after #24, #26, #30, #39 and #40).
+Earlier the same day: #41 opened from `origin/dev` `264ac5d` (checks 2 and 7 list quiet signals as
+negative findings; #33 and #36 merged).
+Before that: 2026-11-15 (PR #26, `rohit/tuning-harness`: approved by Adhi and Sonika;
 `origin/dev` `756516d` merged in, after #30 (pilot runner) merged). Earlier: 2026-11-14 docs pass (#36).
 
 Read this first if you are picking up the verifier work. For what the pieces are and how they fit,
@@ -29,13 +31,13 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 2.1 (prototype) | Check 4: directed propagation path | **On dev** (#16; #29 moved it to the shared `onset.py` and deleted the stand-in `check4_onset_standin.py`) |
 | 2.2 (prototype) | Check 5 and the DRAFT fault signature library | **On dev** (#17). [CHECK5.md](CHECK5.md) |
 | 2.2 (prototype) | Check 7: second source | **On dev** (#18) |
-| 1.6 / 2.2 | Checks 2 and 7 list quiet signals/families as `(negative finding)` items in `missing_evidence` (for #39's coding) | **Open, PR #41** (`rohit/negative-findings`), review requested from Sonika. Verdicts and retry feedback unchanged on `re2-tt-004` (before/after in the PR) |
+| 1.6 / 2.2 | Checks 2 and 7 list quiet signals/families as `(negative finding)` items in `missing_evidence` (for #39's coding) | **Open, PR #41** (`rohit/negative-findings`). Adhi approved; Sonika's changes (B1, NB1, NB2) pushed 2026-11-15, re-review requested. Verdicts, router actions and retry feedback unchanged on `re2-tt-004` vs dev |
 | 2.3 | Verdict router and retry loop | **On dev** (#10). Provisional `[router]`. [ROUTER.md](ROUTER.md) |
 | 2.4 | Audit log, config archive, replay | **On dev** (#12). [AUDIT_REPLAY.md](AUDIT_REPLAY.md). `baro_filter` records are not replayed yet |
 | — | D5 provisional-values table and its checker | **On dev** (#19). `python scripts/check_provisional_values.py` |
 | — | Follow-ups (fixture `store_schema_version`, replay docstring, eval.toml text) | **On dev** (#27) |
 | 1.7 | BARO-agreement pilot runner | **On dev** (#30, merged 2026-11-15). Tested on fixtures, the real pilot list and pin, and the real `re2-tt-004` checks and BARO. Has not judged a real pilot case (needs the sweep). [PILOT.md](PILOT.md) |
-| 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **Open, PR #26.** Approved by Adhi (2026-11-14) and Sonika (2026-11-15); dev merged in 2026-11-15, waiting for merge. [TUNING.md](TUNING.md) |
+| 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **On dev** (#26, merged 2026-11-15, `aa3cd5c`). [TUNING.md](TUNING.md) |
 | 4.2 (prototype) | Hidden-fault test | **On dev** (#25). [HIDDEN_FAULT.md](HIDDEN_FAULT.md). The real test is Stage 4, after M2 |
 | 3.3 | BARO-onset ablation | Not started. RCAEval's `baro()` gives no onset (Q7h) |
 | 3.4 | Path-check sanity (random wrong services) | Not started. The vacuous-path finding below feeds it |
@@ -78,13 +80,13 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#18](https://github.com/Adhithyan245/OpsPilot/pull/18) | `rohit/check7` | 2.2 prototype | Merged 2026-11-12 |
 | [#19](https://github.com/Adhithyan245/OpsPilot/pull/19) | `rohit/decision-provisional-values` | D5 | Merged 2026-11-11 (all four approved) |
 | [#25](https://github.com/Adhithyan245/OpsPilot/pull/25) | `rohit/hidden-fault` | 4.2 prototype | Merged 2026-11-14 |
-| [#26](https://github.com/Adhithyan245/OpsPilot/pull/26) | `rohit/tuning-harness` | 2.9 prototype | **Open**, approved (Adhi, Sonika); dev (with #30) merged in 2026-11-15 |
+| [#26](https://github.com/Adhithyan245/OpsPilot/pull/26) | `rohit/tuning-harness` | 2.9 prototype | Merged 2026-11-15 (`aa3cd5c`) |
 | [#27](https://github.com/Adhithyan245/OpsPilot/pull/27) | `rohit/followups` | 0.4, 2.4, 1.6 | Merged 2026-11-12 |
 | [#29](https://github.com/Adhithyan245/OpsPilot/pull/29) | `rohit/check4-shared-onset` | 2.1 prototype | Merged 2026-11-15 (UTC) |
 | [#30](https://github.com/Adhithyan245/OpsPilot/pull/30) | `rohit/pilot-runner` | 1.7 | Merged 2026-11-15 (2026-11-16 UTC) |
 | [#35](https://github.com/Adhithyan245/OpsPilot/pull/35) | `rohit/baro-valid-services-view` | 1.6 / D-7 | Merged 2026-11-15 (UTC) |
 | [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | Merged 2026-11-15 (UTC) |
-| [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | **Open**, review requested from Sonika |
+| [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | **Open**: Adhi approved; Sonika's requested changes pushed, waiting for her re-review |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
@@ -219,13 +221,13 @@ Messages to send now:
   brought up to date (#25, #28, #29, #34, #35 merged; #26, #30 open), and D5's check 4 sentence
   updated now that #29 has replaced the stand-in. Docs only, no code or config. Not merged; a
   quick re-look would be welcome."
-- **To Sonika (PR #41):** "Checks 2 and 7 now list quiet signals as
-  `(negative finding)` items, as check 3 does, so #39 counts them. Check 2 uses check 3's exact text
-  when no claimed signal has an onset (the union holds it once). On a pass (check 2) or when another
-  family supports (check 7), the item has no `root-cause ` prefix, so `classify_missing` counts it as
-  `negative_other`, not M2 evidence; please say if you'd rather have it as `negative`. Check 7
-  doesn't list them on its not-applicable abstain (it would change routing). Verdicts on
-  re2-tt-004 are unchanged; before/after is in the PR."
+- **To Sonika (PR #41, after your review):** "Pushed to #41: B1 fixed (the `root-cause ` prefix
+  only on a fail with nothing missing; check 2's abstain keeps quiet signals in `reason` only, check 7's
+  unsure abstain writes them as `quiet families ...`, i.e. `negative_other`), check 7 writes one item
+  for all quiet families (NB2), dev merged in, and tests/test_negative_findings_classify.py runs every
+  outcome through `classify_missing` (NB1). NB3 (the feedback label) isn't changed: it would change
+  retry feedback, and check 3 already sends a negative finding there on dev. Verdicts, router
+  actions and feedback are unchanged on re2-tt-004. Could you re-review?"
 - **To Sonika (PR #39):** the codebook asks Rohit to confirm the mode → check mapping (section 1).
   Not done yet.
 - **To the team (Gate 0):** "Gate 0 on re2-tt-004 has a submitted diagnosis: local Ollama
@@ -260,12 +262,16 @@ Messages to send now:
 - **Check 5.** f1–f5 share one `error` signature; RCAEval §3.2 points to logs for those (task 2.9).
   K series with no data before the fault: zero or missing? Open behaviour choice in D5; check 5
   abstains today. Check 5 reads K, which is also BARO's input (G1a).
-- **Negative findings across checks (rohit/negative-findings).** Check 2's and check 3's quiet
-  root-cause items share one text, so the record union holds them once. Check 7's items have
-  their own text, so the same quiet metric signal can be counted once by check 2 and once by check 7
-  (if check 7 is ever in `[checks].opspilot`). The retry feedback lists every abstain's
-  `missing_evidence`, so it now carries negative-finding items for check 2 abstains (same verdicts,
-  wording only; unchanged on re2-tt-004). Both are for Sonika and Gate 1 to weigh.
+- **Negative findings across checks (#41).** Only a fail with every signal/family quiet and nothing
+  missing is root-cause side (`classify_missing` -> `negative`): check 2 and check 3 share one text,
+  so the record union holds it once; check 7 writes one item for all quiet families. Check 7's text
+  differs from check 2's, so the same quiet metric signal can count once from each (if check 7 is
+  ever in `[checks].opspilot`); Sonika treats the column as present/absent. **Retry-feedback label
+  (Sonika's #41 NB3, open, Rohit's call):** the router prints every abstain's `missing_evidence`
+  under "could not run; missing evidence:", so a negative finding reads as missing data. On dev this
+  already happens for check 3 (re2-tt-004 `wrong_service`); after #41 check 2's abstain adds none,
+  and check 7's would once it joins the arm. A separate label changes the feedback text, so it
+  needs its own PR, flagged to Adhi (agent side).
 - **Check 7.** Claimed signals count toward the metrics family (`root_cause_claimed_signals = true`,
   a D5 behaviour choice). Uses M only, no K.
 - **Check 1.** Q1 (comparing cited values) needs a diagnosis schema v2. The pilot must pass the
@@ -308,20 +314,16 @@ to update its table in the same PR.
 
 ## Next step
 
-1. **#41, negative findings:** wait for Sonika's review; merge into dev after it.
-2. **#30, pilot runner** (approved): #33 is now on dev, so merge dev into #30, re-run the tests,
-   merge, then run the 30-case pilot (task 1.7) from `splits/pilot_cases.json`, non-reserved groups
-   only.
-3. **#26:** address Sonika's requested changes (Adhi has approved).
-1. **D5 table:** #30 is merged, so switch D5's pilot row `pr` from `30` to `dev` in a reviewed
+1. **#41, negative findings:** waiting for Sonika's re-review; once approved, Adhi or a reviewer
+   merges into dev. Then decide NB3 (feedback label), above.
+2. **D5 table:** #30 is merged, so switch D5's pilot row `pr` from `30` to `dev` in a reviewed
    docs PR (docs/ changes need team agreement).
-2. **Pilot run (task 1.7):** once the sweep exists (D3: on Pavani's machine) and the team picks
+3. **Pilot run (task 1.7):** once the sweep exists (D3: on Pavani's machine) and the team picks
    the pilot model (`[TBD: team]`), run `python -m opspilot.verifier.pilot` on the 32 cases of
    `splits/pilot_cases.json`. Hand Sonika `<out>/<model_key>/verdicts/` for the Gate 1 report.
-3. **#26:** approved by Adhi and Sonika, dev merged in; Adhi or a reviewer merges. At Gate 1,
-   whoever commits the G1a decision record sets `[pilot] g1a_result` and `g1a_result_sha256` in
-   `configs/eval.toml` (Sonika's file) in a reviewed PR; until then the harness refuses every
-   pilot case.
+   At Gate 1, whoever commits the G1a decision record sets `[pilot] g1a_result` and
+   `g1a_result_sha256` in `configs/eval.toml` (Sonika's file) in a reviewed PR; until then the
+   tuning harness (#26, merged) refuses every pilot case.
 4. **#39:** confirm Sonika's mode → check mapping for G1c.
 5. At the Gate 1 meeting, take the vacuous-path finding, Q7 and the check-definition questions.
    After Gate 1, add checks 4, 5, 7 to `[checks].opspilot` in the G1c order.

@@ -52,13 +52,16 @@ Signals with data but no onset ("quiet") are a negative finding, not missing dat
 
 | Check 2 outcome | Item |
 |---|---|
-| no claimed signal has an onset (fail, or abstain with a data gap) | `root-cause onset for X (signals [...]) in W: data present, no onset (negative finding) for [...]`, the same text as check 3's, so the record-level union holds it once |
+| fail (every claimed signal quiet, none missing) | `root-cause onset for X (signals [...]) in W: data present, no onset (negative finding) for [...]`, the same text as check 3's, so the record-level union holds it once. The only root-cause-side item (`classify_missing` → `negative`, M2 evidence) |
 | pass (another claimed signal has an onset) | `claimed signal(s) on X besides the onset in S (W): data present, no onset (negative finding) for [...]`. No `root-cause ` prefix: the root cause did show an onset, so #39 counts it as `negative_other`, not as M2 evidence |
+| abstain (a quiet signal next to a data gap or a cut-off onset) | none: quiet signals are named in `reason` only, and `missing_evidence` holds the data gaps exactly as before. The root cause may well have been anomalous, so this is not M2 evidence (failure_modes.md: "not check 2 abstain with a data gap"; Sonika's #41 review, B1). Check 3 says "not found" in the same situation |
 
-Data gaps keep their wording. Routing is unchanged: the router reads `missing_evidence` only on
-abstain, and every check 2 abstain already lists a data gap. On `re2-tt-004` the only change is
-on the `wrong_service` fixture (check 2 fail now lists the quiet CPU signal); every verdict and
-retry feedback text is the same.
+Data gaps keep their wording. Routing and retry feedback are unchanged: the router reads
+`missing_evidence` only on abstain, and check 2's abstain items are the same as before. On
+`re2-tt-004` the only change is on the `wrong_service` fixture (check 2 fail now lists the quiet
+CPU signal, the same text check 3 already lists); every verdict, router action and retry feedback
+text is the same. `tests/test_negative_findings_classify.py` runs every check 2, 3 and 7 outcome
+through `classify_missing`, so the wording and the classifier can't drift apart.
 
 ## Shared onset detector (`[onset]`, also for check 4 later)
 

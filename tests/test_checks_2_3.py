@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from opspilot.eval.failure_modes import classify_missing
 from opspilot.verifier.check2 import (
     Check2ConfigError,
     check2,
@@ -148,11 +149,19 @@ def test_check2_abstain_without_anomaly_claim():
 
 
 def test_check2_abstain_when_a_claimed_signal_has_no_data_and_others_are_quiet():
-    # the data gap keeps its wording; the quiet signal is listed apart as a negative finding
+    # B1 (Sonika's #41 review): sig2 has no data, so the root cause may well have been anomalous. The quiet
+    # signal is named in reason only, never as a root-cause negative finding next to a data gap (not M2).
     r = check2(_hand(signals=("sig1", "sig2")), {"sig1": QUIET}, WIN, C2)
-    assert r.status == "abstain"
-    assert r.missing_evidence == [f"root-cause onset for svc-a (signals ['sig1', 'sig2']) in {WIN}: {NEG} for ['sig1']",
-                                  "metric baseline for svc-a sig2"]
+    assert r.status == "abstain" and "sig1" in r.reason
+    assert r.missing_evidence == ["metric baseline for svc-a sig2"]
+    assert [classify_missing(m) for m in r.missing_evidence] == ["gap"]
+
+
+def test_check2_abstain_with_a_cut_off_and_a_quiet_signal_lists_no_negative_finding():
+    r = check2(_hand(signals=("sig1", "sig2")), {"sig1": CUT, "sig2": SignalData(b(signal="sig2"), tuple(pts([10] * 10)))},
+               WIN, C2)
+    assert r.status == "abstain" and "sig2" in r.reason
+    assert all(classify_missing(m) == "gap" for m in r.missing_evidence)
 
 
 def test_check2_data_gaps_carry_no_negative_mark():

@@ -28,13 +28,16 @@ The verifier finds the second source in the store itself; the agent needn't have
 
 missing_evidence. A family that is judged but shows no onset for the root cause ("quiet": every
 judged signal has data and a usable baseline, none has an onset) is a negative finding, not a data
-gap. It is listed as one item per family marked "(negative finding)", as check 3 marks a quiet root
-cause, so failure-mode coding (docs/eval/metrics.md section 12.5) counts it apart from data gaps:
-  no family supports  "root-cause onset for X in <family> (signals [...]) in W: data present, no
-                      onset (negative finding) for [...]"
-  some family does    "<family> onset for X (signals [...]) in W, besides the onset in [...]: data
-                      present, no onset (negative finding) for [...]"  (no "root-cause " prefix:
-                      the root cause did show an onset, so this is not evidence that it was quiet)
+gap. All quiet families go in ONE item marked "(negative finding)" (not one per family, so counts
+don't inflate; Sonika's PR #41 review, non-blocking 2), as check 3 marks a quiet root cause, so
+failure-mode coding (docs/eval/metrics.md section 12.5) counts it apart from data gaps:
+  fail, nothing missing  "root-cause onset for X in [<families>] (signals [...]) in W: data present,
+                         no onset (negative finding) for [...]"  (the only root-cause-side item)
+  otherwise              "quiet families [<families>] for X (signals [...]) in W[, besides the onset
+                         in [...]]: data present, no onset (negative finding) for [...]"  (no
+                         "root-cause " prefix: either the root cause did show an onset, or a family
+                         can't be judged / a baseline is unusable, so the root cause may well have
+                         been anomalous; not M2 evidence. Sonika's PR #41 review, B1)
 Real data gaps keep their wording ("an onset in <family> for X" for a family that can't be judged,
 "a baselined <family> series ...", unusable baselines, cut-off onsets). Quiet families are NOT
 listed on the "fewer than min_families" abstain: that abstain can have no data gap at all, and an
@@ -205,28 +208,35 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
     quiet = [f for f in have if f not in support and f not in unknown]
     unsure = [f for f in have if f not in support and f in unknown]
 
-    def negative(fam: str) -> str:            # a quiet family: data present, no onset
-        sigs = judged_signals[fam]
-        if support:
-            return (f"{fam} onset for {root} (signals {sigs}) in {window}, besides the onset in "
-                    f"{list(support)}: {_NEGATIVE} for {sigs}")
-        return f"root-cause onset for {root} in {fam} (signals {sigs}) in {window}: {_NEGATIVE} for {sigs}"
+    def negative(fams: list[str], root_side: bool = False) -> list[str]:
+        """One item for all quiet families (data present, no onset), not one per family (Sonika's
+        PR #41 review, non-blocking 2). The "root-cause " prefix only when root_side (B1)."""
+        if not fams:
+            return []
+        sigs = list(dict.fromkeys(s for f in fams for s in judged_signals[f]))
+        if root_side:
+            return [f"root-cause onset for {root} in {fams} (signals {sigs}) in {window}: {_NEGATIVE} for {sigs}"]
+        besides = f", besides the onset in {list(support)}" if support else ""
+        return [f"quiet families {fams} for {root} (signals {sigs}) in {window}{besides}: {_NEGATIVE} for {sigs}"]
 
     if len(support) >= cfg.min_families:
         return res("pass", f"{len(support)} families support {root}: " + "; ".join(support.values()),
-                   [negative(f) for f in quiet])
+                   negative(quiet))
     tail = (f"; {', '.join(unsure)} can't be judged (cut-off onset or unusable baseline)" if unsure else "") + note
     if support:
         reason = (f"only one family supports {root} ({next(iter(support.values()))}); "
                   f"{', '.join(quiet) or 'no other family'} judged and quiet{tail}")
         return res(cfg.one_supporting, reason,
-                   [*(negative(f) for f in quiet), *(f"an onset in {f} for {root}" for f in unsure)])
+                   [*negative(quiet), *(f"an onset in {f} for {root}" for f in unsure)])
     if unsure:
-        # Nothing supports, but a family is unknown, not quiet: no contradiction can be stated.
+        # Nothing supports, but a family is unknown, not quiet: no contradiction can be stated, and the
+        # root cause may have been anomalous, so the quiet families are not root-cause-side (B1).
         return res("abstain", f"no family shows a real onset for {root}{tail}",
-                   [*(negative(f) for f in quiet), *(f"an onset in {f} for {root}" for f in unsure)])
+                   [*negative(quiet), *(f"an onset in {f} for {root}" for f in unsure)])
+    # Every judged family is quiet. Root-cause side (M2 evidence) only on a fail with no data gap at all.
     return res(cfg.none_supporting, f"none of the {len(have)} judged families ({', '.join(have)}) shows an onset "
-                                    f"for {root}{note}", [negative(f) for f in have])
+                                    f"for {root}{note}",
+               negative(have, root_side=cfg.none_supporting == "fail" and not missing))
 
 
 # ---------------------------------------------------------------- store (read-only)
