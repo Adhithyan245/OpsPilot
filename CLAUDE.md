@@ -83,7 +83,7 @@ RQ3 cost-precision margin.
   paths, and RCABench has none either. Task 4.3 and the OpenRCA 2.0 adapter are dropped.
 - **Scope-cut order** if we fall behind: Stage E (showing the gap), then ~~OpenRCA 2.0~~ (already cut), then the DiagGuard and sanitization arms,
   then the second model, then RE3. **The Must tier is never cut.**
-- If real capacity is lower than planned, Stage 4 (robustness) is the first to go.
+- If real capacity is lower than planned, Stage E (showing the gap) is cut first, then Stage 4 (robustness).
 
 ---
 

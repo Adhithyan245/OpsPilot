@@ -59,7 +59,8 @@ without `signal`), and its root cause wasn't reported, so it isn't in the table.
     evidence from a different case (`re0-tt-004/M/328785`).
 - **A silently cut prompt came before invented content.** Ollama cut #6's prompt three times
   without telling the agent, and #2's once (to 8,194 tokens). The invented services and evidence in
-  #6 came after the cuts. Since agent 0.4.2, a cut prompt stops the run instead (`ContextLimitError`).
+  #6 came after the cuts. Since agent 0.4.2 (whose guard counted cached tokens twice, fixed in 0.4.3,
+  6ae89a3), a cut prompt stops the run instead (`ContextLimitError`).
 - **A simple statistical baseline found the right service.** On the Gate 0 run (#4), BARO's top-1
   was `ts-order-service` (with `diskio`), while the agent said `ts-travel-service` (#23).
 - **OpsPilot rejected the one answer it checked.** Only #4 has prototype verdicts: check 1 failed,

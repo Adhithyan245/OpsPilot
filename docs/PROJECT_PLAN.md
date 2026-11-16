@@ -138,7 +138,7 @@ Hour estimates are planning figures, not commitments. Re-estimate at Gate 0.
 | 5.3 | Report: results, Gate 1 record, limitations, enterprise roadmap | 15 | 3.2 |
 | 5.4 | Final review and submission | 2 | all |
 
-**Total:** about 240 h. Stages 0–3 and Stage 5 (the Must path) come to about 220 h, leaving roughly 20 h for Stage 4. If real capacity is lower, Stage 4 is the first to go.
+**Total:** about 240 h. Stages 0–3 and Stage 5 (the Must path) come to about 220 h, leaving roughly 20 h for Stage 4. If real capacity is lower, Stage E is cut first, then Stage 4.
 
 ### Stage E: Showing the gap (Could; Adhi)
 
@@ -160,7 +160,9 @@ Rules for Stage E:
 - Dev cases only until the held-out run (3.1) has happened once. Held-out cards and figures come only
   from Stage 3's single run (rule 7.5); nothing in Stage E tunes or re-runs anything.
 - Small numbers are reported as small (one case is an example, not a finding).
-- Stage E is the **first** thing cut if we fall behind (scope-cut order, section 2).
+- Stage E is the **first** thing cut if we fall behind (scope-cut order, section 2), before Stage 4.
+- **No hours are budgeted for it.** It is done only out of slack; the ~240 h total and the Stage 4
+  margin above don't include it.
 
 
 ---
