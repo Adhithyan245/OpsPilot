@@ -375,6 +375,45 @@ def test_sweep_refuses_unfrozen_roster_by_default(monkeypatch):
         check_guards([CID], ["opus-5.5"], allow_unfrozen=False)
 
 
+def test_frozen_roster_refuses_other_models_unless_marked_smoke_test():
+    assert config.ROSTER_FROZEN
+    with pytest.raises(GuardError, match="not in the frozen roster"):
+        check_guards([CID], ["opus-5.5"], allow_unfrozen=False)
+    with pytest.raises(GuardError, match="not in the frozen roster"):
+        check_guards([CID], ["gpt-oss-20b", "ollama-local"], allow_unfrozen=False, n_runs=1)
+    assert [s.key for s in check_guards([CID], ["qwen3-8b"], allow_unfrozen=False)] == ["qwen3-8b"]
+    assert check_guards([CID], ["opus-5.5"], allow_unfrozen=True)   # marked smoke test
+
+
+def test_freeze_fails_closed_without_date_or_keys(tmp_path, monkeypatch):
+    import importlib
+    import tomllib
+    src = (config.CONFIG_FILE).read_text(encoding="utf-8")
+    for bad in (src.replace('freeze_date = "2026-11-15"', 'freeze_date = "PENDING"'),
+                src.replace('frozen_keys = ["gpt-oss-20b", "qwen3-14b", "qwen3-8b"]', "frozen_keys = []")):
+        f = tmp_path / "agent.toml"
+        f.write_text(bad, encoding="utf-8")
+        tomllib.loads(bad)
+        monkeypatch.setenv("OPSPILOT_AGENT_CONFIG", str(f))
+        try:
+            assert importlib.reload(config).ROSTER_FROZEN is False
+        finally:
+            monkeypatch.delenv("OPSPILOT_AGENT_CONFIG")
+            importlib.reload(config)
+    assert config.ROSTER_FROZEN
+
+
+def test_manifest_roster_frozen_only_when_every_model_is_in_the_roster(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
+    for keys, expect in ((["gpt-oss-20b"], True), (["gpt-oss-20b", "opus-5.5"], False)):
+        out = tmp_path / "_".join(keys)
+        run_sweep(case_ids=[CID], model_keys=keys, out_dir=out, max_cost_usd=1.0, allow_unfrozen=True,
+                  backend_factory=lambda rid: FakeBackend(),
+                  session_factory=lambda spec, system, tools, max_tokens: ScriptedSession(
+                      spec, [turn([("submit_diagnosis", good_diag())])]), log=lambda m: None)
+        assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["roster_frozen"] is expect
+
+
 def test_default_sweep_cases_are_dev_only():
     dev = set(read_case_ids(config.SPLITS_DIR / "dev.csv"))
     sweep = read_case_ids(config.SPLITS_DIR / "dev_sweep60.csv")

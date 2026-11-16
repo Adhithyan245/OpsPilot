@@ -1,7 +1,7 @@
-"""Stage 1 runners: frontier sweep (task 1.4) and LLM-judge pass (task 1.5).
+"""Stage 1 runners: model sweep (task 1.4) and LLM-judge pass (task 1.5).
 
-    python -m opspilot.agent sweep  --models opus-5.5 sonnet-5.5 --max-cost-usd <budget>
-    python -m opspilot.agent judge  --sweep-dir data/runs/<sweep_id> --judge-models opus-5.5 --max-cost-usd <budget>
+    python -m opspilot.agent sweep  --models gpt-oss-20b qwen3-14b qwen3-8b --max-cost-usd 0
+    python -m opspilot.agent judge  --sweep-dir data/runs/<sweep_id> --judge-models gpt-oss-20b --max-cost-usd 0
     python -m opspilot.agent costs
 
 Guards (each maps to a team rule):
@@ -61,6 +61,11 @@ def check_guards(case_ids: list[str], model_keys: list[str], allow_unfrozen: boo
     if not config.ROSTER_FROZEN and not allow_unfrozen:
         raise GuardError("Model roster is not frozen (configs/agent.toml [roster] frozen = false). "
                          "Freeze it at task 1.3, or pass --allow-unfrozen for a smoke test.")
+    outside = [k for k in model_keys if k not in config.FROZEN_KEYS]
+    if config.ROSTER_FROZEN and not allow_unfrozen and outside:
+        raise GuardError(f"Model key(s) {outside} are not in the frozen roster "
+                         f"{list(config.FROZEN_KEYS)} (configs/agent.toml [roster] frozen_keys). "
+                         "Only roster models may be swept; pass --allow-unfrozen for a marked smoke test.")
     specs = []
     for k in model_keys:
         if k not in config.MODELS:
@@ -89,7 +94,9 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
     spent = cost_log.total()
     manifest = {"kind": "agent_sweep", "started_at": datetime.now(UTC).isoformat(),
                 "models": [s.__dict__ for s in specs], "n_cases": len(case_ids), "repeats": repeats,
-                "max_cost_usd": max_cost_usd, "roster_frozen": config.ROSTER_FROZEN,
+                "max_cost_usd": max_cost_usd,
+                # True only if the roster is frozen AND every swept model is in it (Gate 1 report, G1d).
+                "roster_frozen": all(config.in_frozen_roster(s.key) for s in specs),
                 "agent_version": config.AGENT_VERSION, "caps": config.AGENT_CAPS.__dict__}
     mpath = out_dir / "manifest.json"
     if mpath.exists():   # resuming: keep what earlier runs of this sweep recorded (PR #24 review)

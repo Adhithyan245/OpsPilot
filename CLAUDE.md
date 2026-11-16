@@ -185,9 +185,11 @@ system in priority order and cut RE3 to a subset.
 | 1.7 | 30-case BARO-agreement pilot | 1.6, 1.4 |
 | 1.8 | Failure-mode coding (sample of wrong runs); sweep metrics and cost table | 1.4 |
 
-**Candidate roster** (confirm availability and price on the freeze date; once frozen, use only
-roster models): Anthropic Claude Opus 5.5 and Sonnet 5.5; Google Gemini 4 Carbon; OpenAI current flagship
-`[NEEDS]`; one open-weights model `[NEEDS]`; one low-cost model `[NEEDS]`.
+**Candidate roster** (the plan's list): Anthropic Claude Opus 5.5 and Sonnet 5.5; Google Gemini 4
+Carbon; OpenAI current flagship `[NEEDS]`; one open-weights model `[NEEDS]`; one low-cost model `[NEEDS]`.
+**Frozen roster (task 1.3, Adhi, 2026-11-15):** with no API budget (issue #37), three local Ollama
+models: `gpt-oss:20b`, `qwen3:14b`, `qwen3:8b` (`configs/agent.toml [roster] frozen_keys`). Use only
+these. Budget = $0, the D3 amendment and the plan deviation still have to be recorded by the team.
 
 **Gate 1:** apply the pre-written rules to decide the main-study models, the check build order and
 the lead research question. Sonika writes the decision record.
@@ -314,7 +316,8 @@ Python ≥ 3.11. Storage is DuckDB + Parquet.
 - Start date, deadline and hours per person.
 - API budget.
 - Success thresholds (section 1).
-- Model roster frozen (Stage 1).
+- ~~Model roster frozen (Stage 1).~~ Frozen 2026-11-15 by Adhi (see section 5); the plan text
+  still lists the original candidates until the team records the $0 decision.
 - Weekly sync time.
 - Confirm or swap owners based on skills.
 

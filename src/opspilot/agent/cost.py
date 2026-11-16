@@ -45,7 +45,7 @@ class CostLog:
             "run_id": run_id, "case_id": case_id, "role": role,   # role: agent | judge
             "model_key": spec.key, "provider": spec.provider, "model_id": spec.model_id,
             "served_model": served_model,
-            "roster_frozen": config.ROSTER_FROZEN,
+            "roster_frozen": config.in_frozen_roster(spec.key),
             "usage": usage.as_dict(), "cost_usd": cost, "price_missing": cost is None,
             "request_id": request_id, "latency_s": latency_s,
         }

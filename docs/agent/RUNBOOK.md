@@ -123,18 +123,46 @@ The tool-call log for that run is `data/store/tool_calls/<run_id>.jsonl`.
 
 ## 2. Full Stage 1 sweep (not yet)
 
-**Do not start it** until all three of these are true:
+**The roster is frozen** (2026-11-15, `configs/agent.toml [roster] frozen_keys`): three local
+Ollama models, $0.
 
-1. The roster is frozen: `frozen = true` in `configs/agent.toml` (task 1.3, Adhi).
-2. The budget is set (Adhi).
-3. The Gate 1 rules and success thresholds are written, dated and signed off (rule 7.2, Sonika).
+| Key | Ollama tag | `num_ctx` |
+|---|---|---|
+| `gpt-oss-20b` | `gpt-oss:20b` | 65536 (what Gate 0 needed) |
+| `qwen3-14b` | `qwen3:14b` | `[ollama]` default (16384) |
+| `qwen3-8b` | `qwen3:8b` | `[ollama]` default (16384) |
+
+The sweep refuses any other model key unless `--allow-unfrozen` is given, and that run is then
+marked `roster_frozen: false` in its records and manifest (a smoke test, not a study run).
+
+**Do not start it** until all of these are true:
+
+1. The team has recorded budget = $0 and the D3 amendment (runs on Rohit's Mac) in
+   `docs/DECISIONS.md`.
+2. The Gate 1 rules and success thresholds are signed off with a real date (rule 7.2, #22).
    The runner enforces this: until `configs/agent.toml [gate1] signed_off = true`, it refuses
-   anything bigger than one run. The Gate 0 case above is that one run.
+   anything bigger than one run.
+3. Each roster model has passed one smoke run on `re2-tt-004` on the sweep machine (below), and
+   its digest is pinned.
 
-When they are, Adhi will post the exact command. It will look like:
+**Smoke test, per model** (one run each, allowed before the sign-off):
 
 ```bash
-python -m opspilot.agent sweep --models <frozen roster keys> --max-cost-usd <budget>
+ollama pull gpt-oss:20b && ollama pull qwen3:14b && ollama pull qwen3:8b
+ollama show qwen3:8b          # "tools" must be listed under Capabilities
+python -m opspilot.agent sweep --models qwen3-8b --case re2-tt-004 --max-cost-usd 0
+```
+
+Repeat the last line for `gpt-oss-20b` and `qwen3-14b`. Each run record's `ollama.digest` is the
+exact weights it used. Send Adhi the three digests (or `curl http://localhost:11434/api/tags`).
+He pins them as `digest = "..."` in `configs/agent.toml`, after which the adapter refuses any
+other weights for that tag. If a model can't submit a valid diagnosis or runs out of context, tell
+Adhi before the sweep: dropping or replacing it is a roster change.
+
+When everything above is done, Adhi will post the exact sweep command. It will look like:
+
+```bash
+python -m opspilot.agent sweep --models gpt-oss-20b qwen3-14b qwen3-8b --max-cost-usd 0
 ```
 
 If it stops partway (budget or an interruption), run the same command with `--out data/runs/<sweep_id>`

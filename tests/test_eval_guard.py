@@ -133,6 +133,21 @@ def test_real_dev_splits_and_labels_load_and_are_dev_only():
     assert not hasattr(lab, "raw_key") and not hasattr(lab, "root_cause_note")
 
 
+def test_load_dev_labels_cases_returns_only_requested_dev_labels():
+    full = io.load_dev_labels()
+    got = io.load_dev_labels(cases=["re2-tt-004"])
+    assert list(got) == ["re2-tt-004"] and got["re2-tt-004"] == full["re2-tt-004"]
+    assert io.load_dev_labels(cases=[]) == {}
+    assert len(io.load_dev_labels()) == len(full)                     # default unchanged
+
+
+def test_load_dev_labels_cases_refuses_non_dev_case_before_reading(tmp_path):
+    with pytest.raises(SealedAccessError):
+        io.load_dev_labels(cases=["re2-tt-004", "not-a-dev-case"])
+    with pytest.raises(SealedAccessError):                            # refused even if the file has it
+        io.load_dev_labels(tmp_path / "labels.csv", cases=["not-a-dev-case"])
+
+
 def test_real_test_split_is_refused_by_the_loaders():
     for fn in (io.load_split, io.load_dev_labels):
         with pytest.raises(SealedAccessError):
@@ -227,3 +242,49 @@ def test_a_non_record_json_file_is_refused_naming_the_file(tmp_path):
     arr.write_text("[1]")
     with pytest.raises(RecordError, match="expected a JSON object"):
         load_records(arr)
+
+
+# ---------------------------------------------------------------- the guard covers every splits/test* name
+
+def test_every_splits_test_star_name_is_sealed(tree):
+    root, sealed = tree
+    (root / "splits" / "test_labels.csv").write_text("x")
+    (root / "splits" / "TEST_copy.json").write_text("{}")
+    (root / "splits" / "test.csv.txt").write_text("x")             # a variant of the sealed name
+    (root / "splits" / "test_folder").mkdir()
+    (root / "splits" / "test_folder" / "inner.json").write_text("{}")
+    for p in ("test_labels.csv", "TEST_copy.json", "test.csv.txt", "test_folder", "test_folder/inner.json",
+              "test_not_yet_created.csv", "testing/notes.txt"):          # existing or not: classified by name
+        assert is_sealed(root / "splits" / p, sealed), p
+        with pytest.raises(SealedAccessError):
+            assert_not_sealed(root / "splits" / p, sealed=sealed)
+        with pytest.raises(SealedAccessError):
+            open_text(root / "splits" / p, sealed=sealed)
+    # with the explicit final-test flag the classification is lifted (the one switch)
+    assert assert_not_sealed(root / "splits" / "test_labels.csv", final_test=True, sealed=sealed)
+    # dev, reserved and manifest files are not sealed
+    for p in ("dev.csv", "dev_sweep60.csv", "split_manifest.json", "reserved_remeasure.json"):
+        assert not is_sealed(root / "splits" / p, sealed), p
+
+
+def test_links_to_a_splits_test_star_file_are_sealed(tree):
+    root, sealed = tree
+    target = root / "splits" / "test_labels.csv"
+    target.write_text("secret")
+    sym = root / "sym.csv"
+    sym.symlink_to(target)
+    hard = root / "hard_labels.csv"
+    os.link(target, hard)
+    assert is_sealed(sym, sealed) and is_sealed(hard, sealed)
+    assert not is_sealed(root / "ok.json", sealed)
+    with pytest.raises(SealedAccessError):
+        open_text(hard, sealed=sealed)
+
+
+def test_load_records_and_split_refuse_a_splits_test_star_file(tree):
+    root, sealed = tree
+    (root / "splits" / "test_labels.csv").write_text("case_id\nsecret-1\n")
+    with pytest.raises(SealedAccessError):
+        io.load_split(root / "splits" / "test_labels.csv", sealed=sealed)
+    with pytest.raises(SealedAccessError):
+        io.load_records(root / "splits" / "test_labels.csv", sealed=sealed)
