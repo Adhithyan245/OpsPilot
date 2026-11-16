@@ -130,7 +130,7 @@ Ollama models, $0.
 |---|---|---|
 | `gpt-oss-20b` | `gpt-oss:20b` | 131072 (65536 filled up in the roster test on #42) |
 | `qwen3-14b` | `qwen3:14b` | 32768 (peaked at 13,462 of 16,384 on #42) |
-| `qwen3-8b` | `qwen3:8b` | 32768 (Ollama cut its prompt at 16,384 on #42) |
+| `qwen3-8b` | `qwen3:8b` | 40960, the model's own context length (Ollama cut its prompt at 16,384 on #42) |
 
 These are fixed in `configs/agent.toml`. `OPSPILOT_OLLAMA_NUM_CTX` does **not** change them; it only
 changes the default for models without their own `num_ctx` (such as `ollama-local`).

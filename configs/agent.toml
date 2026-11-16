@@ -155,11 +155,13 @@ cache_write_per_mtok = 0.0
 [[roster.models]]
 # The small, fast model for G1d's "cheapest within delta". Roster test on #42 at 16384: Ollama cut
 # its prompt three times without saying so, and it then invented services and an evidence ID
-# (agent-qwen3-8b-20261116T012917Z-778684). 32768 (Rohit's suggestion) fits inside its 40K context.
+# (agent-qwen3-8b-20261116T012917Z-778684). Then 32768; raised to 40960, the model's own context
+# length (ollama.com lists 40K; Rohit asked for more headroom before the sweep, 2026-11-16), so
+# bigger cases have room without going past what the model supports.
 key = "qwen3-8b"
 provider = "ollama"
 model_id = "qwen3:8b"
-num_ctx = 32768
+num_ctx = 40960
 digest = "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"   # Rohit's Mac, Ollama 0.40.11, roster test on #42 (2026-11-16)
 input_per_mtok = 0.0
 output_per_mtok = 0.0
@@ -234,7 +236,7 @@ max_tokens = 16000
 # How many times the agent may resubmit a diagnosis that fails schema validation.
 max_submit_attempts = 3
 # Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
-agent_version = "0.4.3"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
+agent_version = "0.4.4"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
                           # retries told to cite only evidence re-fetched in that attempt; path order
                           # and exact signal names spelled out (PR #15/#16 reviews)
                           # 0.3.1: an unknown-service rejection lists the closest and all valid names
@@ -246,6 +248,7 @@ agent_version = "0.4.3"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hi
                           # 0.4.1: frozen roster (3 Ollama models); per-model num_ctx; served digest recorded
                           # 0.4.2: a cut or full Ollama context stops the run (ContextLimitError); num_ctx 131072/32768/32768
                           # 0.4.3: prompt size = prompt_eval_count alone (0.4.2 added the cached count twice; Rohit, #42)
+                          # 0.4.4: qwen3-8b num_ctx 32768 -> 40960 (its own context length)
 
 [tools]
 # Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.
