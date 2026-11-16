@@ -174,7 +174,7 @@ def test_frozen_roster_is_the_three_ollama_models():
     for k in config.FROZEN_KEYS:
         s = config.MODELS[k]
         assert s.provider == "ollama" and call_cost(s, Usage(10, 10)) == 0.0
-    assert [config.MODELS[k].num_ctx for k in config.FROZEN_KEYS] == [131072, 32768, 32768]   # roster test, #42
+    assert [config.MODELS[k].num_ctx for k in config.FROZEN_KEYS] == [131072, 32768, 40960]   # roster test, #42
     assert not config.in_frozen_roster("opus-5.5") and not config.in_frozen_roster("ollama-local")
 
 
@@ -267,7 +267,7 @@ def test_roster_num_ctx_beats_the_environment_override(monkeypatch):
     try:
         h = TagsHTTP([reply("x")], {"qwen3:8b": cfg.MODELS["qwen3-8b"].digest})
         OllamaSession(cfg.MODELS["qwen3-8b"], "s", TOOL_SPECS, 10, client=h).send(user_text="a")
-        assert h.requests[0]["json"]["options"]["num_ctx"] == 32768      # frozen value wins
+        assert h.requests[0]["json"]["options"]["num_ctx"] == 40960      # frozen value wins
         assert cfg.OLLAMA["num_ctx"] == 8192                              # the default is overridden
     finally:
         monkeypatch.delenv("OPSPILOT_OLLAMA_NUM_CTX")
@@ -333,7 +333,7 @@ def test_guard_test_command_trips_the_guards(tmp_path):
     r = guard_test("qwen3-8b", CID, num_ctx=8192, out_dir=tmp_path, backend_factory=lambda rid: FakeBackend(),
                    session_factory=fac)
     assert r["status"] == "api_error" and "ContextLimitError" in r["error"] and r["num_ctx_sent"] == 8192
-    assert config.MODELS["qwen3-8b"].num_ctx == 32768                   # roster entry untouched
+    assert config.MODELS["qwen3-8b"].num_ctx == 40960                   # roster entry untouched
     wrong = TagsHTTP([reply("never")], {"qwen3:8b": spec.digest})
     fac2 = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=wrong)
     r2 = guard_test("qwen3-8b", CID, wrong_digest=True, out_dir=tmp_path, backend_factory=lambda rid: FakeBackend(),
