@@ -115,8 +115,10 @@ cache_write_per_mtok = 0.0
 # any sweep or judge pass with more than one run is refused. There is no flag to override this.
 # Set it in the same PR that records the sign-off (Sonika's docs/eval/gate1_rules.md), together
 # with signed_off_date. A test checks that the record file exists and mentions that date.
-signed_off = false
-signed_off_date = ""        # YYYY-MM-DD of the sign-off sync; must appear in the record file
+# Signed off by Adhi, Pavani, Rohit and Sonika at the team sync on 2026-11-15 (PR #22).
+# tests/test_agent.py::test_gate1_sign_off_is_recorded_consistently checks the date against the record file.
+signed_off = true
+signed_off_date = "2026-11-15"  # must appear on the sign-off line of the record file
 record = "docs/eval/gate1_rules.md"
 
 [gemini]

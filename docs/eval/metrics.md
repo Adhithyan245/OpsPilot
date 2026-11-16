@@ -355,9 +355,9 @@ precision, AURC).
   naming it).
 - **Interval:** 95% percentile interval: the 2.5th and 97.5th percentiles of the `B` resampled
   values (linear interpolation, numpy's default). **The interpolation choice is a proposal**, `[TBD: team sign-off]`; key `bootstrap.percentile_interpolation`, unset likewise.
-- **Seed:** one fixed seed, a non-negative integer. Value `[TBD: team]`, key `bootstrap.seed` in
+- **Seed:** one fixed seed, a non-negative integer. Value `[PENDING: team sign-off]` (proposed `20261112`, arbitrary and fixed before any results are seen), key `bootstrap.seed` in
   `configs/eval.toml` with a comment saying where it came from (CLAUDE.md §0.3); not hard-coded. The
-  chance arm's seed is a separate key, `chance.seed`, also `[TBD: team]`. One seed gives two independent
+  chance arm's seed is a separate key, `chance.seed`, also `[PENDING: team sign-off]` (proposed `20261113`). One seed gives two independent
   streams, one for the cluster draws and one for the case-level draws.
 - **Shared resamples:** the group draws (and the case draws for the sensitivity run) are generated once
   from the seed and reused for every arm, model and metric. So arms are compared on the same resampled
