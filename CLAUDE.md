@@ -314,7 +314,7 @@ Python ≥ 3.11. Storage is DuckDB + Parquet.
 ## 10. Open items (undecided; do not guess)
 
 - Start date, deadline and hours per person.
-- API budget.
+- ~~API budget.~~ Closed by D8 (docs/DECISIONS.md): budget = $0, decided 2026-11-15.
 - Success thresholds (section 1).
 - ~~Model roster frozen (Stage 1).~~ Frozen 2026-11-15 by Adhi (see section 5); the plan text
   still lists the original candidates until the team records the $0 decision.
