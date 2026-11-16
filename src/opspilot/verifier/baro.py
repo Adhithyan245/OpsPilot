@@ -35,13 +35,17 @@ from .record import CONFIG_PATH, PROJECT_ROOT, config_hash, utc_now
 
 # Version of this wrapper (the code that prepares BARO's input and writes the ranking and the
 # ranker output). Not RCAEval's version, which is in the config. Bump on any behaviour change.
-RANKER_VERSION = "0.4.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort;
+RANKER_VERSION = "0.5.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort;
                            # 0.4.0: ranker output run_id = {ranker}-{variant or "main"}-{case_id}-{hash12}
+                           # 0.5.0: valid services = the store's valid_services view (v1.3.0) minus the
+                           #        D-7 exclude (was cases.services minus it); paired with #28 and #34.
+                           #        service_ranking's not_a_service = not a valid service (view or exclude)
 RANKING_FORMAT_VERSION = "0.1.0"   # the format-neutral ranking file (plan §6)
-RANKER_OUTPUT_SCHEMA_VERSION = "1.0.0"   # Sonika's schemas/ranker_output.v1.json (sonika/week1)
+RANKER_OUTPUT_SCHEMA_VERSION = "1.0.0"   # Sonika's schemas/ranker_output.v1.json (on dev, PR #14)
 DEFAULT_OUT_ROOT = PROJECT_ROOT / "data" / "baro"
-# Sonika's evaluation config (D-7 valid-services rule). On sonika/harness, not on dev yet: read it
-# directly until her helper is on dev, then switch to it (opspilot.eval.config / services).
+# Sonika's evaluation config (D-7 valid-services rule), on dev since PR #14. Read directly here; her
+# helper opspilot.eval.config.EvalConfig.valid_services_exclusions is also on dev (switching to it is
+# a separate change).
 EVAL_CONFIG_PATH = PROJECT_ROOT / "configs" / "eval.toml"
 
 # The values the code implements. Anything else in the config stops the run (fail closed).
@@ -56,7 +60,8 @@ _IMPLEMENTED = {
     "fold_db_containers": {False},
     "top_tie": {"abstain"},
 }
-_VALID_SERVICES_SOURCES = {"cases.services"}
+# The store's `valid_services` view (v1.3.0, Pavani's PR #20), as the agent (#28) and the harness (#34) use.
+_VALID_SERVICES_SOURCES = {"valid_services"}
 _VERDICTS = {"accept", "reject", "not_sure"}
 
 
@@ -123,14 +128,14 @@ def _normalise_exclude(table) -> dict[str, list[str]] | None:
 
 def eval_valid_services_exclude(eval_config_path: Path = EVAL_CONFIG_PATH) -> dict[str, list[str]]:
     """Sonika's `[valid_services] exclude` from configs/eval.toml, read directly.
-    TODO: switch to her helper (opspilot.eval.config.EvalConfig.valid_services_exclusions) once it
-    is on dev; reading the file is a stop-gap while it is only on sonika/harness."""
+    Her helper (opspilot.eval.config.EvalConfig.valid_services_exclusions) is on dev too; switching to
+    it is a separate change."""
     p = Path(eval_config_path)
     if not p.is_file():
         raise BaroConfigError(
             f"{p} not found. The BARO wrapper checks its [baro.valid_services] copy against Sonika's "
-            "configs/eval.toml [valid_services] (D-7), which is not on dev yet; refusing to run. Pass "
-            "--eval-config <path to her eval.toml> (e.g. exported from sonika/harness) until it lands.")
+            "configs/eval.toml [valid_services] (D-7); refusing to run without it. Pass --eval-config "
+            "<path> to use a different copy.")
     with open(p, "rb") as fh:
         doc = tomllib.load(fh)
     ex = _normalise_exclude((doc.get("valid_services") or {}).get("exclude"))
@@ -299,19 +304,24 @@ def tie_groups(column_ranking: list[dict]) -> list[dict]:
     return [{"score": s, "columns": cols} for s, cols in groups.items() if len(cols) > 1]
 
 
-def service_ranking(column_ranking: list[dict], excluded: frozenset[str]) -> list[dict]:
-    """Every entity once, at its best (first) column. Unfiltered: `excluded` only sets the flag."""
+def service_ranking(column_ranking: list[dict], valid: frozenset[str]) -> list[dict]:
+    """Every entity once, at its best (first) column. Unfiltered: `valid` (the case's valid services)
+    only sets the flag. not_a_service = the entity is not a valid service: the D-7 exclude
+    (loadgenerator in RE2) or missing from the store's valid_services view (e.g. frontend-external
+    on Online Boutique). `ranked` and the filter's top-1 use valid_services, never this flag."""
     seen: dict[str, dict] = {}
     for r in column_ranking:
         if r["entity"] not in seen:
             seen[r["entity"]] = {"service": r["entity"], "best_column": r["column"], "score": r["score"],
                                  "peak_ts": r.get("peak_ts"), "peak_evidence_id": None,
-                                 "not_a_service": r["entity"] in excluded}
+                                 "not_a_service": r["entity"] not in valid}
     return [{"rank": i, **v} for i, v in enumerate(seen.values(), start=1)]
 
 
-def valid_services(case_services: list[str], dataset: str, cfg: BaroConfig) -> list[str]:
-    return sorted(set(case_services) - cfg.excluded_for(dataset))
+def valid_services(view_services: list[str], dataset: str, cfg: BaroConfig) -> list[str]:
+    """D-7: the case's services in the store's `valid_services` view, minus [baro.valid_services]
+    exclude[dataset] (the pinned copy of configs/eval.toml's; loadgenerator in RE2)."""
+    return sorted(set(view_services) - cfg.excluded_for(dataset))
 
 
 def rank_frame(wide: pd.DataFrame, inject_unix: int, baro_dataset: str, cfg: BaroConfig,
@@ -355,13 +365,17 @@ def rank_frame(wide: pd.DataFrame, inject_unix: int, baro_dataset: str, cfg: Bar
 
 
 def load_case(con, case_id: str) -> dict:
-    row = con.execute("SELECT dataset, system, alert_ts, services, schema_version FROM cases WHERE case_id = ?",
+    """The case row, plus its rows in the store's `valid_services` view (v1.3.0; read-only).
+    cases.services is not read: the view is its observed subset (store v1.3.0)."""
+    row = con.execute("SELECT dataset, system, alert_ts, schema_version FROM cases WHERE case_id = ?",
                       [case_id]).fetchone()
     if row is None:
         raise LookupError(f"case {case_id!r} is not in the evidence store")
-    dataset, system, alert_ts, services, version = row
-    return {"dataset": dataset, "system": system, "alert_ts": alert_ts, "services": list(services or []),
-            "store_schema_version": version}
+    dataset, system, alert_ts, version = row
+    view = [r[0] for r in con.execute("SELECT service FROM valid_services WHERE case_id = ? ORDER BY service",
+                                      [case_id]).fetchall()]
+    return {"dataset": dataset, "system": system, "alert_ts": alert_ts,
+            "view_services": view, "store_schema_version": version}
 
 
 def load_simple_metrics_wide(con, case_id: str) -> pd.DataFrame:
@@ -429,7 +443,13 @@ def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None
             raise BaroEnvironmentError(
                 f"case {case_id} has store schema {case['store_schema_version']}, the code expects "
                 f"{ingest_config.SCHEMA_VERSION}; re-ingest it")
-        valid = valid_services(case["services"], case["dataset"], cfg)
+        if not case["view_services"]:
+            # As the agent (#28) and the harness (#34): no view rows means a store or
+            # docs/data/observed_services.json problem, never an empty answer list.
+            raise BaroEnvironmentError(
+                f"case {case_id} has no rows in the store's valid_services view; check "
+                "docs/data/observed_services.json and run `python -m opspilot.ingest verify-store`")
+        valid = valid_services(case["view_services"], case["dataset"], cfg)
         base = {
             "format_version": RANKING_FORMAT_VERSION, "case_id": case_id, "dataset": case["dataset"],
             "system": case["system"], "implementation": cfg.implementation_block,
@@ -451,8 +471,7 @@ def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None
         for k in ("window_start_unix", "window_end_unix"):
             if k in res["input"]:
                 res["input"][k.replace("_unix", "_ts")] = _iso(res["input"][k])
-        excluded = cfg.excluded_for(case["dataset"])
-        services = service_ranking(res["column_ranking"], excluded)
+        services = service_ranking(res["column_ranking"], frozenset(valid))
         best_rows = [r for r in res["column_ranking"] if r["column"] in {s["best_column"] for s in services}]
         eids = peak_evidence_ids(con, case_id, best_rows, cfg) if best_rows else {}
         for s in services:
@@ -513,9 +532,9 @@ def ranker_run_id(ranker: str, variant: str | None, case_id: str, config_sha256:
 
 
 def to_ranker_output(ranking: dict) -> dict:
-    """Sonika's ranker_output v1.0.0 (schemas/ranker_output.v1.json on sonika/week1, PR #4).
+    """Sonika's ranker_output v1.0.0 (schemas/ranker_output.v1.json, on dev since PR #14).
 
-    `ranked` = exactly the case's valid services (D-7: cases.services minus [baro.valid_services]
+    `ranked` = exactly the case's valid services (D-7: the store's valid_services view minus [baro.valid_services]
     exclude), each once, checked before returning: scored services first by (score
     descending, name ascending); services BARO did not score after them, score null, by name.
     Her schema requires this (null scores in `ranked`); a separate `unscored` list was discussed

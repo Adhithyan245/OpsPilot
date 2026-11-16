@@ -8,6 +8,8 @@ LLM-judge arm, model roster and cost log.
 | 0.4 | Diagnosis JSON schema v1 | `schemas/diagnosis.v1.json`, [DIAGNOSIS_SCHEMA.md](DIAGNOSIS_SCHEMA.md) | Done. Rohit and Sonika to review |
 | 0.5 | Tool interface (4 read-only tools) over Pavani's backend | `src/opspilot/tools/interface.py` | Done |
 | 0.6 | Agent loop on one model | `src/opspilot/agent/loop.py` | Code done and unit-tested. **Not yet run on a real case** |
+| 1.3 (prep) | Gemini 4 Carbon adapter | `GeminiSession` in `src/opspilot/agent/models.py`, roster entry in `configs/agent.toml` | Unit-tested with the real SDK types and a fake client; **not yet run against the API** |
+| Gate 0 (prep) | Free options: Gemini 3.8 Flash free tier, local Ollama model | `GeminiSession`, `OllamaSession` in `src/opspilot/agent/models.py`; roster keys `gemini-3.8-flash-free`, `ollama-local` | Unit-tested with fake clients; **not yet run against the real services** |
 | 1.3 | Freeze model roster | `configs/agent.toml [roster]` | **Blocked**: 4 of 6 candidates and the freeze date are `[NEEDS]` |
 | 1.4 | Frontier sweep on ~60 dev cases | `python -m opspilot.agent sweep` | Runner done. **Not run**: needs roster, budget, Gate 1 sign-off |
 | 1.5 | Same models as LLM judges | `python -m opspilot.agent judge`, `src/opspilot/agent/judge.py` | Runner done. **Not run** (needs 1.4) |
@@ -105,8 +107,8 @@ These are Adhi's proposals, not plan facts. They are in `configs/agent.toml` or 
 5. **The judge reviews with tools.** It gets the same four tools, store, alert and case metadata as
    the agent (rule 7.7), and is not told which model wrote the diagnosis.
 6. **`query_metrics` without `metric`** lists the available series instead of returning every reading.
-7. **Tool limits** in `configs/agent.toml [tools]`: 60,000-character result cap, `max_points` 10–1000,
-   log `limit` up to 200, `max_hops` up to 10.
+7. **Tool limits** in `configs/agent.toml [tools]`: 60,000-character result cap, `max_points` 10–1000
+   (default 60, `max_points_default`), log `limit` up to 200, `max_hops` up to 10.
 8. **Diagnosis rules beyond the plan:** candidates ordered by confidence, and `ranked_candidates[0]`
    identical to `root_cause` (including confidence), so every consumer reads the same confidence.
 

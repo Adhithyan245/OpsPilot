@@ -15,7 +15,9 @@ Two things are computed here, from different sources:
   retry-loop attempts, attempt > 1, whatever their repeat; `SpendReport.retry_usd`). The last three are
   reported separately and are never in the G1d/G1f figure. "No saved record at cost_limit" is true of
   **sweep runs only**, which are all that G1d and G1f use: the retry loop saves its attempts 2 and up even
-  at cost_limit (R3(c) needs them), so their spend is in *retries*, not *unsaved*.
+  at cost_limit (R3(c) needs them), so their spend is in *retries*, not *unsaved*. When retry records are
+  passed, load the cost log the retry loop wrote to (the sweep's own `<sweep>/cost_log.jsonl`), so retry
+  spend sits next to its first pass.
   `CostLog.summary()["cost_per_case_usd"]` is never used.
 
 The harness stops (CostError) on an unpriced call, on a saved run with no cost, and on a saved run

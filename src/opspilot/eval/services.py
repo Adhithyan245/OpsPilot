@@ -1,9 +1,12 @@
 """Valid services per case, derived from the evidence store (docs/eval/metrics.md §2, D-7).
 
-`valid_services(case) = cases.services - valid_services.exclude[dataset]` (configs/eval.toml).
-From store v1.1.0, `cases.services` already leaves out `entity_type = 'network_group'` entities, so
-no hard-coded entity list is needed. The only names removed here are the ones the config lists
-(D-7: `loadgenerator` in RE2). Nothing here reads a label, except `assert_labels_valid`, which takes
+`valid_services(case) = {service in the store's valid_services view for the case}
+- valid_services.exclude[dataset]` (configs/eval.toml).
+The view (store v1.3.0, Pavani's PR #20) is `cases.services` restricted to entities observed as a pod, log source
+or span service in the case's system (docs/data/observed_services.json), so no hard-coded entity list is needed.
+The `cases` table is still read, for `schema_version`, `dataset` and the "case missing from the store" check.
+The only names removed here are the ones the config lists (D-7: `loadgenerator` in RE2). A case with no row in
+the view stops the harness: an empty view (a missing observed_services.json) must never pass as "no services". Nothing here reads a label, except `assert_labels_valid`, which takes
 labels as an argument and is called only after the run table is built.
 """
 from __future__ import annotations
@@ -38,8 +41,10 @@ def valid_services_by_case(case_ids: Iterable[str], *, config: EvalConfig, con=N
         from opspilot.ingest.store import connect   # imported here: only needed with the default store
         con = connect()
     try:
-        rows = con.execute("SELECT case_id, dataset, schema_version, services FROM cases "
+        rows = con.execute("SELECT case_id, dataset, schema_version FROM cases "
                            "WHERE list_contains(?, case_id)", [ids]).fetchall()
+        view_rows = con.execute("SELECT case_id, service FROM valid_services "
+                                "WHERE list_contains(?, case_id)", [ids]).fetchall()
         groups = con.execute("SELECT DISTINCT case_id, entity FROM metrics "
                              "WHERE entity_type = 'network_group' AND list_contains(?, case_id)",
                              [ids]).fetchall()
@@ -56,15 +61,24 @@ def valid_services_by_case(case_ids: Iterable[str], *, config: EvalConfig, con=N
     if absent:
         raise JoinError(f"{len(absent)} split case(s) are not in the store (e.g. {absent[:3]}).")
 
+    in_view: dict[str, set[str]] = {}
+    for c, service in view_rows:
+        in_view.setdefault(c, set()).add(service)
+    unserved = [c for c in ids if not in_view.get(c)]
+    if unserved:
+        raise StoreVersionError(f"{len(unserved)} case(s) have no row in the store's `valid_services` view "
+                                f"(e.g. {unserved[:3]}); is docs/data/observed_services.json missing or stale? "
+                                "Refusing to treat an empty view as 'no valid services'.")
+
     out: dict[str, frozenset[str]] = {}
     for c in ids:
-        _, dataset, version, services = seen[c]
+        _, dataset, version = seen[c]
         if version != want_version:
             raise StoreVersionError(f"case {c!r} has store schema_version {version!r}; the harness needs "
                                     f"{want_version!r} (configs/eval.toml [store]).")
-        if not isinstance(dataset, str) or not isinstance(services, (list, tuple)):
-            raise StoreVersionError(f"case {c!r} has no usable dataset or services in the store.")
-        out[c] = derive_valid_services(services, config.valid_services_exclusions(dataset))
+        if not isinstance(dataset, str):
+            raise StoreVersionError(f"case {c!r} has no usable dataset in the store.")
+        out[c] = derive_valid_services(in_view[c], config.valid_services_exclusions(dataset))
 
     for c, entity in groups:   # a network_group entity must never be listed as a service
         if entity in out[c]:

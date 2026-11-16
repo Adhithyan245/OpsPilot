@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -35,10 +36,12 @@ from opspilot.agent.sweep import (
     read_case_ids,
     run_sweep,
 )
+from opspilot.ingest import config as ingest_config
 from opspilot.tools.interface import CaseTools
 
 # A real DEV case ID: the split guard only allows cases listed in splits/dev.csv.
 CID = read_case_ids(config.SPLITS_DIR / "dev.csv")[0]
+STORE_VERSION = ingest_config.SCHEMA_VERSION
 SPEC = ModelSpec("fake", "anthropic", "fake-model", 4.0, 20.0, 0.2, 5.0, "high")
 
 
@@ -54,7 +57,8 @@ class FakeBackend:
         return {"alert": {"evidence_id": f"{case_id}/A/0", "symptom_service": "frontend",
                           "alert_ts": "2024-01-01T00:10:00+00:00"},
                 "case": {"case_id": case_id, "system": "OB", "symptom_service": "frontend",
-                         "schema_version": "1.1.0",
+                         # the store version the code expects, so version checks downstream pass
+                         "schema_version": STORE_VERSION,
                          "services": ["frontend", "cartservice", "redis-cart"]}}
 
     def list_metrics(self, case_id, entity=None):
@@ -82,7 +86,7 @@ class FakeBackend:
 def good_diag(case_id=CID, ev=None):
     ev = ev or [f"{case_id}/M/1", f"{case_id}/B/2"]
     return {
-        "schema_version": "1.0.0", "case_id": case_id,
+        "schema_version": "1.1.0", "case_id": case_id,
         "root_cause": {"service": "cartservice", "fault_type": "cpu", "confidence": 0.7},
         "ranked_candidates": [{"service": "cartservice", "fault_type": "cpu", "confidence": 0.7},
                               {"service": "redis-cart", "fault_type": "mem", "confidence": 0.2}],
@@ -507,16 +511,41 @@ def test_gate1_sign_off_is_recorded_consistently():
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", date), "signed_off = true needs signed_off_date (YYYY-MM-DD)"
     record = PROJECT_ROOT / g["record"]
     assert record.exists(), f"sign-off record {g['record']} is missing"
-    assert date in record.read_text(encoding="utf-8"), f"{g['record']} does not mention the sign-off date {date}"
+    # The date must be on the sign-off line itself, with all four names and no placeholders.
+    lines = [ln for ln in record.read_text(encoding="utf-8").splitlines() if "signed off by" in ln.lower()]
+    assert lines, f"{g['record']} has no 'signed off by' line"
+    line = lines[0]
+    assert date in line, f"the sign-off line does not carry the date {date}: {line!r}"
+    for name in ("Adhi", "Pavani", "Rohit", "Sonika"):
+        assert name in line, f"{name} is missing from the sign-off line"
+    assert "PENDING" not in line.upper() and "[TBD" not in line.upper(), f"the sign-off line still has a placeholder: {line!r}"
+
+
+def test_gate1_guard_ignores_a_placeholder_date(tmp_path, monkeypatch):
+    """signed_off = true with signed_off_date = "PENDING" must NOT open the guard (draft sign-off branches)."""
+    import importlib
+
+    from opspilot.agent import config as cfg
+    src = (cfg.PROJECT_ROOT / "configs" / "agent.toml").read_text(encoding="utf-8")
+    src = re.sub(r"(?m)^signed_off = .*$", "signed_off = true", src)
+    for date, expected in (('"PENDING"', False), ('""', False), ('"2026-11-12"', True)):
+        p = tmp_path / f"agent_{expected}.toml"
+        p.write_text(re.sub(r'(?m)^signed_off_date = .*$', f"signed_off_date = {date}", src), encoding="utf-8")
+        monkeypatch.setenv("OPSPILOT_AGENT_CONFIG", str(p))
+        try:
+            assert importlib.reload(cfg).GATE1_SIGNED_OFF is expected, date
+        finally:
+            monkeypatch.delenv("OPSPILOT_AGENT_CONFIG")
+            importlib.reload(cfg)
 
 
 def test_records_carry_store_schema_version(tmp_path):
     factory, _ = scripted([turn([("submit_diagnosis", good_diag())])])
     rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
-    assert rec["store_schema_version"] == "1.1.0"
+    assert rec["store_schema_version"] == STORE_VERSION
     factory, _ = scripted([turn([("submit_verdict", {"verdict": "accept", "confidence": 0.8, "reasons": ["x"]})])])
     jr = run_judge(good_diag(), backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
-    assert jr["store_schema_version"] == "1.1.0"
+    assert jr["store_schema_version"] == STORE_VERSION
 
 
 def test_router_retry_loop_end_to_end(tmp_path):
@@ -538,7 +567,7 @@ def test_router_retry_loop_end_to_end(tmp_path):
                  "evidence_ids_used": [], "missing_evidence": []} for c in ("check1", "check2", "check3")]
 
     log = CostLog(tmp_path / "c.jsonl")
-    diagnose = make_diagnose(CID, spec=SPEC, max_cost_usd=1.0, cost_log=log, save_dir=tmp_path / "retries",
+    diagnose = make_diagnose(CID, spec=SPEC, max_cost_usd=1.0, cost_log=log,
                              backend_factory=lambda rid: FakeBackend(), session_factory=factory)
     recs = run_retry_loop(CID, diagnose, verify)
     assert [(r.diagnosis.attempt, r.verdict, r.router.action) for r in recs] == \
@@ -547,8 +576,6 @@ def test_router_retry_loop_end_to_end(tmp_path):
     # attempt 2's first message carries the verifier's feedback and the previous diagnosis
     first = sessions[1].sent[0]["user_text"]
     assert recs[0].router.feedback in first and "Previous diagnosis" in first
-    saved = sorted(p.name for p in (tmp_path / "retries").glob("*.json"))
-    assert saved == [f"{CID}.attempt1.json", f"{CID}.attempt2.json"]
     assert len({e["run_id"] for e in log.entries()}) == 2   # each attempt is its own logged run
 
 
@@ -591,3 +618,238 @@ def test_prompt_states_output_format_rules_checks_rely_on():
     assert "exact metric name" in AGENT_SYSTEM                 # checks 2/3 match signal exactly
     assert "caller first" in AGENT_SYSTEM                      # check 4 path direction
     assert "don't add a propagation_path claim" in AGENT_SYSTEM
+
+
+def test_stale_store_copy_is_refused_before_any_model_call(tmp_path):
+    from opspilot.agent.guards import StoreVersionError
+
+    class OldStore(FakeBackend):
+        def get_alert(self, case_id):
+            a = super().get_alert(case_id)
+            a["case"]["schema_version"] = "0.9.0"
+            return a
+    log = CostLog(tmp_path / "c")
+    factory, h = scripted([turn([("submit_diagnosis", good_diag())])])
+    with pytest.raises(StoreVersionError, match="No model call was made"):
+        run_agent(CID, backend=OldStore(), spec=SPEC, cost_log=log, session_factory=factory)
+    with pytest.raises(StoreVersionError):
+        run_judge(good_diag(), backend=OldStore(), spec=SPEC, cost_log=log, session_factory=factory)
+    assert log.entries() == [] and "s" not in h   # no session was even opened
+
+
+def test_sweep_turns_stale_store_into_a_refusal(tmp_path, monkeypatch):
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+
+    class OldStore(FakeBackend):
+        def get_alert(self, case_id):
+            a = super().get_alert(case_id)
+            a["case"]["schema_version"] = "0.9.0"
+            return a
+    with pytest.raises(GuardError, match="store version"):
+        run_sweep(case_ids=[CID], model_keys=["fake"], out_dir=tmp_path, max_cost_usd=1.0,
+                  allow_unfrozen=True, backend_factory=lambda rid: OldStore(),
+                  session_factory=scripted([])[0], log=lambda m: None)
+
+
+class _ViewBackend(FakeBackend):
+    """FakeBackend plus an in-memory DuckDB with a valid_services view, like store v1.3.0."""
+
+    def __init__(self, valid):
+        super().__init__()
+        import duckdb
+        self.con = duckdb.connect()
+        self.con.execute("CREATE TABLE valid_services (case_id VARCHAR, dataset VARCHAR, system VARCHAR, service VARCHAR)")
+        for s in valid:
+            self.con.execute("INSERT INTO valid_services VALUES (?, 'RE2', 'OB', ?)", [CID, s])
+
+
+def test_agent_sees_and_is_validated_against_valid_services(tmp_path):
+    """cases.services has frontend-external; valid_services doesn't. The agent must not see it, and
+    a diagnosis naming it is rejected."""
+    class Backend(_ViewBackend):
+        def get_alert(self, case_id):
+            a = super().get_alert(case_id)
+            a["case"]["services"] = a["case"]["services"] + ["frontend-external"]
+            return a
+    bad = good_diag()
+    bad["claims"][0]["service"] = "frontend-external"
+    factory, h = scripted([turn([("submit_diagnosis", bad)]), turn([("submit_diagnosis", good_diag())])])
+    rec = run_agent(CID, backend=Backend(["cartservice", "frontend", "redis-cart"]), spec=SPEC,
+                    cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    first = h["s"].sent[0]["user_text"]
+    assert "frontend-external" not in first and "cartservice" in first
+    assert rec["submit_attempts"] == 2 and rec["status"] == "submitted"
+    assert "not observed" in h["s"].sent[1]["tool_results"][0].content
+
+
+def test_empty_valid_services_is_refused():
+    t = CaseTools(_ViewBackend([]), CID)
+    with pytest.raises(RuntimeError, match="valid_services is empty"):
+        t.alert()
+
+
+def test_valid_services_on_the_real_store_if_present():
+    from opspilot.ingest import config as ingest_config
+    if not (ingest_config.STORE_DIR / "cases" / "case_id=re2-tt-004").exists():
+        pytest.skip("re2-tt-004 not in the local store")
+    from opspilot.tools.backend import EvidenceTools
+    t = CaseTools(EvidenceTools(log_calls=False), "re2-tt-004")
+    case = t.alert()["case"]
+    assert case["services_source"] == "valid_services" and case["services"] and "ts" not in case["services"]
+
+
+def test_unknown_service_rejection_names_the_valid_ones():
+    """Gate 0 (Rohit, qwen3:4b): the model wrote 'travelservice' for 'ts-travel-service' and repeated
+    it on every retry. The rejection now names the closest valid service and the full list."""
+    d = good_diag()
+    for c in [d["root_cause"], d["ranked_candidates"][0]]:
+        c["service"] = "cartsvc"
+    errs = validate_diagnosis(d, case_id=CID, known_services=["frontend", "cartservice", "redis-cart"])
+    assert any("'cartsvc' is not observed" in e and "closest valid names: cartservice" in e for e in errs), errs
+    assert errs[-1] == "Use service names exactly as written in this case's list: cartservice, frontend, redis-cart"
+    assert validate_diagnosis(good_diag(), case_id=CID, known_services=["frontend", "cartservice", "redis-cart"]) == []
+
+
+def test_duplicate_candidate_rejection_names_the_repeat():
+    """Gate 0 (Rohit, qwen3:14b): ts-ui-dashboard/unknown twice in ranked_candidates, on every retry."""
+    d = good_diag()
+    d["ranked_candidates"][1] = dict(d["ranked_candidates"][0])
+    errs = validate_diagnosis(d, case_id=CID)
+    msg = next(e for e in errs if "repeats the same" in e)
+    assert "cartservice/cpu" in msg and "1 to 3 distinct candidates" in msg
+
+
+def test_resume_with_fewer_models_keeps_the_manifest(tmp_path, monkeypatch):
+    """PR #24 review: resuming with --models fake2 only used to overwrite manifest.json with fake2,
+    so the Gate 1 report refused the sweep folder (an unexpected 'fake' folder)."""
+    from dataclasses import replace as _r
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+    monkeypatch.setitem(config.MODELS, "fake2", _r(SPEC, key="fake2", model_id="fake-model-2"))
+    out = tmp_path / "sw"
+
+    def go(keys):
+        def f(spec, system, tools, max_tokens):
+            return ScriptedSession(spec, [turn([("submit_diagnosis", good_diag())])])
+        run_sweep(case_ids=[CID], model_keys=keys, out_dir=out, max_cost_usd=1.0, allow_unfrozen=True,
+                  backend_factory=lambda rid: FakeBackend(), session_factory=f, log=lambda m: None)
+    go(["fake", "fake2"])
+    go(["fake2"])
+    m = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert sorted(x["key"] for x in m["models"]) == ["fake", "fake2"] and len(m["resumed_at"]) == 1
+
+
+def test_resume_refuses_a_changed_setup(tmp_path, monkeypatch):
+    from dataclasses import replace as _r
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+    out = tmp_path / "sw"
+    f = lambda spec, system, tools, max_tokens: ScriptedSession(spec, [turn([("submit_diagnosis", good_diag())])])
+    kw = {"case_ids": [CID], "out_dir": out, "max_cost_usd": 1.0, "allow_unfrozen": True,
+              "backend_factory": lambda rid: FakeBackend(), "session_factory": f, "log": lambda m: None}
+    run_sweep(model_keys=["fake"], **kw)
+    monkeypatch.setitem(config.MODELS, "fake", _r(SPEC, effort="low"))
+    with pytest.raises(GuardError, match="different settings"):
+        run_sweep(model_keys=["fake"], **kw)
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+    monkeypatch.setattr(config, "AGENT_VERSION", "9.9.9")
+    with pytest.raises(GuardError, match="agent_version"):
+        run_sweep(model_keys=["fake"], **kw)
+
+
+def test_missing_field_rejection_names_claim_and_field():
+    """Gate 0 (Rohit, gpt-oss:20b): claim c2 had no 'statement'; the old message was not fixed in 3 tries."""
+    d = good_diag()
+    del d["claims"][1]["statement"]
+    errs = validate_diagnosis(d, case_id=CID)
+    assert any(e.startswith("claim c2 (claims[1]) is missing the required field 'statement'") for e in errs), errs
+
+
+def test_empty_metric_query_returns_closest_names():
+    """Gate 0 (Rohit, gpt-oss:20b): most of 25 tool calls went on metric names that don't exist."""
+    class B(FakeBackend):
+        def query_metrics(self, case_id, service, metric=None, **kw):
+            return {"points": [], "baseline": [], "n_series": 0}
+
+        def list_metrics(self, case_id, entity=None):
+            return {"series": [{"entity": entity, "metric": m, "n": 3} for m in
+                               ("container-cpu-usage-seconds-total", "istio-latency-90", "istio-error-total")]}
+    text, err = CaseTools(B(), CID).call("query_metrics", {"service": "cartservice", "metric": "%latency_p90%"})
+    hint = json.loads(text)["hint"]
+    assert not err and "No series matched '%latency_p90%'" in hint and "istio-latency-90" in hint
+    text, _ = CaseTools(B(), CID).call("query_metrics", {"service": "cartservice", "metric": "%zzz%"})
+    assert "Some metric names" in json.loads(text)["hint"]   # nothing close: still lists real names
+
+
+def test_no_hint_when_the_query_matches():
+    text, _ = CaseTools(FakeBackend(), CID).call("query_metrics", {"service": "cartservice", "metric": "%cpu%"})
+    assert "hint" not in json.loads(text)
+
+
+def test_agent_valid_services_apply_the_d7_exclusion():
+    """Same list as the harness (#34) and BARO: the view minus configs/eval.toml's D-7 exclusions."""
+    from opspilot.eval.config import EvalConfig
+    excl = EvalConfig.load().valid_services_exclusions("RE2")
+    assert "loadgenerator" in excl, "test assumes the committed D-7 rule excludes loadgenerator in RE2"
+    t = CaseTools(_ViewBackend(["cartservice", "frontend", "loadgenerator"]), CID)   # dataset RE2
+    assert t.alert()["case"]["services"] == ["cartservice", "frontend"]
+
+
+# ---------------------------------------------------------------- diagnosis schema v1.1.0 (issue #23)
+def _v(diag, **kw):
+    from opspilot.agent.diagnosis import validate_diagnosis
+    return validate_diagnosis(diag, case_id=CID, **kw)
+
+
+def test_v110_anomaly_claim_needs_signal():
+    d = good_diag()
+    del d["claims"][0]["signal"]
+    errs = _v(d)
+    assert any("claim c1 (claims[0]) is missing the required field 'signal'" in e for e in errs), errs
+    d["claims"][0]["signal"] = ""
+    assert any("claims/0/signal" in e for e in _v(d))
+
+
+def test_v110_signal_stays_optional_on_other_claim_types():
+    d = good_diag()
+    d["claims"].append({"claim_id": "c3", "type": "fault_signature", "service": "cartservice",
+                        "statement": "pattern of a CPU hog", "evidence_ids": [f"{CID}/M/1"]})
+    assert _v(d) == []
+
+
+def test_v100_diagnoses_still_validate_without_signal():
+    """Stored v1.0.0 diagnoses (Gate 0 runs, verifier and eval fixtures) keep the old rule."""
+    d = good_diag()
+    d["schema_version"] = "1.0.0"
+    del d["claims"][0]["signal"]
+    assert _v(d) == []
+    assert any("schema_version must be '1.1.0'" in e for e in _v(d, require_version="1.1.0"))
+    d["schema_version"] = "1.2.0"
+    assert _v(d)
+
+
+def test_model_facing_schema_is_current_version_only():
+    from opspilot.agent.diagnosis import SCHEMA_VERSION, model_facing_schema
+    s = model_facing_schema()
+    assert SCHEMA_VERSION == "1.1.0" and s["properties"]["schema_version"] == {"const": "1.1.0"}
+    def keys(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                yield k
+                yield from keys(v)
+        elif isinstance(o, list):
+            for v in o:
+                yield from keys(v)
+    assert not {"allOf", "if", "then"} & set(keys(s))   # no conditional rules for provider parsers
+    assert "Required in anomaly claims" in s["$defs"]["claim"]["properties"]["signal"]["description"]
+
+
+def test_agent_rejects_a_v100_submission_and_records_v110(tmp_path):
+    old = good_diag()
+    old["schema_version"] = "1.0.0"
+    factory, holder = scripted([turn([("submit_diagnosis", old)]), turn([("submit_diagnosis", good_diag())])])
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted" and rec["diagnosis"]["schema_version"] == "1.1.0"
+    assert rec["diagnosis_schema_version"] == "1.1.0"
+    assert rec["submit_attempts"] == 2
+    sent_back = holder["s"].sent[1]["tool_results"][0].content
+    assert "schema_version must be '1.1.0'" in sent_back

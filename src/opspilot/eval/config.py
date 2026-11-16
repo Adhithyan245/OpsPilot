@@ -26,8 +26,18 @@ KEY_SOURCES = {
     "bootstrap.percentile_interpolation": "docs/eval/metrics.md section 7",
     "bootstrap.max_undefined_fraction": "docs/eval/metrics.md section 7 [TBD: team]; sync_agenda.md item 17",
     "bootstrap.min_groups_for_cluster_ci": "docs/eval/metrics.md section 7 [TBD: team]",
-    "reserved.sha256": "docs/eval/sync_agenda.md, proposal for D4 (set when the draw is signed off)",
-    "chance.seed": "docs/eval/metrics.md section 7 [TBD: team]",
+    "reserved.seed": "docs/DECISIONS.md D6 (scripts/draw_reserved_groups.py)",
+    "reserved.sha256": "docs/DECISIONS.md D6 (set: hash of splits/reserved_remeasure.json)",
+    "pilot.seed": "docs/DECISIONS.md D6; PR #22 (scripts/draw_reserved_groups.py)",
+    "pilot.min_cases": "docs/eval/gate1_rules.md G1a (the 30-case BARO-agreement pilot, plan task 1.7)",
+    "pilot.sha256": "docs/DECISIONS.md D6 (set: hash of splits/pilot_cases.json)",
+    "failure_modes.census_max": "docs/eval/failure_modes.md section 2 (proposal, team sign-off pending)",
+    "failure_modes.sample_size": "docs/eval/failure_modes.md section 2 (proposal, team sign-off pending)",
+    "failure_modes.seed": "docs/eval/failure_modes.md section 2 (proposal, team sign-off pending)",
+    "failure_modes.second_coder_fraction": "docs/eval/failure_modes.md section 4 (proposal, team sign-off pending)",
+    "failure_modes.second_coder_min": "docs/eval/failure_modes.md section 4 (proposal, team sign-off pending)",
+    "gate1.tau": "docs/eval/gate1_rules.md section 1 (G1b); proposed as 0.8 on PR #22, [gate1] not on this branch until it merges",
+    "chance.seed":"docs/eval/metrics.md section 7 [TBD: team]",
     "coverage.target": "docs/eval/metrics.md section 6 [TBD: team] (plan section 1, [NEEDS])",
     "coverage.match_tolerance": "docs/eval/metrics.md section 6 [TBD: team]",
 }
@@ -76,6 +86,14 @@ class EvalConfig:
                                    "guess a value; set it in the config once the team has decided.")
         return node
 
+    def get(self, key: str) -> Any:
+        """The value at a dotted key, or None if it is unset (or still a `[TBD` placeholder). For optional
+        keys only; a value the harness needs goes through `require`."""
+        try:
+            return self.require(key)
+        except ConfigUnsetError:
+            return None
+
     def store_schema_version(self) -> str:
         v = self.require("store.schema_version")
         if not isinstance(v, str) or not v:
@@ -83,7 +101,8 @@ class EvalConfig:
         return v
 
     def valid_services_exclusions(self, dataset: str) -> tuple[str, ...]:
-        """Names removed from cases.services for this dataset (D-7)."""
+        """Names removed, for this dataset, from the store's `valid_services` view (D-7). Valid
+        services are that view minus this exclusion; they no longer come from `cases.services`."""
         table = self.require("valid_services.exclude")
         if not isinstance(table, dict):
             raise ConfigError(f"{self.source}: valid_services.exclude must be a table keyed by dataset.")
@@ -122,6 +141,35 @@ class EvalConfig:
         if problems:
             raise ConfigError(f"{self.source}: [bootstrap] " + "; ".join(problems) + ".")
         return BootstrapSettings(b, seed, interp, float(frac), ming)
+
+    def reserved_seed(self) -> int:
+        """The seed of the D6 draw of the extra reserved groups (scripts/draw_reserved_groups.py)."""
+        v = self.require("reserved.seed")
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ConfigError(f"{self.source}: reserved.seed must be an integer, got {v!r}.")
+        return v
+
+    def pilot_seed(self) -> int:
+        """The seed of the draw of the pilot groups (scripts/draw_reserved_groups.py)."""
+        v = self.require("pilot.seed")
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ConfigError(f"{self.source}: pilot.seed must be an integer, got {v!r}.")
+        return v
+
+    def pilot_min_cases(self) -> int:
+        """The least number of cases the pilot holds (whole groups are added until it is reached)."""
+        v = self.require("pilot.min_cases")
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            raise ConfigError(f"{self.source}: pilot.min_cases must be an integer >= 1, got {v!r}.")
+        return v
+
+    def gate1_tau(self) -> float:
+        """tau for 'wrong but confident' (confidence >= tau): the one `gate1.tau` shared by G1b and the G1c tie-break.
+        Unset until PR #22 (which adds [gate1]) merges and the team signs it off."""
+        v = self.require("gate1.tau")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1:
+            raise ConfigError(f"{self.source}: gate1.tau must be a number in [0, 1], got {v!r}.")
+        return float(v)
 
     def chance_seed(self) -> int:
         v = self.require("chance.seed")

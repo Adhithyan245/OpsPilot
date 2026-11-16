@@ -53,6 +53,32 @@ record's "missing evidence" field (TP §3).
 | **Open** | Q1. The proposal says "cited **value**", but diagnosis schema v1 has no structured value field: numbers appear only in the free-text `statement` (I5). Comparing numbers would mean parsing free text, or a schema v2 from Adhi. This draft checks IDs and structured fields only. |
 | **Fixture** | `re2-tt-004.nonexistent_evidence.json` cites `re2-tt-004/M/9999999`, which doesn't exist, so it would `fail` under this draft. |
 
+### Check 1 as built (2026-11-11, provisional)
+
+Built on `rohit/check1` (task 1.6 prototype): `src/opspilot/verifier/check1.py`, tests in
+`tests/test_check1.py`, rules in `configs/verifier.toml [check1]`. **The definition above is still
+a DRAFT**; the build makes these provisional choices (Rohit, 2026-11-11), all in the config:
+
+| Rule | As built | Config |
+|---|---|---|
+| Exists, same case | **fail** if a cited ID is malformed, from another case, or not in the store | — |
+| Service | only for `anomaly` and `fault_signature` claims (`service_rule_claim_types`): **at least one** cited record must name `claims[].service`, via its service field (per kind in `[check1.service_field]`: M/K/B `entity`, L/S/C/H/G/O `service`, A `symptom_service`) or as an endpoint of a cited edge. Other cited records (the alert's entry service, downstream hops) are context. None naming it → **fail**; no cited record with a service → **abstain**. Changed 2026-11-11 per Adhi's PR #13 review, point 3 | `service_rule_claim_types`, `match_rule = "at_least_one"` |
+| Edges (E) | inside a checked claim, a cited edge whose src or dst is the claim's service counts as naming it. **Any edge type counts, `shared_host` included**: whether the edges form a directed path is check 4's job (Adhi's point 6) | `edge_service_rule = "at_least_one"` |
+| Signal | **at least one** cited record must carry `claims[].signal` (exact name; the agent prompt asks for exact metric names). Only M/K `metric` and B `signal` carry one; **B rate baselines (`signal = 'all'`) are skipped**. Records carrying others are context, so a claim citing cpu and mem for a cpu claim passes. None carrying it → **fail**; none with a signal → **abstain**. Changed per Adhi's point 4 | `signal_field`, `match_rule` |
+| Onset | **fail** if `onset_ts` is outside [earliest − 15 s, latest + 15 s] of the claim's cited observation times. Observation time per kind in `[check1.time_field]` (A `alert_ts`, others `ts`); B windows, E first/last_seen and H aren't observations. No cited observation → **abstain**. A stored time without a time zone **raises** instead of being skipped (Sonika's PR #13 review, point 2) | `onset_tolerance_s = 15` (pending a team decision, Adhi's point 5), `time_field` |
+| Unseen | with a run record: a cited ID in `cited_but_unseen_evidence_ids` → **fail** (configurable `abstain`; the draft proposed abstain). Evidence shown to the agent (e.g. the alert in its first message, `shown_evidence_ids`) isn't unseen: the agent's run record excludes it (Adhi's fix `8c992ab`). Since that fix, a retry attempt must cite only evidence returned **in that attempt**, not the previous attempt's (Adhi's point 2). Bare diagnoses skip the rule and say so in `reason` | `unseen_evidence = "fail"` (pending a team decision, Adhi's point 5) |
+| Untrusted | the config is refused if it maps a service, signal or time to a field the store tags `untrusted`, so log message/template etc. never confirm anything | enforced at load |
+| Outcome | any fail → `fail`; else any unconfirmed field → `abstain`; else `pass`. Unconfirmed fields are named in `missing_evidence`, **kept on fail too** (Sonika's point 3: helps failure-mode coding) | — |
+| Run record vs bare diagnosis | the unseen rule only applies with a run record, and the verdict record doesn't say which input was used. **The PR that builds `opspilot` verdict records must always pass the run record** (Sonika's point 1; blocking there). With a run record, the diagnosis must be the run record's own, unchanged: one whose `produced_by` was stripped (or edited) is **refused** as a different diagnosis (Adhi's point 6) | — |
+
+Not checked: values quoted in `statement` (Q1; no diagnosis schema v2), `claims[].path` (check 4).
+On `re2-tt-004` (hand-made fixtures): `correct` → pass; `nonexistent_evidence` → fail
+(`M/9999999` doesn't exist); `wrong_service` → pass (its citations are real and consistent;
+whether the root cause is right is not check 1's job); joinable `agent_run.a1` → fail, `a2` → pass.
+These fixture results need a local store, so they're **not verified in CI** (store tests skip there;
+Sonika's point 4). CI does run check 1 on a run record built by `run_agent` (scripted session
+and `FakeBackend`, Adhi's point 1), once dev's agent change is merged in.
+
 ## Check 2: anomalous versus baseline
 
 | | |
@@ -64,7 +90,7 @@ record's "missing evidence" field (TP §3).
 | **pass** (DRAFT) | The root-cause service's claimed signal, after the onset, deviates from that service's own baseline by more than a threshold `[NEEDS]`, with the deviation measure also `[NEEDS]` (e.g. against p95 or a MAD-based score; the store provides mean, std, median, MAD, p05, p95). |
 | **fail** (DRAFT) | Data and baseline exist for the claimed signal, and the signal does not exceed the threshold after onset. |
 | **abstain** (DRAFT) | No anomaly claim about the root-cause service; the claimed signal or its baseline isn't in the store; or the onset can't be determined. |
-| **Open** | Q2: onset source (agent's `onset_ts`, BARO, or the verifier's own detector) and what "decoupled" means. No BARO code exists in the repo (I11). |
+| **Open** | Q2: onset source (agent's `onset_ts`, BARO, or the verifier's own detector) and what "decoupled" means. No BARO code exists in the repo (I11). **Provisional answer (Rohit, 2026-11-11, decision V6):** the verifier's own detector on Pavani's baselines (`[onset]`), independent of BARO, over the signals of the root cause's anomaly claims. BARO onset stays the task 3.3 ablation. Built: [CHECKS_2_3.md](CHECKS_2_3.md). |
 | **Fixtures** | `correct`: fs write bytes ≈1.04e7 at 04:48:06 against a baseline p95 of ≈2.24e5, likely `pass`. `wrong_service`: CPU mean after the alert is ≈0.15 std above its baseline mean, peak just above p95, likely `fail` for most thresholds. That depends on the threshold chosen at task 2.9. |
 
 ## Check 3: cause precedes symptom
@@ -78,7 +104,7 @@ record's "missing evidence" field (TP §3).
 | **pass** (DRAFT) | Root-cause onset ≤ symptom onset + clock-skew margin `[NEEDS]`. |
 | **fail** (DRAFT) | Root-cause onset is later than symptom onset by more than the margin. |
 | **abstain** (DRAFT) | Either onset can't be determined: no root-cause onset, or the symptom service shows no detectable onset. |
-| **Open** | Q3, plus **what the "symptom onset" is.** `alert_ts` is the RCAEval **injection time** (I6), so the fault starts at `alert_ts` and its anomaly appears at or after it. Using `alert_ts` as the symptom time would make almost every correct diagnosis `fail`. This draft measures the symptom onset on the symptom service's own signals instead. **Team to confirm.** Also: if the root cause *is* the symptom service, check 3 should probably `abstain` (not applicable). |
+| **Open** | Q3, plus **what the "symptom onset" is.** `alert_ts` is the RCAEval **injection time** (I6), so the fault starts at `alert_ts` and its anomaly appears at or after it. Using `alert_ts` as the symptom time would make almost every correct diagnosis `fail`. This draft measures the symptom onset on the symptom service's own signals instead. **Team to confirm.** Also: if the root cause *is* the symptom service, check 3 should probably `abstain` (not applicable). **Provisional answer (Rohit, 2026-11-11, V6):** symptom onset = the symptom service's own detected onset over its latency and error metrics (`[check3].symptom_signals`); 15 s margin; abstain (not applicable) when root cause = symptom. Built: [CHECKS_2_3.md](CHECKS_2_3.md). Observed on `re2-tt-004`: the correct fixture **fails** (symptom run already under way at window start; see that page). |
 
 ## Check 4: propagation path (directed)
 
@@ -94,6 +120,46 @@ record's "missing evidence" field (TP §3).
 | **Open** | Q4: (a) the per-hop anomaly test; (b) whether `entry_call` counts (Train Ticket's untraced gateway); (c) shared-host exclusion; (d) Sock Shop handling. Also: should the verifier only judge the agent's path, or search for its own when none is claimed? This draft only judges the claimed path. |
 | **Fixtures** | `correct`: path `[ts-order-service, ts-ui-dashboard]`; `E/64` is `entry_call` `ts-ui-dashboard → ts-order-service`, so the result depends on Q4(b) and on whether `ts-ui-dashboard` is anomalous. `wrong_service`: path `[ts-route-service, ts-travel-service, ts-ui-dashboard]` has real edges (`E/46` call, `E/67` entry_call), so it should fail on the every-hop-anomalous part (ts-route-service), not on the edges. This is the case the random-service control is for. |
 
+### Check 4 as built (2026-11-11, PRE-GATE-1 PROTOTYPE, provisional)
+
+Built on `rohit/check4`: `src/opspilot/verifier/check4.py`, tests in `tests/test_check4.py`, rules in
+`configs/verifier.toml [check4]` and the shared `[onset]` table. **Task 2.1 is Stage 2, after Gate 1
+in the plan; this is an early prototype built at Rohit's request, and rule G1c may reorder or change
+it.** The definition above is still a DRAFT. Provisional choices (Rohit, 2026-11-11):
+
+| Rule | As built |
+|---|---|
+| Applicability | **abstain, not applicable** (no missing evidence) when `cases.has_traces = false` (all Sock Shop), or when the root cause **is** the symptom service (`same_service`; Adhi's PR #16 review, point 1; same as check 3). A case missing from the store **abstains** with missing evidence (point 4) |
+| Which paths | only **full** path claims are judged: `path[0]` = `root_cause.service` and `path[-1]` = `cases.symptom_service`. A partial path (another start or end) is **context**: noted in the reason, never a failure on its own; several full paths are each judged (Adhi's point 5). No full path → **abstain** with missing evidence. Whether a path claim is *required* (point 2) is open, for the sync |
+| Direction | each hop (a, b) needs a `call_graph` edge `src = b`, `dst = a` (I1: the path walks dst → src), else **fail** |
+| Edge types | `call` and `entry_call` count (Q4b answered provisionally: yes); `shared_host` never counts (Q4c), and the config refuses it |
+| Every hop anomalous | each service on the path must show an onset on one of its **latency or error** signals (`[check4] hop_signals`, the same idea as check 3's `symptom_signals`; names as observed on Train Ticket RE2). The root-cause hop may also use the signals named in the diagnosis's anomaly claims about it (`root_cause_claimed_signals = true`). Data for those signals but no onset → **fail**; no baselined series of them → **abstain**. Changed 2026-11-11 from "any baselined metric", on principle (a propagating fault shows as latency/errors along the call path), not tuned on any case |
+| Anomaly rule | the shared `[onset]` settings of checks 2–3: robust z > 3.5 (MAD × 1.4826); if MAD = 0, the p05–p95 band ± 0.5 × width; if the band is empty, any change from the median; 5 consecutive points; searched from **`onset_search_start = "alert_ts - 15 s"`** (alert_ts is the injection time, so nothing before it can be the fault; changed 2026-11-11 from `baseline_end` = alert − 30 s) to `alert_ts` + 600 s. Run by the **shared detector** (`onset.load_signal` + `onset.scan_signals`, as checks 2, 3 and 7) behind `check4.hop_onset`: a run that starts at the window's first point is **cut off** and counts as missing evidence, not an onset; points are taken in (ts, seq) order; a NULL or non-finite baseline statistic is missing evidence; `mad_scale` and `robust_z_k` must be > 0. A hop with no real onset but a cut-off or unusable signal **abstains** instead of failing. The PR #16 stand-in (`check4_onset_standin.py`) was deleted on 2026-11-12 (Adhi's point 3). On `re2-tt-004`, before and after the swap: identical check 4 results for the five fixture diagnoses, and identical per-service status, onset, signal, evidence IDs and judged-signal count for all 72 services; only the wording of the cut-off missing-evidence message changed (now onset.py's) |
+
+**Results on `re2-tt-004` (hand-made fixtures; nothing tuned on this case), after the two changes:**
+`correct` → pass (`ts-order-service` and `ts-ui-dashboard`, `istio-latency-99` onsets at 04:47:46).
+`wrong_service` → **still pass**: its edges `E/46`, `E/67` and endpoints are real, and every service
+on its path shows a latency onset (`ts-route-service` `istio-latency-50` at 04:48:52,
+`ts-travel-service` `istio-latency-99` at 04:48:49).
+
+**Re-run 2026-11-11 after the PR #16 review fixes (cut-off rule etc.; nothing tuned):** both
+fixtures **still pass**. On the correct path, `istio-latency-99` is now **cut off** for
+`ts-order-service` and `ts-ui-dashboard` (anomalous from the window's first point, 04:47:46), so it no
+longer counts; other judged signals have real onsets: `ts-order-service`'s claimed
+`container-fs-writes-bytes-total` at 04:48:06, `ts-ui-dashboard`'s `istio-latency-95` at 04:49:42.
+wrong_service is unchanged (`ts-route-service` `istio-latency-50` at 04:48:52, `ts-travel-service`
+`istio-latency-99` at 04:48:49, `ts-ui-dashboard` as above). PR #15's `onset.py` gives identical onsets,
+evidence IDs and cut-off signals for all four services.
+
+**Vacuous-path finding (for task 3.4, recorded 2026-11-11, not tuned further).** On this case
+the per-hop anomaly test does not separate the hand-made wrong path from the right one: during the
+fault, latency rises across many Train Ticket services, including services off the true path, so
+any real call path ending at the symptom tends to have an onset on every hop. This is the plan's
+"path check vacuous" risk (PP §7, trigger "random wrong services pass > `[NEEDS]`"); task 3.4's
+random-wrong-service control measures it on held-out data. One case, hand-made diagnoses: an
+observation, not a rate. Also noted: both services on the correct path have their onset at
+04:47:46, the first point of the search window, so their anomalous run may have started earlier.
+
 ## Check 5: fault signature match
 
 | | |
@@ -105,8 +171,8 @@ record's "missing evidence" field (TP §3).
 | **pass** (DRAFT) | `fault_type` has a library entry, and the root-cause service's signals match that entry (signals and ordering per the entry; thresholds `[NEEDS]`). |
 | **fail** (DRAFT) | `fault_type` has a library entry, the entry's signals have data, and they don't match: e.g. the fault is claimed as `disk` but no disk signal departs from baseline. |
 | **abstain** (DRAFT) | `fault_type` has no library entry. That covers `unknown`, RE3 `f1`–`f5` until they are described, and any type removed for the hidden-fault test (which, per the proposal, should then lead to Not sure). It also covers entries whose signals have no data. |
-| **Library contents** | **Not defined anywhere.** The proposal gives one example (a memory leak). The entries must be built from dev data at task 2.2, in the order G1c sets. Nothing is proposed here, except one observation from fixture case `re2-tt-004` (`disk`): fs read/write bytes, fs read/write counts and block I/O all rose by orders of magnitude after the alert. That is one dev case, not a signature. |
-| **Open** | Q5: library contents for `cpu, mem, disk, delay, loss, socket`; what RE3 `f1`–`f5` are (opaque codes, I11); whether entries include temporal order (the proposal's example does). |
+| **Library contents** | **Not defined by the plans or the proposal.** The proposal gives one example (a memory leak). A provisional library now exists ([CHECK5.md](CHECK5.md), `configs/fault_signatures.toml`): every entry is a **hypothesis**, written before any dev inspection and not taken from a cited source, to be validated on dev at task 2.9 (Adhi's PR #17 review, point 3). Beyond that, nothing is proposed here, except one observation from fixture case `re2-tt-004` (`disk`): fs read/write bytes, fs read/write counts and block I/O all rose by orders of magnitude after the alert. That is one dev case, not a signature. |
+| **Open** | Q5: library contents for `cpu, mem, disk, delay, loss, socket`; what RE3 `f1`–`f5` are (opaque codes, I11); whether entries include temporal order (the proposal's example does). **Provisional library (Rohit, 2026-11-11, V7):** one simple_metrics metric per fault, with a direction (cpu→cpu, mem→mem, disk→diskio, socket→socket, delay→latency-90, loss→error, f1–f5→error, all up), written from physics, not cases. Pass on an onset in the right direction; abstain (missing) with no entry. K baselines are in store v1.2.0. All entries are hypotheses (`source = "hypothesis"`). Built: [CHECK5.md](CHECK5.md). |
 
 ## Check 7: second source agrees
 
@@ -122,6 +188,31 @@ record's "missing evidence" field (TP §3).
 | **Open** | Q6: what counts as independent (are M and K one source? are B separate from M? does a log *rate*, computed from trusted timestamps, count while log *text* doesn't?); which claims are "key"; whether the agent must have cited the second source, or the verifier may find it in the store itself. |
 
 ---
+
+### Check 7 as built (2026-11-11, PRE-GATE-1 PROTOTYPE, provisional)
+
+Built on `rohit/check7` (stacked on `rohit/check2-3`, PR #15, for the shared `[onset]` detector):
+`src/opspilot/verifier/check7.py`, tests in `tests/test_check7.py`, rules in
+`configs/verifier.toml [check7]`. **Task 2.2 is Stage 2, after Gate 1; this is an early prototype,
+and G1c may reorder or change it.** Q6 answered provisionally (Rohit, 2026-11-11):
+
+| Q6 part | As built |
+|---|---|
+| Sources | three signal **families**: metrics (M; simple_metrics K has **no baselines** in the store, so K isn't used until Pavani provides them; nothing is added to the store), spans (S), logs (L) |
+| Baselines | not a separate source: the reference each family is compared with |
+| Logs | only via trusted fields: `log_rate` (lines per 10 s bin from `ts`/`service`). `log_error_rate` is refused, since `level` is untrusted unless `level_source = 'structured'` |
+| Which signals | metrics: the root cause's latency/error metrics (`metric_signals`) **plus its claimed signals** from `anomaly` **and `fault_signature`** claims (Adhi's PR #18 review, point 1); spans: `span_latency_us`, `span_error_rate`; logs: `log_rate`. **Claimed signals count toward the metrics family** (`root_cause_claimed_signals = true`, Adhi's point 2): kept for now, because the claimed signal is still observed data (the check verifies it moved, not that the claim is true), and on re2-tt-004 the generic latency/error signals don't separate right from wrong while the claimed signal did (check 4). It's a behaviour choice listed in **D5 (PR #19)** for the team, and task 2.9 can test both settings on dev |
+| Who finds the second source | the verifier, in the store; the agent needn't have cited it |
+| Support | a family supports the root cause with a **real** `[onset]` onset (shared detector `onset.py`, with PR #15's fixes picked up by cherry-picking `7db60c3`). An onset **cut off** at the window's first point, or a series whose baseline has a NULL or non-finite statistic, is **missing evidence**: that family is *unknown*, not quiet. Rate bins use ingest's `RATE_BIN_S` (10 s), only bins fully inside the window |
+| Outcome | ≥ 2 families support → **pass**. Fewer than 2 families exist for the case/service (e.g. Sock Shop has no spans) → **abstain**, not applicable. Exactly one supports → **abstain** (`one_supporting`). None supports and every judged family is quiet → **fail** (`none_supporting`); none supports but a family is unknown (cut off / unusable baseline) → **abstain**. A case missing from the store → **abstain** (Adhi's point 4). `missing_evidence` is kept on every status, and `evidence_ids_used` cites **every judged baseline row** plus each supporting onset's run, so fails can be audited and replayed (Adhi's point 3) |
+
+**Results on `re2-tt-004` (hand-made fixtures; nothing tuned):** `correct` → pass (metrics:
+`istio-latency-99` at 04:47:46 and the claimed `container-fs-writes-bytes-total` at 04:48:06;
+spans: `span_latency_us` at 04:49:31; logs quiet). `wrong_service` → **pass** (metrics:
+`istio-latency-50` at 04:48:52, while its claimed CPU signal stays quiet; spans: `span_latency_us`
+at 04:49:05; logs quiet). As for check 4, latency rises on many services during the fault, so a
+second source confirms the wrong root cause's latency too. Recorded with the vacuous-path finding
+for task 3.4 (see "Check 4 as built"; Adhi's PR #18 point 5); not tuned.
 
 ## Not covered here
 

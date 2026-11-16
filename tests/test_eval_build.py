@@ -9,7 +9,7 @@ from opspilot.eval.errors import JoinError, MixedVersionError, SealedAccessError
 
 CASES = ["c1", "c2"]
 VALID = {c: frozenset("abc") for c in CASES}
-CFG = EvalConfig({"store": {"schema_version": "1.2.0"}}, "test-config")
+CFG = EvalConfig({"store": {"schema_version": "1.3.0"}}, "test-config")
 
 
 @pytest.fixture(autouse=True)
@@ -65,9 +65,9 @@ def test_rankers_and_chance_need_valid_services():
 
 def test_every_agent_and_judge_record_must_carry_the_configured_store_version():
     runs, js, _, _ = records()
-    build_run_table(CASES, runs, CFG, judge_records=js)                       # all 1.2.0: fine
+    build_run_table(CASES, runs, CFG, judge_records=js)                       # all 1.3.0: fine
     old = [runs[0], agent("c2", status="turn_limit", cost=.1, latency=1.0, store="1.1.0")]
-    with pytest.raises(MixedVersionError, match=r"\['1\.1\.0', '1\.2\.0'\].*'1\.2\.0'"):
+    with pytest.raises(MixedVersionError, match=r"\['1\.1\.0', '1\.3\.0'\].*'1\.3\.0'"):
         build_run_table(CASES, old, CFG, judge_records=js)                    # an agent record on another version
     with pytest.raises(MixedVersionError, match="1.1.0"):
         build_run_table(CASES, runs, CFG, judge_records=[judge(runs[0], cost=.01, latency=.5, store="1.1.0")])
@@ -83,8 +83,8 @@ def test_every_agent_and_judge_record_must_carry_the_configured_store_version():
 
 def test_the_expected_version_comes_from_the_config():
     runs, _, _, _ = records()
-    other = EvalConfig({"store": {"schema_version": "1.3.0"}}, "other-config")
-    with pytest.raises(MixedVersionError, match="1.3.0"):
+    other = EvalConfig({"store": {"schema_version": "1.4.0"}}, "other-config")
+    with pytest.raises(MixedVersionError, match="1.4.0"):
         build_run_table(CASES, runs, other)
 
 
@@ -100,3 +100,14 @@ def test_cases_outside_the_dev_split_are_refused_before_anything_is_read():
     # the explicit final-test flag lifts only this guard (the rest of the checks still run)
     with pytest.raises(JoinError, match="not in the split"):
         build_run_table(["zz"], runs, CFG, final_test=True)
+
+
+def test_verdict_checks_can_be_limited_to_some_models():
+    a1, a2 = agent("c1", cost=.1, latency=1.0), agent("c1", model_key="m2", cost=.1, latency=1.0)
+    runs = [a1, a2]
+    vs = [verdict(a1, "opspilot", "accept"), verdict(a1, "baro_filter", "reject", checks=("fail",))]
+    with pytest.raises(Exception, match="no 'opspilot' verdict record"):               # m2 has no records
+        build_run_table(["c1"], runs, CFG, verdict_records=vs)
+    out = build_run_table(["c1"], runs, CFG, verdict_records=vs, verdict_model_keys=["m1"])
+    series = {(r.model_key, r.arm) for r in out.table}
+    assert series == {("m1", "agent_alone"), ("m2", "agent_alone"), ("m1", "opspilot"), ("m1", "baro_filter")}

@@ -55,7 +55,7 @@ No v1.0.0 records were produced, so nothing needs migrating.
   ],
   "missing_evidence": [],
   "router": {"action": "final", "feedback": null},
-  "versions": {"verifier_version": "0.1.0", "verifier_config_sha256": "b45e8259...",
+  "versions": {"verifier_version": "0.1.0", "verifier_config_sha256": "04cbeb00...",
                "store_schema_version": "1.0.0", "diagnosis_schema_version": "1.0.0"},
   "produced_at": "2026-11-09T12:11:00+00:00"
 }
@@ -189,6 +189,10 @@ Replay comparisons (task 2.4) must ignore `produced_at`. Everything else, includ
 Replays are written to a **separate directory** from the original records. The harness
 de-duplicates on `(case_id, arm, variant, diagnosis.run_id, diagnosis.attempt)` and errors on
 duplicates (Sonika, PR #2 review item 3), so a replay in the same directory would break it.
+
+Built in task 2.4 ([AUDIT_REPLAY.md](AUDIT_REPLAY.md)): originals in `data/verifier/records/`, replays in
+`data/verifier/replays/<replay_id>/`, every config kept as `data/verifier/configs/<sha256>.toml`, and
+`scripts/replay.py` to rebuild and compare one case's records from its audit log.
 
 ## Changing this schema
 

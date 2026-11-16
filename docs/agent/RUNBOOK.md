@@ -30,6 +30,79 @@ python -m opspilot.agent sweep --models opus-5.5 --case re2-tt-004 --max-cost-us
 - Spend is checked after every model request, so the run can overshoot $1 by at most one request.
 - The last lines printed are a JSON summary. Note the output folder: `data/runs/sweep-<timestamp>-<id>/`.
 
+**Same run on Gemini 4 Carbon** (paid tier only, no free tier; key from Google AI Studio):
+
+```bash
+export GEMINI_API_KEY=...        # PowerShell: $env:GEMINI_API_KEY = "..."
+python -m opspilot.agent sweep --models gemini-4-carbon --case re2-tt-004 --max-cost-usd 1 --allow-unfrozen
+```
+
+The Gemini adapter is unit-tested but has **not yet been run against the real API**. If the first
+call fails (`status: api_error`), send the `error` field from the run record to Adhi; nothing else
+needs changing. Gemini's prices double on 2026-12-01 (see `configs/agent.toml`).
+
+**Free options for the Gate 0 pipeline check** (no API money; not roster candidates yet):
+
+- **Gemini 3.8 Flash, free tier.** Use a key from a Google AI Studio project **without billing**,
+  so nothing can be charged. Google may use free-tier prompts to improve its products; our prompts
+  contain only public RCAEval data. Free-tier rate limits are not published.
+
+  ```bash
+  export GEMINI_API_KEY=...
+  python -m opspilot.agent sweep --models gemini-3.8-flash-free --case re2-tt-004 --max-cost-usd 1 --allow-unfrozen
+  ```
+
+- **A local model with Ollama.** Pull a model that supports tools (see ollama.com/search?c=tool),
+  put its name in `configs/agent.toml` under `key = "ollama-local"` as `model_id`, then run with
+  `--models ollama-local`. Nothing leaves the machine. Check that `[ollama] num_ctx` fits the
+  model and your RAM. On a CPU-only machine a case can take a long time (`[ollama] timeout_s` per
+  response). Small models often fail at multi-step tool use; report the status as it is.
+
+Both adapters are unit-tested but have **not yet been run against the real service**.
+
+### Free Gate 0 routes, in order to try (2026-11-12)
+
+1. **Ollama on Pavani's Mac.** If it is an Apple Silicon Mac, Ollama runs the model on its GPU,
+   much faster than Adhi's CPU-only laptop (~4 tokens/s there, which timed out twice). She already
+   has the full store. No cost, nothing leaves the machine, no dependence on Google's load.
+   ```bash
+   # install Ollama for macOS from ollama.com, then:
+   ollama pull qwen3:4b                     # 2.5 GB, supports tools (ollama.com/library/qwen3)
+   export OPSPILOT_OLLAMA_MODEL=qwen3:4b
+   python -m opspilot.agent sweep --models ollama-local --case re2-tt-004 --max-cost-usd 1 --allow-unfrozen
+   ```
+   `[ollama]` in `configs/agent.toml` has num_ctx 16384, think = false and a 900 s limit per
+   response, chosen for the slow laptop. Leave them for the first attempt.
+2. **A less busy free Gemini model,** if 3.8 Flash keeps returning 503 "high demand":
+   `--models gemini-3.6-flash-free` or `--models gemini-3.5-flash-lite-free` (same key, same command
+   otherwise). Retries are now 6 attempts with 5 to 60 s waits.
+
+Whatever finishes first with a status is the Gate 0 run. A run that ends `api_error` before the
+model answers is not a model result, so trying the next route is not re-running for a better score.
+
+### Ollama run on Adhi's machine (D3, amended)
+
+1. **Case data from Pavani.** She zips these folders from her store **at the current store version** (the value of
+   `SCHEMA_VERSION` in `src/opspilot/ingest/config.py` on dev) and sends them:
+   `data/store/<table>/case_id=re2-tt-004/` for every table: `alerts`, `baselines`,
+   `call_graph`, `cases`, `changes`, `hosts`, `log_template_counts`, `logs`, `metrics`,
+   `simple_metrics`, `simple_metrics_columns`, `spans`, `trace_op_series`. Some may not exist for
+   this case; skip those. Unzip into the same paths under `D:/OpsPilot/data/store/`. Dev case
+   only, no labels (rule 7.1).
+2. **Check it loads:** `python -c "from opspilot.tools.backend import EvidenceTools; print(EvidenceTools(log_calls=False).get_alert('re2-tt-004')['case']['schema_version'])"`
+   should print the same version as `python -c "from opspilot.ingest import config; print(config.SCHEMA_VERSION)"`.
+   If they differ, the runner refuses the case before any model call: get a fresh copy.
+3. **Pick and pull a model** that supports tools (ollama.com/search?c=tool). This machine has
+   14 GB RAM and no NVIDIA GPU, so choose a small one. Ollama's own tool-calling examples use
+   `llama3.2` and `qwen3`. Then `ollama pull <name>`.
+4. **Run:**
+   ```powershell
+   $env:OPSPILOT_OLLAMA_MODEL = "<name>"
+   python -m opspilot.agent sweep --models ollama-local --case re2-tt-004 --max-cost-usd 1 --allow-unfrozen
+   ```
+   If it runs out of memory or is very slow, lower `[ollama] num_ctx` in `configs/agent.toml`
+   (for this run only; don't commit it).
+
 **Check the result:**
 
 ```bash
@@ -66,6 +139,16 @@ python -m opspilot.agent sweep --models <frozen roster keys> --max-cost-usd <bud
 
 If it stops partway (budget or an interruption), run the same command with `--out data/runs/<sweep_id>`
 to resume. Finished cases are skipped.
+
+### Reserved re-measurement cases inside the sweep
+
+Seven cases in `splits/dev_sweep60.csv` belong to reserved re-measurement groups (D4 in
+`docs/eval/sync_agenda.md`, drawn in Sonika's PR #33): re3-ob-005, re3-ss-006, re3-ss-018,
+re3-tt-004, re3-tt-013, re3-tt-019, re3-tt-027. **Keep them in the sweep and the judge runs**:
+reserved groups still count in G1b and G1d (`docs/eval/split_spec.md` §8), so all 60 cases run.
+But **don't use their diagnoses for any agent or prompt iteration** (Gate 0 debugging, prompt
+fixes, rejection-message changes), so the re-measurement stays clean. If PR #33's list changes
+before merging, update this list.
 
 ## 3. What to share, and how
 

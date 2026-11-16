@@ -3,8 +3,9 @@
     from opspilot.agent.integration import make_diagnose
     from opspilot.router import run_retry_loop
     diagnose = make_diagnose("re2-tt-004", spec=config.MODELS["opus-5.5"], max_cost_usd=1.0,
-                             save_dir=Path("data/runs/<sweep_id>/retries"))
-    records = run_retry_loop("re2-tt-004", diagnose, verify)
+                             cost_log=CostLog("data/runs/<sweep_id>/cost_log.jsonl"))
+    records = run_retry_loop("re2-tt-004", diagnose, verify,
+                             sweep_run="data/runs/<sweep_id>/opus-5.5/re2-tt-004.json")
 
 `make_diagnose` returns the `diagnose(attempt, feedback, previous_diagnosis)` callable that
 `opspilot.router.run_retry_loop` expects. Each call is a NEW agent run (its own run_id) with the
@@ -13,22 +14,24 @@ attempt N-1's tool results, only what the verifier said about them.
 
 - One spending limit covers all attempts of the case: each attempt gets what is left, and an
   attempt with nothing left raises CaseBudgetExhausted before any model call.
-- Every attempt is written to the cost log, like any run.
-- With `save_dir`, attempt N's run record is saved as `<case_id>.attempt<N>.json`. Attempt 1 of a
-  retry chain is a different run from the sweep's first-pass record, so it is not written into the
-  sweep's `<model_key>/` folder (the harness reads first passes from there).
+- Every attempt is written to `cost_log`, which is required: pass the sweep's own
+  `<sweep>/cost_log.jsonl`, so retry spend sits next to the first pass it belongs to and the
+  harness finds it (no silent fallback to a default log).
+- This module saves nothing. The router saves each retry's run record in one place,
+  `<verifier root>/runs/<case_id>/<run_id>.json` (Rohit, PR #12). With `sweep_run=`, the sweep's
+  first-pass record is attempt 1 and `diagnose` is only called for attempts 2 and up; without it,
+  `diagnose` also runs attempt 1.
 - The dev-split guard applies (run_agent checks it). The Gate 1 guard does not: retries are
   Stage 2 work, which comes after Gate 1.
 """
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 from .config import ModelSpec
 from .cost import CostLog
-from .loop import new_run_id, run_agent, save_record
+from .loop import new_run_id, run_agent
 
 Diagnose = Callable[[int, "str | None", "dict | None"], dict]
 
@@ -43,10 +46,9 @@ def _default_backend(run_id: str):
 
 
 def make_diagnose(case_id: str, *, spec: ModelSpec, max_cost_usd: float | None = None,
-                  cost_log: CostLog | None = None, save_dir: Path | str | None = None,
+                  cost_log: CostLog,
                   backend_factory: Callable[[str], Any] = _default_backend,
                   session_factory=None) -> Diagnose:
-    cost_log = cost_log or CostLog()
     spent = {"usd": 0.0}
 
     def diagnose(attempt: int, feedback: str | None, previous_diagnosis: dict | None) -> dict:
@@ -62,8 +64,6 @@ def make_diagnose(case_id: str, *, spec: ModelSpec, max_cost_usd: float | None =
                         attempt=attempt, feedback=feedback, previous_diagnosis=previous_diagnosis,
                         max_cost_usd=remaining, **kw)
         spent["usd"] = round(spent["usd"] + (rec["cost_usd"] or 0), 6)
-        if save_dir is not None:
-            save_record(rec, Path(save_dir) / f"{case_id}.attempt{attempt}.json")
         return rec
 
     return diagnose

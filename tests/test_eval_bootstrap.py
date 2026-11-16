@@ -317,3 +317,26 @@ def test_cost_bootstrap_with_too_few_groups_and_unset_settings():
                         EvalConfig({"bootstrap": {k: v for k, v in BOOT.items() if k != "seed"}}))
     with pytest.raises(ValueError, match="per-case values"):
         bootstrap_costs([AGENT_COSTS], CASES[:3], LABELS, EvalConfig(CFG))
+
+
+# ---------------------------------------------------------------- G1b: wrong-but-confident (needs gate1.tau)
+
+def test_wrong_confident_rate_is_over_submitted_with_the_rate_over_n_alongside():
+    cfg = dict(CFG, gate1={"tau": 0.8})
+    table, answers = scenario()
+    out = Prepared(table, CASES, answers, LABELS, VALID, EvalConfig(cfg)).evaluate(np.ones((1, 5)))
+    # agent runs: c3 is wrong with confidence .8 (>= tau .8, the boundary counts); c1, c2, c4 are right;
+    # c5 did not submit. One wrong-but-confident run: 1 of 4 submitted, 1 of 5 cases.
+    assert val(out, K("wrong_confident_rate")) == A(1 / 4) and val(out, K("wrong_confident_rate_n")) == A(1 / 5)
+    # drawing c5 (not submitted) twice more moves only the rate over N: 1/4 and 1/7
+    out = Prepared(table, CASES, answers, LABELS, VALID, EvalConfig(cfg)).evaluate(np.array([[1, 1, 1, 1, 3]]))
+    assert val(out, K("wrong_confident_rate")) == A(1 / 4) and val(out, K("wrong_confident_rate_n")) == A(1 / 7)
+    # nobody submitted in the resample: the rate over submitted is undefined, not 0
+    out = Prepared(table, CASES, answers, LABELS, VALID, EvalConfig(cfg)).evaluate(np.array([[0, 0, 0, 0, 2]]))
+    assert val(out, K("wrong_confident_rate")) is None and val(out, K("wrong_confident_rate_n")) == 0.0
+
+
+def test_wrong_confident_metrics_are_absent_without_tau():
+    table, answers = scenario()
+    out = Prepared(table, CASES, answers, LABELS, VALID, EvalConfig(CFG)).evaluate(np.ones((1, 5)))
+    assert K("wrong_confident_rate") not in out and K("wrong_confident_rate_n") not in out

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Adhithyan245/OpsPilot/schemas/diagnosis.v1.json",
   "title": "OpsPilot diagnosis",
-  "description": "Structured root-cause diagnosis produced by an LLM agent (task 0.4, owner Adhi). Consumed by the verifier (Rohit) and the evaluation harness (Sonika). Every claim must cite evidence IDs from the store ('<case_id>/<KIND>/<seq>'). See docs/agent/DIAGNOSIS_SCHEMA.md.",
+  "description": "Structured root-cause diagnosis produced by an LLM agent (task 0.4, owner Adhi). Version 1.1.0 (team agreement on issue #23: signal required on anomaly claims). Consumed by the verifier (Rohit) and the evaluation harness (Sonika). Every claim must cite evidence IDs from the store ('<case_id>/<KIND>/<seq>'). See docs/agent/DIAGNOSIS_SCHEMA.md.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "case_id", "root_cause", "ranked_candidates", "claims", "summary"],
@@ -40,7 +40,7 @@
         },
         "signal": {
           "type": "string",
-          "description": "Metric name or signal the claim is about (anomaly / fault_signature claims)."
+          "description": "Exact metric name from a query_metrics result that the claim is about. Required in anomaly claims (since v1.1.0); optional in fault_signature claims."
         },
         "onset_ts": {
           "type": "string",
@@ -62,8 +62,26 @@
       ]
     }
   },
+  "allOf": [
+    {
+      "if": {"properties": {"schema_version": {"const": "1.1.0"}}, "required": ["schema_version"]},
+      "then": {
+        "properties": {
+          "claims": {
+            "items": {
+              "if": {"properties": {"type": {"const": "anomaly"}}, "required": ["type"]},
+              "then": {"required": ["signal"], "properties": {"signal": {"minLength": 1}}}
+            }
+          }
+        }
+      }
+    }
+  ],
   "properties": {
-    "schema_version": {"const": "1.0.0"},
+    "schema_version": {
+      "enum": ["1.0.0", "1.1.0"],
+      "description": "1.1.0 (current; the agent always submits it): anomaly claims must have a non-empty signal. 1.0.0: the original rule set, still accepted so stored v1.0.0 diagnoses stay valid."
+    },
     "case_id": {"type": "string", "minLength": 1},
     "root_cause": {"$ref": "#/$defs/candidate"},
     "ranked_candidates": {
