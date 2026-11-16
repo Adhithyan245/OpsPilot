@@ -9,7 +9,7 @@ import pytest
 from opspilot.agent import config
 from opspilot.agent.cost import CostLog, call_cost
 from opspilot.agent.loop import SUBMIT_DIAGNOSIS_SPEC, run_agent
-from opspilot.agent.models import OllamaSession, ToolResult, open_session
+from opspilot.agent.models import OllamaSession, ToolResult, Usage, open_session
 from opspilot.tools.interface import TOOL_SPECS
 from tests.test_agent import CID, FakeBackend, good_diag
 
@@ -148,8 +148,66 @@ def test_num_ctx_from_environment_and_recorded(monkeypatch, tmp_path):
         factory = lambda spec, system, tools, max_tokens: OllamaSession(spec, system, tools, max_tokens, client=h)
         rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
         assert h.requests[0]["json"]["options"]["num_ctx"] == 65536
-        assert rec["ollama"] == {"num_ctx": 65536, "think": False}   # the run record says what the model could see
+        assert rec["ollama"] == {"num_ctx": 65536, "think": False, "digest": None}   # what the model could see
     finally:
         monkeypatch.delenv("OPSPILOT_OLLAMA_NUM_CTX")
         importlib.reload(config)
     assert config.OLLAMA["num_ctx"] == 16384
+
+
+# ---------------------------------------------------------------- frozen roster (task 1.3)
+class TagsHTTP(FakeHTTP):
+    """FakeHTTP that also answers GET /api/tags with the given {name: digest}."""
+    def __init__(self, replies, tags):
+        super().__init__(replies)
+        self.tags = tags
+
+    def get(self, url):
+        assert url.endswith("/api/tags")
+        return FakeResp({"models": [{"name": n, "model": n, "digest": d} for n, d in self.tags.items()]})
+
+
+def test_frozen_roster_is_the_three_ollama_models():
+    assert config.ROSTER_FROZEN and config.FROZEN_KEYS == ("gpt-oss-20b", "qwen3-14b", "qwen3-8b")
+    ids = {k: config.MODELS[k].model_id for k in config.FROZEN_KEYS}
+    assert ids == {"gpt-oss-20b": "gpt-oss:20b", "qwen3-14b": "qwen3:14b", "qwen3-8b": "qwen3:8b"}
+    for k in config.FROZEN_KEYS:
+        s = config.MODELS[k]
+        assert s.provider == "ollama" and call_cost(s, Usage(10, 10)) == 0.0
+    assert config.MODELS["gpt-oss-20b"].num_ctx == 65536          # what Gate 0 needed
+    assert not config.in_frozen_roster("opus-5.5") and not config.in_frozen_roster("ollama-local")
+
+
+def test_roster_entry_num_ctx_is_requested():
+    h = FakeHTTP([reply("x")])
+    s = OllamaSession(config.MODELS["gpt-oss-20b"], "sys", TOOL_SPECS, 100, client=h)
+    s.send(user_text="a")
+    assert h.requests[0]["json"]["options"]["num_ctx"] == 65536
+    assert h.requests[0]["json"]["model"] == "gpt-oss:20b"
+
+
+def test_served_digest_is_recorded(tmp_path):
+    spec = config.MODELS["qwen3-8b"]
+    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": "ab" * 32, "other:1b": "cd" * 32})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted" and rec["ollama"]["digest"] == "ab" * 32
+    assert rec["roster_frozen"] is True and rec["model_key"] == "qwen3-8b"
+
+
+def test_pinned_digest_mismatch_ends_the_run(tmp_path):
+    spec = replace(config.MODELS["qwen3-14b"], digest="11" * 32)
+    h = TagsHTTP([reply("never sent")], {"qwen3:14b": "22" * 32})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "api_error" and "refusing other weights" in rec["error"]
+    assert h.requests == []          # no chat request was made with the wrong weights
+    ok = TagsHTTP([reply("x")], {"qwen3:14b": "11" * 32})
+    OllamaSession(spec, "s", TOOL_SPECS, 10, client=ok).send(user_text="a")   # matching pin runs
+
+
+def test_run_record_marks_models_outside_the_frozen_roster(tmp_path):
+    h = FakeHTTP([reply(calls=[("submit_diagnosis", good_diag())])])
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["roster_frozen"] is False          # ollama-local smoke test, not a roster model

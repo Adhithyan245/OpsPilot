@@ -38,6 +38,33 @@ judge_order = "tier_first"
 # loadgenerator, a separate judgment exclusion.
 exclude = { RE2 = ["loadgenerator"], RE3 = [] }
 
+# Gate 1 sign-off, prepared on branch sonika/signoff. Every value below is a PROPOSAL, PENDING team
+# sign-off (docs/eval/gate1_rules.md, sign-off line `[PENDING]`); none is decided. A key with no value
+# has no proposal yet and stays unset, and the harness stops naming it if it is asked to use it.
+
+[coverage]
+# c*, the coverage at which precision is matched (metrics.md section 6; gate1_rules.md section 5).
+# Proposal, pending sign-off. It equals the plan's "e.g. 50%" example, which was not a decision.
+target = 0.5
+# How far apart two arms' realised coverages may be for a comparison to count as matched (metrics.md
+# section 6): +/- 5 coverage points, sync_agenda.md item 16's recommended default. Proposal, pending sign-off.
+match_tolerance = 0.05
+
+[bootstrap]
+# metrics.md section 7 and sync_agenda.md items 15, 17 and 47. All proposals, pending sign-off.
+n_resamples = 10000                 # B = 10,000: metrics.md section 7's proposal
+percentile_interpolation = "linear" # numpy's default: metrics.md section 7's proposal
+max_undefined_fraction = 0.05       # 5% of the resamples: sync_agenda.md item 17's recommended default
+min_groups_for_cluster_ci = 10      # sync_agenda.md item 17's recommended default (allows RE2 per system, not RE3)
+# Proposal, pending sign-off: fixed before any results are seen; the value itself is arbitrary.
+# (sync_agenda.md item 15: "any fixed integers chosen at the meeting".)
+seed = 20261112
+
+[chance]
+# Proposal, pending sign-off: fixed before any results are seen; the value itself is arbitrary.
+# A separate value from the bootstrap seed (sync_agenda.md item 15).
+seed = 20261113
+
 [reserved]
 # Decision D6 (docs/DECISIONS.md; proposal in docs/eval/sync_agenda.md; scripts/draw_reserved_groups.py). The seed of the draw of the
 # extra reserved groups: fixed before any pilot results; the value is arbitrary.
@@ -67,18 +94,49 @@ sha256 = "807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce"
 # g1a_result = ...                 # set at Gate 1
 # g1a_result_sha256 = ...          # set at Gate 1
 
-# Still [TBD: team] (docs/eval/metrics.md sections 6, 7, 11), so not set:
-#
-# [bootstrap]
-# n_resamples = ...                # metrics.md section 7 proposes 10,000, sign-off pending
-# seed = ...                       # [TBD: team]
-# percentile_interpolation = ...   # metrics.md section 7 proposes numpy's default (linear), sign-off pending
-# max_undefined_fraction = ...    # [TBD: team]; a fraction of the B resamples (sync_agenda.md item 17 proposes 5%)
-# min_groups_for_cluster_ci = ...  # [TBD: team]
-#
-# [chance]
-# seed = ...                       # [TBD: team], separate from the bootstrap seed
-#
-# [coverage]
-# target = ...                     # c*, plan section 1 [NEEDS]; the plan's "e.g. 50%" is not a decision
-# match_tolerance = ...            # [TBD: team]
+[failure_modes]
+# Failure-mode coding of wrong sweep runs (task 1.8, rule G1c; docs/eval/failure_modes.md section 2).
+# Proposals, team sign-off pending (Sonika, 2026-11-13): code every eligible run if there are at most
+# census_max of them; otherwise code a seeded sample of sample_size runs, stratified by model_key.
+# The plan says "sample of wrong runs" and gives no size.
+census_max = 60
+sample_size = 60
+
+# Fixed before the number of wrong runs is known; the value is arbitrary; proposal pending sign-off.
+# Used to draw the sample (only when there are more than census_max eligible runs) and the second coder's subset.
+seed = 20261116
+
+# The second coder's subset (docs/eval/failure_modes.md section 4). Proposal pending sign-off (Sonika, 2026-11-13):
+# a quarter of the coded runs (rounded up), but at least second_coder_min, and never more than were coded.
+second_coder_fraction = 0.25
+second_coder_min = 15
+
+[gate1]
+# docs/eval/gate1_rules.md section 1. Proposals, pending sign-off. Nothing reads these keys yet; they
+# are here so the values live in a config with a source (CLAUDE.md section 0.3), not in prose only.
+tau = 0.8                           # G1b: wrong-but-confident means root_cause.confidence >= tau
+delta_ac1_points = 5                # G1d: second model within delta AC@1 percentage points of the top model
+epsilon_points = 5                  # G1a P2: upper CI bound of the verifier-minus-BARO-filter precision difference
+g1a_agreement_threshold = 0.9       # G1a: the plan's own 90%, applied to submitted attempt-1 diagnoses
+# G1b: the wrong-but-confident rate threshold, 10% of the model's submitted diagnoses. Proposal, pending
+# sign-off. A run that did not submit cannot be confidently wrong, and counting it would favour models that
+# fail to submit; the rate over N (all cases) is reported alongside (gate1_rules.md section 1, G1b).
+g1b_rate_threshold = 0.10
+# G1e: the judge "matches" OpsPilot if their accepted-precision gap is within this many percentage points.
+# Proposal, pending sign-off.
+g1e_margin_points = 5
+# G1f (gate1_rules.md section 4). Both are [TBD: team], with no proposal yet, so they are left unset; the Gate 1
+# report (python -m opspilot.eval.gate1_report) names them as "threshold unset" and cannot compute G1f until
+# they are set:
+# g1f_budget_usd = ...               # the budget in USD (plan: [NEEDS]); from Adhi's D6
+# g1f_planned_case_runs = ...        # case runs planned for the rest of the study, repeats included; from the run plan
+
+[success]
+# docs/eval/gate1_rules.md section 5. Proposals, pending sign-off.
+precision_margin_vs_judge_points = 5   # OpsPilot's accepted precision beats the judge's by >= 5 points at c*,
+                                       # and the 95% cluster-bootstrap interval of the difference excludes 0
+poisoning_rise_points = 5              # OpsPilot's false-accept rate rises by <= 5 points under poisoning (paired)
+precision_margin_vs_filter_points = 5  # the same rule against the BARO-agreement filter (proposal, pending sign-off)
+# Poisoning is decided on the pooled point estimate over both payload families (classic injection and
+# plausible-error); per-family results and the 95% CI are reported alongside (gate1_rules.md section 5).
+# Not set: the RQ3 cost-precision margin (the plan names no formula).

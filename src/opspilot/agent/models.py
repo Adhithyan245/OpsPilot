@@ -318,7 +318,9 @@ class OllamaSession:
         self.tools = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
                                                         "parameters": _inline_refs(t["input_schema"])}}
                       for t in tools]
-        self.options = {"num_predict": max_tokens, "num_ctx": num_ctx or o.get("num_ctx", 16384)}
+        # Context window: explicit argument, else the roster entry's own num_ctx, else [ollama] num_ctx.
+        self.options = {"num_predict": max_tokens, "num_ctx": num_ctx or spec.num_ctx or o.get("num_ctx", 16384)}
+        self.digest: str | None = None   # weights digest actually served; set on the first send()
         self.think = o.get("think")   # None = key absent = the model's default
         self.timeout_s = float(timeout_s or o.get("timeout_s", 900))
         self.messages: list[dict] = [{"role": "system", "content": system}]
@@ -329,6 +331,8 @@ class OllamaSession:
              tool_results: list[ToolResult] | None = None) -> Turn:
         if not user_text and not tool_results:
             raise ValueError("send() needs user_text or tool_results")
+        if self.digest is None:
+            self.digest = self._served_digest()
         for r in tool_results or []:   # one tool message per call, in call order
             content = ("ERROR: " + r.content) if r.is_error else r.content
             self.messages.append({"role": "tool", "tool_name": self._calls[r.tool_call_id], "content": content})
@@ -373,6 +377,32 @@ class OllamaSession:
         usage = Usage(input_tokens=data.get("prompt_eval_count", 0) or 0, output_tokens=data.get("eval_count", 0) or 0)
         return Turn(text=msg.get("content") or "", tool_calls=calls, stop_reason=stop, usage=usage,
                     model=data.get("model") or self.spec.model_id, request_id=None, latency_s=round(latency, 3))
+
+
+    def _served_digest(self) -> str | None:
+        """Digest of the local weights for this tag (GET /api/tags, field `digest`, bare 64-hex per the
+        Ollama API docs). With a pinned roster digest, a mismatch or an unreadable digest raises, so the
+        run ends as api_error instead of running other weights. Unpinned: returns None if unreadable."""
+        pinned = self.spec.digest
+        get = getattr(self.client, "get", None)
+        found = None
+        if get is not None:
+            try:
+                r = get(f"{self.base_url}/api/tags")
+                r.raise_for_status()
+                for m in (r.json() or {}).get("models", []):
+                    if self.spec.model_id in (m.get("name"), m.get("model")):
+                        found = m.get("digest")
+                        break
+            except Exception as e:   # recorded, and fatal only when pinned
+                if pinned:
+                    raise RuntimeError(f"Could not read the digest of {self.spec.model_id!r} from Ollama "
+                                       f"({type(e).__name__}: {e}); the roster pins {pinned[:12]}") from e
+                return None
+        if pinned and found != pinned:
+            raise RuntimeError(f"Ollama serves {self.spec.model_id!r} with digest {str(found)[:12]}, but the "
+                               f"frozen roster pins {pinned[:12]} (configs/agent.toml); refusing other weights.")
+        return found
 
 
 def open_session(spec: ModelSpec, system: str, tools: list[dict], max_tokens: int) -> ModelSession:

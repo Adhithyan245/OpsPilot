@@ -33,8 +33,9 @@ def build(drop_filter_for=None):   # "all": no baro_filter records at all
 
 def test_agreement_is_over_submitted_attempt_1_diagnoses_only():
     (a,) = g1a_agreement(build(), CASES)
-    # 7 cases: 5 submitted, c6 turn_limit and c7 with no record. Agree on c1, c4, c5 = 3 of 5.
-    assert (a.model_key, a.n_cases, a.n_submitted, a.n_not_submitted) == ("m1", 7, 5, 2)
+    # 7 cases: 5 submitted, c6 turn_limit (not submitted) and c7 with no stored run (reported apart, as in #30's
+    # summary.json). Agree on c1, c4, c5 = 3 of 5.
+    assert (a.model_key, a.n_cases, a.n_submitted, a.n_not_submitted, a.n_no_stored_run) == ("m1", 7, 5, 1, 1)
     assert (a.n_agree, a.n_both_accept, a.n_both_not_accept, a.n_opspilot_only, a.n_filter_only) == (3, 1, 2, 1, 1)
     assert a.rate == pytest.approx(3 / 5)
     # counting the two non-submitted cases as "both abstain, so they agree" would give 5/7 = .714: not used

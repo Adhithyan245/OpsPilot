@@ -26,6 +26,8 @@ class ModelSpec:
     cache_read_per_mtok: float | None
     cache_write_per_mtok: float | None
     effort: str | None
+    num_ctx: int | None = None    # Ollama only: per-model context window (else [ollama] num_ctx)
+    digest: str | None = None     # Ollama only: pinned weights digest (GET /api/tags); None = unpinned
 
 
 @dataclass(frozen=True)
@@ -42,16 +44,28 @@ def load(path: Path | str | None = None) -> dict:
 
 _CFG = load()
 
-ROSTER_FROZEN: bool = bool(_CFG["roster"]["frozen"])
 ROSTER_FREEZE_DATE: str = _CFG["roster"].get("freeze_date", "")
 MODELS: dict[str, ModelSpec] = {
     m["key"]: ModelSpec(
         key=m["key"], provider=m["provider"], model_id=m["model_id"],
         input_per_mtok=m.get("input_per_mtok"), output_per_mtok=m.get("output_per_mtok"),
         cache_read_per_mtok=m.get("cache_read_per_mtok"),
-        cache_write_per_mtok=m.get("cache_write_per_mtok"), effort=m.get("effort"))
+        cache_write_per_mtok=m.get("cache_write_per_mtok"), effort=m.get("effort"),
+        num_ctx=int(m["num_ctx"]) if m.get("num_ctx") else None, digest=m.get("digest") or None)
     for m in _CFG["roster"].get("models", [])
 }
+# Task 1.3. The roster counts as frozen only with frozen = true, a real YYYY-MM-DD freeze_date and a
+# non-empty frozen_keys list naming existing entries; anything less fails closed (not frozen).
+FROZEN_KEYS: tuple[str, ...] = tuple(_CFG["roster"].get("frozen_keys", []))
+if _unknown := [k for k in FROZEN_KEYS if k not in MODELS]:
+    raise ValueError(f"configs/agent.toml [roster] frozen_keys names unknown entries: {_unknown}")
+ROSTER_FROZEN: bool = (bool(_CFG["roster"]["frozen"]) and bool(FROZEN_KEYS)
+                       and bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(ROSTER_FREEZE_DATE))))
+
+
+def in_frozen_roster(key: str) -> bool:
+    """True if `key` is a model of the frozen roster (and the roster is frozen)."""
+    return ROSTER_FROZEN and key in FROZEN_KEYS
 
 # Rule 7.2. Signed off only if signed_off = true AND signed_off_date is a real YYYY-MM-DD date:
 # a placeholder such as "PENDING" keeps the Gate 1 guard closed, even on a draft branch.

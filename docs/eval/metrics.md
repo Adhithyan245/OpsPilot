@@ -355,9 +355,9 @@ precision, AURC).
   naming it).
 - **Interval:** 95% percentile interval: the 2.5th and 97.5th percentiles of the `B` resampled
   values (linear interpolation, numpy's default). **The interpolation choice is a proposal**, `[TBD: team sign-off]`; key `bootstrap.percentile_interpolation`, unset likewise.
-- **Seed:** one fixed seed, a non-negative integer. Value `[TBD: team]`, key `bootstrap.seed` in
+- **Seed:** one fixed seed, a non-negative integer. Value `[PENDING: team sign-off]` (proposed `20261112`, arbitrary and fixed before any results are seen), key `bootstrap.seed` in
   `configs/eval.toml` with a comment saying where it came from (CLAUDE.md §0.3); not hard-coded. The
-  chance arm's seed is a separate key, `chance.seed`, also `[TBD: team]`. One seed gives two independent
+  chance arm's seed is a separate key, `chance.seed`, also `[PENDING: team sign-off]` (proposed `20261113`). One seed gives two independent
   streams, one for the cluster draws and one for the case-level draws.
 - **Shared resamples:** the group draws (and the case draws for the sensitivity run) are generated once
   from the seed and reused for every arm, model and metric. So arms are compared on the same resampled
@@ -762,9 +762,16 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
 For the failure-mode coding of wrong sweep runs (task 1.8, rule G1c) and any count of what the verifier
 could not find:
 
-- A `missing_evidence` item that ends in **"(negative finding)"** means the data **was present** but
-  showed no onset (nothing unusual to find), **not a data gap**. Code it apart from the items that name
+- A `missing_evidence` item that **contains "(negative finding)"** means the data **was present** but
+  showed no onset (nothing unusual to find), **not a data gap**. Check 3 writes the marker in the middle of the
+  item, e.g. `root-cause onset for X (signals [...]) in W: data present, no onset (negative finding) for [...]`,
+  so match the marker anywhere in the string, never as a suffix. Code it apart from the items that name
   evidence that was absent.
+- **Side matters.** Only a **root-cause-side** item (it starts with `root-cause onset for`) says the blamed
+  service showed nothing unusual, which is evidence for failure mode M2. A quiet **symptom** says nothing about
+  whether the blamed service was anomalous; count it apart (`auto_missing_negative_other_n`), not as M2 and not
+  as a data gap. Check 2 and check 7 do not yet use the marker (their quiet signals sit in the reason text, or
+  read like data gaps), so their items count as data gaps until the verifier writes the marker.
 - **Count from the record level.** A check's own `missing_evidence` list can repeat an item that another
   check also lists (for example check 2 and check 3), so adding the per-check counts **double-counts** it.
   The record's top-level `missing_evidence` is the union of the checks' lists, in check order and without

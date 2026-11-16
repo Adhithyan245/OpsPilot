@@ -67,7 +67,29 @@ def test_committed_config_has_the_stage_a_keys_and_leaves_tbd_values_unset():
     assert c.valid_services_exclusions("RE2") == ("loadgenerator",)
     assert c.valid_services_exclusions("RE3") == ()
     assert c.judge_order() == "tier_first"
-    for key in ("bootstrap.seed", "bootstrap.n_resamples", "chance.seed", "coverage.target"):
+    # PR #33 drew splits/reserved_remeasure.json and recorded its hash, so the hash is now set (a SHA-256 hex digest)
+    import re
+    assert re.fullmatch(r"[0-9a-f]{64}", c.require("reserved.sha256"))
+
+
+def test_committed_config_holds_the_signoff_proposals():
+    """The values proposed for the Gate 1 sign-off (gate1_rules.md; all pending team sign-off)."""
+    c = EvalConfig.load(EVAL_CONFIG)
+    assert c.coverage_target() == 0.5 and c.match_tolerance() == 0.05
+    assert (c.require("bootstrap.n_resamples"), c.require("bootstrap.percentile_interpolation"),
+            c.require("bootstrap.max_undefined_fraction"), c.require("bootstrap.min_groups_for_cluster_ci")) == (
+        10000, "linear", 0.05, 10)
+    assert (c.require("gate1.tau"), c.require("gate1.delta_ac1_points"), c.require("gate1.epsilon_points"),
+            c.require("gate1.g1a_agreement_threshold")) == (0.8, 5, 5, 0.9)
+    assert (c.require("success.precision_margin_vs_judge_points"), c.require("success.poisoning_rise_points")) == (5, 5)
+    assert (c.require("success.precision_margin_vs_filter_points"), c.require("gate1.g1e_margin_points"),
+            c.require("gate1.g1b_rate_threshold")) == (5, 5, 0.10)
+    b = c.bootstrap_settings()                                            # now complete, with the proposed seed
+    assert (b.n_resamples, b.seed, b.interpolation, b.max_undefined_fraction, b.min_groups) == (
+        10000, 20261112, "linear", 0.05, 10)
+    assert c.chance_seed() == 20261113 and c.bootstrap_settings().seed != c.chance_seed()
+    # no proposal for these: the RQ3 margin and the G1f budget
+    for key in ("success.rq3_margin", "gate1.g1f_budget"):
         with pytest.raises(ConfigUnsetError):
             c.require(key)
 
