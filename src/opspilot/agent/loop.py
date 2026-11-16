@@ -154,8 +154,8 @@ SUBMIT_DIAGNOSIS_SPEC = {
 
 def ollama_block(session: Any, spec: ModelSpec) -> dict | None:
     """Local-model facts for a run record (rule 7.6: model versions recorded). num_ctx is what was
-    actually requested, digest the exact weights served, prompt_tokens [prompt_eval_count,
-    prompt_eval_cached_count] per request. None for API models."""
+    actually requested, digest the exact weights served, prompt_tokens [prompt_eval_count (the
+    whole prompt), prompt_eval_cached_count (the cached part of it)] per request. None for API models."""
     if spec.provider != "ollama":
         return None
     return {"num_ctx": getattr(session, "options", {}).get("num_ctx", spec.num_ctx or config.OLLAMA.get("num_ctx")),

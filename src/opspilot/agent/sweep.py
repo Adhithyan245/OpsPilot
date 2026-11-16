@@ -161,6 +161,33 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
     return summary
 
 
+def guard_test(model_key: str, case_id: str, *, num_ctx: int | None = None, wrong_digest: bool = False,
+               out_dir: Path | None = None, backend_factory=_default_backend, session_factory=None) -> dict:
+    """One deliberate run to make a guard fire on real Ollama (Rohit, #42): a small `num_ctx` should end
+    in ContextLimitError (cut or full), and `wrong_digest` should be refused before any chat request.
+    Not a sweep run: the record is marked `guard_test` and saved under data/runs/guard-tests/, and the
+    frozen roster entry in configs/agent.toml is not changed (the override is in memory only)."""
+    from dataclasses import replace as _replace
+    check_guards([case_id], [model_key], allow_unfrozen=False, n_runs=1)
+    spec = config.MODELS[model_key]
+    if spec.provider != "ollama":
+        raise GuardError("guard-test is for the local Ollama models only")
+    if num_ctx:
+        spec = _replace(spec, num_ctx=int(num_ctx))
+    if wrong_digest:
+        spec = _replace(spec, digest="0" * 64)
+    rid = new_run_id(f"guardtest-{model_key}")
+    kw = {"session_factory": session_factory} if session_factory else {}
+    rec = run_agent(case_id, backend=backend_factory(rid), spec=spec, run_id=rid,
+                    cost_log=CostLog((out_dir or config.RUNS_DIR / "guard-tests") / "cost_log.jsonl"),
+                    max_cost_usd=0.0, **kw)
+    rec["guard_test"] = {"num_ctx_override": num_ctx, "wrong_digest": wrong_digest}
+    save_record(rec, (out_dir or config.RUNS_DIR / "guard-tests") / f"{rid}.json")
+    o = rec.get("ollama") or {}
+    return {"run_id": rid, "status": rec["status"], "error": rec["error"], "num_ctx_sent": o.get("num_ctx"),
+            "peak_prompt_tokens": o.get("peak_prompt_tokens"), "requests": len(o.get("prompt_tokens") or [])}
+
+
 def latency_table(sweep_dir: Path, repeat: int = 1) -> dict:
     """Wall-clock time per saved run, per model_key (agent runs) and per judge model (judge runs).
 
@@ -284,6 +311,12 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("costs", help="Cost totals (rule 7.3)")
     c.add_argument("--log", default=None, help="cost_log.jsonl (default: all under data/runs)")
 
+    g = sub.add_parser("guard-test", help="One run that should trip a guard (small num_ctx or a wrong digest)")
+    g.add_argument("--model", required=True)
+    g.add_argument("--case", required=True)
+    g.add_argument("--num-ctx", type=int, default=None, help="in-memory override, e.g. 8192")
+    g.add_argument("--wrong-digest", action="store_true", help="pretend the roster pins another digest")
+
     lt = sub.add_parser("latency", help="Wall-clock time per run and per model (RQ3 analysis; D8)")
     lt.add_argument("--sweep-dir", required=True)
     lt.add_argument("--repeat", type=int, default=1)
@@ -303,6 +336,8 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "judge":
             print(json.dumps(run_judges(sweep_dir=Path(a.sweep_dir), judge_keys=a.judge_models,
                                         max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen), indent=2))
+        elif a.cmd == "guard-test":
+            print(json.dumps(guard_test(a.model, a.case, num_ctx=a.num_ctx, wrong_digest=a.wrong_digest), indent=2))
         elif a.cmd == "latency":
             print(json.dumps(latency_table(Path(a.sweep_dir), repeat=a.repeat), indent=2))
         elif a.cmd == "costs":

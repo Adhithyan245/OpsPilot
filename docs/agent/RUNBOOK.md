@@ -136,7 +136,8 @@ These are fixed in `configs/agent.toml`. `OPSPILOT_OLLAMA_NUM_CTX` does **not** 
 changes the default for models without their own `num_ctx` (such as `ollama-local`).
 
 Ollama's chat API doesn't report when it cuts a prompt to fit `num_ctx`. The agent works it out
-from each response (prompt size = `prompt_eval_count` + `prompt_eval_cached_count`). If the prompt
+from each response (prompt size = `prompt_eval_count`, which on Ollama 0.40.11 is the whole prompt,
+cached tokens included; checked against the server's own count on #42). If the prompt
 shrinks between requests, or prompt plus output reaches `num_ctx`, the run stops as `api_error`,
 with `error` starting `ContextLimitError`. That's a setup problem to fix before the sweep, not a
 model mistake. Every Ollama run record has `ollama.prompt_tokens` (per request) and
@@ -168,6 +169,20 @@ exact weights it used. Send Adhi the three digests (or `curl http://localhost:11
 He pins them as `digest = "..."` in `configs/agent.toml`, after which the adapter refuses any
 other weights for that tag. If a model can't submit a valid diagnosis or runs out of context, tell
 Adhi before the sweep: dropping or replacing it is a roster change.
+
+**Guard test** (one run each, before the sweep, so the guards fire on real Ollama rather than being
+assumed to work):
+
+```bash
+python -m opspilot.agent guard-test --model qwen3-8b --case re2-tt-004 --num-ctx 8192
+python -m opspilot.agent guard-test --model qwen3-8b --case re2-tt-004 --wrong-digest
+```
+
+The first should end `api_error` with `ContextLimitError` (cut or full); the second `api_error`
+with "refusing other weights", before any chat request. The override is in memory only (the roster
+in `configs/agent.toml` is unchanged), and records go to `data/runs/guard-tests/`, marked `guard_test`.
+For the first, also check that the Ollama server log shows `truncated = 1` at or after the request
+where the guard stopped the run (or that the window was full).
 
 When everything above is done, Adhi will post the exact sweep command. It will look like:
 

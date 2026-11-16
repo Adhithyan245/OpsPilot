@@ -386,7 +386,8 @@ class OllamaSession:
         n_cached = data.get("prompt_eval_cached_count", 0) or 0
         n_out = data.get("eval_count", 0) or 0
         self._check_context(n_new, n_cached, n_out)
-        usage = Usage(input_tokens=n_new, output_tokens=n_out, cache_read_input_tokens=n_cached)
+        # Same convention as the other adapters: input_tokens excludes the cache reads.
+        usage = Usage(input_tokens=max(n_new - n_cached, 0), output_tokens=n_out, cache_read_input_tokens=n_cached)
         return Turn(text=msg.get("content") or "", tool_calls=calls, stop_reason=stop, usage=usage,
                     model=data.get("model") or self.spec.model_id, request_id=None, latency_s=round(latency, 3))
 
@@ -395,13 +396,15 @@ class OllamaSession:
         """Stop the run instead of letting it continue on a cut prompt (roster test on #42: Ollama cut
         qwen3:8b's prompt three times at 16k without saying so, and it then invented services and an
         evidence ID; gpt-oss:20b filled 65,536). Ollama's /api/chat has no truncation flag or
-        error-on-overflow option (docs/api.md, docs.ollama.com/api/chat), so it is inferred:
-        prompt size = prompt_eval_count + prompt_eval_cached_count (the docs list the cached count
-        as a separate field; Rohit's Gate 0 counts 2678, 8194, 2495, 3091 fit "count = uncached
-        tokens only"). The conversation only grows, so a smaller prompt than the previous request
-        means Ollama dropped tokens; and prompt + output reaching num_ctx means the window is full."""
-        total = n_new + n_cached
-        prev = self.prompt_tokens[-1][0] + self.prompt_tokens[-1][1] if self.prompt_tokens else None
+        error-on-overflow option (docs/api.md, docs.ollama.com/api/chat), so it is inferred.
+        Prompt size = prompt_eval_count: on Ollama 0.40.11 it is the WHOLE prompt, cached tokens
+        included (Rohit compared it with llama-server's task.n_tokens on all 38 requests of the
+        roster rerun, #42). prompt_eval_cached_count is the cached part of it, recorded but not
+        added (agent 0.4.2 added it and so counted cached tokens twice). The conversation only
+        grows, so a smaller prompt than on the previous request means Ollama dropped tokens, and
+        prompt + output reaching num_ctx means the window is full."""
+        total = n_new
+        prev = self.prompt_tokens[-1][0] if self.prompt_tokens else None
         self.prompt_tokens.append([n_new, n_cached])
         self.peak_prompt_tokens = max(self.peak_prompt_tokens, total)
         ctx = self.options["num_ctx"]

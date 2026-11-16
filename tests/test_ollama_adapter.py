@@ -229,13 +229,21 @@ def _run(tmp_path, replies, spec=None):
 
 
 def test_cached_prompt_growth_is_not_a_cut(tmp_path):
-    """Uncached counts can fall while the prompt grows (Gate 0: 2678, 8194, 2495); new + cached is the size."""
+    """prompt_eval_count is the whole prompt (Ollama 0.40.11, #42); the cached count is part of it."""
     rec = _run(tmp_path, [cached_reply(2678, 0, calls=[("search_logs", {"query": "e"})]),
-                          cached_reply(8194, 2700, calls=[("search_logs", {"query": "f"})]),
-                          cached_reply(2495, 10900, calls=[("submit_diagnosis", good_diag())])])
+                          cached_reply(10900, 2678, calls=[("search_logs", {"query": "f"})]),
+                          cached_reply(13400, 10900, calls=[("submit_diagnosis", good_diag())])])
     assert rec["status"] == "submitted"
-    assert rec["ollama"]["prompt_tokens"] == [[2678, 0], [8194, 2700], [2495, 10900]]
-    assert rec["ollama"]["peak_prompt_tokens"] == 13395
+    assert rec["ollama"]["prompt_tokens"] == [[2678, 0], [10900, 2678], [13400, 10900]]
+    assert rec["ollama"]["peak_prompt_tokens"] == 13400          # not 13400 + 10900 (agent 0.4.2's bug)
+
+
+def test_cached_tokens_are_not_counted_twice_near_the_window(tmp_path):
+    """qwen3-8b on the rerun: ~16.8K real of 32K, but 0.4.2 counted ~32K and nearly stopped it."""
+    rec = _run(tmp_path, [cached_reply(9000, 0, calls=[("search_logs", {"query": "e"})]),
+                          cached_reply(16300, 15500, out=200, calls=[("submit_diagnosis", good_diag())])],
+               spec=replace(SPEC, num_ctx=32768))
+    assert rec["status"] == "submitted" and rec["ollama"]["peak_prompt_tokens"] == 16300
 
 
 def test_a_cut_prompt_stops_the_run(tmp_path):
@@ -248,7 +256,7 @@ def test_a_cut_prompt_stops_the_run(tmp_path):
 
 def test_a_full_window_stops_the_run(tmp_path):
     """gpt-oss:20b at 64k on #42: the prompt reached 65,524 of 65,536."""
-    rec = _run(tmp_path, [cached_reply(16000, 300, out=100, calls=[("search_logs", {"query": "e"})])])
+    rec = _run(tmp_path, [cached_reply(16300, 300, out=100, calls=[("search_logs", {"query": "e"})])])
     assert rec["status"] == "api_error" and "context window is full" in rec["error"]   # 16,400 >= 16,384
 
 
@@ -314,3 +322,23 @@ def test_latency_table_reports_time_per_model(tmp_path):
     assert (a["runs"], a["total_s"], a["median_s"], a["max_s"]) == (2, 400.0, 200.0, 300.0)   # repeat 2 left out
     assert a["seconds_per_submitted"] == 400.0 and a["status_counts"] == {"submitted": 1, "invalid_submission": 1}
     assert t["judge"]["gpt-oss-20b"]["runs"] == 1 and "open" in t["note"]
+
+
+def test_guard_test_command_trips_the_guards(tmp_path):
+    """`python -m opspilot.agent guard-test`: in-memory override only, record marked, saved apart."""
+    from opspilot.agent.sweep import guard_test
+    spec = config.MODELS["qwen3-8b"]
+    big = TagsHTTP([cached_reply(9000, 0, calls=[("search_logs", {"query": "e"})])], {"qwen3:8b": spec.digest})
+    fac = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=big)
+    r = guard_test("qwen3-8b", CID, num_ctx=8192, out_dir=tmp_path, backend_factory=lambda rid: FakeBackend(),
+                   session_factory=fac)
+    assert r["status"] == "api_error" and "ContextLimitError" in r["error"] and r["num_ctx_sent"] == 8192
+    assert config.MODELS["qwen3-8b"].num_ctx == 32768                   # roster entry untouched
+    wrong = TagsHTTP([reply("never")], {"qwen3:8b": spec.digest})
+    fac2 = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=wrong)
+    r2 = guard_test("qwen3-8b", CID, wrong_digest=True, out_dir=tmp_path, backend_factory=lambda rid: FakeBackend(),
+                    session_factory=fac2)
+    assert r2["status"] == "api_error" and "refusing other weights" in r2["error"] and wrong.requests == []
+    import json as _json
+    saved = [_json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.glob("guardtest-*.json")]
+    assert len(saved) == 2 and all("guard_test" in s for s in saved)
