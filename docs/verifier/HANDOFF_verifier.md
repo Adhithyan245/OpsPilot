@@ -1,6 +1,7 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-15 (PR #41, `rohit/negative-findings`: Sonika's review points B1 and
+**Last updated:** 2026-11-16 UTC (roster rerun on `re2-tt-004` with Adhi's `1a3279b` and `2fcd970`;
+see [Roster rerun](#roster-rerun-re2-tt-004-2026-11-16-utc)). Before that: 2026-11-15 (PR #41, `rohit/negative-findings`: Sonika's review points B1 and
 non-blocking 1 and 2 addressed, `origin/dev` `aa3cd5c` merged in, after #24, #26, #30, #39 and #40).
 Earlier the same day: #41 opened from `origin/dev` `264ac5d` (checks 2 and 7 list quiet signals as
 negative findings; #33 and #36 merged).
@@ -133,6 +134,34 @@ whoever re-runs locally: the macOS `hidden` flag on the editable-install `.pth` 
 skip it (`PYTHONPATH=src` or `chflags nohidden <file>`), and the old store is kept as
 `data/store_backup_v1.2.0`.
 
+## Roster rerun (`re2-tt-004`, 2026-11-16 UTC)
+
+Rohit's Mac, `origin/dev` at `38f6487`, which includes Adhi's `1a3279b` (agent 0.4.2: a cut or full
+Ollama context stops the run as `api_error`; `num_ctx` 131072 for gpt-oss-20b, 32768 for both qwen) and
+`2fcd970` (digests pinned). Ollama server 0.40.11. Run one at a time with
+`python -m opspilot.agent sweep --models <key> --case re2-tt-004 --max-cost-usd 0`, one run per
+model, $0, no context or model env overrides (only `PYTHONPATH=src` and `OPSPILOT_STORE_DIR` to
+reach the code and store from a worktree). Run folders are local under `data/runs/`, not committed.
+
+| Model | Sweep folder | Status | Root cause (service, fault, confidence) | `num_ctx` sent | Real peak prompt | Wall time |
+|---|---|---|---|---|---|---|
+| gpt-oss-20b | `sweep-20261116T032819Z-7d5b82` | `submitted` | ts-admin-order-service, `mem`, 0.90 | 131072 | 54,112 | 254 s |
+| qwen3-14b | `sweep-20261116T033248Z-83a8d4` | `submitted` | ts-ui-dashboard, `f5`, 0.95 | 32768 | 14,810 | 289 s |
+| qwen3-8b | `sweep-20261116T033754Z-5cb3a9` | `submitted` | ts-ui-dashboard, `delay`, 0.95 | 32768 | 16,296 | 95 s |
+
+All three ran with the pinned digest, 100% on GPU (every layer offloaded) and with no memory errors, and
+Ollama logged `truncated = 0` on every request (38 of 38). Correctness against dev labels was not checked.
+
+- **Guard double-count bug (Adhi's area, reported, not fixed here).** `_check_context` takes prompt
+  size as `prompt_eval_count + prompt_eval_cached_count`. On Ollama 0.40.11, `prompt_eval_count`
+  is already the whole prompt (it equals llama-server's `task.n_tokens` on all 38 requests), so the
+  recorded `peak_prompt_tokens` are about double the real ones (107,749 / 27,912 / 32,048 above) and
+  the context-full stop fires at about half of `num_ctx`. qwen3-8b came within 249 tokens of a false
+  `api_error` while really using about 16.8K of 32K.
+- **Untested.** No request was cut and no window filled, so neither guard path (cut or full) has
+  fired on real data. Every served digest matched its pin, so the digest-mismatch refusal is untested
+  too.
+
 ## How to run it
 
 ```bash
@@ -211,6 +240,14 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 Messages to send now:
 
+- **To Adhi (roster rerun, not posted yet):** "Roster rerun on dev (1a3279b + 2fcd970), re2-tt-004,
+  one run per model: all three submitted, num_ctx sent matches the roster, pinned digests served, 100%
+  GPU, no truncation. Bug in `_check_context`: on Ollama 0.40.11 `prompt_eval_count` already includes
+  the cached tokens (equals llama-server's `task.n_tokens` on all 38 requests), so adding
+  `prompt_eval_cached_count` doubles the count and the full check fires at about half of num_ctx;
+  qwen3-8b was 249 tokens from a false api_error at about 16.8K of 32K. Neither guard path nor the
+  digest-mismatch refusal has fired on real data yet. Details in docs/verifier/HANDOFF_verifier.md."
+
 - **To Sonika (PR #26, posted on the PR 2026-11-15):** the `--g1a-result` flag is gone. Pilot
   cases unlock only through `configs/eval.toml` `[pilot] g1a_result` and `g1a_result_sha256`,
   both unset until Gate 1. Fails closed on unset keys, a missing or sealed file, or a hash
@@ -246,6 +283,10 @@ Messages to send now:
   you take a quick look before it merges?"
 
 ## Open issues
+
+- **Ollama context guard (Adhi's, agent 0.4.2).** Counts cached prompt tokens twice, and is untested,
+  as is the digest-mismatch refusal. See [Roster rerun](#roster-rerun-re2-tt-004-2026-11-16-utc).
+  Waiting on Adhi.
 
 - **Vacuous-path finding (task 3.4).** On `re2-tt-004`, checks 4 and 7 both **pass the hand-made
   wrong-service diagnosis**: latency rises on many services during the fault. Recorded, not tuned
