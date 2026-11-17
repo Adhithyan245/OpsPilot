@@ -6,7 +6,7 @@ to be decided**, and G1d's cost tie-break is open too (section 4.9). This sectio
 
 ## Outline and placeholders
 
-1. **What was spent.** The cost log under D8: every call priced at 0, calls recorded with model ID, version and digest.
+1. **What was spent.** The cost log under D8: every call priced at 0, with the model ID and tag in the cost log and the weights digest in each run record.
    [RESULT: total API spend and number of logged model calls; Table 8.1; Adhi, cost log]
 2. **Latency per case and per accepted diagnosis,** per model and arm (agent latency; judge adds its own time;
    verifier time is not yet recorded in the verdict record, so only the agent part is reported and labelled so).
