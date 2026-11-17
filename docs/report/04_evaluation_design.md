@@ -63,8 +63,10 @@ team sign-off.
 - Only Sonika holds the test labels. By the hand-off procedure, Pavani generates the split, sends the labels to
   Sonika once, privately, and then deletes her copy.
 - The labels are not in the repository. The SHA-256 of the sealed file is recorded in the public split
-  manifest (`8bce290c664859f7176ea6f252d2f8ef267e6cdbca3fb714846e6f0149696fb7`). By the procedure, Sonika checks
-  it on receipt and holds the file unopened until Stage 3. [RESULT: confirmation that the receipt hash check matched, with its date; section 4.2; Sonika, hand-off record] The hash proves the file is byte-for-byte the one the split was
+  manifest (`8bce290c664859f7176ea6f252d2f8ef267e6cdbca3fb714846e6f0149696fb7`). On receipt of the labels from Pavani,
+  Sonika ran `shasum -a 256` on `test_labels.csv`; the result **matched `sealed_test_labels_sha256` in
+  `splits/split_manifest.json` exactly**. Date of the check: [DATE: Sonika to fill]. Sonika holds the file
+  unopened until Stage 3. The hash proves the file is byte-for-byte the one the split was
   generated with; it says nothing about the labels' contents.
 - Nothing is tuned, and nothing runs on the test split, before milestone M2 (parameters frozen). The test
   labels are opened once, at Stage 3, and every Must arm runs once (CLAUDE.md §7.1, §7.4, §7.5).

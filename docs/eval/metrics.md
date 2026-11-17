@@ -314,8 +314,9 @@ as matched precision below, so the two agree.
 the precision of the smallest set `S(κ)` with `coverage(κ) ≥ c`. Because of ties the realised coverage
 can exceed `c`; it is printed with the result. Two targets:
 
-1. `c*` = coverage target from plan §1, **`[TBD: team]`**. (The "e.g. 50%" in the plan is an example,
-   not a decision, and is not used here.) It is fixed in every bootstrap resample.
+1. `c*` = coverage target from plan §1, **`c* = 0.5`**, signed off 2026-11-15 (#22)
+   (`configs/eval.toml [coverage] target`). (The "e.g. 50%" in the plan was an example, not a decision; the
+   team separately signed off the same number.) It is fixed in every bootstrap resample.
 2. `c_ops` = OpsPilot's own accept coverage (§4), so baselines are compared at OpsPilot's operating
    point. In a bootstrap resample, `c_ops` is recomputed on that resample.
 
