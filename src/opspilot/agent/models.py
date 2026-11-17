@@ -39,6 +39,11 @@ class ToolCall:
     input: Any
 
 
+class ContextLimitError(RuntimeError):
+    """A local model's context window was cut or filled (Ollama). The run ends as api_error with this
+    name in `error`, so it is a setup failure to fix before the sweep, not a model mistake."""
+
+
 @dataclass
 class Usage:
     input_tokens: int = 0
@@ -321,6 +326,9 @@ class OllamaSession:
         # Context window: explicit argument, else the roster entry's own num_ctx, else [ollama] num_ctx.
         self.options = {"num_predict": max_tokens, "num_ctx": num_ctx or spec.num_ctx or o.get("num_ctx", 16384)}
         self.digest: str | None = None   # weights digest actually served; set on the first send()
+        # Prompt size per request, [prompt_eval_count, prompt_eval_cached_count], for the run record.
+        self.prompt_tokens: list[list[int]] = []
+        self.peak_prompt_tokens = 0
         self.think = o.get("think")   # None = key absent = the model's default
         self.timeout_s = float(timeout_s or o.get("timeout_s", 900))
         self.messages: list[dict] = [{"role": "system", "content": system}]
@@ -374,10 +382,39 @@ class OllamaSession:
             calls.append(ToolCall(our_id, fn.get("name", ""), args))
         reason = data.get("done_reason")
         stop = "tool_use" if calls else ("max_tokens" if reason == "length" else "end_turn")
-        usage = Usage(input_tokens=data.get("prompt_eval_count", 0) or 0, output_tokens=data.get("eval_count", 0) or 0)
+        n_new = data.get("prompt_eval_count", 0) or 0
+        n_cached = data.get("prompt_eval_cached_count", 0) or 0
+        n_out = data.get("eval_count", 0) or 0
+        self._check_context(n_new, n_cached, n_out)
+        # Same convention as the other adapters: input_tokens excludes the cache reads.
+        usage = Usage(input_tokens=max(n_new - n_cached, 0), output_tokens=n_out, cache_read_input_tokens=n_cached)
         return Turn(text=msg.get("content") or "", tool_calls=calls, stop_reason=stop, usage=usage,
                     model=data.get("model") or self.spec.model_id, request_id=None, latency_s=round(latency, 3))
 
+
+    def _check_context(self, n_new: int, n_cached: int, n_out: int) -> None:
+        """Stop the run instead of letting it continue on a cut prompt (roster test on #42: Ollama cut
+        qwen3:8b's prompt three times at 16k without saying so, and it then invented services and an
+        evidence ID; gpt-oss:20b filled 65,536). Ollama's /api/chat has no truncation flag or
+        error-on-overflow option (docs/api.md, docs.ollama.com/api/chat), so it is inferred.
+        Prompt size = prompt_eval_count: on Ollama 0.40.11 it is the WHOLE prompt, cached tokens
+        included (Rohit compared it with llama-server's task.n_tokens on all 38 requests of the
+        roster rerun, #42). prompt_eval_cached_count is the cached part of it, recorded but not
+        added (agent 0.4.2 added it and so counted cached tokens twice). The conversation only
+        grows, so a smaller prompt than on the previous request means Ollama dropped tokens, and
+        prompt + output reaching num_ctx means the window is full."""
+        total = n_new
+        prev = self.prompt_tokens[-1][0] if self.prompt_tokens else None
+        self.prompt_tokens.append([n_new, n_cached])
+        self.peak_prompt_tokens = max(self.peak_prompt_tokens, total)
+        ctx = self.options["num_ctx"]
+        if prev is not None and total < prev:
+            raise ContextLimitError(f"Ollama cut the prompt to fit num_ctx {ctx}: {total} prompt tokens after "
+                                    f"{prev} on the previous request, although the conversation only grew. "
+                                    "The model would work from missing evidence, so the run stops.")
+        if total + n_out >= ctx:
+            raise ContextLimitError(f"The context window is full: {total} prompt + {n_out} output tokens >= "
+                                    f"num_ctx {ctx}. The run stops before the prompt is cut.")
 
     def _served_digest(self) -> str | None:
         """Digest of the local weights for this tag (GET /api/tags, field `digest`, bare 64-hex per the

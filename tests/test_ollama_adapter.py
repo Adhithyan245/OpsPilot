@@ -83,7 +83,7 @@ def test_tool_calls_and_results_matched_by_name_in_order():
 
 
 def test_usage_cost_and_stop_reasons():
-    s, _ = session([reply("x", p=1234, e=56), reply("cut", reason="length")])
+    s, _ = session([reply("x", p=1234, e=56), reply("cut", reason="length", p=1300)])
     t = s.send(user_text="a")
     assert (t.usage.input_tokens, t.usage.output_tokens, t.stop_reason) == (1234, 56, "end_turn")
     assert call_cost(SPEC, t.usage) == 0.0   # local inference, no API cost
@@ -148,7 +148,7 @@ def test_num_ctx_from_environment_and_recorded(monkeypatch, tmp_path):
         factory = lambda spec, system, tools, max_tokens: OllamaSession(spec, system, tools, max_tokens, client=h)
         rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
         assert h.requests[0]["json"]["options"]["num_ctx"] == 65536
-        assert rec["ollama"] == {"num_ctx": 65536, "think": False, "digest": None}   # what the model could see
+        assert {k: rec["ollama"][k] for k in ("num_ctx", "think", "digest")} == {"num_ctx": 65536, "think": False, "digest": None}
     finally:
         monkeypatch.delenv("OPSPILOT_OLLAMA_NUM_CTX")
         importlib.reload(config)
@@ -174,24 +174,25 @@ def test_frozen_roster_is_the_three_ollama_models():
     for k in config.FROZEN_KEYS:
         s = config.MODELS[k]
         assert s.provider == "ollama" and call_cost(s, Usage(10, 10)) == 0.0
-    assert config.MODELS["gpt-oss-20b"].num_ctx == 65536          # what Gate 0 needed
+    assert [config.MODELS[k].num_ctx for k in config.FROZEN_KEYS] == [131072, 32768, 40960]   # roster test, #42
     assert not config.in_frozen_roster("opus-5.5") and not config.in_frozen_roster("ollama-local")
 
 
 def test_roster_entry_num_ctx_is_requested():
-    h = FakeHTTP([reply("x")])
-    s = OllamaSession(config.MODELS["gpt-oss-20b"], "sys", TOOL_SPECS, 100, client=h)
+    spec = config.MODELS["gpt-oss-20b"]
+    h = TagsHTTP([reply("x")], {"gpt-oss:20b": spec.digest})
+    s = OllamaSession(spec, "sys", TOOL_SPECS, 100, client=h)
     s.send(user_text="a")
-    assert h.requests[0]["json"]["options"]["num_ctx"] == 65536
+    assert h.requests[0]["json"]["options"]["num_ctx"] == 131072
     assert h.requests[0]["json"]["model"] == "gpt-oss:20b"
 
 
 def test_served_digest_is_recorded(tmp_path):
     spec = config.MODELS["qwen3-8b"]
-    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": "ab" * 32, "other:1b": "cd" * 32})
+    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": spec.digest, "other:1b": "cd" * 32})
     factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
     rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
-    assert rec["status"] == "submitted" and rec["ollama"]["digest"] == "ab" * 32
+    assert rec["status"] == "submitted" and rec["ollama"]["digest"] == spec.digest
     assert rec["roster_frozen"] is True and rec["model_key"] == "qwen3-8b"
 
 
@@ -211,3 +212,133 @@ def test_run_record_marks_models_outside_the_frozen_roster(tmp_path):
     factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
     rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
     assert rec["roster_frozen"] is False          # ollama-local smoke test, not a roster model
+
+
+# ---------------------------------------------------------------- cut or full context (roster test, #42)
+def cached_reply(new, cached, out=40, **kw):
+    r = reply(**kw, p=new, e=out)
+    r["prompt_eval_cached_count"] = cached
+    return r
+
+
+def _run(tmp_path, replies, spec=None):
+    h = FakeHTTP(replies)
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    return run_agent(CID, backend=FakeBackend(), spec=spec or SPEC, cost_log=CostLog(tmp_path / "c"),
+                     session_factory=factory)
+
+
+def test_cached_prompt_growth_is_not_a_cut(tmp_path):
+    """prompt_eval_count is the whole prompt (Ollama 0.40.11, #42); the cached count is part of it."""
+    rec = _run(tmp_path, [cached_reply(2678, 0, calls=[("search_logs", {"query": "e"})]),
+                          cached_reply(10900, 2678, calls=[("search_logs", {"query": "f"})]),
+                          cached_reply(13400, 10900, calls=[("submit_diagnosis", good_diag())])])
+    assert rec["status"] == "submitted"
+    assert rec["ollama"]["prompt_tokens"] == [[2678, 0], [10900, 2678], [13400, 10900]]
+    assert rec["ollama"]["peak_prompt_tokens"] == 13400          # not 13400 + 10900 (agent 0.4.2's bug)
+
+
+def test_cached_tokens_are_not_counted_twice_near_the_window(tmp_path):
+    """qwen3-8b on the rerun: ~16.8K real of 32K, but 0.4.2 counted ~32K and nearly stopped it."""
+    rec = _run(tmp_path, [cached_reply(9000, 0, calls=[("search_logs", {"query": "e"})]),
+                          cached_reply(16300, 15500, out=200, calls=[("submit_diagnosis", good_diag())])],
+               spec=replace(SPEC, num_ctx=32768))
+    assert rec["status"] == "submitted" and rec["ollama"]["peak_prompt_tokens"] == 16300
+
+
+def test_a_cut_prompt_stops_the_run(tmp_path):
+    """qwen3:8b at 16k on #42: Ollama dropped about 8k tokens without saying so."""
+    rec = _run(tmp_path, [cached_reply(15000, 0, calls=[("search_logs", {"query": "e"})]),
+                          cached_reply(7000, 0, calls=[("submit_diagnosis", good_diag())])])
+    assert rec["status"] == "api_error" and rec["error"].startswith("ContextLimitError")
+    assert "cut the prompt" in rec["error"] and rec["diagnosis"] is None
+
+
+def test_a_full_window_stops_the_run(tmp_path):
+    """gpt-oss:20b at 64k on #42: the prompt reached 65,524 of 65,536."""
+    rec = _run(tmp_path, [cached_reply(16300, 300, out=100, calls=[("search_logs", {"query": "e"})])])
+    assert rec["status"] == "api_error" and "context window is full" in rec["error"]   # 16,400 >= 16,384
+
+
+def test_roster_num_ctx_beats_the_environment_override(monkeypatch):
+    import importlib
+    monkeypatch.setenv("OPSPILOT_OLLAMA_NUM_CTX", "8192")
+    cfg = importlib.reload(config)
+    try:
+        h = TagsHTTP([reply("x")], {"qwen3:8b": cfg.MODELS["qwen3-8b"].digest})
+        OllamaSession(cfg.MODELS["qwen3-8b"], "s", TOOL_SPECS, 10, client=h).send(user_text="a")
+        assert h.requests[0]["json"]["options"]["num_ctx"] == 40960      # frozen value wins
+        assert cfg.OLLAMA["num_ctx"] == 8192                              # the default is overridden
+    finally:
+        monkeypatch.delenv("OPSPILOT_OLLAMA_NUM_CTX")
+        importlib.reload(config)
+
+
+def test_roster_digests_are_pinned():
+    """Pinned from Rohit's roster test on #42; a different download of the tag is refused."""
+    for k in config.FROZEN_KEYS:
+        d = config.MODELS[k].digest
+        assert d and len(d) == 64 and all(c in "0123456789abcdef" for c in d)
+    with pytest.raises(RuntimeError, match="refusing other weights"):
+        OllamaSession(config.MODELS["qwen3-14b"], "s", TOOL_SPECS, 10,
+                      client=TagsHTTP([reply("x")], {"qwen3:14b": "0" * 64})).send(user_text="a")
+    with pytest.raises(RuntimeError):     # a pinned model whose digest can't be read is refused too
+        OllamaSession(config.MODELS["qwen3-14b"], "s", TOOL_SPECS, 10, client=FakeHTTP([reply("x")])).send(user_text="a")
+
+
+# ---------------------------------------------------------------- judge records and latency (pending work)
+def test_ollama_judge_record_has_version_and_context(tmp_path):
+    """Rule 7.6: a local judge run records the weights it was served, like an agent run."""
+    from opspilot.agent.judge import run_judge
+    spec = config.MODELS["qwen3-14b"]
+    h = TagsHTTP([reply(calls=[("submit_verdict", {"verdict": "reject", "confidence": 0.7, "reasons": ["x"]})])],
+                 {"qwen3:14b": spec.digest})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    d = good_diag()
+    d["produced_by"] = {"model_id": "gpt-oss:20b", "run_id": "agent-x", "attempt": 1}
+    rec = run_judge(d, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted" and rec["roster_frozen"] is True
+    assert rec["ollama"]["digest"] == spec.digest and rec["ollama"]["num_ctx"] == 32768
+    assert rec["ollama"]["prompt_tokens"] == [[500, 0]]
+
+
+def test_latency_table_reports_time_per_model(tmp_path):
+    import json as _json
+
+    from opspilot.agent.sweep import latency_table
+
+    def write(path, rec):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_json.dumps(rec), encoding="utf-8")
+    base = {"record_type": "agent_run", "model_key": "qwen3-8b", "repeat": 1}
+    write(tmp_path / "qwen3-8b" / "a.json", base | {"status": "submitted", "latency_s": 100.0})
+    write(tmp_path / "qwen3-8b" / "b.json", base | {"status": "invalid_submission", "latency_s": 300.0})
+    write(tmp_path / "qwen3-8b" / "a.r2.json", base | {"repeat": 2, "status": "submitted", "latency_s": 999.0})
+    write(tmp_path / "judge" / "gpt-oss-20b" / "j.json",
+          {"record_type": "judge_run", "judge_model_key": "gpt-oss-20b", "latency_s": 50.0})
+    (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")
+    t = latency_table(tmp_path)
+    a = t["agent"]["qwen3-8b"]
+    assert (a["runs"], a["total_s"], a["median_s"], a["max_s"]) == (2, 400.0, 200.0, 300.0)   # repeat 2 left out
+    assert a["seconds_per_submitted"] == 400.0 and a["status_counts"] == {"submitted": 1, "invalid_submission": 1}
+    assert t["judge"]["gpt-oss-20b"]["runs"] == 1 and "open" in t["note"]
+
+
+def test_guard_test_command_trips_the_guards(tmp_path):
+    """`python -m opspilot.agent guard-test`: in-memory override only, record marked, saved apart."""
+    from opspilot.agent.sweep import guard_test
+    spec = config.MODELS["qwen3-8b"]
+    big = TagsHTTP([cached_reply(9000, 0, calls=[("search_logs", {"query": "e"})])], {"qwen3:8b": spec.digest})
+    fac = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=big)
+    r = guard_test("qwen3-8b", CID, num_ctx=8192, out_dir=tmp_path, backend_factory=lambda rid: FakeBackend(),
+                   session_factory=fac)
+    assert r["status"] == "api_error" and "ContextLimitError" in r["error"] and r["num_ctx_sent"] == 8192
+    assert config.MODELS["qwen3-8b"].num_ctx == 40960                   # roster entry untouched
+    wrong = TagsHTTP([reply("never")], {"qwen3:8b": spec.digest})
+    fac2 = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=wrong)
+    r2 = guard_test("qwen3-8b", CID, wrong_digest=True, out_dir=tmp_path, backend_factory=lambda rid: FakeBackend(),
+                    session_factory=fac2)
+    assert r2["status"] == "api_error" and "refusing other weights" in r2["error"] and wrong.requests == []
+    import json as _json
+    saved = [_json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.glob("guardtest-*.json")]
+    assert len(saved) == 2 and all("guard_test" in s for s in saved)

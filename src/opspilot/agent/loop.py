@@ -152,6 +152,18 @@ SUBMIT_DIAGNOSIS_SPEC = {
 }
 
 
+def ollama_block(session: Any, spec: ModelSpec) -> dict | None:
+    """Local-model facts for a run record (rule 7.6: model versions recorded). num_ctx is what was
+    actually requested, digest the exact weights served, prompt_tokens [prompt_eval_count (the
+    whole prompt), prompt_eval_cached_count (the cached part of it)] per request. None for API models."""
+    if spec.provider != "ollama":
+        return None
+    return {"num_ctx": getattr(session, "options", {}).get("num_ctx", spec.num_ctx or config.OLLAMA.get("num_ctx")),
+            "think": config.OLLAMA.get("think"), "digest": getattr(session, "digest", None),
+            "prompt_tokens": getattr(session, "prompt_tokens", None),
+            "peak_prompt_tokens": getattr(session, "peak_prompt_tokens", None)}
+
+
 def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None = None,
               cost_log: CostLog | None = None, session_factory: SessionFactory = open_session,
               caps: Caps | None = None, attempt: int = 1, feedback: str | None = None,
@@ -194,10 +206,7 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
         # Store version of the case actually read (cases.schema_version), for replay (rule 7.6).
         "store_schema_version": alert.get("case", {}).get("schema_version"),
         # Local-model settings that change what the model can see (e.g. a truncated context).
-        # num_ctx is what was actually requested; digest is the exact weights served (None if unknown).
-        "ollama": ({"num_ctx": getattr(session, "options", {}).get("num_ctx", spec.num_ctx or config.OLLAMA.get("num_ctx")),
-                    "think": config.OLLAMA.get("think"), "digest": getattr(session, "digest", None)}
-                   if spec.provider == "ollama" else None),
+        "ollama": ollama_block(session, spec),
         "status": res.status, "diagnosis": diagnosis,
         "rejected_submission": res.submission if res.status == "invalid_submission" else None,
         "validation_errors": res.validation_errors, "refusal_category": res.refusal_category,

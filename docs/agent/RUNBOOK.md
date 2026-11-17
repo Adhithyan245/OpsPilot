@@ -128,9 +128,20 @@ Ollama models, $0.
 
 | Key | Ollama tag | `num_ctx` |
 |---|---|---|
-| `gpt-oss-20b` | `gpt-oss:20b` | 65536 (what Gate 0 needed) |
-| `qwen3-14b` | `qwen3:14b` | `[ollama]` default (16384) |
-| `qwen3-8b` | `qwen3:8b` | `[ollama]` default (16384) |
+| `gpt-oss-20b` | `gpt-oss:20b` | 131072 (65536 filled up in the roster test on #42) |
+| `qwen3-14b` | `qwen3:14b` | 32768 (peaked at 13,462 of 16,384 on #42) |
+| `qwen3-8b` | `qwen3:8b` | 40960, the model's own context length (Ollama cut its prompt at 16,384 on #42) |
+
+These are fixed in `configs/agent.toml`. `OPSPILOT_OLLAMA_NUM_CTX` does **not** change them; it only
+changes the default for models without their own `num_ctx` (such as `ollama-local`).
+
+Ollama's chat API doesn't report when it cuts a prompt to fit `num_ctx`. The agent works it out
+from each response (prompt size = `prompt_eval_count`, which on Ollama 0.40.11 is the whole prompt,
+cached tokens included; checked against the server's own count on #42). If the prompt
+shrinks between requests, or prompt plus output reaches `num_ctx`, the run stops as `api_error`,
+with `error` starting `ContextLimitError`. That's a setup problem to fix before the sweep, not a
+model mistake. Every Ollama run record has `ollama.prompt_tokens` (per request) and
+`ollama.peak_prompt_tokens`.
 
 The sweep refuses any other model key unless `--allow-unfrozen` is given, and that run is then
 marked `roster_frozen: false` in its records and manifest (a smoke test, not a study run).
@@ -159,6 +170,20 @@ He pins them as `digest = "..."` in `configs/agent.toml`, after which the adapte
 other weights for that tag. If a model can't submit a valid diagnosis or runs out of context, tell
 Adhi before the sweep: dropping or replacing it is a roster change.
 
+**Guard test** (one run each, before the sweep, so the guards fire on real Ollama rather than being
+assumed to work):
+
+```bash
+python -m opspilot.agent guard-test --model qwen3-8b --case re2-tt-004 --num-ctx 8192
+python -m opspilot.agent guard-test --model qwen3-8b --case re2-tt-004 --wrong-digest
+```
+
+The first should end `api_error` with `ContextLimitError` (cut or full); the second `api_error`
+with "refusing other weights", before any chat request. The override is in memory only (the roster
+in `configs/agent.toml` is unchanged), and records go to `data/runs/guard-tests/`, marked `guard_test`.
+For the first, also check that the Ollama server log shows `truncated = 1` at or after the request
+where the guard stopped the run (or that the window was full).
+
 When everything above is done, Adhi will post the exact sweep command. It will look like:
 
 ```bash
@@ -167,6 +192,17 @@ python -m opspilot.agent sweep --models gpt-oss-20b qwen3-14b qwen3-8b --max-cos
 
 If it stops partway (budget or an interruption), run the same command with `--out data/runs/<sweep_id>`
 to resume. Finished cases are skipped.
+
+After the sweep, wall-clock time per model (RQ3 analysis; every roster model costs $0 under D8):
+
+```bash
+python -m opspilot.agent latency --sweep-dir data/runs/<sweep_id>
+```
+
+It reads the saved run records only (repeat 1 by default) and reports runs, total, mean, median and
+max seconds per model, time per submitted diagnosis, and the judge runs. Times are only comparable
+across models that ran on the same machine under the same load. Whether time replaces cost in G1d
+or RQ3 is still open (D8).
 
 ### Reserved re-measurement cases inside the sweep
 
