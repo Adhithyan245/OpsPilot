@@ -321,8 +321,8 @@ can exceed `c`; it is printed with the result. Two targets:
    point. In a bootstrap resample, `c_ops` is recomputed on that resample.
 
 **Not-matched flag.** If the realised coverages of two compared arms differ by more than
-`coverage.match_tolerance` (`configs/eval.toml`; the value is `[TBD: team]`, sync agenda item 16 proposes
-±5 coverage points), the comparison is marked "not matched". The harness (`curves.match_flags`) compares
+`coverage.match_tolerance` (`configs/eval.toml`; **0.05, i.e. ±5 coverage points**, signed off 2026-11-15
+(#22), sync agenda item 16's recommended default), the comparison is marked "not matched". The harness (`curves.match_flags`) compares
 each arm with OpsPilot's realised coverage at `c*` and at `c_ops`, on the original sample only (it is not
 recomputed in bootstrap resamples). An arm that never reaches the target is also "not matched". If the
 tolerance is unset the harness stops, naming the key.
