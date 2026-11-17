@@ -9,7 +9,13 @@ import pytest
 from opspilot.agent import config
 from opspilot.agent.cost import CostLog, call_cost
 from opspilot.agent.loop import SUBMIT_DIAGNOSIS_SPEC, run_agent
-from opspilot.agent.models import OllamaSession, ToolResult, Usage, open_session
+from opspilot.agent.models import (
+    ContextLimitError,
+    OllamaSession,
+    ToolResult,
+    Usage,
+    open_session,
+)
 from opspilot.tools.interface import TOOL_SPECS
 from tests.test_agent import CID, FakeBackend, good_diag
 
@@ -255,12 +261,60 @@ def test_cached_tokens_are_not_counted_twice_near_the_window(tmp_path):
     assert rec["status"] == "submitted" and rec["ollama"]["peak_prompt_tokens"] == 16300
 
 
-def test_a_cut_prompt_stops_the_run(tmp_path):
-    """qwen3:8b at 16k on #42: Ollama dropped about 8k tokens without saying so."""
-    rec = _run(tmp_path, [cached_reply(15000, 0, calls=[("search_logs", {"query": "e"})]),
-                          cached_reply(7000, 0, calls=[("submit_diagnosis", good_diag())])])
-    assert rec["status"] == "api_error" and rec["error"].startswith("ContextLimitError")
-    assert "cut the prompt" in rec["error"] and rec["diagnosis"] is None
+def test_a_shrinking_prompt_is_not_a_cut(tmp_path):
+    """#49: the gpt-oss template hides earlier thinking after a user message, so the prompt shrinks
+    with no cut. Agent 0.4.x stopped 35 such runs; the run must go on."""
+    rec = _run(tmp_path, [cached_reply(5000, 0, calls=[("search_logs", {"query": "e"})]),
+                          cached_reply(3700, 1500, calls=[("submit_diagnosis", good_diag())])],
+               spec=replace(SPEC, num_ctx=131072))
+    assert rec["status"] == "submitted"
+
+
+def test_a_prompt_that_would_not_fit_is_stopped_before_it_is_sent():
+    """#49: a single 17-25k-token result overflowed qwen's 32k window, and Ollama cut it silently.
+    The next prompt is estimated from this run's own characters per token; no request is sent."""
+    h = FakeHTTP([reply(calls=[("search_logs", {"query": "e"})], p=1000)])
+    s = OllamaSession(replace(SPEC, num_ctx=10000), "sys", TOOL_SPECS, 100, client=h)
+    t = s.send(user_text="alert " * 200)
+    per_token = s._chars_per_token
+    assert per_token and per_token > 0
+    big = "x" * int(per_token * 9000)          # about 9,000 more tokens: 10,000 >= 0.95 x 10,000
+    with pytest.raises(ContextLimitError, match="would not fit"):
+        s.send(tool_results=[ToolResult(t.tool_calls[0].id, big)])
+    assert len(h.requests) == 1               # the overflowing request never reached Ollama
+
+
+def test_a_prompt_that_fits_is_sent():
+    h = FakeHTTP([reply(calls=[("search_logs", {"query": "e"})], p=1000), reply("ok", p=2000)])
+    s = OllamaSession(replace(SPEC, num_ctx=10000), "sys", TOOL_SPECS, 100, client=h)
+    t = s.send(user_text="alert " * 200)
+    s.send(tool_results=[ToolResult(t.tool_calls[0].id, "x" * int(s._chars_per_token * 3000))])
+    assert len(h.requests) == 2
+
+
+def test_output_cap_hit_with_tool_calls_is_max_tokens(tmp_path):
+    """#49: qwen3-8b's 16k-token replies with tool calls were run as tool use."""
+    rec = _run(tmp_path, [reply(calls=[("search_logs", {"query": "e"})], reason="length")])
+    assert rec["status"] == "max_tokens" and rec["tool_calls_used"] == 0
+
+
+def test_at_most_n_tool_calls_run_per_turn(tmp_path):
+    """#49: qwen3-8b burst 25 tool calls in its first 2-3 turns."""
+    n = config.MAX_TOOL_CALLS_PER_TURN
+    assert n == 5
+    burst = [("search_logs", {"query": f"q{i}"}) for i in range(n + 3)]
+    h = FakeHTTP([reply(calls=burst), reply(calls=[("submit_diagnosis", good_diag())])])
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted" and rec["tool_calls_used"] == n
+    tool_msgs = [m for m in h.requests[1]["json"]["messages"] if m["role"] == "tool"]
+    assert len(tool_msgs) == n + 3
+    assert sum("Not run: at most 5 tool calls per turn" in m["content"] for m in tool_msgs) == 3
+
+
+def test_result_cap_is_the_same_smaller_limit_for_every_model():
+    """#49: 60k-character results overflowed qwen's 32k window; one cap for all models (same evidence)."""
+    assert config.TOOL_LIMITS["max_result_chars"] == 24000
 
 
 def test_a_full_window_stops_the_run(tmp_path):

@@ -220,6 +220,10 @@ num_ctx = 16384
 think = false
 # Seconds to wait for one local response. CPU-only inference is slow. Adhi's proposal.
 timeout_s = 900
+# Pre-send context guard (models.OllamaSession._check_fits): stop a run when the next prompt, estimated
+# from this run's own measured characters per token, would reach this fraction of num_ctx, so Ollama
+# never cuts it (#49). 0.95 leaves room for the estimate being slightly low. Adhi's proposal.
+guard_margin = 0.95
 # BASE seed (rule 7.6). Each run's options.seed is derived from it and the run's identity:
 # sha256("<seed>:<role>:<case_id>:<repeat>:<attempt>[:<judged run>]"), first 31 bits (loop.run_seed).
 # So every run is reproducible from its record, but repeats of a case get different seeds and the
@@ -252,8 +256,13 @@ max_turns = 30
 max_tokens = 16000
 # How many times the agent may resubmit a diagnosis that fails schema validation.
 max_submit_attempts = 3
+# Tool calls run per model turn; any beyond this get "Not run: at most N per turn" and don't count
+# against max_tool_calls. Sweep 7812a7 (#49): 17 of qwen3-8b's 28 full-window runs made a 25-call
+# burst in their first 2-3 turns. Adhi's proposal (5); Rohit to check it against the per-turn counts
+# of the sweep's non-burst runs before the rerun. Same for every model.
+max_tool_calls_per_turn = 5
 # Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
-agent_version = "0.5.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
+agent_version = "0.6.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
                           # retries told to cite only evidence re-fetched in that attempt; path order
                           # and exact signal names spelled out (PR #15/#16 reviews)
                           # 0.3.1: an unknown-service rejection lists the closest and all valid names
@@ -268,12 +277,20 @@ agent_version = "0.5.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hi
                           # 0.4.4: qwen3-8b num_ctx 32768 -> 40960 (its own context length)
                           # 0.5.0: per-run Ollama seed from (case, repeat, attempt) and the model's own temperature, both
                           #        sent and recorded (rule 7.6); digest in cost log; Ollama version in run records
+                          # 0.6.0: sweep 7812a7 fixes (#49): pre-send context guard (no shrink check); max_result_chars
+                          #        60000 -> 24000 for every model; at most 5 tool calls per turn; an output-cap hit
+                          #        is max_tokens even with tool calls
 
 [tools]
 # Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.
 # A result larger than max_result_chars is NOT truncated: the model gets an error asking it to
-# narrow the query (rule 0.6: nothing silently cut). ~60k chars is roughly 15k tokens.
-max_result_chars = 60000
+# narrow the query (rule 0.6: nothing silently cut).
+# Was 60000. Sweep 7812a7 (#49): single results of 17-25k tokens overflowed qwen's 32k window.
+# 24000 lets one result use at most about a quarter of the smallest roster window (32,768 tokens),
+# at the densest ratio seen (~3 characters per token: 60k-character results were up to ~20-25k
+# tokens). The SAME cap for every model, so all three see the same evidence (fair comparison).
+# Bigger results are refused with "narrow the query". Adhi's proposal; Rohit tests it on the failing cases.
+max_result_chars = 24000
 max_points_min = 10
 max_points_max = 1000
 # Readings per series when the model doesn't set max_points (was a hard-coded 300 in tools/backend.py

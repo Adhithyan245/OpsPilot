@@ -112,6 +112,7 @@ def tool_loop(*, session: ModelSession, tools: CaseTools, submit_name: str,
             continue
 
         done = False
+        per_turn = 0
         for call in turn.tool_calls:
             if done:   # anything after an accepted submission in the same turn is ignored
                 break
@@ -134,6 +135,12 @@ def tool_loop(*, session: ModelSession, tools: CaseTools, submit_name: str,
                 if res.tool_calls_used >= caps.max_tool_calls:
                     pending_results.append(ToolResult(call.id, budget_text, True))
                     continue
+                if per_turn >= config.MAX_TOOL_CALLS_PER_TURN:   # #49: qwen3-8b made 25 calls in 2-3 turns
+                    pending_results.append(ToolResult(call.id, (
+                        f"Not run: at most {config.MAX_TOOL_CALLS_PER_TURN} tool calls per turn. Look at the results "
+                        "you have, then call the tools you still need in your next turn."), True))
+                    continue
+                per_turn += 1
                 res.tool_calls_used += 1
                 text, is_err = tools.call(call.name, call.input)
                 pending_results.append(ToolResult(call.id, text, is_err))

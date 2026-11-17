@@ -25,6 +25,7 @@ Notes on Anthropic behaviour that matter for the study (checked against Anthropi
 """
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol, Self
@@ -339,6 +340,11 @@ class OllamaSession:
         # Prompt size per request, [prompt_eval_count, prompt_eval_cached_count], for the run record.
         self.prompt_tokens: list[list[int]] = []
         self.peak_prompt_tokens = 0
+        # Pre-send overflow guard (sweep 7812a7, #49): characters sent so far (message text, tool calls,
+        # tool schemas; not `thinking`, which templates may hide) and the latest measured chars per token.
+        self._chars_sent = 0
+        self._chars_per_token: float | None = None
+        self.guard_margin = float(o.get("guard_margin", 0.95))
         self.think = o.get("think")   # None = key absent = the model's default
         self.timeout_s = float(timeout_s or o.get("timeout_s", 900))
         self.messages: list[dict] = [{"role": "system", "content": system}]
@@ -364,6 +370,8 @@ class OllamaSession:
             self.messages.append({"role": "tool", "tool_name": self._calls[r.tool_call_id], "content": content})
         if user_text:
             self.messages.append({"role": "user", "content": user_text})
+        self._check_fits()
+        self._chars_sent = self._message_chars()
 
         t0 = time.perf_counter()
         body = {"model": self.spec.model_id, "messages": self.messages, "tools": self.tools,
@@ -399,7 +407,9 @@ class OllamaSession:
             args = fn.get("arguments")
             calls.append(ToolCall(our_id, fn.get("name", ""), args))
         reason = data.get("done_reason")
-        stop = "tool_use" if calls else ("max_tokens" if reason == "length" else "end_turn")
+        # A reply cut off by the output cap is max_tokens even if it holds tool calls (#49: qwen3-8b's
+        # 16k-token replies with tool calls were run as tool use).
+        stop = "max_tokens" if reason == "length" else ("tool_use" if calls else "end_turn")
         n_new = data.get("prompt_eval_count", 0) or 0
         n_cached = data.get("prompt_eval_cached_count", 0) or 0
         n_out = data.get("eval_count", 0) or 0
@@ -410,26 +420,47 @@ class OllamaSession:
                     model=data.get("model") or self.spec.model_id, request_id=None, latency_s=round(latency, 3))
 
 
+    def _message_chars(self) -> int:
+        """Characters this session sends: message text and tool calls (not `thinking`), plus the tool schemas."""
+        n = len(json.dumps(self.tools))
+        for m in self.messages:
+            n += len(m.get("content") or "")
+            if m.get("tool_calls"):
+                n += len(json.dumps(m["tool_calls"]))
+        return n
+
+    def _check_fits(self) -> None:
+        """Before a request: stop if the prompt would not fit num_ctx, so Ollama never cuts it.
+
+        Ollama's /api/chat has no truncation flag or error-on-overflow option (docs/api.md,
+        docs.ollama.com/api/chat), and a cut prompt made qwen3:8b invent services and evidence (#42).
+        Sweep 7812a7 (#49) showed the agent 0.4.x check, "a prompt smaller than the last one is a cut",
+        is wrong: the gpt-oss template hides earlier thinking after a user message, so prompts shrink
+        with no cut (35 misfires), and a cut on a request that still grew was missed (8 runs).
+        A cut only happens when the prompt exceeds num_ctx, so this estimates the next prompt instead:
+        characters sent so far divided by this run's own measured characters per token (the last
+        uncut prompt_eval_count, which on Ollama 0.40.11 is the whole prompt, #42). It stops when the
+        estimate reaches guard_margin x num_ctx ([ollama] guard_margin). Before the first response
+        there is no measurement yet; the first message is small."""
+        if self._chars_per_token is None:
+            return
+        est = self._message_chars() / self._chars_per_token
+        ctx = self.options["num_ctx"]
+        if est >= self.guard_margin * ctx:
+            raise ContextLimitError(f"The next prompt would not fit: about {est:.0f} tokens (at this run's "
+                                    f"{self._chars_per_token:.2f} characters per token) against num_ctx {ctx} "
+                                    f"(stop at {self.guard_margin:.0%}). The run stops before Ollama cuts it.")
+
     def _check_context(self, n_new: int, n_cached: int, n_out: int) -> None:
-        """Stop the run instead of letting it continue on a cut prompt (roster test on #42: Ollama cut
-        qwen3:8b's prompt three times at 16k without saying so, and it then invented services and an
-        evidence ID; gpt-oss:20b filled 65,536). Ollama's /api/chat has no truncation flag or
-        error-on-overflow option (docs/api.md, docs.ollama.com/api/chat), so it is inferred.
-        Prompt size = prompt_eval_count: on Ollama 0.40.11 it is the WHOLE prompt, cached tokens
-        included (Rohit compared it with llama-server's task.n_tokens on all 38 requests of the
-        roster rerun, #42). prompt_eval_cached_count is the cached part of it, recorded but not
-        added (agent 0.4.2 added it and so counted cached tokens twice). The conversation only
-        grows, so a smaller prompt than on the previous request means Ollama dropped tokens, and
-        prompt + output reaching num_ctx means the window is full."""
+        """After a response: record the prompt size, update this run's characters per token, and stop if
+        prompt + output reached num_ctx (the window is full; Ollama would cut the next request).
+        prompt_eval_count is the whole prompt on Ollama 0.40.11 (#42); the cached count is part of it."""
         total = n_new
-        prev = self.prompt_tokens[-1][0] if self.prompt_tokens else None
         self.prompt_tokens.append([n_new, n_cached])
         self.peak_prompt_tokens = max(self.peak_prompt_tokens, total)
         ctx = self.options["num_ctx"]
-        if prev is not None and total < prev:
-            raise ContextLimitError(f"Ollama cut the prompt to fit num_ctx {ctx}: {total} prompt tokens after "
-                                    f"{prev} on the previous request, although the conversation only grew. "
-                                    "The model would work from missing evidence, so the run stops.")
+        if total > 0:   # measured on what was sent for this request (before appending the reply)
+            self._chars_per_token = self._chars_sent / total
         if total + n_out >= ctx:
             raise ContextLimitError(f"The context window is full: {total} prompt + {n_out} output tokens >= "
                                     f"num_ctx {ctx}. The run stops before the prompt is cut.")
