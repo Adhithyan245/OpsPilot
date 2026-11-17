@@ -144,13 +144,15 @@ These are fixed in `configs/agent.toml`. `OPSPILOT_OLLAMA_NUM_CTX` does **not** 
 changes the default for models without their own `num_ctx` (such as `ollama-local`).
 
 Ollama's chat API doesn't report when it cuts a prompt to fit `num_ctx`, so the agent stops the run
-*before* that can happen (agent 0.6.0, after sweep `7812a7`, #49). After each response it measures this
-run's own characters per token (characters sent / `prompt_eval_count`, the whole prompt on Ollama
-0.40.11). Before the next request it estimates the new prompt the same way and stops when the estimate
-reaches `[ollama] guard_margin` (0.95) of `num_ctx`. It also stops when prompt plus output reached
-`num_ctx`. Either way the run ends as `api_error` with `ContextLimitError`, a setup problem to look
-at, not a model mistake. The 0.4.x rule ("a prompt smaller than the last one is a cut") is gone: the
-gpt-oss template hides earlier thinking after a user message, so prompts shrink without any cut.
+*before* that can happen (agent 0.6.1; #49, #47). Before each request it estimates the prompt as the
+last measured prompt + the last reply + the new characters at a dense 1.8 characters per token
+(`[ollama] guard_chars_per_token`), so the estimate errs high. It stops if that, plus room for the
+reply (the largest reply so far in the run, at least `[ollama] guard_reply_reserve_min` = 2048), reaches
+`num_ctx`. It also stops when prompt plus output reached `num_ctx`. Either way the run ends as
+`api_error` with `ContextLimitError`: a setup problem to look at, not a model mistake. Erring high
+means some runs may stop a little early; it never lets the model work on a cut prompt. The 0.4.x rule
+("a prompt smaller than the last one is a cut") is gone: the gpt-oss template hides earlier thinking
+after a user message, so prompts shrink without any cut.
 Every Ollama run record has `ollama.prompt_tokens` (per request) and `ollama.peak_prompt_tokens`.
 
 Other limits from #49, the same for every model: a tool result over `[tools] max_result_chars`

@@ -25,7 +25,6 @@ Notes on Anthropic behaviour that matter for the study (checked against Anthropi
 """
 from __future__ import annotations
 
-import json
 import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol, Self
@@ -42,7 +41,13 @@ class ToolCall:
 
 class ContextLimitError(RuntimeError):
     """A local model's context window was cut or filled (Ollama). The run ends as api_error with this
-    name in `error`, so it is a setup failure to fix before the sweep, not a model mistake."""
+    name in `error`, so it is a setup failure to fix before the sweep, not a model mistake. When it is
+    raised after a response (window full), `usage`, `latency_s` and `model` describe that request, so
+    the loop can still write its cost-log line (#47 review)."""
+
+    def __init__(self, msg: str, *, usage: Usage | None = None, latency_s: float = 0.0, model: str | None = None):
+        super().__init__(msg)
+        self.usage, self.latency_s, self.model = usage, latency_s, model
 
 
 @dataclass
@@ -340,11 +345,13 @@ class OllamaSession:
         # Prompt size per request, [prompt_eval_count, prompt_eval_cached_count], for the run record.
         self.prompt_tokens: list[list[int]] = []
         self.peak_prompt_tokens = 0
-        # Pre-send overflow guard (sweep 7812a7, #49): characters sent so far (message text, tool calls,
-        # tool schemas; not `thinking`, which templates may hide) and the latest measured chars per token.
-        self._chars_sent = 0
-        self._chars_per_token: float | None = None
-        self.guard_margin = float(o.get("guard_margin", 0.95))
+        # Pre-send overflow guard (sweeps 7812a7 #49, PR #47 guard-test): last measured prompt and reply,
+        # the largest reply so far, and the configured conservative rate for new content.
+        self._last_prompt: int | None = None
+        self._last_out = 0
+        self._max_out = 0
+        self.guard_chars_per_token = float(o.get("guard_chars_per_token", 1.8))
+        self.guard_reply_reserve_min = int(o.get("guard_reply_reserve_min", 2048))
         self.think = o.get("think")   # None = key absent = the model's default
         self.timeout_s = float(timeout_s or o.get("timeout_s", 900))
         self.messages: list[dict] = [{"role": "system", "content": system}]
@@ -365,13 +372,15 @@ class OllamaSession:
                     self.temperature_source = "model default (api/show)"
                 else:
                     self.temperature_source = "server default (model publishes none)"
+        new_chars = 0
         for r in tool_results or []:   # one tool message per call, in call order
             content = ("ERROR: " + r.content) if r.is_error else r.content
             self.messages.append({"role": "tool", "tool_name": self._calls[r.tool_call_id], "content": content})
+            new_chars += len(content)
         if user_text:
             self.messages.append({"role": "user", "content": user_text})
-        self._check_fits()
-        self._chars_sent = self._message_chars()
+            new_chars += len(user_text)
+        self._check_fits(new_chars)
 
         t0 = time.perf_counter()
         body = {"model": self.spec.model_id, "messages": self.messages, "tools": self.tools,
@@ -413,57 +422,58 @@ class OllamaSession:
         n_new = data.get("prompt_eval_count", 0) or 0
         n_cached = data.get("prompt_eval_cached_count", 0) or 0
         n_out = data.get("eval_count", 0) or 0
-        self._check_context(n_new, n_cached, n_out)
         # Same convention as the other adapters: input_tokens excludes the cache reads.
         usage = Usage(input_tokens=max(n_new - n_cached, 0), output_tokens=n_out, cache_read_input_tokens=n_cached)
+        self._check_context(n_new, n_cached, n_out, usage=usage, latency_s=round(latency, 3),
+                            model=data.get("model") or self.spec.model_id)
         return Turn(text=msg.get("content") or "", tool_calls=calls, stop_reason=stop, usage=usage,
                     model=data.get("model") or self.spec.model_id, request_id=None, latency_s=round(latency, 3))
 
 
-    def _message_chars(self) -> int:
-        """Characters this session sends: message text and tool calls (not `thinking`), plus the tool schemas."""
-        n = len(json.dumps(self.tools))
-        for m in self.messages:
-            n += len(m.get("content") or "")
-            if m.get("tool_calls"):
-                n += len(json.dumps(m["tool_calls"]))
-        return n
-
-    def _check_fits(self) -> None:
-        """Before a request: stop if the prompt would not fit num_ctx, so Ollama never cuts it.
+    def _check_fits(self, new_chars: int) -> None:
+        """Before a request: stop if the prompt might not fit num_ctx, so Ollama never cuts it.
 
         Ollama's /api/chat has no truncation flag or error-on-overflow option (docs/api.md,
         docs.ollama.com/api/chat), and a cut prompt made qwen3:8b invent services and evidence (#42).
-        Sweep 7812a7 (#49) showed the agent 0.4.x check, "a prompt smaller than the last one is a cut",
-        is wrong: the gpt-oss template hides earlier thinking after a user message, so prompts shrink
-        with no cut (35 misfires), and a cut on a request that still grew was missed (8 runs).
-        A cut only happens when the prompt exceeds num_ctx, so this estimates the next prompt instead:
-        characters sent so far divided by this run's own measured characters per token (the last
-        uncut prompt_eval_count, which on Ollama 0.40.11 is the whole prompt, #42). It stops when the
-        estimate reaches guard_margin x num_ctx ([ollama] guard_margin). Before the first response
-        there is no measurement yet; the first message is small."""
-        if self._chars_per_token is None:
-            return
-        est = self._message_chars() / self._chars_per_token
-        ctx = self.options["num_ctx"]
-        if est >= self.guard_margin * ctx:
-            raise ContextLimitError(f"The next prompt would not fit: about {est:.0f} tokens (at this run's "
-                                    f"{self._chars_per_token:.2f} characters per token) against num_ctx {ctx} "
-                                    f"(stop at {self.guard_margin:.0%}). The run stops before Ollama cuts it.")
+        A cut only happens when the prompt exceeds num_ctx (Rohit's probe on #47: Ollama does not
+        reserve num_predict), so the guard estimates the next prompt and stops before sending:
 
-    def _check_context(self, n_new: int, n_cached: int, n_out: int) -> None:
-        """After a response: record the prompt size, update this run's characters per token, and stop if
-        prompt + output reached num_ctx (the window is full; Ollama would cut the next request).
-        prompt_eval_count is the whole prompt on Ollama 0.40.11 (#42); the cached count is part of it."""
-        total = n_new
-        self.prompt_tokens.append([n_new, n_cached])
-        self.peak_prompt_tokens = max(self.peak_prompt_tokens, total)
+            next prompt <= last prompt_eval_count (the whole prompt, #42) + last reply's eval_count
+                           + new characters / guard_chars_per_token
+
+        New content (tool results, the nudge) is counted at a DENSE rate, not the run's average: on
+        #47's guard-test the run averaged 3.85 characters per token but one result was ~1.9, and the
+        average-based estimate let it through. The last reply counts in full even if the template
+        later hides its thinking, so the estimate errs high. It stops when estimate + a reply reserve
+        (the largest reply so far in this run, at least guard_reply_reserve_min) reaches num_ctx; on
+        #47 a reply that started at 99% of the window was context-shifted. Before the first response
+        there is nothing measured; the first message is small. Erring high means some runs stop a
+        little early (a setup failure, visible), never that the model works on a cut prompt."""
+        if self._last_prompt is None:
+            return
+        est = self._last_prompt + self._last_out + new_chars / self.guard_chars_per_token
+        reserve = max(self._max_out, self.guard_reply_reserve_min)
         ctx = self.options["num_ctx"]
-        if total > 0:   # measured on what was sent for this request (before appending the reply)
-            self._chars_per_token = self._chars_sent / total
-        if total + n_out >= ctx:
-            raise ContextLimitError(f"The context window is full: {total} prompt + {n_out} output tokens >= "
-                                    f"num_ctx {ctx}. The run stops before the prompt is cut.")
+        if est + reserve >= ctx:
+            raise ContextLimitError(
+                f"The next prompt might not fit: up to about {est:.0f} tokens (new content counted at "
+                f"{self.guard_chars_per_token} characters per token) + {reserve} reserved for the reply >= "
+                f"num_ctx {ctx}. The run stops before Ollama cuts it.")
+
+    def _check_context(self, n_new: int, n_cached: int, n_out: int, *, usage: Usage | None = None,
+                       latency_s: float = 0.0, model: str | None = None) -> None:
+        """After a response: record the prompt and reply sizes, and stop if prompt + output reached num_ctx
+        (the window is full; Ollama context-shifts or cuts). prompt_eval_count is the whole prompt on
+        Ollama 0.40.11 (#42); the cached count is part of it."""
+        self.prompt_tokens.append([n_new, n_cached])
+        self.peak_prompt_tokens = max(self.peak_prompt_tokens, n_new)
+        self._last_prompt, self._last_out = n_new, n_out
+        self._max_out = max(self._max_out, n_out)
+        ctx = self.options["num_ctx"]
+        if n_new + n_out >= ctx:
+            raise ContextLimitError(f"The context window is full: {n_new} prompt + {n_out} output tokens >= "
+                                    f"num_ctx {ctx}. The run stops before the prompt is cut.",
+                                    usage=usage, latency_s=latency_s, model=model)
 
     def _model_temperature(self) -> float | None:
         """The model's own default temperature: POST /api/show {"model": ...} returns `parameters`, the model's

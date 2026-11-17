@@ -53,6 +53,7 @@ class LoopResult:
     submission: dict | None
     turns: int = 0
     tool_calls_used: int = 0
+    tool_calls_not_run: int = 0   # refused by the per-turn cap (#47 review)
     submit_attempts: int = 0
     usage: Usage = field(default_factory=Usage)
     cost_usd: float | None = 0.0
@@ -82,6 +83,13 @@ def tool_loop(*, session: ModelSession, tools: CaseTools, submit_name: str,
         try:
             turn = session.send(user_text=pending_text, tool_results=pending_results or None)
         except Exception as e:  # noqa: BLE001  any API failure ends this case only; the sweep continues
+            u = getattr(e, "usage", None)
+            if u is not None:   # the request ran (e.g. window full): log it like any other call (rule 7.3)
+                res.usage += u
+                c = cost_log.record(spec=spec, usage=u, run_id=run_id, case_id=case_id, role=role, request_id=None,
+                                    latency_s=getattr(e, "latency_s", 0.0), served_model=getattr(e, "model", None),
+                                    digest=getattr(session, "digest", None))
+                res.cost_usd = None if (c is None or res.cost_usd is None) else round(res.cost_usd + c, 6)
             res.status, res.error = "api_error", f"{type(e).__name__}: {e}"
             break
         res.turns += 1
@@ -136,6 +144,7 @@ def tool_loop(*, session: ModelSession, tools: CaseTools, submit_name: str,
                     pending_results.append(ToolResult(call.id, budget_text, True))
                     continue
                 if per_turn >= config.MAX_TOOL_CALLS_PER_TURN:   # #49: qwen3-8b made 25 calls in 2-3 turns
+                    res.tool_calls_not_run += 1
                     pending_results.append(ToolResult(call.id, (
                         f"Not run: at most {config.MAX_TOOL_CALLS_PER_TURN} tool calls per turn. Look at the results "
                         "you have, then call the tools you still need in your next turn."), True))
@@ -249,7 +258,8 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
         "rejected_submission": res.submission if res.status == "invalid_submission" else None,
         "validation_errors": res.validation_errors, "refusal_category": res.refusal_category,
         "error": res.error,
-        "turns": res.turns, "tool_calls_used": res.tool_calls_used, "submit_attempts": res.submit_attempts,
+        "turns": res.turns, "tool_calls_used": res.tool_calls_used, "tool_calls_not_run": res.tool_calls_not_run,
+        "submit_attempts": res.submit_attempts,
         "caps": caps.__dict__, "usage": res.usage.as_dict(), "cost_usd": res.cost_usd,
         "latency_s": res.latency_s,
         "tool_calls": [c.__dict__ for c in tools.calls],

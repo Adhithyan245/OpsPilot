@@ -270,26 +270,46 @@ def test_a_shrinking_prompt_is_not_a_cut(tmp_path):
     assert rec["status"] == "submitted"
 
 
-def test_a_prompt_that_would_not_fit_is_stopped_before_it_is_sent():
-    """#49: a single 17-25k-token result overflowed qwen's 32k window, and Ollama cut it silently.
-    The next prompt is estimated from this run's own characters per token; no request is sent."""
-    h = FakeHTTP([reply(calls=[("search_logs", {"query": "e"})], p=1000)])
-    s = OllamaSession(replace(SPEC, num_ctx=10000), "sys", TOOL_SPECS, 100, client=h)
-    t = s.send(user_text="alert " * 200)
-    per_token = s._chars_per_token
-    assert per_token and per_token > 0
-    big = "x" * int(per_token * 9000)          # about 9,000 more tokens: 10,000 >= 0.95 x 10,000
-    with pytest.raises(ContextLimitError, match="would not fit"):
-        s.send(tool_results=[ToolResult(t.tool_calls[0].id, big)])
-    assert len(h.requests) == 1               # the overflowing request never reached Ollama
+def _session_after_first_reply(num_ctx, p=1000, out=100):
+    h = FakeHTTP([reply(calls=[("search_logs", {"query": "e"})], p=p, e=out), reply("ok", p=p + 1, e=10)])
+    s = OllamaSession(replace(SPEC, num_ctx=num_ctx), "sys", TOOL_SPECS, 100, client=h)
+    t = s.send(user_text="alert")
+    return s, h, t.tool_calls[0].id
 
 
-def test_a_prompt_that_fits_is_sent():
-    h = FakeHTTP([reply(calls=[("search_logs", {"query": "e"})], p=1000), reply("ok", p=2000)])
-    s = OllamaSession(replace(SPEC, num_ctx=10000), "sys", TOOL_SPECS, 100, client=h)
-    t = s.send(user_text="alert " * 200)
-    s.send(tool_results=[ToolResult(t.tool_calls[0].id, "x" * int(s._chars_per_token * 3000))])
+def test_dense_new_content_is_stopped_before_it_is_sent():
+    """#47 guard-test: the run averaged 3.85 chars/token, one result was ~1.9, and the average-based
+    estimate let an 8,128-token prompt through an 8,192 window. New content now counts at 1.8 chars/token."""
+    assert config.OLLAMA["guard_chars_per_token"] == 1.8 and config.OLLAMA["guard_reply_reserve_min"] == 2048
+    s, h, cid = _session_after_first_reply(8192)
+    dense = "7" * 9200                         # 9,200 chars: ~5,111 tokens at 1.8, ~2,390 at 3.85
+    with pytest.raises(ContextLimitError, match="might not fit"):   # 1,000 + 100 + 5,111 + 2,048 >= 8,192
+        s.send(tool_results=[ToolResult(cid, dense)])
+    assert len(h.requests) == 1               # the request never reached Ollama
+
+
+def test_a_prompt_with_room_for_the_reply_is_sent():
+    s, h, cid = _session_after_first_reply(8192)
+    s.send(tool_results=[ToolResult(cid, "7" * 5000)])    # 1,000 + 100 + 2,778 + 2,048 < 8,192
     assert len(h.requests) == 2
+
+
+def test_reply_reserve_grows_with_the_largest_reply():
+    """A run that has already written a 5,000-token reply keeps 5,000 tokens of room, not 2,048."""
+    s, _h, cid = _session_after_first_reply(12000, p=1000, out=5000)
+    with pytest.raises(ContextLimitError, match="5000 reserved"):   # 1,000 + 5,000 + 2,000 + 5,000 >= 12,000
+        s.send(tool_results=[ToolResult(cid, "7" * 3600)])
+
+
+def test_window_full_request_is_cost_logged(tmp_path):
+    """#47 review: the request that hits the window-full stop had no cost-log line."""
+    log = CostLog(tmp_path / "c.jsonl")
+    h = FakeHTTP([cached_reply(16300, 300, out=100, calls=[("search_logs", {"query": "e"})])])
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=log, session_factory=factory)
+    assert rec["status"] == "api_error" and "context window is full" in rec["error"]
+    lines = log.entries()
+    assert len(lines) == 1 and lines[0]["usage"]["output_tokens"] == 100
 
 
 def test_output_cap_hit_with_tool_calls_is_max_tokens(tmp_path):
@@ -306,7 +326,7 @@ def test_at_most_n_tool_calls_run_per_turn(tmp_path):
     h = FakeHTTP([reply(calls=burst), reply(calls=[("submit_diagnosis", good_diag())])])
     factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
     rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
-    assert rec["status"] == "submitted" and rec["tool_calls_used"] == n
+    assert rec["status"] == "submitted" and rec["tool_calls_used"] == n and rec["tool_calls_not_run"] == 3
     tool_msgs = [m for m in h.requests[1]["json"]["messages"] if m["role"] == "tool"]
     assert len(tool_msgs) == n + 3
     assert sum("Not run: at most 5 tool calls per turn" in m["content"] for m in tool_msgs) == 3
