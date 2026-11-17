@@ -23,7 +23,7 @@ from . import config, prompts
 from .config import Caps, ModelSpec
 from .cost import CostLog
 from .guards import assert_dev_cases, assert_store_version
-from .loop import SessionFactory, new_run_id, ollama_block, tool_loop
+from .loop import SessionFactory, apply_run_seed, new_run_id, ollama_block, tool_loop
 from .models import open_session
 
 VERDICT_SCHEMA_PATH = config.SCHEMAS_DIR / "judge_verdict.v1.json"
@@ -58,6 +58,7 @@ def run_judge(diagnosis: dict, *, backend: Any, spec: ModelSpec, run_id: str | N
     alert = tools.alert()
     assert_store_version(alert)
     session = session_factory(spec, prompts.JUDGE_SYSTEM, TOOL_SPECS + [_submit_spec()], caps.max_tokens)
+    apply_run_seed(session, spec, "judge", case_id, (diagnosis.get("produced_by") or {}).get("run_id"))
     res = tool_loop(
         session=session, tools=tools, submit_name="submit_verdict", validate=validate_verdict,
         caps=caps, max_submit_attempts=config.MAX_SUBMIT_ATTEMPTS,

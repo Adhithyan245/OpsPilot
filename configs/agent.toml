@@ -220,13 +220,19 @@ num_ctx = 16384
 think = false
 # Seconds to wait for one local response. CPU-only inference is slow. Adhi's proposal.
 timeout_s = 900
-# Fixed sampling seed, sent as options.seed on every request (Ollama API docs: "Random seed used for
-# reproducible outputs"). Rule 7.6. The value is arbitrary, fixed before any judge result is seen
-# (the team's seeds are dates, e.g. [bootstrap] seed 20261112). Adhi's proposal, PR review.
+# BASE seed (rule 7.6). Each run's options.seed is derived from it and the run's identity:
+# sha256("<seed>:<role>:<case_id>:<repeat>:<attempt>[:<judged run>]"), first 31 bits (loop.run_seed).
+# So every run is reproducible from its record, but repeats of a case get different seeds and the
+# repeated subset still measures run-to-run variation (Sonika's design, #46). Ollama API docs:
+# options.seed is "Random seed used for reproducible outputs". The value is arbitrary, in the team's
+# date convention, fixed before any sweep or judge result was seen. Adhi's proposal.
 seed = 20261117
-# options.temperature. UNSET = each model's own default, which every run so far used (Gate 0, the
-# roster tests on #42). The docs' "reproducible outputs" example also sets temperature 0, but greedy
-# decoding changes the models' behaviour, so it is not set without the team agreeing (PR review).
+# options.temperature. UNSET = each model's OWN default, read from its published parameters
+# (POST /api/show, `parameters`) at the start of every run, sent explicitly and recorded, so it is
+# fixed and visible without the team picking a number (Gate 0 and the #42 roster tests used the same
+# defaults, implicitly). If a model publishes none, nothing is sent and the record says so. Setting a
+# value here overrides every model (e.g. 0 for greedy, the docs' "reproducible outputs" example);
+# that changes model behaviour, so only with team agreement.
 # temperature = 0
 
 [decoding]
@@ -260,7 +266,8 @@ agent_version = "0.5.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hi
                           # 0.4.2: a cut or full Ollama context stops the run (ContextLimitError); num_ctx 131072/32768/32768
                           # 0.4.3: prompt size = prompt_eval_count alone (0.4.2 added the cached count twice; Rohit, #42)
                           # 0.4.4: qwen3-8b num_ctx 32768 -> 40960 (its own context length)
-                          # 0.5.0: fixed Ollama seed (rule 7.6); digest in cost log; Ollama version in run records
+                          # 0.5.0: per-run Ollama seed from (case, repeat, attempt) and the model's own temperature, both
+                          #        sent and recorded (rule 7.6); digest in cost log; Ollama version in run records
 
 [tools]
 # Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.

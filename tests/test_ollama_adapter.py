@@ -28,10 +28,15 @@ class FakeResp:
 
 
 class FakeHTTP:
-    def __init__(self, replies):
-        self.replies, self.requests = list(replies), []
+    """Answers /api/chat from `replies` (recorded in `requests`) and /api/show with `parameters` (the model's
+    published Modelfile parameters; empty = the model publishes no temperature)."""
+    def __init__(self, replies, parameters=""):
+        self.replies, self.requests, self.parameters, self.shows = list(replies), [], parameters, []
 
     def post(self, url, json):
+        if url.endswith("/api/show"):
+            self.shows.append(json)
+            return FakeResp({"parameters": self.parameters})
         self.requests.append({"url": url, "json": json})
         return FakeResp(self.replies.pop(0))
 
@@ -124,7 +129,8 @@ def test_whole_response_has_a_hard_time_limit(tmp_path):
 
     class Slow(FakeHTTP):
         def post(self, url, json):
-            _t.sleep(2)
+            if url.endswith("/api/chat"):     # only the chat request is slow
+                _t.sleep(2)
             return super().post(url, json)
     h = Slow([reply("late")])
     s = OllamaSession(SPEC, "sys", TOOL_SPECS, 100, client=h, timeout_s=0.3)
@@ -159,8 +165,8 @@ def test_num_ctx_from_environment_and_recorded(monkeypatch, tmp_path):
 # ---------------------------------------------------------------- frozen roster (task 1.3)
 class TagsHTTP(FakeHTTP):
     """FakeHTTP that also answers GET /api/tags with the given {name: digest}."""
-    def __init__(self, replies, tags):
-        super().__init__(replies)
+    def __init__(self, replies, tags, parameters=""):
+        super().__init__(replies, parameters)
         self.tags = tags
 
     def get(self, url):
@@ -354,10 +360,13 @@ def test_seed_is_sent_and_recorded_with_server_version_and_digest(tmp_path):
     factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
     log = CostLog(tmp_path / "c.jsonl")
     rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=log, session_factory=factory)
+    from opspilot.agent.loop import run_seed
     assert config.OLLAMA["seed"] == 20261117
-    assert h.requests[0]["json"]["options"]["seed"] == 20261117
+    expected = run_seed("agent", CID, 1, 1)
+    assert h.requests[0]["json"]["options"]["seed"] == expected != 20261117      # derived, not the base
     o = rec["ollama"]
-    assert (o["seed"], o["temperature"], o["server_version"]) == (20261117, None, "0.40.11")
+    assert (o["seed"], o["seed_base"], o["server_version"]) == (expected, 20261117, "0.40.11")
+    assert (o["temperature"], o["temperature_source"]) == (None, "server default (model publishes none)")
     assert [e["digest"] for e in log.entries()] == [spec.digest]        # rule 7.3: version in the cost log
 
 
@@ -379,3 +388,58 @@ def test_unreadable_server_version_is_not_fatal(tmp_path):
     factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
     rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
     assert rec["status"] == "submitted" and rec["ollama"]["server_version"] is None
+
+
+
+def test_run_seeds_are_reproducible_and_differ_across_repeats_attempts_and_roles():
+    """Sonika's design (#46): each run reproducible from its record, repeats still differ."""
+    from opspilot.agent.loop import run_seed
+    a1 = run_seed("agent", "re2-tt-004", 1, 1)
+    assert a1 == run_seed("agent", "re2-tt-004", 1, 1) and 0 <= a1 < 2**31
+    others = {run_seed("agent", "re2-tt-004", 2, 1), run_seed("agent", "re2-tt-004", 1, 2),
+              run_seed("agent", "re2-tt-005", 1, 1), run_seed("judge", "re2-tt-004", "agent-x")}
+    assert a1 not in others and len(others) == 4
+
+
+def test_sweep_repeats_get_their_own_seeds(tmp_path, monkeypatch):
+    from opspilot.agent.loop import run_seed
+    from opspilot.agent.sweep import run_sweep
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
+    spec = config.MODELS["qwen3-8b"]
+    seen = []
+
+    def factory(sp, system, tools, max_tokens):
+        h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": spec.digest})
+        seen.append(h)
+        return OllamaSession(sp, system, tools, max_tokens, client=h)
+    run_sweep(case_ids=[CID], model_keys=["qwen3-8b"], out_dir=tmp_path, max_cost_usd=0.0, repeats=2,
+              backend_factory=lambda rid: FakeBackend(), session_factory=factory, log=lambda m: None)
+    sent = [h.requests[0]["json"]["options"]["seed"] for h in seen]
+    assert sent == [run_seed("agent", CID, 1, 1), run_seed("agent", CID, 2, 1)] and sent[0] != sent[1]
+
+
+PARAMS = 'repeat_penalty 1\nstop "<|im_end|>"\ntemperature 0.6\ntop_k 20'
+
+
+def test_model_default_temperature_is_read_sent_and_recorded(tmp_path):
+    spec = config.MODELS["qwen3-14b"]
+    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:14b": spec.digest},
+                 parameters=PARAMS)
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert h.shows == [{"model": "qwen3:14b"}]
+    assert h.requests[0]["json"]["options"]["temperature"] == 0.6
+    assert (rec["ollama"]["temperature"], rec["ollama"]["temperature_source"]) == (0.6, "model default (api/show)")
+
+
+def test_judge_seed_is_keyed_by_the_judged_run(tmp_path):
+    from opspilot.agent.judge import run_judge
+    from opspilot.agent.loop import run_seed
+    spec = config.MODELS["gpt-oss-20b"]
+    h = TagsHTTP([reply(calls=[("submit_verdict", {"verdict": "reject", "confidence": 0.7, "reasons": ["x"]})])],
+                 {"gpt-oss:20b": spec.digest})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    d = good_diag()
+    d["produced_by"] = {"model_id": "qwen3:8b", "run_id": "agent-y", "attempt": 1}
+    rec = run_judge(d, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["ollama"]["seed"] == run_seed("judge", CID, "agent-y") == h.requests[0]["json"]["options"]["seed"]

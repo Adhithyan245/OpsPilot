@@ -325,10 +325,15 @@ class OllamaSession:
                       for t in tools]
         # Context window: explicit argument, else the roster entry's own num_ctx, else [ollama] num_ctx.
         self.options = {"num_predict": max_tokens, "num_ctx": num_ctx or spec.num_ctx or o.get("num_ctx", 16384)}
-        # Fixed decoding (rule 7.6): options.seed always when configured; temperature only if set.
-        for k in ("seed", "temperature"):
-            if o.get(k) is not None:
-                self.options[k] = o[k]
+        # Fixed decoding (rule 7.6). options.seed starts at the base seed; run_agent / run_judge replace it
+        # with the run's own derived seed (loop.run_seed). Temperature: [ollama] temperature if set, else the
+        # model's own published default, read on the first send() (_model_temperature).
+        if o.get("seed") is not None:
+            self.options["seed"] = int(o["seed"])
+        self.temperature_source: str | None = None
+        if o.get("temperature") is not None:
+            self.options["temperature"] = o["temperature"]
+            self.temperature_source = "config"
         self.server_version: str | None = None   # GET /api/version, read on the first send()
         self.digest: str | None = None   # weights digest actually served; set on the first send()
         # Prompt size per request, [prompt_eval_count, prompt_eval_cached_count], for the run record.
@@ -347,6 +352,13 @@ class OllamaSession:
         if self.digest is None:
             self.digest = self._served_digest()
             self.server_version = self._server_version()
+            if "temperature" not in self.options:
+                t = self._model_temperature()
+                if t is not None:
+                    self.options["temperature"] = t
+                    self.temperature_source = "model default (api/show)"
+                else:
+                    self.temperature_source = "server default (model publishes none)"
         for r in tool_results or []:   # one tool message per call, in call order
             content = ("ERROR: " + r.content) if r.is_error else r.content
             self.messages.append({"role": "tool", "tool_name": self._calls[r.tool_call_id], "content": content})
@@ -421,6 +433,25 @@ class OllamaSession:
         if total + n_out >= ctx:
             raise ContextLimitError(f"The context window is full: {total} prompt + {n_out} output tokens >= "
                                     f"num_ctx {ctx}. The run stops before the prompt is cut.")
+
+    def _model_temperature(self) -> float | None:
+        """The model's own default temperature: POST /api/show {"model": ...} returns `parameters`, the model's
+        Modelfile parameters as text lines (Ollama API docs). None if it can't be read or sets none."""
+        post = getattr(self.client, "post", None)
+        try:
+            r = post(f"{self.base_url}/api/show", json={"model": self.spec.model_id})
+            r.raise_for_status()
+            params = (r.json() or {}).get("parameters") or ""
+        except Exception:  # noqa: BLE001  informational; the run then records "server default"
+            return None
+        for line in str(params).splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] == "temperature":
+                try:
+                    return float(parts[1])
+                except ValueError:
+                    return None
+        return None
 
     def _server_version(self) -> str | None:
         """Ollama server version (GET /api/version -> {"version": "..."}, Ollama API docs), for the run

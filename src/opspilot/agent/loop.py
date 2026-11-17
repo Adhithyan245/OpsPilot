@@ -153,6 +153,28 @@ SUBMIT_DIAGNOSIS_SPEC = {
 }
 
 
+def run_seed(*parts: Any) -> int | None:
+    """Seed for one run (rule 7.6): sha256 of the base seed and the run's identity, first 31 bits, so each run is
+    reproducible and repeats differ (configs/agent.toml [ollama] seed). None if no base seed is configured."""
+    import hashlib
+    base = config.OLLAMA.get("seed")
+    if base is None:
+        return None
+    key = ":".join(str(p) for p in (base, *parts))
+    return int(hashlib.sha256(key.encode()).hexdigest()[:8], 16) & 0x7FFFFFFF
+
+
+def apply_run_seed(session: Any, spec: ModelSpec, *parts: Any) -> int | None:
+    """Put the run's derived seed into an Ollama session's request options; returns it (None for API models)."""
+    opts = getattr(session, "options", None)
+    if spec.provider != "ollama" or not isinstance(opts, dict):
+        return None
+    seed = run_seed(*parts)
+    if seed is not None:
+        opts["seed"] = seed
+    return seed
+
+
 def ollama_block(session: Any, spec: ModelSpec) -> dict | None:
     """Local-model facts for a run record (rule 7.6: model versions recorded). num_ctx is what was
     actually requested, digest the exact weights served, prompt_tokens [prompt_eval_count (the
@@ -163,16 +185,19 @@ def ollama_block(session: Any, spec: ModelSpec) -> dict | None:
             "think": config.OLLAMA.get("think"), "digest": getattr(session, "digest", None),
             "prompt_tokens": getattr(session, "prompt_tokens", None),
             "peak_prompt_tokens": getattr(session, "peak_prompt_tokens", None),
-            # decoding actually sent (None = the model's default) and the server that ran it
+            # decoding actually sent, where the temperature came from, and the server that ran it
             "seed": getattr(session, "options", {}).get("seed"),
+            "seed_base": config.OLLAMA.get("seed"),
             "temperature": getattr(session, "options", {}).get("temperature"),
+            "temperature_source": getattr(session, "temperature_source", None),
             "server_version": getattr(session, "server_version", None)}
 
 
 def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None = None,
               cost_log: CostLog | None = None, session_factory: SessionFactory = open_session,
               caps: Caps | None = None, attempt: int = 1, feedback: str | None = None,
-              previous_diagnosis: dict | None = None, max_cost_usd: float | None = None) -> dict:
+              previous_diagnosis: dict | None = None, max_cost_usd: float | None = None,
+              repeat: int = 1) -> dict:
     """Run the agent on one case. Returns a JSON-serialisable run record (never raises for
     model or API problems; those become the record's `status`)."""
     assert_dev_cases([case_id])
@@ -185,6 +210,7 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
     services = list(alert.get("case", {}).get("services") or [])
 
     session = session_factory(spec, prompts.AGENT_SYSTEM, TOOL_SPECS + [SUBMIT_DIAGNOSIS_SPEC], caps.max_tokens)
+    apply_run_seed(session, spec, "agent", case_id, repeat, attempt)
     res = tool_loop(
         session=session, tools=tools, submit_name="submit_diagnosis",
         validate=lambda d: validate_diagnosis(d, case_id=case_id, known_services=services or None,

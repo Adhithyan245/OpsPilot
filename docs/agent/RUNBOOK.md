@@ -132,10 +132,13 @@ Ollama models, $0.
 | `qwen3-14b` | `qwen3:14b` | 32768 (peaked at 13,462 of 16,384 on #42) |
 | `qwen3-8b` | `qwen3:8b` | 40960, the model's own context length (Ollama cut its prompt at 16,384 on #42) |
 
-Decoding (rule 7.6, agent 0.5.0): every Ollama request sends the fixed `[ollama] seed`; temperature
-is each model's own default unless `[ollama] temperature` is set. Runs before agent 0.5.0 sent no
-seed. Each run record's `ollama` block records the seed, temperature, digest and the Ollama server
-version (`GET /api/version`), and every cost-log line records the digest.
+Decoding (rule 7.6, agent 0.5.0): every run gets its own seed, derived from `[ollama] seed` and the
+run's identity (role, case, repeat, attempt; a judge run is keyed by the run it judges), so each run
+can be reproduced and repeats still differ. Temperature is each model's own published default, read
+from Ollama (`/api/show`) at the start of every run and sent explicitly, unless `[ollama] temperature`
+is set. Runs before agent 0.5.0 sent no seed and no temperature. Each run record's `ollama` block
+records `seed`, `seed_base`, `temperature`, `temperature_source`, the digest and the Ollama server
+version (`GET /api/version`); every cost-log line records the digest.
 
 These are fixed in `configs/agent.toml`. `OPSPILOT_OLLAMA_NUM_CTX` does **not** change them; it only
 changes the default for models without their own `num_ctx` (such as `ollama-local`).
