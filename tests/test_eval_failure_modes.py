@@ -352,3 +352,55 @@ def test_reserved_case_folders_are_never_opened(tmp_path):
     write_json(verdicts / "c2" / "run2.a1.opspilot.json", "{ not json")              # reserved folder: would raise
     got = fm.load_non_reserved(verdicts, frozenset({"c2"}), frozenset({"c1", "c2"}), want="verdict")
     assert got.skipped_reserved_files == 1 and got.skipped_reserved_records == 0
+
+
+# check 7's real wording (src/opspilot/verifier/check7.py, negative())
+Q_ONE = "quiet families ['spans'] for ts-a (signals ['span_latency_us']) in W, besides the onset in ['metrics']: " \
+        "data present, no onset (negative finding) for ['span_latency_us']"
+Q_NONE_SUPPORT = "quiet families ['spans'] for ts-a (signals ['span_latency_us']) in W: " \
+                 "data present, no onset (negative finding) for ['span_latency_us']"
+
+
+def _m6(status, items):
+    rec = {"diagnosis": {"root_cause": {"confidence": 0.5}}, "tool_calls_used": 1}
+    v = verdict_rec(items, {"check7": status} if status else {})
+    return fm.auto_values(run_of(), rec, v)["auto_m6_candidate"]
+
+
+def test_m6_candidate_is_only_a_check7_abstain_with_one_supporting_family():
+    assert "auto_m6_candidate" in fm.AUTO_COLS and "auto_m6_candidate" in fm.FINAL_COLS
+    assert _m6("abstain", [Q_ONE]) == "1"
+    assert _m6("pass", [Q_ONE]) == "0"                   # two families support, one is quiet: not single source
+    assert _m6("fail", [RC_NEG]) == "0"
+    assert _m6("abstain", [Q_NONE_SUPPORT]) == "0"       # nothing supports
+    assert _m6("abstain", ["no baseline for s m"]) == "0"
+    assert _m6("abstain", [Q_ONE, Q_ONE.replace("ts-a", "ts-b")]) == "0"   # not the single item check 7 writes
+    assert _m6(None, [Q_ONE]) == ""                      # no check 7 status
+    rec = {"diagnosis": {"root_cause": {"confidence": 0.5}}, "tool_calls_used": 1}
+    assert fm.auto_values(run_of(), rec, None)["auto_m6_candidate"] == ""
+
+
+def test_m6_wording_matches_check7_source():
+    import inspect
+    from opspilot.verifier import check7
+    src = inspect.getsource(check7)
+    assert f'f"{fm.QUIET_FAMILIES}' in src and fm.ONE_SUPPORTING.rstrip('[') in src   # the list is an f-string field
+
+
+def test_check3_abstain_can_carry_m2_evidence_but_check2_and_7_write_it_only_on_a_fail():
+    # check 3: abstains on its symptom side, root-cause side quiet with nothing missing -> still M2 evidence
+    rec = {"diagnosis": {"root_cause": {"confidence": 0.5}}, "tool_calls_used": 1}
+    a = fm.auto_values(run_of(), rec, verdict_rec([RC_NEG], {"check3": "abstain"}))
+    assert a["auto_missing_negative_n"] == "1" and fm.m2_evidence_present(a) is True
+    # check 2 / 7 pass and abstain items have no "root-cause " prefix, so they are not M2 evidence
+    for item in (Q_ONE, Q_NONE_SUPPORT):
+        a = fm.auto_values(run_of(), rec, verdict_rec([item], {"check7": "abstain"}))
+        assert fm.m2_evidence_present(a) is False
+
+
+def test_m2_evidence_is_present_or_absent_not_a_count():
+    assert fm.m2_evidence_present({"auto_missing_negative_n": "0"}) is False
+    assert fm.m2_evidence_present({"auto_missing_negative_n": "1"}) is True
+    assert fm.m2_evidence_present({"auto_missing_negative_n": "2"}) is True   # same quiet metric twice: still one fact
+    assert fm.m2_evidence_present({"auto_missing_negative_n": ""}) is None
+    assert fm.m2_evidence_present({}) is None
