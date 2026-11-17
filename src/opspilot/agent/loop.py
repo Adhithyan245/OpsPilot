@@ -89,7 +89,8 @@ def tool_loop(*, session: ModelSession, tools: CaseTools, submit_name: str,
         if turn.model and turn.model not in res.served_models:
             res.served_models.append(turn.model)
         c = cost_log.record(spec=spec, usage=turn.usage, run_id=run_id, case_id=case_id, role=role,
-                            request_id=turn.request_id, latency_s=turn.latency_s, served_model=turn.model)
+                            request_id=turn.request_id, latency_s=turn.latency_s, served_model=turn.model,
+                            digest=getattr(session, "digest", None))
         res.cost_usd = None if (c is None or res.cost_usd is None) else round(res.cost_usd + c, 6)
         pending_text, pending_results = None, []
         if max_cost_usd is not None and (res.cost_usd is None or budget_reached(res.cost_usd, max_cost_usd)):
@@ -161,7 +162,11 @@ def ollama_block(session: Any, spec: ModelSpec) -> dict | None:
     return {"num_ctx": getattr(session, "options", {}).get("num_ctx", spec.num_ctx or config.OLLAMA.get("num_ctx")),
             "think": config.OLLAMA.get("think"), "digest": getattr(session, "digest", None),
             "prompt_tokens": getattr(session, "prompt_tokens", None),
-            "peak_prompt_tokens": getattr(session, "peak_prompt_tokens", None)}
+            "peak_prompt_tokens": getattr(session, "peak_prompt_tokens", None),
+            # decoding actually sent (None = the model's default) and the server that ran it
+            "seed": getattr(session, "options", {}).get("seed"),
+            "temperature": getattr(session, "options", {}).get("temperature"),
+            "server_version": getattr(session, "server_version", None)}
 
 
 def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None = None,

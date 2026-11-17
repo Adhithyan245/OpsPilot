@@ -62,7 +62,8 @@ def test_request_shape():
     assert req["url"] == "http://x:11434/api/chat"
     body = req["json"]
     assert body["model"] == "test-model" and body["stream"] is False
-    assert body["options"] == {"num_predict": 1000, "num_ctx": config.OLLAMA["num_ctx"]}
+    assert body["options"] == {"num_predict": 1000, "num_ctx": config.OLLAMA["num_ctx"], "seed": config.OLLAMA["seed"]}
+    assert "temperature" not in body["options"]          # unset: the model's own default
     assert body["think"] is config.OLLAMA["think"] is False   # no separate thinking phase on CPU
     assert body["messages"][:2] == [{"role": "system", "content": "sys"}, {"role": "user", "content": "alert"}]
     assert [t["function"]["name"] for t in body["tools"]][-1] == "submit_diagnosis"
@@ -163,6 +164,8 @@ class TagsHTTP(FakeHTTP):
         self.tags = tags
 
     def get(self, url):
+        if url.endswith("/api/version"):
+            return FakeResp({"version": "0.40.11"})
         assert url.endswith("/api/tags")
         return FakeResp({"models": [{"name": n, "model": n, "digest": d} for n, d in self.tags.items()]})
 
@@ -342,3 +345,37 @@ def test_guard_test_command_trips_the_guards(tmp_path):
     import json as _json
     saved = [_json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.glob("guardtest-*.json")]
     assert len(saved) == 2 and all("guard_test" in s for s in saved)
+
+
+# ---------------------------------------------------------------- fixed decoding and provenance (agent 0.5.0)
+def test_seed_is_sent_and_recorded_with_server_version_and_digest(tmp_path):
+    spec = config.MODELS["qwen3-8b"]
+    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": spec.digest})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    log = CostLog(tmp_path / "c.jsonl")
+    rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=log, session_factory=factory)
+    assert config.OLLAMA["seed"] == 20261117
+    assert h.requests[0]["json"]["options"]["seed"] == 20261117
+    o = rec["ollama"]
+    assert (o["seed"], o["temperature"], o["server_version"]) == (20261117, None, "0.40.11")
+    assert [e["digest"] for e in log.entries()] == [spec.digest]        # rule 7.3: version in the cost log
+
+
+def test_temperature_is_sent_only_when_configured(monkeypatch):
+    monkeypatch.setitem(config.OLLAMA, "temperature", 0)
+    h = FakeHTTP([reply("x")])
+    OllamaSession(SPEC, "s", TOOL_SPECS, 10, client=h).send(user_text="a")
+    assert h.requests[0]["json"]["options"]["temperature"] == 0
+
+
+def test_unreadable_server_version_is_not_fatal(tmp_path):
+    class NoVersion(TagsHTTP):
+        def get(self, url):
+            if url.endswith("/api/version"):
+                raise RuntimeError("no such endpoint")
+            return super().get(url)
+    spec = config.MODELS["qwen3-8b"]
+    h = NoVersion([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": spec.digest})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted" and rec["ollama"]["server_version"] is None

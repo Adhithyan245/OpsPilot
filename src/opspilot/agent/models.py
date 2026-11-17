@@ -325,6 +325,11 @@ class OllamaSession:
                       for t in tools]
         # Context window: explicit argument, else the roster entry's own num_ctx, else [ollama] num_ctx.
         self.options = {"num_predict": max_tokens, "num_ctx": num_ctx or spec.num_ctx or o.get("num_ctx", 16384)}
+        # Fixed decoding (rule 7.6): options.seed always when configured; temperature only if set.
+        for k in ("seed", "temperature"):
+            if o.get(k) is not None:
+                self.options[k] = o[k]
+        self.server_version: str | None = None   # GET /api/version, read on the first send()
         self.digest: str | None = None   # weights digest actually served; set on the first send()
         # Prompt size per request, [prompt_eval_count, prompt_eval_cached_count], for the run record.
         self.prompt_tokens: list[list[int]] = []
@@ -341,6 +346,7 @@ class OllamaSession:
             raise ValueError("send() needs user_text or tool_results")
         if self.digest is None:
             self.digest = self._served_digest()
+            self.server_version = self._server_version()
         for r in tool_results or []:   # one tool message per call, in call order
             content = ("ERROR: " + r.content) if r.is_error else r.content
             self.messages.append({"role": "tool", "tool_name": self._calls[r.tool_call_id], "content": content})
@@ -415,6 +421,20 @@ class OllamaSession:
         if total + n_out >= ctx:
             raise ContextLimitError(f"The context window is full: {total} prompt + {n_out} output tokens >= "
                                     f"num_ctx {ctx}. The run stops before the prompt is cut.")
+
+    def _server_version(self) -> str | None:
+        """Ollama server version (GET /api/version -> {"version": "..."}, Ollama API docs), for the run
+        record (rule 7.6). None if it can't be read; never fatal."""
+        get = getattr(self.client, "get", None)
+        if get is None:
+            return None
+        try:
+            r = get(f"{self.base_url}/api/version")
+            r.raise_for_status()
+            v = (r.json() or {}).get("version")
+            return str(v) if v else None
+        except Exception:  # noqa: BLE001  informational only; a missing version never stops a run
+            return None
 
     def _served_digest(self) -> str | None:
         """Digest of the local weights for this tag (GET /api/tags, field `digest`, bare 64-hex per the
