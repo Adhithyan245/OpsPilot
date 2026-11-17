@@ -11,14 +11,15 @@ section, in this folder. Section numbers are stable: other sections refer to the
 
 Every result that is not known yet is written as `[RESULT: <metric>; <table or figure>; <source task or owner>]`
 (shown here in code so this page is not counted). No number is ever written in its place until the task that
-produces it has run. List what is left with:
+produces it has run. Two more markers exist: `[PENDING: <what is open, and who>]` for an undecided setting or
+decision, and `[DATE: <who fills it>]` for a date still to be written. List what is left, grouped by kind, with:
 
 ```bash
 python scripts/list_report_placeholders.py
 ```
 
-`--fail-if-any` exits 1 while any placeholder remains, so it can gate the final submission (task 5.4). A
-`[RESULT` that does not follow the form is reported as malformed (exit 2).
+`--fail-if-any` exits 1 while any RESULT, PENDING or DATE marker remains, so it can gate the final submission
+(task 5.4). A marker that does not follow its form is reported as malformed (exit 2).
 
 ## Sections
 

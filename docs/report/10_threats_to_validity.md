@@ -74,6 +74,11 @@ wrong, what the design does about it, and what remains. Threats that are limitat
 
 - Local-model nondeterminism and silent context truncation by the serving layer. The agent records the model ID,
   digest and context size, and stops a run instead of continuing on a cut prompt (agent guards, versions 0.4.x).
-- Models served by Ollama on one machine; digest pins and the Ollama version are recorded in `configs/agent.toml`.
+- Models served by Ollama on one machine; digest pins are in `configs/agent.toml`, and the Ollama version is taken from
+  the run operator's notes.
+- **Decoding is not yet fixed.** So far the Ollama runs send no temperature or seed, so they use the server's default
+  sampling. Adhi is fixing the adapter; the sweep's decoding depends on whether that fix lands before the sweep starts:
+  [PENDING: decoding settings for the sweep, Adhi and Rohit]. If it does not, run-to-run variation is measured on the
+  repeated subset (rule 7.6), and results are read with that variation in mind (same caveat as section 9.4, point 10).
 - Verifier and router are deterministic and replayable from the audit log and stored evidence; model runs are not
   re-run in replay. [RESULT: replay match rate on the held-out verdicts; section 12; Rohit, task 2.4 / 5.1]
