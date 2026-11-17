@@ -770,8 +770,16 @@ could not find:
 - **Side matters.** Only a **root-cause-side** item (it starts with `root-cause onset for`) says the blamed
   service showed nothing unusual, which is evidence for failure mode M2. A quiet **symptom** says nothing about
   whether the blamed service was anomalous; count it apart (`auto_missing_negative_other_n`), not as M2 and not
-  as a data gap. Check 2 and check 7 do not yet use the marker (their quiet signals sit in the reason text, or
-  read like data gaps), so their items count as data gaps until the verifier writes the marker.
+  as a data gap. Check 2 and check 7 write a root-cause-side
+  item **only on a fail** (every claimed signal, or every judged family, quiet and nothing missing). Check 3's
+  root-cause-side item can also come from an **abstain**: its own root-cause signals are quiet and nothing is
+  missing on that side, while the other side (the symptom) is what makes it abstain. That abstain is M2
+  evidence all the same.
+- **M2 evidence is present or absent.** Check 2's and check 7's items can repeat the same quiet metric, so
+  treat `auto_missing_negative_n > 0` as "M2 evidence present", not as a count of independent findings.
+- **M6 (single source only).** Check 7's one `quiet families [...] for X` item means something only with its
+  status: an **abstain** with one supporting family (`auto_m6_candidate = 1`) is a candidate; a pass with a
+  quiet family is not.
 - **Count from the record level.** A check's own `missing_evidence` list can repeat an item that another
   check also lists (for example check 2 and check 3), so adding the per-check counts **double-counts** it.
   The record's top-level `missing_evidence` is the union of the checks' lists, in check order and without
