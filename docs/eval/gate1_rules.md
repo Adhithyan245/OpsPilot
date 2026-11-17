@@ -124,8 +124,8 @@ to it.
     set, attempt 1, `repeat` 1, `variant` null. The interval is the percentile interval of the per-resample
     differences from group-level resampling with the shared resamples (metrics.md §7). P2 does not replace
     the main reading unless the team decides so before the pilot runs. If no CI can be reported (precision
-    undefined in too many resamples, or fewer groups than the minimum in metrics.md §7, both
-    `[TBD: team]`), P2 is simply not reported; the main reading does not depend on it.
+    undefined in too many resamples, or fewer groups than the minimum in metrics.md §7: `max_undefined_fraction = 0.05` and
+    `min_groups_for_cluster_ci = 10`, both signed off 2026-11-15 (#22)), P2 is simply not reported; the main reading does not depend on it.
   - *Which cases the re-measurement uses (proposal).* Dev cases **not used to strengthen** checks 4, 5
     and 7: for example a fresh 30-case dev subset, disjoint from the pilot, drawn by whole groups
     (group = `(dataset, system, root_cause_service, fault_type)`, split_spec.md §2) with a fixed seed
@@ -145,7 +145,7 @@ to it.
     leaves at most 84 for strengthening, and every group the pilot or strengthening touches is lost to the
     fresh draw. Whether 30 clean cases remain depends on how much of dev strengthening uses, and the pilot
     case list is not in the repo yet, so I cannot say it will. If the clean pool is smaller than the
-    minimum size, or (for P2 only) the groups left are too few for a cluster CI (metrics.md §7, `[TBD: team]`), the team
+    minimum size, or (for P2 only) the groups left are too few for a cluster CI (metrics.md §7: fewer than `min_groups_for_cluster_ci = 10`, signed off 2026-11-15 (#22)), the team
     decides between a smaller subset, fewer cases used for strengthening, or not judging "persists" by
     this rule. No substitute is used silently, and the re-measurement is not run on strengthening cases to
     fill the gap. The held-out test split is not an option (CLAUDE.md §7.1).

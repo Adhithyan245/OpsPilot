@@ -191,7 +191,7 @@ From `coding_v1.csv`, rows with `codable = 1` and a saved effective mode:
 5. **Cross-tab** of mode × `auto_check*_status`. A mode whose mapped check mostly `pass`es on those runs means a weak
    mapping or a weak prototype; it is reported, not corrected.
 6. **Order:** checks by descending count. Tie-break: the sync agenda (item 9) proposes the mode with more
-   wrong-but-confident runs; if still tied it stays `[TBD: team]`. Checks 1–3 are already prototyped, so the actionable order is
+   wrong-but-confident runs; if still tied it stays `[TBD: team]`. The cut-off τ is `gate1.tau = 0.8`, signed off 2026-11-15 (#22). Checks 1–3 are already prototyped, so the actionable order is
    among 4, 5 and 7; the six-way order is reported too.
 
 The Gate 1 report (PR #24, branch `sonika/gate1-report`) has a `_g1c()` that returns "not computable". It would read the
@@ -205,8 +205,8 @@ stage 2 summary in its place; that change is made on that branch, not here.
   primary and has no `final_mode`. Stops with ConfigUnsetError while `[bootstrap]` in `configs/eval.toml` is unset.
 - A check's count is the sum over the modes whose **primary** check it is; the `also` checks (M2 → check 7) are not counted.
 - **Tie-break:** more wrong-but-confident runs first = service-level wrong runs with `auto_confidence ≥ τ` (G1b's definition; strict-only
-  runs are not wrong in that sense). **τ = `gate1.tau`**, the one value G1b also uses (proposed as 0.8 on #22). It is **not set on this branch** until #22 adds `[gate1]` to
-  `configs/eval.toml`, so no tie-break is applied and every tie is left `[TBD: team]` until then. Anything still tied after the tie-break stays `[TBD: team]`.
+  runs are not wrong in that sense). **τ = `gate1.tau = 0.8`**, the one value G1b also uses, **signed off 2026-11-15 (#22)** and set in
+  `configs/eval.toml [gate1]`, so the tie-break applies. Anything still tied after the tie-break stays `[TBD: team]`.
 - **Rank stability** is reported as the share of bootstrap resamples with the same ranks as the point order, the share where each
   check is first (ties included), and pairwise ahead / tied / behind. The alt_mode check switches every ambiguous run to its
   `alt_mode` (whatever `final_mode` says) and also one run at a time.
