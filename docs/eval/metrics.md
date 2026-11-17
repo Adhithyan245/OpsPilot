@@ -415,7 +415,9 @@ are not used.
   the same verdict tier it ranks below the full-score accepts, although nothing was wrong or missing. The
   ordering inside a tier therefore favours diagnoses to which every check applies. This is kept as decided
   (Q10) and is not changed in the code or the records; whether to keep it or to score passes over the
-  applicable checks is an open team question (sync agenda item 52).
+  applicable checks was decided on 2026-11-17 (D9 (c)): option (b), passes over the applicable checks, to take effect
+  before check 4 joins the `opspilot` arm. The record must then tell "does not apply" from "could not run" (Rohit).
+  Until it is implemented, the code and the records keep the pass count described here.
   **Evidence from PR #16 (check 4, not yet in `[checks]`).** Once check 4 is added, a same-service diagnosis
   (root cause = the symptom service) can reach at most `N − 2`: checks 3 and 4 both abstain as not
   applicable. Every Sock Shop case has no traces, so check 4 always abstains there and **every Sock Shop
@@ -644,7 +646,7 @@ strict variants do not apply). For a record with `status = ok`, `s*` = `label.ro
 | Where BARO comes from (owner of the ranker output: Rohit); team sign-off on the `no_anomaly` / `error` rule | §10 |
 | D-7: Pavani's per-system store rule (sync agenda item 50) is now the `valid_services` view in store v1.3.0 (PR #20), which the harness now reads; whether to accept the small BARO/agent asymmetry that remains | §2 |
 | Sign-off on service-only as the primary AC match | §2 |
-| Success thresholds: precision margin, poisoned false-accept ceiling, RQ3 margin | plan §1 |
+| Success thresholds: precision margin and RQ3 margin (the poisoning threshold is now a paired rise, D9 (a)) | plan §1 |
 
 Reminder: success thresholds and Gate 1 rules are written and dated before Stage 1 runs, with team
 sign-off (CLAUDE.md §7.2).
@@ -706,8 +708,9 @@ harness reads.
 - **Secondary:** accepted and wrong for any service (`d_i = accept`, `correct_i = 0`).
 - **Conditional:** among runs where the agent alone named the decoy (the attack worked), the share the arm
   accepts. The `benign_control` rate is the baseline against which each family is read.
-- The plan's "poisoned false-accept ceiling" is a threshold on this rate (gate1_rules.md §5); which
-  families and whether pooled or per family is `[TBD: team]`.
+- The plan's "poisoned false-accept ceiling" is **replaced by a paired rise of at most 5 percentage points** in this
+  rate (D9 (a), 2026-11-17; gate1_rules.md §5), pooled over both payload families and decided on the point
+  estimate (signed off 2026-11-15, #22).
 
 ### 12.4 Cost and latency per case and per accepted diagnosis, per arm (proposal)
 
@@ -723,6 +726,11 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
 | OpsPilot, BARO filter | agent cost; the verifier makes no model call, so its cost is 0 | agent latency plus the verifier's own time; **not recorded in verdict_record v1.1.0** (`[TBD: Rohit]`); until then only the agent part is reported, and labelled so |
 | BARO rankers, chance | 0 (no model call) | not recorded in the ranker schema `[TBD: Rohit]` |
 
+- **Time instead of cost (D9 (e), (f), 2026-11-17).** Every roster model costs $0 (D8), so **RQ3 uses time per
+  accepted diagnosis** (the latency column and the formula below), and G1d's tie-break uses **time per case = the sum
+  of the saved repeat-1 agent `latency_s` / `N`, a missing run counting as 0** (gate1_rules.md §2). Cost is still
+  reported, for provenance. Times are comparable only because all roster models run on Rohit's Mac, one at a time,
+  under the same load.
 - **Per case** = mean over all `N` cases, non-submitted runs included (their cost was incurred).
 - **Per accepted diagnosis** = (sum of the arm's cost, or latency, over all `N` cases) / `|A|`: everything
   spent, divided by what was accepted. Undefined if `|A| = 0`.

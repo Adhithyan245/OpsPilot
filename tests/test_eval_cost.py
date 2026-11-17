@@ -256,3 +256,35 @@ def test_judge_spend_on_a_retry_attempt_is_retry_usd():
     entries = [line(jrecs[0].data["run_id"], .03, "j1", role="judge"), line(jrecs[1].data["run_id"], .05, "j1", role="judge")]
     (rep,) = judge_spend(entries, ad.parse_judge_costs(jrecs), runs, ["c1"])
     assert (rep.main_usd, rep.retry_usd, rep.retry_entries) == A((.03, .05, 1))
+
+
+# ---------------------------------------------------------------- D9 (e): time per case, G1d's tie-break
+
+def logs_for(runs):
+    return [line(r.run_id, .01, model=r.model_key, case=r.case_id) for r in runs]
+
+
+def test_time_per_case_is_saved_repeat1_seconds_over_n_and_a_missing_run_counts_as_0():
+    # N = 5 (CASES). m1 has saved runs for c1, c2, c3 only (c4, c5 missing): 10 + 20 + 30 = 60 s over 5 = 12.
+    recs = [agent("c1", cost=.01, latency=10.0), agent("c2", cost=.01, latency=20.0), agent("c3", cost=.01, latency=30.0),
+            agent("c1", repeat=2, cost=.01, latency=100.0),                   # a repeat: not in the main figure
+            agent("c2", attempt=2, cost=.01, latency=200.0),                  # a retry attempt: not in it either
+            agent("c1", model_key="m2", cost=.01, latency=5.0)]               # m2: one run, 5 s over 5 = 1
+    runs = ad.parse_agent_runs(recs)
+    reports = {r.model_key: r for r in agent_spend(logs_for(runs), runs, CASES)}
+    assert reports["m1"].main_latency_s == A(60.0) and reports["m1"].time_per_case == A(12.0)
+    assert reports["m2"].main_latency_s == A(5.0) and reports["m2"].time_per_case == A(1.0)
+
+
+def test_time_per_case_is_zero_for_a_model_with_no_saved_run_and_none_if_a_latency_is_absent():
+    runs = ad.parse_agent_runs([agent("c1", cost=.01, latency=10.0), agent("c2", cost=.01)])         # c2 has no latency_s
+    (rep,) = agent_spend(logs_for(runs), runs, CASES)
+    assert rep.main_latency_s is None and rep.time_per_case is None             # never silently counted as 0
+    (none_saved,) = agent_spend([line("lost-run", .30, case="c5")], [], CASES)   # cost-log line, no saved run
+    assert none_saved.main_latency_s == 0.0 and none_saved.time_per_case == 0.0
+
+
+def test_time_is_reported_beside_cost_and_cost_is_unchanged():
+    entries, runs = spend_scenario()
+    m1 = {r.model_key: r for r in agent_spend(entries, runs, CASES)}["m1"]
+    assert (m1.main_usd, m1.cost_per_case) == A((.50, .10))

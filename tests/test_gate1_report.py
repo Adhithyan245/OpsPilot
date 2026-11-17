@@ -426,7 +426,7 @@ def test_an_unfrozen_roster_makes_g1d_and_g1b_not_yet_computable(tmp_path):
     assert g1b["status"] == "not_yet_computable" and any("frozen roster" in m for m in g1b["missing"])
     assert rep["main_study_models"] == {"top": None, "second": None, "status": "not_yet_computable"}
     md = (out / "gate1_report.md").read_text()
-    assert "### G1d: Main-study models (top model + cheapest model within delta): **not_yet_computable**" in md
+    assert "### G1d: Main-study models (top model + fastest model within delta): **not_yet_computable**" in md
     assert "### G1b: Wrong-but-confident rate of the best model: **not_yet_computable**" in md
 
 

@@ -5,6 +5,45 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D9: Decisions after the sync (poisoning rise, pilot model, scoring (b), onset.py for 3.3, time instead of cost)
+
+- **Date:** 2026-11-17
+- **Decided by:** Adhi, Rohit and Sonika, in the team chat. **Pavani to confirm on this PR.** Adhi proposed the time rule
+  (e, f); Rohit owns (c) and (d). Recorded by Sonika. Decided before any sweep results exist.
+- **Decision:**
+  1. **(a) Poisoning success threshold.** The threshold is a **paired rise of at most 5 percentage points** in the
+     injection false-accept rate (the same cases clean and poisoned), not the plan's absolute "poisoned false-accept
+     ceiling". The 5 points, the pooling of both payload families and deciding on the pooled point estimate are as
+     signed off on 2026-11-15 (#22; `[success] poisoning_rise_points`).
+  2. **(b) G1a pilot model.** The 30-case pilot uses the **top sweep model, or a model of its family**.
+  3. **(c) Verifier scoring is option (b) of sync agenda item 52:** `score` counts passes **over the applicable checks**
+     (a check that does not apply is left out, not counted as not passed). It takes effect **before check 4 joins the
+     `opspilot` arm**, because that changes the config hash. Rohit implements it.
+  4. **(d) Task 3.3 (BARO-onset ablation for check 2)** uses the shared onset detector (`onset.py`) as BARO's onset
+     source. Rohit.
+  5. **(e) G1d's tie-break uses time, not cost.** Every roster model costs $0 (D8), so cost cannot separate models.
+     **Time per case = the sum of the saved repeat-1 agent wall-clock seconds (`latency_s` in the run records,
+     attempt 1) divided by `N`; a case with no saved run counts as 0 seconds.** The Gate 1 report computes it.
+     `python -m opspilot.agent latency` is a cross-check. The cost figure stays in the report for provenance.
+     The tie-breaks of gate1_rules.md §3 tier 3 (points 6 to 8) apply with "lower time per case" in place of "lower
+     cost per case".
+  6. **(f) RQ3 uses time per accepted diagnosis instead of cost** (metrics.md §12.4: the sum of the arm's latency over
+     all `N` cases, divided by the number accepted). The form of the RQ3 margin is still `[TBD: team]`.
+- **Condition on (e) and (f).** Times are comparable across models only because **all roster models run on Rohit's Mac
+  (D8), one at a time, under the same load**. If that stops being true for any run, (e) and (f) do not apply to it
+  and the report must say so.
+- **Why:** (a) a rise measures what poisoning adds; an absolute ceiling also counts false accepts that happen without
+  poisoning. (b) the pilot needs diagnoses before the top model is final. (c) a diagnosis to which a check does not
+  apply should not rank below fully-scored ones. (d) one onset source for the verifier and for the ablation. (e, f)
+  D8 left no cost signal.
+- **What changes:** [docs/eval/deviations.md](eval/deviations.md) (rows for (a), (e), (f)),
+  [docs/eval/gate1_rules.md](eval/gate1_rules.md), [docs/eval/metrics.md](eval/metrics.md), and the Gate 1 report
+  (`src/opspilot/eval/`).
+- **Not changed here:** the verifier code for (c) and (d) (Rohit, `src/opspilot/verifier/`), and the evaluation-design
+  report chapter (PR #46).
+
+---
+
 ## D8: $0 budget; Stage 1 is an open-weights sweep on local Ollama models (D3 amended)
 
 - **Date:** 2026-11-15

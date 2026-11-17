@@ -77,8 +77,11 @@ def _g1d(models: tuple[ModelMetrics, ...], config: EvalConfig, inputs: SweepInpu
                      "and G1b (whose best model is the G1d top model), are not yet computable. The would-be top and "
                      "second models are shown as candidates only.")
     ac = {m.model_key: m.ac1.point for m in models}
-    cost = {m.model_key: m.cost.cost_per_case.point for m in models}
-    ins = {"ac1": ac, "cost_per_case_g1d": cost, "n_cases": len(inputs.cases)}
+    # D9 (e): every roster model costs $0 (D8), so the tie-break is time per case (saved repeat-1 agent wall-clock
+    # seconds / N, a missing run counts as 0). Cost per case is still reported, for provenance.
+    cost = {m.model_key: m.cost.time_per_case.point for m in models}
+    ins = {"ac1": ac, "time_per_case_s_g1d": cost,
+           "cost_per_case_g1d": {m.model_key: m.cost.cost_per_case.point for m in models}, "n_cases": len(inputs.cases)}
     if any(v is None for v in ac.values()):
         return RuleResult("G1d", "Main-study models", NOT_YET, "nothing yet (not computable)", ins, thr,
                           ("AC@1 for every model",), tuple(notes), tainted), {"status": NOT_YET}
@@ -88,15 +91,15 @@ def _g1d(models: tuple[ModelMetrics, ...], config: EvalConfig, inputs: SweepInpu
     if len(tied) == 1:
         top = tied[0]
     elif any(cost[k] is None for k in tied):
-        missing.append("cost per case (G1d definition) for the models tied on AC@1, to break the tie (§3 tier 3)")
+        missing.append("time per case (D9 (e)) for the models tied on AC@1, to break the tie (§3 tier 3)")
     else:
         lo = min(cost[k] for k in tied)
         low = [k for k in tied if abs(cost[k] - lo) <= _EPS]
         if len(low) == 1:
             top = low[0]
-            notes.append(f"Tie on AC@1 between {sorted(tied)} broken by the lower cost per case (§3 tier 3).")
+            notes.append(f"Tie on AC@1 between {sorted(tied)} broken by the lower time per case (D9 (e), §3 tier 3).")
         else:
-            missing.append(f"a tie on AC@1 and on cost between {sorted(low)}: the rule is silent")
+            missing.append(f"a tie on AC@1 and on time between {sorted(low)}: the rule is silent")
     second = None
     if top is not None and delta is not None:
         eligible = [k for k in ac if k != top and ac[k] >= ac[top] - delta / 100 - _EPS]
@@ -105,7 +108,7 @@ def _g1d(models: tuple[ModelMetrics, ...], config: EvalConfig, inputs: SweepInpu
             notes.append("No other model is within delta of the top model: the rule gives no second model, and the "
                          "behaviour in that case is [TBD: team].")
         elif any(cost[k] is None for k in eligible):
-            missing.append("cost per case (G1d definition) for the models within delta")
+            missing.append("time per case (D9 (e)) for the models within delta")
         else:
             lo = min(cost[k] for k in eligible)
             low = [k for k in eligible if abs(cost[k] - lo) <= _EPS]
@@ -115,7 +118,7 @@ def _g1d(models: tuple[ModelMetrics, ...], config: EvalConfig, inputs: SweepInpu
             if len(low) == 1:
                 second = low[0]
             else:
-                notes.append(f"Models {sorted(low)} are still tied after cost and AC@1: the rule is silent [TBD: team].")
+                notes.append(f"Models {sorted(low)} are still tied after time and AC@1: the rule is silent [TBD: team].")
     elif delta is None:
         missing.append(thr["delta_ac1_points"]["note"])
     ins.update({"top": top, "second": second})
@@ -129,10 +132,10 @@ def _g1d(models: tuple[ModelMetrics, ...], config: EvalConfig, inputs: SweepInpu
         missing.append("a frozen roster (task 1.3): manifest.roster_frozen is false, so no model of this sweep is "
                        "eligible yet")
         says = "nothing yet (not computable): the roster is not frozen"
-        return (RuleResult("G1d", "Main-study models (top model + cheapest model within delta)", NOT_YET, says, ins, thr,
+        return (RuleResult("G1d", "Main-study models (top model + fastest model within delta)", NOT_YET, says, ins, thr,
                            tuple(missing), tuple(notes), tainted),
                 {"status": NOT_YET, "top": None, "second": None})
-    return (RuleResult("G1d", "Main-study models (top model + cheapest model within delta)", status, says, ins, thr,
+    return (RuleResult("G1d", "Main-study models (top model + fastest model within delta)", status, says, ins, thr,
                        tuple(missing), tuple(notes), tainted),
             {"status": status, "top": top, "second": second})
 
