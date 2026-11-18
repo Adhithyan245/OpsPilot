@@ -192,10 +192,13 @@ def latency_table(sweep_dir: Path, repeat: int = 1) -> dict:
     """Wall-clock time per saved run, per model_key (agent runs) and per judge model (judge runs).
 
     Cost and latency analysis for RQ3 (Adhi, TEAM_PLAN). Under D8 every roster model costs $0, so
-    time is the only resource signal; using it in G1d or RQ3 is still open (gate1_rules.md, D8), so
-    this only REPORTS it. `latency_s` is each saved run record's wall-clock time (loop.py), so runs
-    cut off by the budget (not saved) are not counted. Only `repeat` (default 1) is used for agent
-    runs. Times are comparable across models only if they ran on the same machine under the same load.
+    D9 (e) makes G1d's tie-break **time per case = the sum of the saved repeat-1 agent `latency_s` / N**
+    (a case with no saved run adds 0), and D9 (f) uses time per accepted diagnosis for RQ3. The Gate 1
+    report computes the official figure; this is the cross-check D9 names. N is the sweep's case
+    count from manifest.json (`n_cases`). Next to it, as suggested on #48, it shows the cases with no
+    saved run and the saved runs that did not submit, so a model that is "fast" because it fails is
+    visible. Times are comparable across models only on the same machine, one model at a time, under
+    the same load (D9 condition).
     """
     import statistics
 
@@ -222,19 +225,27 @@ def latency_table(sweep_dir: Path, repeat: int = 1) -> dict:
         rec = json.loads(p.read_text(encoding="utf-8"))
         if rec.get("record_type") == "judge_run":
             judge.setdefault(rec["judge_model_key"], []).append(float(rec.get("latency_s") or 0.0))
-    out = {"sweep_dir": str(sweep_dir), "repeat": repeat, "agent": {}, "judge": {}}
+    manifest = sweep_dir / "manifest.json"
+    n_cases = None
+    if manifest.is_file():
+        n_cases = json.loads(manifest.read_text(encoding="utf-8")).get("n_cases")
+    out = {"sweep_dir": str(sweep_dir), "repeat": repeat, "n_cases": n_cases, "agent": {}, "judge": {}}
     for k, a in sorted(agent.items()):
         out["agent"][k] = stats(a["times"]) | {
             "status_counts": a["status_counts"],
             # time per submitted diagnosis = all saved runs' time / number submitted (time spent on
             # runs that did not submit still counts, as cost would)
             "seconds_per_submitted": round(sum(a["times"]) / len(a["submitted_times"]), 3)
-            if a["submitted_times"] else None}
+            if a["submitted_times"] else None,
+            # D9 (e): total / N, a case with no saved run counting as 0 s; with what could flatter it (#48)
+            "d9_seconds_per_case": round(sum(a["times"]) / n_cases, 3) if n_cases else None,
+            "cases_without_saved_run": (n_cases - len(a["times"])) if n_cases else None,
+            "saved_runs_not_submitted": len(a["times"]) - len(a["submitted_times"])}
     for k, t in sorted(judge.items()):
         out["judge"][k] = stats(t)
-    out["note"] = ("Wall-clock seconds from saved run records (latency_s). Comparable across models only "
-                   "if they ran on the same machine under the same load. Whether time replaces cost in "
-                   "G1d or RQ3 is open (D8, docs/eval/gate1_rules.md).")
+    out["note"] = ("Wall-clock seconds from saved run records (latency_s). d9_seconds_per_case is D9 (e)'s "
+                   "G1d tie-break (total / N); the Gate 1 report's figure is the official one. Comparable across "
+                   "models only on the same machine, one model at a time, under the same load (D9).")
     return out
 
 

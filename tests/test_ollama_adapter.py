@@ -316,12 +316,14 @@ def test_latency_table_reports_time_per_model(tmp_path):
     write(tmp_path / "qwen3-8b" / "a.r2.json", base | {"repeat": 2, "status": "submitted", "latency_s": 999.0})
     write(tmp_path / "judge" / "gpt-oss-20b" / "j.json",
           {"record_type": "judge_run", "judge_model_key": "gpt-oss-20b", "latency_s": 50.0})
-    (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "manifest.json").write_text('{"n_cases": 4}', encoding="utf-8")
     t = latency_table(tmp_path)
     a = t["agent"]["qwen3-8b"]
     assert (a["runs"], a["total_s"], a["median_s"], a["max_s"]) == (2, 400.0, 200.0, 300.0)   # repeat 2 left out
     assert a["seconds_per_submitted"] == 400.0 and a["status_counts"] == {"submitted": 1, "invalid_submission": 1}
-    assert t["judge"]["gpt-oss-20b"]["runs"] == 1 and "open" in t["note"]
+    assert t["judge"]["gpt-oss-20b"]["runs"] == 1 and "D9 (e)" in t["note"]
+    # D9 (e): 400 s over N = 4 cases (two with no saved run count as 0 s), with the counts beside it
+    assert (a["d9_seconds_per_case"], a["cases_without_saved_run"], a["saved_runs_not_submitted"]) == (100.0, 2, 1)
 
 
 def test_guard_test_command_trips_the_guards(tmp_path):
