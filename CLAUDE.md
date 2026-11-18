@@ -282,12 +282,14 @@ Bootstrap 95% CIs on all of these:
 
 ## 8. Git workflow
 
-- **`dev`** is the working branch and the default. Push to `dev` or open PRs into it.
-  Feature branches off `dev` are fine.
+- **`dev`** is the working branch and the default. **Every change reaches `dev` through a PR**
+  from a feature branch, with one approval from another team member and the `pytest` and
+  `commit-messages` checks passing (`protect-dev` ruleset, decision D10). Nobody can bypass it.
 - **`main` is locked.** Nobody pushes to it directly. The only way in is a PR **from `dev`**,
   approved and merged by Adhi. A CI check fails any PR into `main` from another branch.
-- `dev` has no branch rules: anyone on the team can push to it (decision D4). Still, never
-  force-push or delete `dev`; others build on it. `main` is enforced by GitHub.
+- `dev` cannot be force-pushed or deleted (D10, which replaces D4's "no branch rules on dev").
+  Anything that affects a sweep or a model run also gets a real-Ollama test by the run operator
+  before it merges. `main` is enforced by GitHub as before.
 - **No AI co-author lines.** Commits and PRs must not name an AI tool as co-author
   (no `Co-Authored-By: Claude …`, no "Generated with Claude Code"). See decision D2.
   After cloning, run `git config core.hooksPath .githooks` once; the hook strips those lines.
@@ -295,7 +297,7 @@ Bootstrap 95% CIs on all of these:
 - Never commit `data/`, `.env`, API keys, raw datasets or sealed labels.
 - Put the task ID in commit messages and PRs, e.g. `0.3: ingest one Train Ticket RE2 case`.
 - Fill in the PR template: task ID, workstream, reviewer, interfaces touched, cost logged.
-- Run `pytest -q` before pushing. Don't push failing tests to `dev`.
+- Run `pytest -q` before opening a PR. A PR with failing checks cannot merge into `dev`.
 
 ## 9. Setup
 

@@ -5,6 +5,27 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D10: Branch protection on dev: every change by PR with one approval (replaces D4)
+
+- **Date:** 2026-11-17
+- **Proposed by:** Rohit (after sweep `7812a7`, #49). **Decided by:** Adhi (repository owner). Recorded by Adhi.
+- **Why:** since PRs started on 2026-11-09, 37 commits went straight to `dev` without review (35 of them
+  Adhi's), including the roster freeze, both context-guard versions (agent 0.4.2 and 0.4.3) and D7. The
+  guard changes were never tested on real Ollama before they were used, and they are what broke the
+  Stage 1 sweep (#49).
+- **Decision:** a GitHub ruleset `protect-dev` on `refs/heads/dev`, active since 2026-11-17:
+  1. every change reaches `dev` through a pull request with **one approving review** from another member
+     (a new push dismisses earlier approvals);
+  2. the `pytest` (tests.yml) and `commit-messages` (no-ai-coauthor.yml) checks must pass;
+  3. no force-push and no deletion of `dev`;
+  4. **no bypass for anyone**, the repository owner included.
+- **Team convention on top:** a change that affects a sweep or a model run (agent, adapters, roster
+  settings, tool limits) is tested on real Ollama by the run operator before it merges.
+- **Replaces:** D4's "dev has no branch rules". D4's rules for `main` (`lock-main`, PR from `dev` only,
+  merged by Adhi) are unchanged.
+
+---
+
 ## D8: $0 budget; Stage 1 is an open-weights sweep on local Ollama models (D3 amended)
 
 - **Date:** 2026-11-15
@@ -280,6 +301,8 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 ---
 
 ## D4: No branch rules on dev; main stays locked
+
+**Superseded for `dev` by D10 (2026-11-17).** The `main` part still holds.
 
 - **Date:** 2026-11-11
 - **Decided by:** Adhi
