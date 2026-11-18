@@ -132,16 +132,36 @@ Ollama models, $0.
 | `qwen3-14b` | `qwen3:14b` | 32768 (peaked at 13,462 of 16,384 on #42) |
 | `qwen3-8b` | `qwen3:8b` | 40960, the model's own context length (Ollama cut its prompt at 16,384 on #42) |
 
+Decoding (rule 7.6, agent 0.5.0): every run gets its own seed, derived from `[ollama] seed` and the
+run's identity (role, case, repeat, attempt; a judge run is keyed by the run it judges), so each run
+can be reproduced and repeats still differ. Temperature is each model's own published default, read
+from Ollama (`/api/show`) at the start of every run and sent explicitly, unless `[ollama] temperature`
+is set. Runs before agent 0.5.0 sent no seed and no temperature. Each run record's `ollama` block
+records `seed`, `seed_base`, `temperature`, `temperature_source`, the digest and the Ollama server
+version (`GET /api/version`); every cost-log line records the digest.
+
 These are fixed in `configs/agent.toml`. `OPSPILOT_OLLAMA_NUM_CTX` does **not** change them; it only
 changes the default for models without their own `num_ctx` (such as `ollama-local`).
 
-Ollama's chat API doesn't report when it cuts a prompt to fit `num_ctx`. The agent works it out
-from each response (prompt size = `prompt_eval_count`, which on Ollama 0.40.11 is the whole prompt,
-cached tokens included; checked against the server's own count on #42). If the prompt
-shrinks between requests, or prompt plus output reaches `num_ctx`, the run stops as `api_error`,
-with `error` starting `ContextLimitError`. That's a setup problem to fix before the sweep, not a
-model mistake. Every Ollama run record has `ollama.prompt_tokens` (per request) and
-`ollama.peak_prompt_tokens`.
+Ollama's chat API doesn't report when it cuts a prompt to fit `num_ctx`, so the agent stops the run
+*before* that can happen (agent 0.6.1; #49, #47). Before each request it estimates the prompt as the
+last measured prompt + the last reply + the new characters at a dense 1.8 characters per token
+(`[ollama] guard_chars_per_token`), so the estimate errs high. It stops if that, plus room for the
+reply (the largest reply so far in the run, at least `[ollama] guard_reply_reserve_min` = 2048), reaches
+`num_ctx`. It also stops when prompt plus output reached `num_ctx`. Either way the run ends as
+`api_error` with `ContextLimitError`: a setup problem to look at, not a model mistake. Erring high
+means some runs may stop a little early; it never lets the model work on a cut prompt. The 0.4.x rule
+("a prompt smaller than the last one is a cut") is gone: the gpt-oss template hides earlier thinking
+after a user message, so prompts shrink without any cut.
+Every Ollama run record has `ollama.prompt_tokens` (per request) and `ollama.peak_prompt_tokens`.
+
+Other limits from #49, the same for every model: a tool result over `[tools] max_result_chars`
+(24,000) is refused with "narrow the query"; at most `[agent] max_tool_calls_per_turn` (5) tool calls
+run per turn; a reply cut off by the output cap ends the run as `max_tokens`, even with tool calls in it.
+
+**Server log check:** the estimate can be slightly off, so keep Ollama's server log for every sweep
+and scan it afterwards. Ollama 0.40.11 logs a cut as "truncating input messages which exceed context
+length" (not "truncating input prompt", older versions). Any run with such a line is a setup failure.
 
 The sweep refuses any other model key unless `--allow-unfrozen` is given, and that run is then
 marked `roster_frozen: false` in its records and manifest (a smoke test, not a study run).
@@ -181,7 +201,7 @@ python -m opspilot.agent guard-test --model qwen3-8b --case re2-tt-004 --wrong-d
 The first should end `api_error` with `ContextLimitError` (cut or full); the second `api_error`
 with "refusing other weights", before any chat request. The override is in memory only (the roster
 in `configs/agent.toml` is unchanged), and records go to `data/runs/guard-tests/`, marked `guard_test`.
-For the first, also check that the Ollama server log shows `truncated = 1` at or after the request
+For the first, also check that the Ollama server log shows a cut ("truncating input messages which exceed context length", or `truncated = 1`) at or after the request
 where the guard stopped the run (or that the window was full).
 
 When everything above is done, Adhi will post the exact sweep command. It will look like:

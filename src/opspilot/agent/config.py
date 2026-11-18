@@ -75,6 +75,7 @@ GATE1_RECORD: str = _CFG["gate1"]["record"]
 
 AGENT_CAPS = Caps(**{k: int(_CFG["agent"][k]) for k in ("max_tool_calls", "max_turns", "max_tokens")})
 MAX_SUBMIT_ATTEMPTS: int = int(_CFG["agent"]["max_submit_attempts"])
+MAX_TOOL_CALLS_PER_TURN: int = int(_CFG["agent"]["max_tool_calls_per_turn"])
 AGENT_VERSION: str = _CFG["agent"]["agent_version"]
 
 JUDGE_CAPS = Caps(**{k: int(_CFG["judge"][k]) for k in ("max_tool_calls", "max_turns", "max_tokens")})

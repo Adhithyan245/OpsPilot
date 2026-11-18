@@ -53,6 +53,7 @@ class LoopResult:
     submission: dict | None
     turns: int = 0
     tool_calls_used: int = 0
+    tool_calls_not_run: int = 0   # refused by the per-turn cap (#47 review)
     submit_attempts: int = 0
     usage: Usage = field(default_factory=Usage)
     cost_usd: float | None = 0.0
@@ -82,6 +83,13 @@ def tool_loop(*, session: ModelSession, tools: CaseTools, submit_name: str,
         try:
             turn = session.send(user_text=pending_text, tool_results=pending_results or None)
         except Exception as e:  # noqa: BLE001  any API failure ends this case only; the sweep continues
+            u = getattr(e, "usage", None)
+            if u is not None:   # the request ran (e.g. window full): log it like any other call (rule 7.3)
+                res.usage += u
+                c = cost_log.record(spec=spec, usage=u, run_id=run_id, case_id=case_id, role=role, request_id=None,
+                                    latency_s=getattr(e, "latency_s", 0.0), served_model=getattr(e, "model", None),
+                                    digest=getattr(session, "digest", None))
+                res.cost_usd = None if (c is None or res.cost_usd is None) else round(res.cost_usd + c, 6)
             res.status, res.error = "api_error", f"{type(e).__name__}: {e}"
             break
         res.turns += 1
@@ -89,7 +97,8 @@ def tool_loop(*, session: ModelSession, tools: CaseTools, submit_name: str,
         if turn.model and turn.model not in res.served_models:
             res.served_models.append(turn.model)
         c = cost_log.record(spec=spec, usage=turn.usage, run_id=run_id, case_id=case_id, role=role,
-                            request_id=turn.request_id, latency_s=turn.latency_s, served_model=turn.model)
+                            request_id=turn.request_id, latency_s=turn.latency_s, served_model=turn.model,
+                            digest=getattr(session, "digest", None))
         res.cost_usd = None if (c is None or res.cost_usd is None) else round(res.cost_usd + c, 6)
         pending_text, pending_results = None, []
         if max_cost_usd is not None and (res.cost_usd is None or budget_reached(res.cost_usd, max_cost_usd)):
@@ -111,6 +120,7 @@ def tool_loop(*, session: ModelSession, tools: CaseTools, submit_name: str,
             continue
 
         done = False
+        per_turn = 0
         for call in turn.tool_calls:
             if done:   # anything after an accepted submission in the same turn is ignored
                 break
@@ -133,6 +143,13 @@ def tool_loop(*, session: ModelSession, tools: CaseTools, submit_name: str,
                 if res.tool_calls_used >= caps.max_tool_calls:
                     pending_results.append(ToolResult(call.id, budget_text, True))
                     continue
+                if per_turn >= config.MAX_TOOL_CALLS_PER_TURN:   # #49: qwen3-8b made 25 calls in 2-3 turns
+                    res.tool_calls_not_run += 1
+                    pending_results.append(ToolResult(call.id, (
+                        f"Not run: at most {config.MAX_TOOL_CALLS_PER_TURN} tool calls per turn. Look at the results "
+                        "you have, then call the tools you still need in your next turn."), True))
+                    continue
+                per_turn += 1
                 res.tool_calls_used += 1
                 text, is_err = tools.call(call.name, call.input)
                 pending_results.append(ToolResult(call.id, text, is_err))
@@ -152,6 +169,28 @@ SUBMIT_DIAGNOSIS_SPEC = {
 }
 
 
+def run_seed(*parts: Any) -> int | None:
+    """Seed for one run (rule 7.6): sha256 of the base seed and the run's identity, first 31 bits, so each run is
+    reproducible and repeats differ (configs/agent.toml [ollama] seed). None if no base seed is configured."""
+    import hashlib
+    base = config.OLLAMA.get("seed")
+    if base is None:
+        return None
+    key = ":".join(str(p) for p in (base, *parts))
+    return int(hashlib.sha256(key.encode()).hexdigest()[:8], 16) & 0x7FFFFFFF
+
+
+def apply_run_seed(session: Any, spec: ModelSpec, *parts: Any) -> int | None:
+    """Put the run's derived seed into an Ollama session's request options; returns it (None for API models)."""
+    opts = getattr(session, "options", None)
+    if spec.provider != "ollama" or not isinstance(opts, dict):
+        return None
+    seed = run_seed(*parts)
+    if seed is not None:
+        opts["seed"] = seed
+    return seed
+
+
 def ollama_block(session: Any, spec: ModelSpec) -> dict | None:
     """Local-model facts for a run record (rule 7.6: model versions recorded). num_ctx is what was
     actually requested, digest the exact weights served, prompt_tokens [prompt_eval_count (the
@@ -161,13 +200,20 @@ def ollama_block(session: Any, spec: ModelSpec) -> dict | None:
     return {"num_ctx": getattr(session, "options", {}).get("num_ctx", spec.num_ctx or config.OLLAMA.get("num_ctx")),
             "think": config.OLLAMA.get("think"), "digest": getattr(session, "digest", None),
             "prompt_tokens": getattr(session, "prompt_tokens", None),
-            "peak_prompt_tokens": getattr(session, "peak_prompt_tokens", None)}
+            "peak_prompt_tokens": getattr(session, "peak_prompt_tokens", None),
+            # decoding actually sent, where the temperature came from, and the server that ran it
+            "seed": getattr(session, "options", {}).get("seed"),
+            "seed_base": config.OLLAMA.get("seed"),
+            "temperature": getattr(session, "options", {}).get("temperature"),
+            "temperature_source": getattr(session, "temperature_source", None),
+            "server_version": getattr(session, "server_version", None)}
 
 
 def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None = None,
               cost_log: CostLog | None = None, session_factory: SessionFactory = open_session,
               caps: Caps | None = None, attempt: int = 1, feedback: str | None = None,
-              previous_diagnosis: dict | None = None, max_cost_usd: float | None = None) -> dict:
+              previous_diagnosis: dict | None = None, max_cost_usd: float | None = None,
+              repeat: int = 1) -> dict:
     """Run the agent on one case. Returns a JSON-serialisable run record (never raises for
     model or API problems; those become the record's `status`)."""
     assert_dev_cases([case_id])
@@ -180,6 +226,7 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
     services = list(alert.get("case", {}).get("services") or [])
 
     session = session_factory(spec, prompts.AGENT_SYSTEM, TOOL_SPECS + [SUBMIT_DIAGNOSIS_SPEC], caps.max_tokens)
+    apply_run_seed(session, spec, "agent", case_id, repeat, attempt)
     res = tool_loop(
         session=session, tools=tools, submit_name="submit_diagnosis",
         validate=lambda d: validate_diagnosis(d, case_id=case_id, known_services=services or None,
@@ -211,7 +258,8 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
         "rejected_submission": res.submission if res.status == "invalid_submission" else None,
         "validation_errors": res.validation_errors, "refusal_category": res.refusal_category,
         "error": res.error,
-        "turns": res.turns, "tool_calls_used": res.tool_calls_used, "submit_attempts": res.submit_attempts,
+        "turns": res.turns, "tool_calls_used": res.tool_calls_used, "tool_calls_not_run": res.tool_calls_not_run,
+        "submit_attempts": res.submit_attempts,
         "caps": caps.__dict__, "usage": res.usage.as_dict(), "cost_usd": res.cost_usd,
         "latency_s": res.latency_s,
         "tool_calls": [c.__dict__ for c in tools.calls],
