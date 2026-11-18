@@ -262,6 +262,12 @@ max_points_max = 1000
 # context with query_metrics results of ~290 points each (#23; Pavani's proposal, Adhi's OK
 # 2026-11-12). The model can still ask for up to max_points_max. Freeze at M2.
 max_points_default = 60
+# Significant digits for metric values in the compact query_metrics text the model sees
+# (tools.backend.render_tool_result; the stored result and every evidence ID are unchanged).
+# Pavani's proposal on #47, 2026-11-17: measured on 12 dev cases (1,229 varying series), 6 digits hide
+# 0.49% of real point-to-point changes and flatten no series; 4 digits hide 5.2% and flatten 5.
+# Freeze at M2.
+compact_value_digits = 6
 logs_limit_max = 200
 max_hops_max = 10
 
