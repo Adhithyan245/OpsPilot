@@ -133,10 +133,12 @@ def compact_query_metrics(result: dict, digits: int) -> dict | None:
     shared = len(windows) == 1 and rows
     baseline = [{k: (_utc_z(v) if k.startswith("window_") else _round_sig(v, digits)) for k, v in r.items()
                  if not (shared and k in ("window_start", "window_end"))} for r in rows]
-    out: dict = {}
+    # First line the model reads: what each point's columns are (Adhi, #47). Metric names are kept
+    # exactly as stored, because the prompt tells models to copy them.
+    out: dict = {"point_columns": POINT_COLUMNS}
     if one_date:
         out["date_utc"] = one_date            # every point's ts is this date + its HH:MM:SS, in UTC
-    out.update({"point_columns": POINT_COLUMNS, "series": list(series.values())})
+    out["series"] = list(series.values())
     if shared:
         start, end = next(iter(windows))
         out["baseline_window"] = [_utc_z(start), _utc_z(end)]
