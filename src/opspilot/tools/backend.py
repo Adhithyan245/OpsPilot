@@ -113,10 +113,10 @@ def compact_query_metrics(result: dict, digits: int) -> dict | None:
     once), each point as [ts, value, evidence_id] with the FULL evidence ID, values at `digits`
     significant digits, and the baseline window written once when every baseline row shares it.
     The stored result is not changed; every evidence ID appears exactly as in the plain result, in the
-    same order. Returns None when a point carries any field beyond the five known ones, so the caller
-    falls back to the plain form and nothing is ever dropped."""
+    same order. Returns None unless every point has exactly the five known fields (an extra field or
+    a missing one), so the caller falls back to the plain form and nothing is ever dropped or guessed."""
     points = result.get("points") or []
-    if any(set(p) - _POINT_KEYS for p in points):
+    if any(set(p) != _POINT_KEYS for p in points):
         return None
     # One UTC date for every point -> write it once and give each point HH:MM:SS (still exact). A result
     # that spans midnight keeps full timestamps, so a time is never ambiguous.

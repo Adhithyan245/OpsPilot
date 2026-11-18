@@ -908,3 +908,34 @@ def test_agent_rejects_a_v100_submission_and_records_v110(tmp_path):
     assert rec["submit_attempts"] == 2
     sent_back = holder["s"].sent[1]["tool_results"][0].content
     assert "schema_version must be '1.1.0'" in sent_back
+
+
+# ---------------------------------------------------------------- compact query_metrics text (#52, interface 1.1.0)
+class BigMetricsBackend(FakeBackend):
+    """A query_metrics result over the 24k cap as plain JSON but well under it in the compact form."""
+    def query_metrics(self, case_id, service, metric=None, start=None, end=None, max_points=300):
+        pts = [{"evidence_id": f"{case_id}/M/{100000 + i}", "ts": f"2024-01-23T04:{i // 60:02d}:{i % 60:02d}+00:00",
+                "entity": service, "metric": "container-cpu-usage-seconds-total", "value": 0.123456789 + i}
+               for i in range(300)]
+        return {"points": pts, "baseline": [{"evidence_id": f"{case_id}/B/2", "mean": 1.0}], "n_series": 1}
+
+
+def test_size_cap_measures_the_compact_text_the_model_sees():
+    """Rohit on #52: the 24k cap must check the rendered text, or %cpu%/%latency% stay refused."""
+    from opspilot.tools.backend import evidence_ids
+    from opspilot.tools.interface import INTERFACE_VERSION
+    assert INTERFACE_VERSION == "1.1.0" and config.AGENT_VERSION == "0.7.0"
+    b = BigMetricsBackend()
+    plain = json.dumps(b.query_metrics(CID, "cartservice"), default=str, ensure_ascii=False)
+    assert len(plain) > config.TOOL_LIMITS["max_result_chars"]          # refused under interface 1.0.0
+    t = CaseTools(b, CID)
+    text, is_err = t.call("query_metrics", {"service": "cartservice", "metric": "%cpu%"})
+    assert not is_err and len(text) <= config.TOOL_LIMITS["max_result_chars"]
+    shown = json.loads(text)
+    assert shown["point_columns"] == ["ts", "value", "evidence_id"] and shown["date_utc"] == "2024-01-23"
+    assert t.calls[-1].evidence_ids == evidence_ids(b.query_metrics(CID, "cartservice"))   # IDs unchanged
+
+
+def test_prompt_explains_compact_times():
+    from opspilot.agent import prompts
+    assert '"date_utc"' in prompts.AGENT_SYSTEM and "2024-01-23T04:37:16Z" in prompts.AGENT_SYSTEM
