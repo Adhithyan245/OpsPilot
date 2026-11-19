@@ -405,8 +405,12 @@ def test_latency_table_reports_time_per_model(tmp_path):
     assert (a["runs"], a["total_s"], a["median_s"], a["max_s"]) == (2, 400.0, 200.0, 300.0)   # repeat 2 left out
     assert a["seconds_per_submitted"] == 400.0 and a["status_counts"] == {"submitted": 1, "invalid_submission": 1}
     assert t["judge"]["gpt-oss-20b"]["runs"] == 1 and "D9 (e)" in t["note"]
-    # D9 (e): 400 s over N = 4 cases (two with no saved run count as 0 s), with the counts beside it
-    assert (a["d9_seconds_per_case"], a["cases_without_saved_run"], a["saved_runs_not_submitted"]) == (100.0, 2, 1)
+    # D9 (e), corrected on #48: two of N = 4 cases have no saved run -> not computable (never 0 s), counts beside it
+    assert (a["d9_seconds_per_case"], a["cases_without_saved_run"], a["saved_runs_not_submitted"]) == (None, 2, 1)
+    assert "not computable" in t["note"]
+    (tmp_path / "manifest.json").write_text('{"n_cases": 2}', encoding="utf-8")   # every case has a saved run
+    b = latency_table(tmp_path)["agent"]["qwen3-8b"]
+    assert (b["d9_seconds_per_case"], b["cases_without_saved_run"]) == (200.0, 0)        # 400 s over N = 2
 
 
 def test_guard_test_command_trips_the_guards(tmp_path):

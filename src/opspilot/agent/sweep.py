@@ -193,8 +193,10 @@ def latency_table(sweep_dir: Path, repeat: int = 1) -> dict:
     """Wall-clock time per saved run, per model_key (agent runs) and per judge model (judge runs).
 
     Cost and latency analysis for RQ3 (Adhi, TEAM_PLAN). Under D8 every roster model costs $0, so
-    D9 (e) makes G1d's tie-break **time per case = the sum of the saved repeat-1 agent `latency_s` / N**
-    (a case with no saved run adds 0), and D9 (f) uses time per accepted diagnosis for RQ3. The Gate 1
+    D9 (e) (as corrected on #48, 2026-11-19) makes G1d's tie-break **time per case = the sum of
+    `latency_s` over all N saved repeat-1 agent runs, whatever their status, divided by N**. A missing
+    repeat-1 run is neither 0 nor dropped: the time is "not computable" until that run is rerun (the
+    Gate 1 report treats such a sweep as not valid). D9 (f) uses time per accepted diagnosis for RQ3. The Gate 1
     report computes the official figure; this is the cross-check D9 names. N is the sweep's case
     count from manifest.json (`n_cases`). Next to it, as suggested on #48, it shows the cases with no
     saved run and the saved runs that did not submit, so a model that is "fast" because it fails is
@@ -238,15 +240,19 @@ def latency_table(sweep_dir: Path, repeat: int = 1) -> dict:
             # runs that did not submit still counts, as cost would)
             "seconds_per_submitted": round(sum(a["times"]) / len(a["submitted_times"]), 3)
             if a["submitted_times"] else None,
-            # D9 (e): total / N, a case with no saved run counting as 0 s; with what could flatter it (#48)
-            "d9_seconds_per_case": round(sum(a["times"]) / n_cases, 3) if n_cases else None,
+            # D9 (e), corrected on #48: total / N over all N saved repeat-1 runs; None ("not computable")
+            # while any case has no saved run, never 0 for it. The counts stay beside it.
+            "d9_seconds_per_case": (round(sum(a["times"]) / n_cases, 3)
+                                    if n_cases and len(a["times"]) == n_cases else None),
             "cases_without_saved_run": (n_cases - len(a["times"])) if n_cases else None,
             "saved_runs_not_submitted": len(a["times"]) - len(a["submitted_times"])}
     for k, t in sorted(judge.items()):
         out["judge"][k] = stats(t)
     out["note"] = ("Wall-clock seconds from saved run records (latency_s). d9_seconds_per_case is D9 (e)'s "
-                   "G1d tie-break (total / N); the Gate 1 report's figure is the official one. Comparable across "
-                   "models only on the same machine, one model at a time, under the same load (D9).")
+                   "G1d tie-break (total over all N saved repeat-1 runs / N); it is None, not computable, while "
+                   "cases_without_saved_run > 0, until those runs are rerun. The Gate 1 report's figure is the "
+                   "official one. Comparable across models only on the same machine, one model at a time, under "
+                   "the same load (D9).")
     return out
 
 
