@@ -76,8 +76,9 @@ wrong, what the design does about it, and what remains. Threats that are limitat
   digest and context size, and stops a run instead of continuing on a cut prompt (agent guards, versions 0.4.x).
 - Models served by Ollama on one machine; digest pins are in `configs/agent.toml`, and the Ollama version is taken from
   the run operator's notes.
-- **Decoding.** With agent 0.7.0 (#47) each run sends a fixed seed and the model's own temperature, both recorded in
-  the run record's `ollama` block (`seed`, `seed_base`, `temperature`, `temperature_source`). The seed is derived per
+- **Decoding.** Fixed decoding was introduced in agent 0.7.0 (#47), and the rerun runs on agent 0.7.1 (#53); the exact
+  version is recorded in the rerun's manifest. Each run sends a fixed seed and the model's own temperature, both
+  recorded in the run record's `ollama` block (`seed`, `seed_base`, `temperature`, `temperature_source`). The seed is derived per
   run from the base seed in `configs/agent.toml` and the run's identity, so repeats of a case differ. The temperature
   is each model's own published default, not a team-chosen value, so sampling is still random; run-to-run variation is
   measured on the repeated subset (rule 7.6), and results are read with it in mind (same caveat as section 9.4,

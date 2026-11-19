@@ -114,8 +114,9 @@ Behaviour choices that D5 explicitly leaves **open** and that could affect resul
    access, and the payload families are the ones in section 7.
 10. **Local-model reproducibility.** Models are run through Ollama on one machine with per-model context sizes
     (`num_ctx`) and pinned weight digests; results hold for those settings and that Ollama version (from the run
-    operator's notes), not for other quantisations or servers. **Decoding:** with agent 0.7.0 (#47) each run sends a
-    fixed seed and the model's own temperature, and both are recorded in the run record's `ollama` block. The seed is
+    operator's notes), not for other quantisations or servers. **Decoding:** fixed decoding was introduced in agent
+    0.7.0 (#47), and the rerun runs on agent 0.7.1 (#53); the exact version is recorded in the rerun's manifest. Each run
+    sends a fixed seed and the model's own temperature, and both are recorded in the run record's `ollama` block. The seed is
     derived per run from the base seed `[ollama] seed = 20261117` in `configs/agent.toml` and the run's identity
     (role, case, repeat, attempt), so every run is reproducible from its record while repeats of a case get different
     seeds. The temperature is not set by the team: it is each model's own published default (read from Ollama's
