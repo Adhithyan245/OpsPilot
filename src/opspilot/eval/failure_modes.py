@@ -68,7 +68,7 @@ MANUAL_COLS = ("primary_mode", "secondary_modes", "ambiguous", "alt_mode", "coda
 SHEET_COLS = KEY_COLS + GROUP_COLS + ("wrongness_level",) + MANUAL_COLS
 AUTO_COLS = ("auto_confidence", "auto_tool_calls_n", "auto_unseen_n", "auto_non_service") + tuple(
     f"auto_{c}_status" for c in CHECK_IDS) + (
-    "auto_missing_negative_n", "auto_missing_negative_other_n", "auto_missing_gap_n")
+    "auto_missing_negative_n", "auto_missing_negative_other_n", "auto_missing_gap_n", "auto_m6_candidate")
 SECOND_COLS = ("primary_mode_2", "coder_2")
 VERSION_COLS = ("codebook_version", "verifier_config_sha256", "store_schema_version")
 FINAL_COLS = SHEET_COLS + SECOND_COLS + AUTO_COLS + VERSION_COLS
@@ -82,6 +82,29 @@ def classify_missing(item: str) -> str:
     if NEGATIVE_MARK not in item:
         return "gap"
     return "negative" if item.lstrip().startswith(ROOT_CAUSE_SIDE) else "negative_other"
+
+
+QUIET_FAMILIES = "quiet families "         # check 7's single item for its quiet families (check7.py, negative())
+ONE_SUPPORTING = ", besides the onset in ["  # check 7 writes this only when some family supports
+
+
+def m2_evidence_present(row: dict) -> bool | None:
+    """M2 (cause not anomalous) evidence is present or absent, never a count: check 2's and check 7's items
+    can repeat the same quiet metric (metrics.md section 12.5). None when there was no verdict record."""
+    n = row.get("auto_missing_negative_n", "")
+    return None if n == "" else int(n) > 0
+
+
+def m6_candidate(check7_status: str | None, missing_evidence: Iterable) -> bool | None:
+    """M6 (single source only) evidence from check 7, read together with its status. Only a check 7 abstain
+    whose one "quiet families [...] for X ... besides the onset in [...]" item is present is a candidate: it
+    means one family supports and at least one other is quiet. A pass with a quiet family (two or more
+    families support) is not, nor is an abstain with no support (the item has no "besides"), nor a fail.
+    None when there is no check 7 status."""
+    if not check7_status:
+        return None
+    items = [i for i in missing_evidence if isinstance(i, str) and i.lstrip().startswith(QUIET_FAMILIES)]
+    return check7_status == "abstain" and len(items) == 1 and ONE_SUPPORTING in items[0]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -295,6 +318,8 @@ def auto_values(run: EligibleRun, run_rec: dict, verdict_rec: dict | None) -> di
     for col, kind in (("auto_missing_negative_n", "negative"), ("auto_missing_negative_other_n", "negative_other"),
                       ("auto_missing_gap_n", "gap")):
         row[col] = str(kinds.count(kind)) if verdict_rec is not None else ""
+    m6 = m6_candidate(statuses.get("check7"), items)
+    row["auto_m6_candidate"] = "" if m6 is None else ("1" if m6 else "0")
     return row
 
 

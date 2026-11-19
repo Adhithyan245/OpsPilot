@@ -56,6 +56,15 @@ onto a check.
   says nothing about whether the blamed service was anomalous, so it is counted apart and is neither `M2` evidence
   nor a data gap. Items naming absent evidence are data gaps and are not evidence for `M2`. Count items from the
   record's top-level union, once each, never by summing the per-check lists.
+- **M2 evidence is present or absent, not a count.** Check 2's and check 7's items can repeat the same quiet
+  metric, so `auto_missing_negative_n` is read as `> 0` (`m2_evidence_present`), never as "how many".
+- **Which checks write an M2 item.** Checks 2 and 7 write a root-cause-side item only on a `fail`. Check 3's can
+  come from an `abstain` too: its own root-cause signals are quiet and nothing is missing on that side (the
+  other side may be the gap that makes it abstain). Such an abstain still carries M2 evidence.
+- **M6 candidate (`auto_m6_candidate`, hidden while coding).** Check 7 writes one `quiet families [...] for X`
+  item for all its quiet families. Read it together with check 7's status: only an **abstain** with one
+  supporting family (the item says `besides the onset in [...]`) is a candidate. A `pass` with a quiet family
+  (two or more families support) is not, and neither is an abstain with no supporting family or a `fail`.
 - **Missing `signal` (pre-v1.1.0 runs only).** Diagnosis schema v1.1.0 (issue #23; on dev) requires a non-empty
   `signal` on anomaly claims, and the agent submits it, so checks 2–3 no longer abstain for a missing signal on new
   runs. A run made before v1.1.0 (schema 1.0.0 is still accepted) can have an anomaly claim with no `signal`, and
@@ -152,7 +161,7 @@ Existing sheets are never overwritten by `sheet` or `second-sheet`.
 | Wrongness | `wrongness_level` = `service` or `strict_only` |
 | Manual | `primary_mode`, `secondary_modes` (`;`-separated, ≤ 2), `ambiguous` (0/1), `alt_mode`, `codable` (0/1), `coder`, `coded_at`, `evidence_note`, `final_mode` |
 | Second coder | `primary_mode_2`, `coder_2` (blank if not second-coded) |
-| Auto (records only) | `auto_confidence`, `auto_tool_calls_n`, `auto_unseen_n`, `auto_non_service`, `auto_check{1,2,3,4,5,7}_status` (blank if no verdict record lists it), `auto_missing_negative_n` (root-cause side), `auto_missing_negative_other_n` (symptom side or no side), `auto_missing_gap_n` |
+| Auto (records only) | `auto_confidence`, `auto_tool_calls_n`, `auto_unseen_n`, `auto_non_service`, `auto_check{1,2,3,4,5,7}_status` (blank if no verdict record lists it), `auto_missing_negative_n` (root-cause side), `auto_missing_negative_other_n` (symptom side or no side), `auto_missing_gap_n`, `auto_m6_candidate` (`1`/`0`; blank if no verdict record or no check 7 status) |
 | Versions | `codebook_version`, `verifier_config_sha256`, `store_schema_version` |
 
 Rules the script enforces on a saved row: `primary_mode` is one of the eight values (or empty with `codable = 0` and an
