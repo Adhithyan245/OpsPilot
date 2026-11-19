@@ -5,6 +5,43 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D11: Sweep 7812a7 is set aside; the whole Stage 1 sweep is rerun on agent 0.7.1
+
+- **Date:** 2026-11-19
+- **Proposed by:** Rohit (#49) and Adhi (#49 reply). Recorded by Adhi. Decided by the team on this PR.
+- **What happened:** the first Stage 1 sweep, `sweep-20261117T013013Z-7812a7` (dev `5f217c9`, agent
+  0.4.4, Ollama 0.40.11), ended with 54 submitted, 14 invalid_submission, 109 api_error and 3 max_tokens out
+  of 180 runs (Rohit's diagnosis, #49). Most api_errors were **setup failures, not model behaviour**:
+  - the context guard misfired on 35 gpt-oss runs (the template hides earlier thinking, so a shrinking prompt
+    was read as a cut) and missed 8 real qwen cuts;
+  - single tool results of 17–25k tokens overflowed qwen's 32k window;
+  - qwen3-8b made 25-call bursts and 16k-token runaway replies.
+  On top of that, the sweep sent no seed and no temperature (default sampling), against rule 7.6.
+- **Decision:**
+  1. **`7812a7` is not used** for any metric, Gate 1 rule, failure-mode coding or Stage E figure. It is kept
+     (on Rohit's Mac, with its Ollama log) as the evidence for #49, and the report says it was set aside and why.
+  2. **The whole sweep is rerun:** every case in `splits/dev_sweep60.csv`, all three roster models, the same
+     repeats. It is not a rerun of selected or failed runs, so nothing is picked by outcome (rule 0.6).
+  3. The rerun uses the merged fixes and nothing else changes for it:
+     - #47: a pre-send context guard instead of the shrink check, `max_result_chars` 24,000 for every model,
+       at most 5 tool calls per turn, a cut-off reply ends as `max_tokens`, and a fixed per-run seed plus each
+       model's own temperature, both recorded;
+     - #52: the compact query_metrics text (interface 1.1.0; stored results and evidence IDs unchanged);
+     - #53: per-model guard rates measured on that text (gpt-oss 1.8, qwen 1.2).
+     The rerun starts from the dev commit that contains #53 (agent **0.7.1**, `e4d38b7` or later with the same
+     `agent_version`), in a **new** sweep folder, and stays on one commit until it finishes. The sweep refuses
+     a changed `agent_version` on resume.
+  4. As for every sweep, the Ollama server log is kept and scanned for cuts ("truncating input messages which
+     exceed context length"). Any run it flags is a setup failure, reported, and decided on together, not
+     silently redone.
+- **Why:** the 7812a7 failures came from our setup, so its results would measure our bugs, not the models.
+  Rerunning every case rather than only the failed ones keeps the sample the same and avoids choosing runs by
+  their outcome.
+- **What changes:** nothing in the Gate 1 rules, the thresholds or the case list. Gate 1 moves back by the
+  rerun's time (about 10 hours of running, #49).
+
+---
+
 ## D10: Branch protection on dev: every change by PR with one approval (replaces D4)
 
 - **Date:** 2026-11-17
