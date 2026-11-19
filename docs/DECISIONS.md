@@ -8,20 +8,46 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 ## D11: Sweep 7812a7 is set aside; the whole Stage 1 sweep is rerun on agent 0.7.1
 
 - **Date:** 2026-11-19
-- **Proposed by:** Rohit (#49) and Adhi (#49 reply). Recorded by Adhi. Decided by the team on this PR.
-- **What happened:** the first Stage 1 sweep, `sweep-20261117T013013Z-7812a7` (dev `5f217c9`, agent
-  0.4.4, Ollama 0.40.11), ended with 54 submitted, 14 invalid_submission, 109 api_error and 3 max_tokens out
-  of 180 runs (Rohit's diagnosis, #49). Most api_errors were **setup failures, not model behaviour**:
-  - the context guard misfired on 35 gpt-oss runs (the template hides earlier thinking, so a shrinking prompt
-    was read as a cut) and missed 8 real qwen cuts;
-  - single tool results of 17–25k tokens overflowed qwen's 32k window;
-  - qwen3-8b made 25-call bursts and 16k-token runaway replies.
-  On top of that, the sweep sent no seed and no temperature (default sampling), against rule 7.6.
+- **Proposed by:** Rohit (#49) and Adhi (#49 reply). Recorded by Adhi, with Rohit's and Sonika's answers on
+  the team chat (2026-11-19). Decided by the team on this PR.
+- **Coverage of the set-aside sweep:** `sweep-20261117T013013Z-7812a7`: all 60 cases in
+  `splits/dev_sweep60.csv` (including the 7 reserved ones, which stay in the sweep per the runbook, 0239be3) x
+  gpt-oss-20b, qwen3-14b and qwen3-8b, one repeat: 180 runs, agent 0.4.4 at dev `5f217c9`, Ollama 0.40.11,
+  run 2026-11-17 01:30 to 19:41 UTC on Rohit's Mac.
+- **Why it is set aside (setup, not the models; Rohit's diagnosis, #49):** 54 submitted, 14 invalid_submission,
+  109 api_error, 3 max_tokens. The api_errors:
+  - 35 gpt-oss runs: the context guard misfired. The gpt-oss template drops earlier thinking after the nudge,
+    so the prompt shrank and the guard read that as a cut. Ollama logged no truncation in any of them.
+  - 35 qwen runs (27 qwen3-14b, 8 qwen3-8b): real cuts, because single tool results of 17–25k tokens did not
+    fit the windows.
+  - 36 runs filled the window: 21 hit the 16k output cap, and 17 qwen3-8b runs made 25-tool-call bursts.
+  - 3 Ollama HTTP 500s.
+  Also, 8 qwen3-8b runs *submitted* on a prompt Ollama had cut, which the guard missed, so some "submitted"
+  runs were not valid either.
+  **Decoding (confirmed by Adhi from the code):** up to agent 0.4.4, `OllamaSession` sent only `num_predict`
+  and `num_ctx`. No seed and no temperature were sent or recorded, so every run used the server's default
+  sampling (rule 7.6). #47 fixed that.
+- **Who looked at results before the decision:** nobody looked at the set-aside sweep's accuracy or verdicts.
+  - **Rohit** read only run statuses, error messages, token counts and the Ollama log. He did not read labels,
+    judge any diagnosis or run the verifier on it.
+  - **Adhi** did not look at accuracy or verdicts. The sweep's records stayed on Rohit's Mac; he saw only
+    #49's statuses, errors and timings and the per-model guard figures posted later.
+  - **Sonika and Pavani** did not; the outputs were held from them until the decision.
+  The decision came from the setup failures alone.
+- **Kept, not deleted** (on Rohit's Mac, git-ignored, not in the repo), with SHA-256 hashes taken 2026-11-19:
+  - sweep folder `data/runs/sweep-20261117T013013Z-7812a7`:
+    `104df42caf0817c31f47086a1cb6006ae162197fdf69b6d18d833cf17e2f6de0` (SHA-256 of every file's hash, sorted
+    by path: `find sweep-20261117T013013Z-7812a7 -type f -print0 | sort -z | xargs -0 shasum -a 256 |
+    shasum -a 256`, run from `data/runs`);
+  - Ollama server log `~/dev/ollama-sweep-20261116.log`:
+    `b9b4fff31ed414c834fb018c79fa40ac92dc1105bf75f196174e3c9d9a6ca41d`;
+  - the sweep's console output `~/dev/sweep-run.log`:
+    `b1cfc76f72de6a8171ce085cabe8b9b253291c9f061cc73e7c54229a096b9161`.
 - **Decision:**
-  1. **`7812a7` is not used** for any metric, Gate 1 rule, failure-mode coding or Stage E figure. It is kept
-     (on Rohit's Mac, with its Ollama log) as the evidence for #49, and the report says it was set aside and why.
-  2. **The whole sweep is rerun:** every case in `splits/dev_sweep60.csv`, all three roster models, the same
-     repeats. It is not a rerun of selected or failed runs, so nothing is picked by outcome (rule 0.6).
+  1. **`7812a7` is not used** for any metric, Gate 1 rule, failure-mode coding or Stage E figure. It is kept as
+     the evidence for #49, and the report says it was set aside and why.
+  2. **The whole sweep is rerun:** every case in `splits/dev_sweep60.csv`, all three roster models, one repeat,
+     as before. It is not a rerun of selected or failed runs, so nothing is picked by outcome (rule 0.6).
   3. The rerun uses the merged fixes and nothing else changes for it:
      - #47: a pre-send context guard instead of the shrink check, `max_result_chars` 24,000 for every model,
        at most 5 tool calls per turn, a cut-off reply ends as `max_tokens`, and a fixed per-run seed plus each
