@@ -157,6 +157,19 @@ def test_a_failed_validity_check_is_stated_everywhere_and_the_rest_still_compute
     assert "NOT VALID FOR DECISIONS" in (out / "gate1_decision_record.draft.md").read_text()
 
 
+def test_a_missing_repeat1_run_makes_the_report_not_valid_and_time_per_case_not_computable(env):
+    """D9 (e), settled at Pavani's question (2026-11-18): not 0, not dropped; the sweep must be rerun first."""
+    gone = sorted(p for p in (env.sw.sweep / "m2").glob("*.json"))[0]
+    gone.unlink()
+    for j in (env.sw.sweep / "judge").rglob(f"*-{gone.stem}-m2-*.json"):     # judge records of the removed run
+        j.unlink()
+    code, out = env.go()
+    rep = env.report(out)
+    assert code == 1 and rep["valid_for_decisions"] is False
+    m2 = next(m for m in rep["metrics"]["models"] if m["model_key"] == "m2")
+    assert m2["cost"]["time_per_case"]["point"] is None
+
+
 # ---------------------------------------------------------------- G1a with the pilot, and "persists"
 
 def pilot_files(env, both_agree: bool, name="pilot"):
@@ -426,7 +439,7 @@ def test_an_unfrozen_roster_makes_g1d_and_g1b_not_yet_computable(tmp_path):
     assert g1b["status"] == "not_yet_computable" and any("frozen roster" in m for m in g1b["missing"])
     assert rep["main_study_models"] == {"top": None, "second": None, "status": "not_yet_computable"}
     md = (out / "gate1_report.md").read_text()
-    assert "### G1d: Main-study models (top model + cheapest model within delta): **not_yet_computable**" in md
+    assert "### G1d: Main-study models (top model + fastest model within delta): **not_yet_computable**" in md
     assert "### G1b: Wrong-but-confident rate of the best model: **not_yet_computable**" in md
 
 
