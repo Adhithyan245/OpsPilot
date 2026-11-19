@@ -206,7 +206,8 @@ def ollama_block(session: Any, spec: ModelSpec) -> dict | None:
             "seed_base": config.OLLAMA.get("seed"),
             "temperature": getattr(session, "options", {}).get("temperature"),
             "temperature_source": getattr(session, "temperature_source", None),
-            "server_version": getattr(session, "server_version", None)}
+            "server_version": getattr(session, "server_version", None),
+            "guard_chars_per_token": getattr(session, "guard_chars_per_token", None)}
 
 
 def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None = None,
