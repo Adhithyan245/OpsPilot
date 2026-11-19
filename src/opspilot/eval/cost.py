@@ -243,15 +243,15 @@ class ArmCost:
     judge_model_key: str | None
     n: int
     n_accepted: int | None                  # |A|; None for arms with no verdict (rankers, chance)
-    n_without_record: int                   # cases with no saved run: nothing recorded, counted as 0
-    total_cost: float
-    cost_per_case: float
+    n_without_record: int                   # cases with no saved run; if > 0 the cost and latency figures are None
+    total_cost: float | None                # None = not computable (a case has no saved run): not 0, not dropped
+    cost_per_case: float | None
     cost_per_accepted: float | None         # None if |A| = 0 or the arm has no verdict
     total_latency_s: float | None           # None where latency is not recorded
     latency_per_case: float | None
     latency_per_accepted: float | None
     latency_note: str | None
-    case_costs: tuple[float, ...]           # per case, in the order of the case list (for a bootstrap)
+    case_costs: tuple[float, ...] | None    # None when not computable; per case, in the order of the case list (for a bootstrap)
     case_latencies: tuple[float, ...] | None
     case_accepted: tuple[bool, ...] | None  # per case: the arm accepted it (None for rankers and chance)
 
@@ -304,10 +304,19 @@ def arm_costs(table: RunTable, case_ids: Iterable[str], runs: list[AgentRun],
             for row in rows:
                 flags[pos[row.case_id]] = row.decision == "accept"
             acc_vec = tuple(flags)
-        tc = math.fsum(cost)
-        tl = None if lat is None else math.fsum(lat)
         note = (VERIFIER_LATENCY_NOTE if arm in VERIFIER_ARMS else
                 "not recorded in the ranker schema [TBD: Rohit] (metrics.md §12.4)" if lat is None else None)
+        if without:
+            # D9 (e) applied to the per-arm figures (metrics.md §12.4): a missing case is neither counted as 0 (a
+            # model that crashes would look cheaper and faster) nor dropped (the hard cases would be hidden).
+            # The figure is not computable until the run table is complete.
+            note = (f"not computable: {without} case(s) have no saved run; rerun the sweep first (D9 (e))"
+                    + (f". {note}" if note else ""))
+            out.append(ArmCost(arm, model_key, variant, jkey, n, accepted, without, None, None, None,
+                               None, None, None, note, None, None, acc_vec))
+            continue
+        tc = math.fsum(cost)
+        tl = None if lat is None else math.fsum(lat)
         out.append(ArmCost(
             arm, model_key, variant, jkey, n, accepted, without, tc, tc / n,
             tc / accepted if accepted else None,

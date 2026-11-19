@@ -15,11 +15,13 @@ CASES = ["c1", "c2", "c3", "c4", "c5"]
 VALID = {c: frozenset("abc") for c in CASES}
 
 
-def arms_scenario():
+def arms_scenario(missing=False):
     recs = [agent("c1", cost=.10, latency=10.0),
             agent("c2", cost=.20, latency=20.0),
             agent("c3", status="refusal", cost=.05, latency=5.0),
-            agent("c4", status="turn_limit", cost=.15, latency=15.0)]      # c5: no record at all
+            agent("c4", status="turn_limit", cost=.15, latency=15.0)]
+    if not missing:                                                        # a crashed run that cost and took nothing
+        recs.append(agent("c5", status="api_error", cost=0.0, latency=0.0))   # missing=True: c5 has no record at all
     by = {r.data["case_id"]: r for r in recs}
     runs = ad.parse_agent_runs(recs)
     jrecs = [judge(by["c1"], verdict="accept", cost=.02, latency=2.0),
@@ -35,11 +37,23 @@ def arms_scenario():
 
 def test_agent_alone_cost_and_latency():
     a = arms_scenario()["agent_alone", None]
-    # costs .10 + .20 + .05 + .15 = .50 over N = 5 (c5 has no record: counted 0); latency 10+20+5+15 = 50
-    assert (a.n, a.n_without_record, a.n_accepted) == (5, 1, 2)             # accepted = the 2 submitted runs
+    # costs .10 + .20 + .05 + .15 + 0 = .50 over N = 5; latency 10+20+5+15+0 = 50
+    assert (a.n, a.n_without_record, a.n_accepted) == (5, 0, 2)             # accepted = the 2 submitted runs
     assert a.total_cost == A(.50) and a.cost_per_case == A(.10) and a.cost_per_accepted == A(.25)
     assert a.total_latency_s == A(50) and a.latency_per_case == A(10) and a.latency_per_accepted == A(25)
     assert a.case_costs == A((.10, .20, .05, .15, 0.0)) and a.latency_note is None
+
+
+def test_a_missing_case_makes_the_per_arm_cost_and_latency_not_computable_not_zero_and_not_dropped():
+    # D9 (e) applied to the per-arm figures: c5 has no saved run. Not 0 (50 / 5) and not dropped (50 / 4).
+    arms = arms_scenario(missing=True)
+    for key in (("agent_alone", None), ("llm_judge", "j1"), ("opspilot", None)):
+        a = arms[key]
+        assert a.n_without_record == 1 and "not computable" in a.latency_note
+        assert a.total_cost is None and a.cost_per_case is None and a.cost_per_accepted is None
+        assert a.total_latency_s is None and a.latency_per_case is None and a.latency_per_accepted is None
+        assert a.case_costs is None and a.case_latencies is None
+    assert arms["baro", None].total_cost == 0.0                              # no model call: nothing can be missing
 
 
 def test_judge_arm_adds_the_judge_cost_and_latency():

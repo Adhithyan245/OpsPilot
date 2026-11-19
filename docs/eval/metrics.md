@@ -744,9 +744,10 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
   the harness checks that. When retry records are passed, load the cost log the retry loop wrote to (the
   sweep's own `<sweep>/cost_log.jsonl`), so retry spend sits next to its first pass.
 - Retry-loop analysis (§1) sums all attempts of a case; the primary analysis is attempt 1.
-- **A case with no saved run record** (status `missing`) has nothing recorded: it counts 0 for cost and 0
-  for latency in the per-case figure and in the totals, and is counted in `n_without_record` so the
-  figure is not read as complete. Its spend, if any, is in the cost log and, with no saved record, in
+- **A case with no saved run record** (status `missing`) is neither counted as 0 nor dropped (D9 (e), settled at
+  Pavani's question, 2026-11-18): a model that crashes would look cheaper and faster, and dropping the case would hide
+  the hard cases. The arm's per-case and per-accepted cost and latency are **not computable** until the run table is
+  complete (the sweep is rerun), and the case is counted in `n_without_record`. Its spend, if any, is in the cost log and, with no saved record, in
   the "unsaved" part of the G1d split below.
 - **The G1d spend is split four ways, per model:** *main* (log lines whose `run_id` has a saved record with
   `attempt = 1` and `repeat = 1`, the sweep's runs; this is the figure divided by `N`), *repeats* (lines of

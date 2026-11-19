@@ -376,6 +376,8 @@ def evaluate_costs(costs: Iterable[ArmCost], W: np.ndarray) -> dict[MetricKey, n
     nb = W.sum(axis=1)
     out: dict[MetricKey, np.ndarray] = {}
     for a in costs:
+        if a.case_costs is None:
+            continue                           # not computable (a case has no saved run): no figure, no interval
         if W.shape[1] != len(a.case_costs):
             raise ValueError(f"{a.arm}: {len(a.case_costs)} per-case values for {W.shape[1]} cases")
         acc = None if a.case_accepted is None else W @ np.asarray(a.case_accepted, dtype=float)
