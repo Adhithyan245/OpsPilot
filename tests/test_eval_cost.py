@@ -264,24 +264,32 @@ def logs_for(runs):
     return [line(r.run_id, .01, model=r.model_key, case=r.case_id) for r in runs]
 
 
-def test_time_per_case_is_saved_repeat1_seconds_over_n_and_a_missing_run_counts_as_0():
-    # N = 5 (CASES). m1 has saved runs for c1, c2, c3 only (c4, c5 missing): 10 + 20 + 30 = 60 s over 5 = 12.
+def test_time_per_case_is_saved_repeat1_seconds_over_n_whatever_the_status():
+    # N = 5 (CASES). m1 has a saved repeat-1 run for every case; a crashed run counts its real time.
     recs = [agent("c1", cost=.01, latency=10.0), agent("c2", cost=.01, latency=20.0), agent("c3", cost=.01, latency=30.0),
+            agent("c4", cost=.01, latency=40.0, status="api_error"),          # not submitted: its real time still counts
+            agent("c5", cost=.01, latency=0.0),
             agent("c1", repeat=2, cost=.01, latency=100.0),                   # a repeat: not in the main figure
-            agent("c2", attempt=2, cost=.01, latency=200.0),                  # a retry attempt: not in it either
-            agent("c1", model_key="m2", cost=.01, latency=5.0)]               # m2: one run, 5 s over 5 = 1
+            agent("c2", attempt=2, cost=.01, latency=200.0)]                  # a retry attempt: not in it either
     runs = ad.parse_agent_runs(recs)
-    reports = {r.model_key: r for r in agent_spend(logs_for(runs), runs, CASES)}
-    assert reports["m1"].main_latency_s == A(60.0) and reports["m1"].time_per_case == A(12.0)
-    assert reports["m2"].main_latency_s == A(5.0) and reports["m2"].time_per_case == A(1.0)
-
-
-def test_time_per_case_is_zero_for_a_model_with_no_saved_run_and_none_if_a_latency_is_absent():
-    runs = ad.parse_agent_runs([agent("c1", cost=.01, latency=10.0), agent("c2", cost=.01)])         # c2 has no latency_s
     (rep,) = agent_spend(logs_for(runs), runs, CASES)
-    assert rep.main_latency_s is None and rep.time_per_case is None             # never silently counted as 0
+    assert rep.main_latency_s == A(100.0) and rep.time_per_case == A(20.0)
+
+
+def test_a_missing_repeat1_run_makes_time_per_case_not_computable_not_zero_and_not_dropped():
+    # m1 has saved runs for c1, c2, c3 only (c4, c5 missing): neither 60 / 5 (as 0) nor 60 / 3 (dropped).
+    recs = [agent("c1", cost=.01, latency=10.0), agent("c2", cost=.01, latency=20.0), agent("c3", cost=.01, latency=30.0)]
+    runs = ad.parse_agent_runs(recs)
+    (rep,) = agent_spend(logs_for(runs), runs, CASES)
+    assert rep.main_latency_s is None and rep.time_per_case is None
     (none_saved,) = agent_spend([line("lost-run", .30, case="c5")], [], CASES)   # cost-log line, no saved run
-    assert none_saved.main_latency_s == 0.0 and none_saved.time_per_case == 0.0
+    assert none_saved.main_latency_s is None and none_saved.time_per_case is None
+
+
+def test_time_per_case_is_none_if_a_saved_latency_is_absent():
+    runs = ad.parse_agent_runs([agent(c, cost=.01, latency=10.0) for c in CASES[:-1]] + [agent("c5", cost=.01)])
+    (rep,) = agent_spend(logs_for(runs), runs, CASES)                            # c5 has no latency_s
+    assert rep.main_latency_s is None and rep.time_per_case is None
 
 
 def test_time_is_reported_beside_cost_and_cost_is_unchanged():

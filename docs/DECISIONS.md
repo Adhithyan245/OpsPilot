@@ -22,8 +22,12 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   4. **(d) Task 3.3 (BARO-onset ablation for check 2)** uses the shared onset detector (`onset.py`) as BARO's onset
      source. Rohit.
   5. **(e) G1d's tie-break uses time, not cost.** Every roster model costs $0 (D8), so cost cannot separate models.
-     **Time per case = the sum of the saved repeat-1 agent wall-clock seconds (`latency_s` in the run records,
-     attempt 1) divided by `N`; a case with no saved run counts as 0 seconds.** The Gate 1 report computes it.
+     **Time per case = the sum of the wall-clock seconds (`latency_s` in the run records) over all `N` saved repeat-1
+     agent runs (attempt 1), whatever their status (a run that ended with `api_error`, `max_tokens`, `turn_limit` and
+     so on counts its real time), divided by `N`.** A missing repeat-1 run is neither counted as 0 nor dropped: the Gate 1
+     report already treats a sweep with a missing repeat-1 run as not valid, so it must be rerun first, and time per case
+     is then "not computable". Counting it as 0 would make a model that crashes look faster; dropping it would hide the
+     hard cases. Settled at Pavani's question (2026-11-18). The Gate 1 report computes it.
      `python -m opspilot.agent latency` is a cross-check. The cost figure stays in the report for provenance.
      The tie-breaks of gate1_rules.md §3 tier 3 (points 6 to 8) apply with "lower time per case" in place of "lower
      cost per case".

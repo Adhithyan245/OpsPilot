@@ -78,7 +78,7 @@ def _g1d(models: tuple[ModelMetrics, ...], config: EvalConfig, inputs: SweepInpu
                      "second models are shown as candidates only.")
     ac = {m.model_key: m.ac1.point for m in models}
     # D9 (e): every roster model costs $0 (D8), so the tie-break is time per case (saved repeat-1 agent wall-clock
-    # seconds / N, a missing run counts as 0). Cost per case is still reported, for provenance.
+    # seconds / N; a missing repeat-1 run makes it not computable, never 0). Cost per case is still reported, for provenance.
     cost = {m.model_key: m.cost.time_per_case.point for m in models}
     ins = {"ac1": ac, "time_per_case_s_g1d": cost,
            "cost_per_case_g1d": {m.model_key: m.cost.cost_per_case.point for m in models}, "n_cases": len(inputs.cases)}

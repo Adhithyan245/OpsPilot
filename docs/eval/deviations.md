@@ -70,7 +70,7 @@ Entry IDs follow the team's existing numbering for the item. D-6 is the ID used 
 | Arms affected | G1d's tie-break (top and second main-study model); RQ3's cost-precision comparison |
 | Decided | 2026-11-17, [D9](../DECISIONS.md) (e) and (f): Adhi proposed; Adhi, Rohit, Sonika agreed; Pavani to confirm on the PR |
 | Plan behaviour | G1d picks the cheapest model within `δ` of the top model and breaks ties on cost; RQ3 compares cost against precision. |
-| Deviation | Every roster model costs $0 (D8). **G1d** breaks ties on **time per case** = the sum of saved repeat-1 agent wall-clock seconds (`latency_s`) over `N`, a missing run counting as 0. **RQ3** uses **time per accepted diagnosis** (metrics.md §12.4). The report keeps the cost figures for provenance. |
+| Deviation | Every roster model costs $0 (D8). **G1d** breaks ties on **time per case** = the sum of saved repeat-1 agent wall-clock seconds (`latency_s`) over `N`, whatever the run's status; a missing repeat-1 run makes it "not computable" (the sweep is not valid and must be rerun), not 0. **RQ3** uses **time per accepted diagnosis** (metrics.md §12.4). The report keeps the cost figures for provenance. |
 | Why | Cost cannot separate models at $0. |
 | Condition | Times are comparable only because all roster models run on Rohit's Mac, one at a time, under the same load. A run made otherwise is not covered. |
 | Effect on the answer | RQ3 is answered in seconds on one machine, not in dollars. Wall-clock time depends on the hardware and on Ollama, so the result does not carry to API pricing. The report must say so. |

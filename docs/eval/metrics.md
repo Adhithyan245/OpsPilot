@@ -728,7 +728,8 @@ execution included), `judge_run.cost_usd` and `judge_run.latency_s`, and the cos
 
 - **Time instead of cost (D9 (e), (f), 2026-11-17).** Every roster model costs $0 (D8), so **RQ3 uses time per
   accepted diagnosis** (the latency column and the formula below), and G1d's tie-break uses **time per case = the sum
-  of the saved repeat-1 agent `latency_s` / `N`, a missing run counting as 0** (gate1_rules.md §2). Cost is still
+  of `latency_s` over all `N` saved repeat-1 agent runs, whatever their status, / `N`; with a missing repeat-1 run it
+  is not computable, not 0** (gate1_rules.md §2). Cost is still
   reported, for provenance. Times are comparable only because all roster models run on Rohit's Mac, one at a time,
   under the same load.
 - **Per case** = mean over all `N` cases, non-submitted runs included (their cost was incurred).

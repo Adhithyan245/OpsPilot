@@ -142,12 +142,13 @@ class SpendReport:
     unsaved_entries: int
     retry_usd: float = 0.0          # lines of saved retry-loop attempts (attempt > 1), whatever their repeat
     retry_entries: int = 0
-    main_latency_s: float | None = 0.0   # D9 (e): sum of `latency_s` of the saved attempt-1, repeat-1 runs; a case
-    # with no saved run adds 0. None if a saved main run has no `latency_s` (never counted as 0). Agent role only.
+    main_latency_s: float | None = None  # D9 (e): sum of `latency_s` of the N saved attempt-1, repeat-1 runs, whatever
+    # their status. None ("not computable") if a case has no saved repeat-1 run (not counted as 0, not dropped: the
+    # sweep is not valid and must be rerun) or a saved main run has no `latency_s`. Agent role only.
 
     @property
     def time_per_case(self) -> float | None:
-        """D9 (e), G1d's tie-break: saved repeat-1 agent wall-clock seconds / N (a missing run counts as 0)."""
+        """D9 (e), G1d's tie-break: saved repeat-1 agent wall-clock seconds / N; None (not computable) if a repeat-1 run is missing."""
         return None if self.main_latency_s is None else self.main_latency_s / self.n_cases
 
     @property
@@ -196,15 +197,20 @@ def agent_spend(entries: Iterable[CostEntry], runs: list[AgentRun], case_ids: It
     _check_agreement(log, {r.run_id: (r.model_key, r.case_id, r.cost_usd) for r in runs})
     reports = _spend_reports("agent", log, {r.run_id: (r.model_key, r.repeat, r.attempt) for r in runs},
                              len(cases))
-    # D9 (e): time beside cost. Same population as `main_usd` (attempt 1, repeat 1, saved); cases with no saved
-    # run are simply absent, so they count as 0 seconds. Taken from the run records, not the cost log.
-    seconds: dict[str, list[float | None]] = defaultdict(list)
+    # D9 (e): time beside cost. Same population as `main_usd` (attempt 1, repeat 1, saved), any run status. A model
+    # with a missing repeat-1 run (fewer than N cases covered) is not computable: not 0 (a crashing model would look
+    # faster) and not dropped (the hard cases would be hidden). Taken from the run records, not the cost log.
+    seconds: dict[str, dict[str, float | None]] = defaultdict(dict)
     for r in runs:
         if r.attempt == 1 and r.repeat == 1:
-            seconds[r.model_key].append(r.latency_s)
-    return [dataclasses.replace(rep, main_latency_s=None if None in seconds.get(rep.model_key, ())
-                                else math.fsum(seconds.get(rep.model_key, ())))
-            for rep in reports]
+            seconds[r.model_key][r.case_id] = r.latency_s
+
+    def total(model_key: str) -> float | None:
+        per_case = seconds.get(model_key, {})
+        if set(per_case) != cases or None in per_case.values():
+            return None
+        return math.fsum(per_case.values())
+    return [dataclasses.replace(rep, main_latency_s=total(rep.model_key)) for rep in reports]
 
 
 def judge_spend(entries: Iterable[CostEntry], judge_costs: Mapping[tuple[str, str], JudgeCost],
