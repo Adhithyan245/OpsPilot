@@ -45,13 +45,15 @@ class CostLog:
         self.path = Path(path or config.RUNS_DIR / "cost_log.jsonl")
 
     def record(self, *, spec: ModelSpec, usage: Usage, run_id: str, case_id: str, role: str,
-               request_id: str | None, latency_s: float, served_model: str | None = None) -> float | None:
+               request_id: str | None, latency_s: float, served_model: str | None = None,
+               digest: str | None = None) -> float | None:
         cost = call_cost(spec, usage)
         entry = {
             "ts": datetime.now(UTC).isoformat(),
             "run_id": run_id, "case_id": case_id, "role": role,   # role: agent | judge
             "model_key": spec.key, "provider": spec.provider, "model_id": spec.model_id,
             "served_model": served_model,
+            "digest": digest,   # local weights digest (Ollama); None for API models (rule 7.3: model version)
             "roster_frozen": config.in_frozen_roster(spec.key),
             "usage": usage.as_dict(), "cost_usd": cost, "price_missing": cost is None,
             "request_id": request_id, "latency_s": latency_s,

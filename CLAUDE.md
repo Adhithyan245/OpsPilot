@@ -74,16 +74,16 @@ RQ3 cost-precision margin.
 |---|---|
 | **Must** | RCAEval RE2+RE3 (360 cases) with a group split; Stage 1 frontier sweep and Gate 1; checks 1, 2, 3, 4 (directed path), 5, 7; arms: agent alone, LLM judge, BARO-agreement filter, OpsPilot, plus BARO, multi-source BARO and chance; risk–coverage curves and CIs; audit log and replay; versioned diagnosis schema |
 | **Should** | Second main-study model (RQ3); poisoned-log variant (classic and plausible-error payloads); hidden-fault test; ~~OpenRCA 2.0 subset~~ (cut, D1); DiagGuard-prompt and sanitization arms; reject-and-retry loop |
-| **Could** | REST wrapper; one open-source observability connector; incident timeline |
+| **Could** | REST wrapper; one open-source observability connector; incident timeline; Stage E, showing the gap (Adhi) |
 | **Out (this term)** | Check 6 (recent change) and the change-event testbed; production connectors; SSO, multi-tenancy, UI |
 
 - **Do not build Out-of-scope items.** Check 6 is out this term, even though the
   `get_recent_changes` tool exists in the interface.
 - **OpenRCA 2.0 is cut** (decision D1, 2026-11-06): no public data with verified propagation
   paths, and RCABench has none either. Task 4.3 and the OpenRCA 2.0 adapter are dropped.
-- **Scope-cut order** if we fall behind: ~~OpenRCA 2.0~~ (already cut), then the DiagGuard and sanitization arms,
+- **Scope-cut order** if we fall behind: Stage E (showing the gap), then ~~OpenRCA 2.0~~ (already cut), then the DiagGuard and sanitization arms,
   then the second model, then RE3. **The Must tier is never cut.**
-- If real capacity is lower than planned, Stage 4 (robustness) is the first to go.
+- If real capacity is lower than planned, Stage E (showing the gap) is cut first, then Stage 4 (robustness).
 
 ---
 
@@ -100,7 +100,7 @@ RQ3 cost-precision margin.
 workstream, and attending the Gate 1 meeting.
 
 **Additional assignments from the team plan:**
-- **Adhi:** DiagGuard-prompt and sanitization arms (if time allows); cost and latency analysis for
+- **Adhi:** Stage E, showing the gap (E.1–E.4; E.5 is a team proposal); DiagGuard-prompt and sanitization arms (if time allows); cost and latency analysis for
   RQ3; first-pass diagnosis sharing across arms; second-model integration; diagnosis-schema
   documentation; the enterprise roadmap section of the report.
 - **Pavani:** optimize the tool query backends; hand the test labels to Sonika only.
@@ -234,6 +234,18 @@ the lead research question. Sonika writes the decision record.
 | 4.2 | Hidden-fault test (fault types removed from the signature library) | M2 |
 | ~~4.3~~ | ~~OpenRCA 2.0 subset path-check evaluation~~ **Cut (D1)** | — |
 
+### Stage E: Showing the gap (Could; Adhi; cut first)
+| ID | Task | Depends on |
+|---|---|---|
+| E.1 | Motivating case: every recorded run on `re2-tt-004`, labelled as one case | none |
+| E.2 | Wrong-but-confident and unsupported-claim rates per model, agent alone vs what OpsPilot accepts | 1.4, 1.6; final from 3.2 |
+| E.3 | Verification card per case from the run, verdict and audit records | 2.4 |
+| E.4 | E.2 side by side for every roster model (agent-agnostic) | E.2 |
+| E.5 | Proposal only: small labelled frontier spot-check outside the main study | team decision |
+
+Stage E only reads other workstreams' records, uses dev cases until 3.1 has run once, and never
+tunes or re-runs anything.
+
 ### Stage 5: Package and report
 | ID | Task | Depends on |
 |---|---|---|
@@ -282,12 +294,14 @@ Bootstrap 95% CIs on all of these:
 
 ## 8. Git workflow
 
-- **`dev`** is the working branch and the default. Push to `dev` or open PRs into it.
-  Feature branches off `dev` are fine.
+- **`dev`** is the working branch and the default. **Every change reaches `dev` through a PR**
+  from a feature branch, with one approval from another team member and the `pytest` and
+  `commit-messages` checks passing (`protect-dev` ruleset, decision D10). Nobody can bypass it.
 - **`main` is locked.** Nobody pushes to it directly. The only way in is a PR **from `dev`**,
   approved and merged by Adhi. A CI check fails any PR into `main` from another branch.
-- `dev` has no branch rules: anyone on the team can push to it (decision D4). Still, never
-  force-push or delete `dev`; others build on it. `main` is enforced by GitHub.
+- `dev` cannot be force-pushed or deleted (D10, which replaces D4's "no branch rules on dev").
+  Anything that affects a sweep or a model run also gets a real-Ollama test by the run operator
+  before it merges. `main` is enforced by GitHub as before.
 - **No AI co-author lines.** Commits and PRs must not name an AI tool as co-author
   (no `Co-Authored-By: Claude …`, no "Generated with Claude Code"). See decision D2.
   After cloning, run `git config core.hooksPath .githooks` once; the hook strips those lines.
@@ -295,7 +309,7 @@ Bootstrap 95% CIs on all of these:
 - Never commit `data/`, `.env`, API keys, raw datasets or sealed labels.
 - Put the task ID in commit messages and PRs, e.g. `0.3: ingest one Train Ticket RE2 case`.
 - Fill in the PR template: task ID, workstream, reviewer, interfaces touched, cost logged.
-- Run `pytest -q` before pushing. Don't push failing tests to `dev`.
+- Run `pytest -q` before opening a PR. A PR with failing checks cannot merge into `dev`.
 
 ## 9. Setup
 
