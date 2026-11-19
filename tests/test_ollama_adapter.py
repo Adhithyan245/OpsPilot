@@ -9,7 +9,13 @@ import pytest
 from opspilot.agent import config
 from opspilot.agent.cost import CostLog, call_cost
 from opspilot.agent.loop import SUBMIT_DIAGNOSIS_SPEC, run_agent
-from opspilot.agent.models import OllamaSession, ToolResult, Usage, open_session
+from opspilot.agent.models import (
+    ContextLimitError,
+    OllamaSession,
+    ToolResult,
+    Usage,
+    open_session,
+)
 from opspilot.tools.interface import TOOL_SPECS
 from tests.test_agent import CID, FakeBackend, good_diag
 
@@ -28,10 +34,15 @@ class FakeResp:
 
 
 class FakeHTTP:
-    def __init__(self, replies):
-        self.replies, self.requests = list(replies), []
+    """Answers /api/chat from `replies` (recorded in `requests`) and /api/show with `parameters` (the model's
+    published Modelfile parameters; empty = the model publishes no temperature)."""
+    def __init__(self, replies, parameters=""):
+        self.replies, self.requests, self.parameters, self.shows = list(replies), [], parameters, []
 
     def post(self, url, json):
+        if url.endswith("/api/show"):
+            self.shows.append(json)
+            return FakeResp({"parameters": self.parameters})
         self.requests.append({"url": url, "json": json})
         return FakeResp(self.replies.pop(0))
 
@@ -62,7 +73,8 @@ def test_request_shape():
     assert req["url"] == "http://x:11434/api/chat"
     body = req["json"]
     assert body["model"] == "test-model" and body["stream"] is False
-    assert body["options"] == {"num_predict": 1000, "num_ctx": config.OLLAMA["num_ctx"]}
+    assert body["options"] == {"num_predict": 1000, "num_ctx": config.OLLAMA["num_ctx"], "seed": config.OLLAMA["seed"]}
+    assert "temperature" not in body["options"]          # unset: the model's own default
     assert body["think"] is config.OLLAMA["think"] is False   # no separate thinking phase on CPU
     assert body["messages"][:2] == [{"role": "system", "content": "sys"}, {"role": "user", "content": "alert"}]
     assert [t["function"]["name"] for t in body["tools"]][-1] == "submit_diagnosis"
@@ -123,7 +135,8 @@ def test_whole_response_has_a_hard_time_limit(tmp_path):
 
     class Slow(FakeHTTP):
         def post(self, url, json):
-            _t.sleep(2)
+            if url.endswith("/api/chat"):     # only the chat request is slow
+                _t.sleep(2)
             return super().post(url, json)
     h = Slow([reply("late")])
     s = OllamaSession(SPEC, "sys", TOOL_SPECS, 100, client=h, timeout_s=0.3)
@@ -158,11 +171,13 @@ def test_num_ctx_from_environment_and_recorded(monkeypatch, tmp_path):
 # ---------------------------------------------------------------- frozen roster (task 1.3)
 class TagsHTTP(FakeHTTP):
     """FakeHTTP that also answers GET /api/tags with the given {name: digest}."""
-    def __init__(self, replies, tags):
-        super().__init__(replies)
+    def __init__(self, replies, tags, parameters=""):
+        super().__init__(replies, parameters)
         self.tags = tags
 
     def get(self, url):
+        if url.endswith("/api/version"):
+            return FakeResp({"version": "0.40.11"})
         assert url.endswith("/api/tags")
         return FakeResp({"models": [{"name": n, "model": n, "digest": d} for n, d in self.tags.items()]})
 
@@ -246,12 +261,80 @@ def test_cached_tokens_are_not_counted_twice_near_the_window(tmp_path):
     assert rec["status"] == "submitted" and rec["ollama"]["peak_prompt_tokens"] == 16300
 
 
-def test_a_cut_prompt_stops_the_run(tmp_path):
-    """qwen3:8b at 16k on #42: Ollama dropped about 8k tokens without saying so."""
-    rec = _run(tmp_path, [cached_reply(15000, 0, calls=[("search_logs", {"query": "e"})]),
-                          cached_reply(7000, 0, calls=[("submit_diagnosis", good_diag())])])
-    assert rec["status"] == "api_error" and rec["error"].startswith("ContextLimitError")
-    assert "cut the prompt" in rec["error"] and rec["diagnosis"] is None
+def test_a_shrinking_prompt_is_not_a_cut(tmp_path):
+    """#49: the gpt-oss template hides earlier thinking after a user message, so the prompt shrinks
+    with no cut. Agent 0.4.x stopped 35 such runs; the run must go on."""
+    rec = _run(tmp_path, [cached_reply(5000, 0, calls=[("search_logs", {"query": "e"})]),
+                          cached_reply(3700, 1500, calls=[("submit_diagnosis", good_diag())])],
+               spec=replace(SPEC, num_ctx=131072))
+    assert rec["status"] == "submitted"
+
+
+def _session_after_first_reply(num_ctx, p=1000, out=100):
+    h = FakeHTTP([reply(calls=[("search_logs", {"query": "e"})], p=p, e=out), reply("ok", p=p + 1, e=10)])
+    s = OllamaSession(replace(SPEC, num_ctx=num_ctx), "sys", TOOL_SPECS, 100, client=h)
+    t = s.send(user_text="alert")
+    return s, h, t.tool_calls[0].id
+
+
+def test_dense_new_content_is_stopped_before_it_is_sent():
+    """#47 guard-test: the run averaged 3.85 chars/token, one result was ~1.9, and the average-based
+    estimate let an 8,128-token prompt through an 8,192 window. New content now counts at 1.8 chars/token."""
+    assert config.OLLAMA["guard_chars_per_token"] == 1.8 and config.OLLAMA["guard_reply_reserve_min"] == 2048
+    s, h, cid = _session_after_first_reply(8192)
+    dense = "7" * 9200                         # 9,200 chars: ~5,111 tokens at 1.8, ~2,390 at 3.85
+    with pytest.raises(ContextLimitError, match="might not fit"):   # 1,000 + 100 + 5,111 + 2,048 >= 8,192
+        s.send(tool_results=[ToolResult(cid, dense)])
+    assert len(h.requests) == 1               # the request never reached Ollama
+
+
+def test_a_prompt_with_room_for_the_reply_is_sent():
+    s, h, cid = _session_after_first_reply(8192)
+    s.send(tool_results=[ToolResult(cid, "7" * 5000)])    # 1,000 + 100 + 2,778 + 2,048 < 8,192
+    assert len(h.requests) == 2
+
+
+def test_reply_reserve_grows_with_the_largest_reply():
+    """A run that has already written a 5,000-token reply keeps 5,000 tokens of room, not 2,048."""
+    s, _h, cid = _session_after_first_reply(12000, p=1000, out=5000)
+    with pytest.raises(ContextLimitError, match="5000 reserved"):   # 1,000 + 5,000 + 2,000 + 5,000 >= 12,000
+        s.send(tool_results=[ToolResult(cid, "7" * 3600)])
+
+
+def test_window_full_request_is_cost_logged(tmp_path):
+    """#47 review: the request that hits the window-full stop had no cost-log line."""
+    log = CostLog(tmp_path / "c.jsonl")
+    h = FakeHTTP([cached_reply(16300, 300, out=100, calls=[("search_logs", {"query": "e"})])])
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=log, session_factory=factory)
+    assert rec["status"] == "api_error" and "context window is full" in rec["error"]
+    lines = log.entries()
+    assert len(lines) == 1 and lines[0]["usage"]["output_tokens"] == 100
+
+
+def test_output_cap_hit_with_tool_calls_is_max_tokens(tmp_path):
+    """#49: qwen3-8b's 16k-token replies with tool calls were run as tool use."""
+    rec = _run(tmp_path, [reply(calls=[("search_logs", {"query": "e"})], reason="length")])
+    assert rec["status"] == "max_tokens" and rec["tool_calls_used"] == 0
+
+
+def test_at_most_n_tool_calls_run_per_turn(tmp_path):
+    """#49: qwen3-8b burst 25 tool calls in its first 2-3 turns."""
+    n = config.MAX_TOOL_CALLS_PER_TURN
+    assert n == 5
+    burst = [("search_logs", {"query": f"q{i}"}) for i in range(n + 3)]
+    h = FakeHTTP([reply(calls=burst), reply(calls=[("submit_diagnosis", good_diag())])])
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted" and rec["tool_calls_used"] == n and rec["tool_calls_not_run"] == 3
+    tool_msgs = [m for m in h.requests[1]["json"]["messages"] if m["role"] == "tool"]
+    assert len(tool_msgs) == n + 3
+    assert sum("Not run: at most 5 tool calls per turn" in m["content"] for m in tool_msgs) == 3
+
+
+def test_result_cap_is_the_same_smaller_limit_for_every_model():
+    """#49: 60k-character results overflowed qwen's 32k window; one cap for all models (same evidence)."""
+    assert config.TOOL_LIMITS["max_result_chars"] == 24000
 
 
 def test_a_full_window_stops_the_run(tmp_path):
@@ -344,3 +427,128 @@ def test_guard_test_command_trips_the_guards(tmp_path):
     import json as _json
     saved = [_json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.glob("guardtest-*.json")]
     assert len(saved) == 2 and all("guard_test" in s for s in saved)
+
+
+# ---------------------------------------------------------------- fixed decoding and provenance (agent 0.5.0)
+def test_seed_is_sent_and_recorded_with_server_version_and_digest(tmp_path):
+    spec = config.MODELS["qwen3-8b"]
+    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": spec.digest})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    log = CostLog(tmp_path / "c.jsonl")
+    rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=log, session_factory=factory)
+    from opspilot.agent.loop import run_seed
+    assert config.OLLAMA["seed"] == 20261117
+    expected = run_seed("agent", CID, 1, 1)
+    assert h.requests[0]["json"]["options"]["seed"] == expected != 20261117      # derived, not the base
+    o = rec["ollama"]
+    assert (o["seed"], o["seed_base"], o["server_version"]) == (expected, 20261117, "0.40.11")
+    assert (o["temperature"], o["temperature_source"]) == (None, "server default (model publishes none)")
+    assert [e["digest"] for e in log.entries()] == [spec.digest]        # rule 7.3: version in the cost log
+
+
+def test_temperature_is_sent_only_when_configured(monkeypatch):
+    monkeypatch.setitem(config.OLLAMA, "temperature", 0)
+    h = FakeHTTP([reply("x")])
+    OllamaSession(SPEC, "s", TOOL_SPECS, 10, client=h).send(user_text="a")
+    assert h.requests[0]["json"]["options"]["temperature"] == 0
+
+
+def test_unreadable_server_version_is_not_fatal(tmp_path):
+    class NoVersion(TagsHTTP):
+        def get(self, url):
+            if url.endswith("/api/version"):
+                raise RuntimeError("no such endpoint")
+            return super().get(url)
+    spec = config.MODELS["qwen3-8b"]
+    h = NoVersion([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": spec.digest})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["status"] == "submitted" and rec["ollama"]["server_version"] is None
+
+
+
+def test_run_seeds_are_reproducible_and_differ_across_repeats_attempts_and_roles():
+    """Sonika's design (#46): each run reproducible from its record, repeats still differ."""
+    from opspilot.agent.loop import run_seed
+    a1 = run_seed("agent", "re2-tt-004", 1, 1)
+    assert a1 == run_seed("agent", "re2-tt-004", 1, 1) and 0 <= a1 < 2**31
+    others = {run_seed("agent", "re2-tt-004", 2, 1), run_seed("agent", "re2-tt-004", 1, 2),
+              run_seed("agent", "re2-tt-005", 1, 1), run_seed("judge", "re2-tt-004", "agent-x")}
+    assert a1 not in others and len(others) == 4
+
+
+def test_sweep_repeats_get_their_own_seeds(tmp_path, monkeypatch):
+    from opspilot.agent.loop import run_seed
+    from opspilot.agent.sweep import run_sweep
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
+    spec = config.MODELS["qwen3-8b"]
+    seen = []
+
+    def factory(sp, system, tools, max_tokens):
+        h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": spec.digest})
+        seen.append(h)
+        return OllamaSession(sp, system, tools, max_tokens, client=h)
+    run_sweep(case_ids=[CID], model_keys=["qwen3-8b"], out_dir=tmp_path, max_cost_usd=0.0, repeats=2,
+              backend_factory=lambda rid: FakeBackend(), session_factory=factory, log=lambda m: None)
+    sent = [h.requests[0]["json"]["options"]["seed"] for h in seen]
+    assert sent == [run_seed("agent", CID, 1, 1), run_seed("agent", CID, 2, 1)] and sent[0] != sent[1]
+
+
+PARAMS = 'repeat_penalty 1\nstop "<|im_end|>"\ntemperature 0.6\ntop_k 20'
+
+
+def test_model_default_temperature_is_read_sent_and_recorded(tmp_path):
+    spec = config.MODELS["qwen3-14b"]
+    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:14b": spec.digest},
+                 parameters=PARAMS)
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert h.shows == [{"model": "qwen3:14b"}]
+    assert h.requests[0]["json"]["options"]["temperature"] == 0.6
+    assert (rec["ollama"]["temperature"], rec["ollama"]["temperature_source"]) == (0.6, "model default (api/show)")
+
+
+def test_judge_seed_is_keyed_by_the_judged_run(tmp_path):
+    from opspilot.agent.judge import run_judge
+    from opspilot.agent.loop import run_seed
+    spec = config.MODELS["gpt-oss-20b"]
+    h = TagsHTTP([reply(calls=[("submit_verdict", {"verdict": "reject", "confidence": 0.7, "reasons": ["x"]})])],
+                 {"gpt-oss:20b": spec.digest})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    d = good_diag()
+    d["produced_by"] = {"model_id": "qwen3:8b", "run_id": "agent-y", "attempt": 1}
+    rec = run_judge(d, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["ollama"]["seed"] == run_seed("judge", CID, "agent-y") == h.requests[0]["json"]["options"]["seed"]
+
+
+# ---------------------------------------------------------------- per-model guard rate (#52 batch, agent 0.7.1)
+def test_guard_rate_is_per_model_from_the_roster():
+    """Rohit's #52 batch on the compact text: qwen ~1.3 chars/token (min 1.293), gpt-oss ~1.9 (min 1.887).
+    One shared 1.8 let qwen estimates run up to 2,578 tokens low."""
+    rates = {k: config.MODELS[k].guard_chars_per_token for k in config.FROZEN_KEYS}
+    assert rates == {"gpt-oss-20b": 1.8, "qwen3-14b": 1.2, "qwen3-8b": 1.2}
+    for k, measured_min in (("gpt-oss-20b", 1.887), ("qwen3-14b", 1.293), ("qwen3-8b", 1.315)):
+        assert rates[k] < measured_min                       # the estimate errs high for every model
+    assert config.MODELS["ollama-local"].guard_chars_per_token is None
+    assert OllamaSession(SPEC, "s", TOOL_SPECS, 10, client=FakeHTTP([])).guard_chars_per_token == 1.8   # default
+
+
+def test_qwen_rate_stops_what_the_shared_rate_let_through():
+    """At 1.8 a qwen prompt could be estimated low; at qwen's own 1.2 the same content is stopped."""
+    spec = replace(config.MODELS["qwen3-14b"], num_ctx=32768, digest=None)
+    h = FakeHTTP([reply(calls=[("search_logs", {"query": "e"})], p=20000, e=100)])
+    s = OllamaSession(spec, "s", TOOL_SPECS, 100, client=h)
+    t = s.send(user_text="alert")
+    content = "1" * 13000                     # ~10,000 tokens at qwen's real ~1.3; 7,222 at 1.8; 10,833 at 1.2
+    # at 1.8: 20,000 + 100 + 7,222 + 2,048 = 29,370 < 32,768 -> would be sent although the real prompt
+    # (~30,100 + reply) leaves no room; at 1.2: 20,000 + 100 + 10,833 + 2,048 = 32,981 >= 32,768 -> stopped
+    with pytest.raises(ContextLimitError, match="1.2 characters per token"):
+        s.send(tool_results=[ToolResult(t.tool_calls[0].id, content)])
+
+
+def test_run_record_states_the_guard_rate(tmp_path):
+    spec = config.MODELS["qwen3-8b"]
+    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": spec.digest})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["ollama"]["guard_chars_per_token"] == 1.2

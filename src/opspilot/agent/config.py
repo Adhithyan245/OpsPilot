@@ -28,6 +28,7 @@ class ModelSpec:
     effort: str | None
     num_ctx: int | None = None    # Ollama only: per-model context window (else [ollama] num_ctx)
     digest: str | None = None     # Ollama only: pinned weights digest (GET /api/tags); None = unpinned
+    guard_chars_per_token: float | None = None   # Ollama only: per-model guard rate; None = [ollama] default
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,8 @@ MODELS: dict[str, ModelSpec] = {
         input_per_mtok=m.get("input_per_mtok"), output_per_mtok=m.get("output_per_mtok"),
         cache_read_per_mtok=m.get("cache_read_per_mtok"),
         cache_write_per_mtok=m.get("cache_write_per_mtok"), effort=m.get("effort"),
-        num_ctx=int(m["num_ctx"]) if m.get("num_ctx") else None, digest=m.get("digest") or None)
+        num_ctx=int(m["num_ctx"]) if m.get("num_ctx") else None, digest=m.get("digest") or None,
+        guard_chars_per_token=float(m["guard_chars_per_token"]) if m.get("guard_chars_per_token") else None)
     for m in _CFG["roster"].get("models", [])
 }
 # Task 1.3. The roster counts as frozen only with frozen = true, a real YYYY-MM-DD freeze_date and a
@@ -75,6 +77,7 @@ GATE1_RECORD: str = _CFG["gate1"]["record"]
 
 AGENT_CAPS = Caps(**{k: int(_CFG["agent"][k]) for k in ("max_tool_calls", "max_turns", "max_tokens")})
 MAX_SUBMIT_ATTEMPTS: int = int(_CFG["agent"]["max_submit_attempts"])
+MAX_TOOL_CALLS_PER_TURN: int = int(_CFG["agent"]["max_tool_calls_per_turn"])
 AGENT_VERSION: str = _CFG["agent"]["agent_version"]
 
 JUDGE_CAPS = Caps(**{k: int(_CFG["judge"][k]) for k in ("max_tool_calls", "max_turns", "max_tokens")})

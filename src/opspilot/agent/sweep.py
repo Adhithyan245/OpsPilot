@@ -134,7 +134,8 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
                 kw = {"session_factory": session_factory} if session_factory else {}
                 try:
                     rec = run_agent(cid, backend=backend_factory(rid), spec=spec, run_id=rid,
-                                    cost_log=cost_log, max_cost_usd=round(max_cost_usd - spent, 6), **kw)
+                                    cost_log=cost_log, max_cost_usd=round(max_cost_usd - spent, 6),
+                                    repeat=rep, **kw)
                 except StoreVersionError as e:   # before any model call
                     raise GuardError(str(e)) from e
                 except KeyError as e:   # raised by the backend before any model call

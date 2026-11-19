@@ -92,6 +92,81 @@ def evidence_ids(result: dict) -> list[str]:
     return ids
 
 
+_POINT_KEYS = {"evidence_id", "ts", "entity", "metric", "value"}
+POINT_COLUMNS = ["ts", "value", "evidence_id"]
+
+
+def _round_sig(v, digits: int):
+    """A float to `digits` significant digits; anything else (ints, None, strings, NaN) unchanged."""
+    if isinstance(v, float) and v == v and v not in (float("inf"), float("-inf")):
+        return float(f"{v:.{digits}g}")
+    return v
+
+
+def _utc_z(ts):
+    """'2024-01-23T04:36:01+00:00' -> '2024-01-23T04:36:01Z' (same instant, 5 characters shorter)."""
+    return ts[:-6] + "Z" if isinstance(ts, str) and ts.endswith("+00:00") else ts
+
+
+def compact_query_metrics(result: dict, digits: int) -> dict | None:
+    """Model-facing form of a query_metrics result: one entry per series (entity and metric written
+    once), each point as [ts, value, evidence_id] with the FULL evidence ID, values at `digits`
+    significant digits, and the baseline window written once when every baseline row shares it.
+    The stored result is not changed; every evidence ID appears exactly as in the plain result, in the
+    same order. Returns None unless every point has exactly the five known fields (an extra field or
+    a missing one), so the caller falls back to the plain form and nothing is ever dropped or guessed."""
+    points = result.get("points") or []
+    if any(set(p) != _POINT_KEYS for p in points):
+        return None
+    # One UTC date for every point -> write it once and give each point HH:MM:SS (still exact). A result
+    # that spans midnight keeps full timestamps, so a time is never ambiguous.
+    stamps = [_utc_z(p["ts"]) for p in points]
+    plain_utc = all(isinstance(s, str) and len(s) == 20 and s.endswith("Z") for s in stamps)
+    dates = {s[:10] for s in stamps} if plain_utc else set()
+    one_date = next(iter(dates)) if len(dates) == 1 else None
+    series: dict[tuple, dict] = {}
+    for p, ts in zip(points, stamps):
+        s = series.setdefault((p["entity"], p["metric"]), {"entity": p["entity"], "metric": p["metric"], "points": []})
+        s["points"].append([ts[11:19] if one_date else ts, _round_sig(p["value"], digits), p["evidence_id"]])
+    rows = result.get("baseline") or []
+    windows = {(r.get("window_start"), r.get("window_end")) for r in rows}
+    shared = len(windows) == 1 and rows
+    baseline = [{k: (_utc_z(v) if k.startswith("window_") else _round_sig(v, digits)) for k, v in r.items()
+                 if not (shared and k in ("window_start", "window_end"))} for r in rows]
+    # First line the model reads: what each point's columns are (Adhi, #47). Metric names are kept
+    # exactly as stored, because the prompt tells models to copy them.
+    out: dict = {"point_columns": POINT_COLUMNS}
+    if one_date:
+        out["date_utc"] = one_date            # every point's ts is this date + its HH:MM:SS, in UTC
+    out["series"] = list(series.values())
+    if shared:
+        start, end = next(iter(windows))
+        out["baseline_window"] = [_utc_z(start), _utc_z(end)]
+    out["baseline"] = baseline
+    out.update({k: v for k, v in result.items() if k not in ("points", "baseline")})
+    return out
+
+
+def render_tool_result(tool: str, result: dict) -> str:
+    """The text the agent receives for a tool result. query_metrics results with points use the
+    compact form (configs/agent.toml [tools] compact_value_digits); everything else is the plain
+    JSON the interface has always sent. The result dict itself, the tool-call log and the evidence
+    IDs recorded for the run are unchanged."""
+    if tool == "query_metrics" and result.get("points"):
+        compact = compact_query_metrics(result, TOOL_LIMITS["compact_value_digits"])
+        if compact is not None:
+            return json.dumps(compact, separators=(",", ":"), default=str, ensure_ascii=False)
+    return json.dumps(result, default=str, ensure_ascii=False)
+
+
+def compact_evidence_ids(compact: dict) -> list[str]:
+    """Every evidence ID in a compact query_metrics result, in order (points, then baseline).
+    Equals evidence_ids() of the plain result; used by the tests and available to the verifier."""
+    i = POINT_COLUMNS.index("evidence_id")
+    return [pt[i] for s in compact.get("series", []) for pt in s["points"]] + \
+           [b["evidence_id"] for b in compact.get("baseline", [])]
+
+
 def result_digest(result: dict) -> str:
     """SHA-256 of the full tool result (values included), so a run can be checked for identical results later."""
     import hashlib
