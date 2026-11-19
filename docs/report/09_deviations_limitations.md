@@ -114,11 +114,14 @@ Behaviour choices that D5 explicitly leaves **open** and that could affect resul
    access, and the payload families are the ones in section 7.
 10. **Local-model reproducibility.** Models are run through Ollama on one machine with per-model context sizes
     (`num_ctx`) and pinned weight digests; results hold for those settings and that Ollama version (from the run
-    operator's notes), not for other quantisations or servers. **Decoding is not yet fixed.** So far the Ollama runs send
-    no temperature or seed, so they use the server's default sampling. Adhi is fixing the adapter; whether the sweep
-    uses fixed decoding depends on whether that fix lands before the sweep starts:
-    [PENDING: decoding settings for the sweep, Adhi and Rohit]. If it does not, run-to-run variation is measured on
-    the repeated subset (rule 7.6).
+    operator's notes), not for other quantisations or servers. **Decoding:** with agent 0.7.0 (#47) each run sends a
+    fixed seed and the model's own temperature, and both are recorded in the run record's `ollama` block. The seed is
+    derived per run from the base seed `[ollama] seed = 20261117` in `configs/agent.toml` and the run's identity
+    (role, case, repeat, attempt), so every run is reproducible from its record while repeats of a case get different
+    seeds. The temperature is not set by the team: it is each model's own published default (read from Ollama's
+    `/api/show` at the start of the run), recorded with its source in `temperature_source`. Because the temperature is
+    above zero, the seed fixes a run only on the same model digest, Ollama version and settings; run-to-run variation
+    is still measured on the repeated subset (rule 7.6).
 11. **Frozen roster, no later change.** After M2 no parameter, threshold, prompt or check changes, and the held-out
     test runs once. A mistake found after M2 is reported, not fixed.
 12. **The Revised Proposal is not in this repository.** Wording of the research questions beyond the core question,
