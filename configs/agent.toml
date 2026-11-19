@@ -268,7 +268,7 @@ max_submit_attempts = 3
 # of the sweep's non-burst runs before the rerun. Same for every model.
 max_tool_calls_per_turn = 5
 # Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
-agent_version = "0.6.1"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
+agent_version = "0.7.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
                           # retries told to cite only evidence re-fetched in that attempt; path order
                           # and exact signal names spelled out (PR #15/#16 reviews)
                           # 0.3.1: an unknown-service rejection lists the closest and all valid names
@@ -288,6 +288,8 @@ agent_version = "0.6.1"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hi
                           #        is max_tokens even with tool calls
                           # 0.6.1: guard counts new content at a dense rate (1.8 chars/token) and reserves room for
                           #        the reply (#47 guard-test); window-full request is cost-logged; per-turn refusals counted
+                          # 0.7.0: compact query_metrics text (Pavani, #52; interface 1.1.0) and a prompt line on
+                          #        building full UTC times from date_utc + ts
 
 [tools]
 # Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.
@@ -306,6 +308,12 @@ max_points_max = 1000
 # context with query_metrics results of ~290 points each (#23; Pavani's proposal, Adhi's OK
 # 2026-11-12). The model can still ask for up to max_points_max. Freeze at M2.
 max_points_default = 60
+# Significant digits for metric values in the compact query_metrics text the model sees
+# (tools.backend.render_tool_result; the stored result and every evidence ID are unchanged).
+# Pavani's proposal on #47, 2026-11-17: measured on 12 dev cases (1,229 varying series), 6 digits hide
+# 0.49% of real point-to-point changes and flatten no series; 4 digits hide 5.2% and flatten 5.
+# Freeze at M2.
+compact_value_digits = 6
 logs_limit_max = 200
 max_hops_max = 10
 
