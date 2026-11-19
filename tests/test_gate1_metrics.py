@@ -166,6 +166,7 @@ def test_a_missing_case_counts_as_a_non_submitted_run(tmp_path):
     m2 = model(sm, "m2")
     assert m2.missing_cases == ("c6",) and m2.status_counts["missing"] == 1 and m2.n_submitted == 5
     assert m2.ac1.point == A(4 / 6) and m2.cost.n_without_record == 1            # the missing run costs nothing recorded
+    assert m2.cost.latency_per_case.point is None and m2.cost.cost_per_accepted.point is None   # not computable, not 0 (D9 (e))
     assert not validity.valid_for_decisions and not sm.valid_for_decisions
 
 
