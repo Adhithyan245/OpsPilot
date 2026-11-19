@@ -132,6 +132,9 @@ key = "gpt-oss-20b"
 provider = "ollama"
 model_id = "gpt-oss:20b"
 num_ctx = 131072
+# Pre-send guard rate (characters per token for new content). Rohit's batch on #52 (compact text, 18 runs):
+# gpt-oss measured median 1.988, min 1.887 (tokenizer check min 1.914). 1.8 is about 5% below the minimum.
+guard_chars_per_token = 1.8
 digest = "f38aa0c53da5f8c49d08c43a99df24ff53167fe68e24664a7777288e7656fdfe"   # Rohit's Mac, Ollama 0.40.11, roster test on #42 (2026-11-16)
 input_per_mtok = 0.0
 output_per_mtok = 0.0
@@ -146,6 +149,11 @@ key = "qwen3-14b"
 provider = "ollama"
 model_id = "qwen3:14b"
 num_ctx = 32768
+# Rohit's batch on #52: qwen3-14b measured median 1.320, min 1.293 (tokenizer check min 1.298); qwen
+# tokenises digits one per token and the compact text is mostly digits. At 1.8 the estimate was low on
+# 26 of 43 requests, by up to 2,578 tokens; it errs high on that sample only at about 1.26 or below.
+# 1.2 is about 5% below that.
+guard_chars_per_token = 1.2
 digest = "bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8"   # Rohit's Mac, Ollama 0.40.11, roster test on #42 (2026-11-16)
 input_per_mtok = 0.0
 output_per_mtok = 0.0
@@ -162,6 +170,9 @@ key = "qwen3-8b"
 provider = "ollama"
 model_id = "qwen3:8b"
 num_ctx = 40960
+# Rohit's batch on #52: qwen3-8b measured median 1.355, min 1.315 (tokenizer check min 1.331); low at 1.8
+# on 33 of 52 requests. Same 1.2 as qwen3-14b (same tokenizer family).
+guard_chars_per_token = 1.2
 digest = "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"   # Rohit's Mac, Ollama 0.40.11, roster test on #42 (2026-11-16)
 input_per_mtok = 0.0
 output_per_mtok = 0.0
@@ -223,9 +234,9 @@ timeout_s = 900
 # Pre-send context guard (models.OllamaSession._check_fits): before each request, estimate the prompt
 # as last prompt + last reply + NEW characters / guard_chars_per_token, and stop if that plus a reply
 # reserve reaches num_ctx, so Ollama never cuts it (#49, #47).
-# guard_chars_per_token: a DENSE rate, so the estimate errs high. Rohit's guard-test on #47: the run
-# averaged 3.85 characters per token but one tool result was ~1.9, and an average-based estimate let it
-# through. 1.8 is just below the densest measured. Adhi's proposal; check with the 18-case batch on #47.
+# guard_chars_per_token: a DENSE rate, so the estimate errs high. This is the DEFAULT for models without
+# their own value; each roster model has its own, measured on the compact text (#52), because tokenizers
+# differ (qwen ~1.3, gpt-oss ~1.9 characters per token). Rohit's guard-test on #47 gave the original 1.8.
 guard_chars_per_token = 1.8
 # Reply reserve = the largest reply so far in the run, but at least this many tokens: on #47 a reply that
 # started at 99% of the window was context-shifted. Adhi's proposal.
@@ -268,7 +279,7 @@ max_submit_attempts = 3
 # of the sweep's non-burst runs before the rerun. Same for every model.
 max_tool_calls_per_turn = 5
 # Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
-agent_version = "0.7.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
+agent_version = "0.7.1"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
                           # retries told to cite only evidence re-fetched in that attempt; path order
                           # and exact signal names spelled out (PR #15/#16 reviews)
                           # 0.3.1: an unknown-service rejection lists the closest and all valid names
@@ -290,6 +301,7 @@ agent_version = "0.7.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hi
                           #        the reply (#47 guard-test); window-full request is cost-logged; per-turn refusals counted
                           # 0.7.0: compact query_metrics text (Pavani, #52; interface 1.1.0) and a prompt line on
                           #        building full UTC times from date_utc + ts
+                          # 0.7.1: per-model guard_chars_per_token (gpt-oss 1.8, qwen 1.2) from Rohit's #52 batch
 
 [tools]
 # Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.

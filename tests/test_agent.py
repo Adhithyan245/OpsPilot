@@ -924,7 +924,7 @@ def test_size_cap_measures_the_compact_text_the_model_sees():
     """Rohit on #52: the 24k cap must check the rendered text, or %cpu%/%latency% stay refused."""
     from opspilot.tools.backend import evidence_ids
     from opspilot.tools.interface import INTERFACE_VERSION
-    assert INTERFACE_VERSION == "1.1.0" and config.AGENT_VERSION == "0.7.0"
+    assert INTERFACE_VERSION == "1.1.0"          # the result format the model reads (#52)
     b = BigMetricsBackend()
     plain = json.dumps(b.query_metrics(CID, "cartservice"), default=str, ensure_ascii=False)
     assert len(plain) > config.TOOL_LIMITS["max_result_chars"]          # refused under interface 1.0.0

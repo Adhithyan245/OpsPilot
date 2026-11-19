@@ -350,7 +350,9 @@ class OllamaSession:
         self._last_prompt: int | None = None
         self._last_out = 0
         self._max_out = 0
-        self.guard_chars_per_token = float(o.get("guard_chars_per_token", 1.8))
+        # The model's own rate if its roster entry has one (tokenizers differ: qwen ~1.3, gpt-oss ~1.9 on the
+        # compact text, #52), else the [ollama] default.
+        self.guard_chars_per_token = float(spec.guard_chars_per_token or o.get("guard_chars_per_token", 1.8))
         self.guard_reply_reserve_min = int(o.get("guard_reply_reserve_min", 2048))
         self.think = o.get("think")   # None = key absent = the model's default
         self.timeout_s = float(timeout_s or o.get("timeout_s", 900))

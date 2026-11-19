@@ -517,3 +517,36 @@ def test_judge_seed_is_keyed_by_the_judged_run(tmp_path):
     d["produced_by"] = {"model_id": "qwen3:8b", "run_id": "agent-y", "attempt": 1}
     rec = run_judge(d, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
     assert rec["ollama"]["seed"] == run_seed("judge", CID, "agent-y") == h.requests[0]["json"]["options"]["seed"]
+
+
+# ---------------------------------------------------------------- per-model guard rate (#52 batch, agent 0.7.1)
+def test_guard_rate_is_per_model_from_the_roster():
+    """Rohit's #52 batch on the compact text: qwen ~1.3 chars/token (min 1.293), gpt-oss ~1.9 (min 1.887).
+    One shared 1.8 let qwen estimates run up to 2,578 tokens low."""
+    rates = {k: config.MODELS[k].guard_chars_per_token for k in config.FROZEN_KEYS}
+    assert rates == {"gpt-oss-20b": 1.8, "qwen3-14b": 1.2, "qwen3-8b": 1.2}
+    for k, measured_min in (("gpt-oss-20b", 1.887), ("qwen3-14b", 1.293), ("qwen3-8b", 1.315)):
+        assert rates[k] < measured_min                       # the estimate errs high for every model
+    assert config.MODELS["ollama-local"].guard_chars_per_token is None
+    assert OllamaSession(SPEC, "s", TOOL_SPECS, 10, client=FakeHTTP([])).guard_chars_per_token == 1.8   # default
+
+
+def test_qwen_rate_stops_what_the_shared_rate_let_through():
+    """At 1.8 a qwen prompt could be estimated low; at qwen's own 1.2 the same content is stopped."""
+    spec = replace(config.MODELS["qwen3-14b"], num_ctx=32768, digest=None)
+    h = FakeHTTP([reply(calls=[("search_logs", {"query": "e"})], p=20000, e=100)])
+    s = OllamaSession(spec, "s", TOOL_SPECS, 100, client=h)
+    t = s.send(user_text="alert")
+    content = "1" * 13000                     # ~10,000 tokens at qwen's real ~1.3; 7,222 at 1.8; 10,833 at 1.2
+    # at 1.8: 20,000 + 100 + 7,222 + 2,048 = 29,370 < 32,768 -> would be sent although the real prompt
+    # (~30,100 + reply) leaves no room; at 1.2: 20,000 + 100 + 10,833 + 2,048 = 32,981 >= 32,768 -> stopped
+    with pytest.raises(ContextLimitError, match="1.2 characters per token"):
+        s.send(tool_results=[ToolResult(t.tool_calls[0].id, content)])
+
+
+def test_run_record_states_the_guard_rate(tmp_path):
+    spec = config.MODELS["qwen3-8b"]
+    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"qwen3:8b": spec.digest})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["ollama"]["guard_chars_per_token"] == 1.2
