@@ -216,6 +216,20 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   until PR #29 moved it to `onset.py` and deleted the stand-in (docs pass, 2026-11-13; updated
   2026-11-14 after #29 merged). It is covered by this decision the same way. Other code-level rules are not listed here; they are documented per check in
   `docs/verifier/`.
+  *Added by the task 3.3 prep PR (`rohit/baro-onset`), PROVISIONAL, for the team to confirm on that PR:*
+  the **case-onset rule of the `baro_onset` BARO variant** (D9 (d) names `onset.py` as the onset source
+  but not how its per-signal onsets become one case onset). Code: `src/opspilot/verifier/baro_onset.py`.
+  - The case onset is **check 3's symptom onset**: the earliest `[onset]` onset over `[check3]
+    symptom_signals` of `cases.symptom_service`, on metric baselines (B) and series (M), in the `[onset]`
+    search window. No new key or value; `configs/verifier.toml` is unchanged.
+  - BARO then splits at that onset (floored to the second) and its 20-minute window is centred on it,
+    in place of `cases.alert_ts`.
+  - **Cut-off → error:** if any symptom signal's onset is cut off at the window start (the cut-off rule
+    above), the earliest onset is unknown and the ranker output is `status: "error"`.
+  - **No onset → `no_anomaly`:** every symptom signal has a baseline and points in the window and none
+    shows an onset.
+  - Anything else without an onset (no symptom service, a signal without baseline or points) → `error`.
+  - **No fallback to `alert_ts`** in any of these cases.
 - **Open behaviour choices, not decided by this entry** (each needs a team decision before it can
   become a value):
   - whether a K series with no data before the fault (so no K baseline; 185 series across the 360

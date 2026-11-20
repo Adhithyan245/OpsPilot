@@ -91,6 +91,9 @@ def baro_filter_record(*, case_id: str, run_id: str, attempt: int, model_id: str
     cfg = cfg or load_baro_config(config_path)
     if ranking["case_id"] != case_id:
         raise BaroFilterError(f"ranking is for {ranking['case_id']!r}, not {case_id!r}")
+    if ranking.get("variant") is not None:
+        raise BaroFilterError(f"the baro_filter arm takes the main BARO ranking, not variant "
+                              f"{ranking['variant']!r} (task 3.3's verdict side is not built)")
     if ranking["versions"]["verifier_config_sha256"] != cfg.config_sha256:
         raise BaroFilterError("the ranking was made with another verifier config "
                               f"({ranking['versions']['verifier_config_sha256'][:12]} != "
