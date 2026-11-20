@@ -72,6 +72,7 @@ class CostMetrics:
     latency_per_accepted: Num
     n_without_record: int | None
     reason: str | None                                # why spend or the per-arm figures are missing
+    time_per_case: Num = Num(None)                    # D9 (e), G1d's tie-break: saved repeat-1 agent seconds / N
 
 
 @dataclass(frozen=True)
@@ -229,7 +230,9 @@ def compute_sweep_metrics(inputs: SweepInputs, built: BuiltSweep, valid: Mapping
             num(cost_boot, ck("cost_per_accepted")), num(cost_boot, ck("latency_per_case")),
             num(cost_boot, ck("latency_per_accepted")),
             None if a_cost is None else a_cost.n_without_record,
-            cost_reason or arm_reason)
+            cost_reason or arm_reason,
+            Num(None, note=cost_reason) if sp is None else Num(sp.time_per_case,
+                                                                 *_cost_ci(cost_boot, ck("latency_per_case"))))
 
         judges = {}
         for jk in (inputs.judge_keys if built.judge_included else ()):

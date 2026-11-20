@@ -7,11 +7,14 @@ use DEV cases only and are skipped without the store (e.g. in CI).
 """
 import copy
 import json
+import os
 
 import pandas as pd
 import pytest
 
 from opspilot.agent.config import TOOL_LIMITS
+from opspilot.eval.config import EvalConfig
+from opspilot.eval.reserved import load_reserved_case_ids
 from opspilot.ingest import config
 from opspilot.tools.backend import (EvidenceTools, compact_evidence_ids, compact_query_metrics,
                                     evidence_ids, render_tool_result)
@@ -89,37 +92,96 @@ def test_other_tools_and_empty_results_are_unchanged():
         assert render_tool_result(tool, res) == json.dumps(res, default=str, ensure_ascii=False)
 
 
+def _reserved():
+    # D6 reserved re-measurement cases are skipped by any store test over more than one case
+    # (Rohit's condition on #52, Adhi's review on #54).
+    return load_reserved_case_ids(EvalConfig.load())
+
+
+def _non_reserved_dev():
+    dev = pd.read_csv(config.SPLITS_DIR / "dev.csv")
+    return dev[~dev.case_id.isin(_reserved())]
+
+
 def _dev_cases(n=4):
     stored = {d.name.split("=", 1)[1] for d in (config.STORE_DIR / "cases").glob("case_id=*")}
-    dev = pd.read_csv(config.SPLITS_DIR / "dev.csv")
+    dev = _non_reserved_dev()
     dev = dev[dev.case_id.isin(stored)].sort_values("case_id")
     return list(dev.groupby(["dataset", "system"]).head(1).case_id)[:n]
 
 
-@needs_store
-def test_real_results_keep_every_point_id_time_and_value():
+PATTERNS = ("%cpu%", "%latency%", "%mem%", "%")
+
+
+def _same_value(got, want):
+    if want is None or isinstance(want, (str, bool)) or isinstance(want, int):
+        return got == want                                     # never rounded
+    return got == pytest.approx(want, rel=10 ** (1 - DIGITS), abs=1e-300)
+
+
+def _assert_identical(comp, res):
+    """The compact text holds exactly the stored points and baseline rows: same IDs in the same
+    order, same entity/metric/time, values equal up to the configured significant digits."""
+    assert compact_evidence_ids(comp) == evidence_ids(res)
+    flat = [(s["entity"], s["metric"], *pt) for s in comp["series"] for pt in s["points"]]
+    assert len(flat) == len(res["points"])
+    for (ent, met, ts, val, eid), p in zip(flat, res["points"]):
+        assert (ent, met, eid) == (p["entity"], p["metric"], p["evidence_id"])
+        assert _ts(_full_ts(comp, ts)) == _ts(p["ts"])
+        assert _same_value(val, p["value"])
+    rows = res.get("baseline") or []
+    assert len(comp["baseline"]) == len(rows)
+    for cb, rb in zip(comp["baseline"], rows):
+        for k, want in rb.items():
+            if k in ("window_start", "window_end"):
+                got = cb.get(k)
+                if got is None:                                # written once for every row
+                    got = comp["baseline_window"][0 if k == "window_start" else 1]
+                assert _ts(got) == _ts(want), (k, got, want)
+            else:
+                assert _same_value(cb[k], want), (k, cb[k], want)
+        assert set(cb) <= set(rb)                              # nothing added to a row
+
+
+def _check_cases(cases, services=None):
     t = EvidenceTools(log_calls=False)
-    checked = 0
-    for c in _dev_cases():
-        a = t.get_alert(c)
-        for svc in a["case"]["services"][:3]:
-            for pattern in ("%cpu%", "%"):
+    checked = baselines = 0
+    for c in cases:
+        for svc in t.get_alert(c)["case"]["services"][:services]:
+            for pattern in PATTERNS:
                 res = t.query_metrics(c, svc, pattern)
                 if not res["points"]:
                     continue
-                comp = json.loads(render_tool_result("query_metrics", res))
-                assert compact_evidence_ids(comp) == evidence_ids(res)
-                flat = [(s["entity"], s["metric"], *pt) for s in comp["series"] for pt in s["points"]]
-                assert len(flat) == len(res["points"])
-                for (ent, met, ts, val, eid), p in zip(flat, res["points"]):
-                    assert (ent, met, eid) == (p["entity"], p["metric"], p["evidence_id"])
-                    assert _ts(_full_ts(comp, ts)) == _ts(p["ts"])
-                    if p["value"] is None:
-                        assert val is None
-                    else:
-                        assert val == pytest.approx(p["value"], rel=10 ** (1 - DIGITS), abs=1e-300)
+                _assert_identical(json.loads(render_tool_result("query_metrics", res)), res)
                 checked += 1
-    assert checked > 0
+                baselines += bool(res.get("baseline"))
+    return checked, baselines
+
+
+@needs_store
+def test_real_results_keep_every_point_and_baseline_row():
+    checked, baselines = _check_cases(_dev_cases(), services=3)
+    assert checked > 0 and baselines > 0
+
+
+def test_case_lists_skip_the_reserved_cases():
+    reserved = _reserved()
+    assert reserved and not reserved & set(_non_reserved_dev().case_id)
+    if HAVE_STORE:
+        assert not reserved & set(_dev_cases())
+
+
+# The full check on every stored non-reserved DEV case (Adhi's ask on #52): about 6 minutes, so it runs
+# only on request: OPSPILOT_FULL_IDENTITY=1 pytest tests/test_compact_query_metrics.py
+@needs_store
+@pytest.mark.skipif(os.environ.get("OPSPILOT_FULL_IDENTITY") != "1", reason="set OPSPILOT_FULL_IDENTITY=1")
+def test_every_dev_case_keeps_every_point_and_baseline_row():
+    stored = {d.name.split("=", 1)[1] for d in (config.STORE_DIR / "cases").glob("case_id=*")}
+    wanted = set(_non_reserved_dev().case_id)
+    dev = sorted(wanted & stored)
+    assert len(dev) == len(wanted)                    # every non-reserved dev case is in the store
+    checked, baselines = _check_cases(dev)
+    assert checked > 0 and baselines > 0
 
 
 @needs_store

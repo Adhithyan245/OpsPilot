@@ -158,10 +158,10 @@ def render_markdown(prov: dict, validity: Validity, metrics: SweepMetrics, rules
     L += _table(["Model"] + statuses + ["Refusal categories", "Missing cases"],
                 [(m.model_key, *[m.status_counts.get(s, 0) for s in statuses], m.refusal_categories or "—",
                   ", ".join(m.missing_cases) or "—") for m in metrics.models])
-    L += ["### Cost (G1d definition: saved repeat-1 agent spend over N; judge spend is separate)" + _tag(validity.tainted("cost")), ""]
-    L += _table(["Model", "Cost per case", "Main $", "Repeats $", "Unsaved $", "Retries $", "Cost per accepted",
+    L += ["### Cost and time (D9: G1d's tie-break is time per case = saved repeat-1 agent seconds over N; cost per case is kept for provenance; judge spend is separate)" + _tag(validity.tainted("cost")), ""]
+    L += _table(["Model", "Cost per case", "Time per case (s, G1d tie-break)", "Main $", "Repeats $", "Unsaved $", "Retries $", "Cost per accepted",
                  "Latency per case (s)", "Latency per accepted (s)", "Cases without a record"],
-                [(m.model_key, c(m.cost.cost_per_case, usd=True),
+                [(m.model_key, c(m.cost.cost_per_case, usd=True), c(m.cost.time_per_case, 1),
                   *(["n/a"] * 4 if m.cost.spend is None else
                     [f"${x:.4f}" for x in (m.cost.spend.main_usd, m.cost.spend.repeats_usd, m.cost.spend.unsaved_usd,
                                            m.cost.spend.retry_usd)]),
