@@ -88,7 +88,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#30](https://github.com/Adhithyan245/OpsPilot/pull/30) | `rohit/pilot-runner` | 1.7 | Merged 2026-11-15 (2026-11-16 UTC) |
 | [#35](https://github.com/Adhithyan245/OpsPilot/pull/35) | `rohit/baro-valid-services-view` | 1.6 / D-7 | Merged 2026-11-15 (UTC) |
 | [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | Merged 2026-11-15 (UTC) |
-| [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | Merged (`9c1c515`). NB3 follow-up: `rohit/feedback-negative-findings` (open, 2026-11-20) |
+| [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | Merged (`9c1c515`). NB3 follow-up: [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) (open, 2026-11-20) |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
@@ -213,11 +213,11 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 Messages to send now:
 
-- **To Sonika (NB3 PR):** "NB3 from #41 is up: negative findings get their own feedback line,
+- **To Sonika (NB3, #58):** "NB3 from #41 is up: negative findings get their own feedback line,
   'checked, no supporting evidence found:', and 'could not run; missing evidence:' keeps only real
   gaps. Split on the same '(negative finding)' marker your coding reads (tested equal to
   failure_modes.NEGATIVE_MARK). Verdicts and routing unchanged on re2-tt-004 (empty and local store)."
-- **To Adhi (FYI, NB3 PR):** "The retry feedback text gains one line type: '- checkN checked, no
+- **To Adhi (FYI, #58):** "The retry feedback text gains one line type: '- checkN checked, no
   supporting evidence found: ...' for negative findings. No change needed in run_agent."
 
 - **To Sonika (PR #26, posted on the PR 2026-11-15):** the `--g1a-result` flag is gone. Pilot
@@ -276,7 +276,7 @@ Messages to send now:
   so the record union holds it once; check 7 writes one item for all quiet families. Check 7's text
   differs from check 2's, so the same quiet metric signal can count once from each (if check 7 is
   ever in `[checks].opspilot`); Sonika treats the column as present/absent. **Retry-feedback label
-  (Sonika's #41 NB3): fixed in an open PR (`rohit/feedback-negative-findings`).** An abstain's items
+  (Sonika's #41 NB3): fixed in [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) (open).** An abstain's items
   with `(negative finding)` now go on their own line, "checked, no supporting evidence found:",
   and "could not run; missing evidence:" lists only real gaps. On re2-tt-004 `wrong_service` (local
   store) check 3's quiet root cause moves to the new line; verdicts and router actions are unchanged.
@@ -323,7 +323,7 @@ to update its table in the same PR.
 
 ## Next step
 
-1. **#41 NB3 (feedback label):** PR `rohit/feedback-negative-findings`, review requested from
+1. **#41 NB3 (feedback label):** [#58](https://github.com/Adhithyan245/OpsPilot/pull/58), review requested from
    Sonika. Tell Adhi the retry text gains a line (message below).
 2. **D5 table:** #30 is merged, so switch D5's pilot row `pr` from `30` to `dev` in a reviewed
    docs PR (docs/ changes need team agreement).
