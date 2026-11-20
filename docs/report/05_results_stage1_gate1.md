@@ -23,7 +23,7 @@ Nothing here may use the test split.
    - [RESULT: G1f projected cost against the budget; Table 5.4; open: planned runs not decided]
 4. **Gate 1 decision.** [RESULT: main-study models, check build order and lead research question; Gate 1 decision record; Sonika, Gate 1 meeting]
    Reproduce the committed record, with its date. State which rules were not applied because their inputs are open
-   (the cost tie-break under $0, G1f's planned runs), as the record says.
+   (G1f's planned runs; G1d's tie-break now uses time per case, D9 (e)), as the record says.
 5. **Judge versus prototype.** Report the head-to-head as found, whatever the gap (G1e continues either way).
 
 ## Draws from

@@ -1,8 +1,8 @@
 # 8. Cost and latency (RQ3)
 
 Owner: Adhi. Status: **outline; results pending.** Under D8 the budget is $0 and every roster model costs $0, so
-cost per case and per accepted diagnosis are 0 for every model and arm. The RQ3 cost-precision margin is **open:
-to be decided**, and G1d's cost tie-break is open too (section 4.9). This section must not invent a cost.
+cost per case and per accepted diagnosis are 0 for every model and arm. RQ3 and G1d's tie-break use time instead of cost (D9 (e) and (f), 2026-11-17; section 4.9). The RQ3 margin is **open:
+to be decided**. This section must not invent a cost.
 
 ## Outline and placeholders
 
