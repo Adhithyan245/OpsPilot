@@ -207,13 +207,14 @@ Other rules of the loop:
   checks.
 - When the root cause is the symptom service, check 3 does not apply. So such a diagnosis scores at most 2 of 3
   and always ranks below a 3-pass accept (a known bias Sonika recorded; [CHECKS_2_3.md](../verifier/CHECKS_2_3.md),
-  open point 7).
+  open point 7). D9(c) removes this bias: the score counts passes over the applicable checks only
+  ([#57](https://github.com/Adhithyan245/OpsPilot/pull/57), open at the time of writing).
 
 ## 3.6 Verdict record
 
 Each attempt in each of Rohit's arms gets one verdict record, not only the final attempt. This lets the harness
-compute first-pass metrics. The schema is `schemas/verdict_record.v1.json`, **version 1.1.0**
-([VERDICT_RECORD.md](../verifier/VERDICT_RECORD.md)).
+compute first-pass metrics. The schema is `schemas/verdict_record.v1.json`, **version 1.1.0** on `dev` at the time of writing
+([VERDICT_RECORD.md](../verifier/VERDICT_RECORD.md)). [PENDING: verdict-record schema 1.2.0 from #57; Rohit]
 
 A record holds:
 
@@ -229,8 +230,9 @@ A record holds:
 
 **Score.** Today `score` is the number of passing checks (decision V3). The harness orders records by verdict,
 then score, then the agent's confidence, to draw the risk–coverage curve. D9(c) changes the score to count passes
-over the **applicable** checks only, before check 4 joins the arm
-[PENDING: D9(c) applicable-checks score implemented and its version bump recorded; Rohit].
+over the **applicable** checks only, before check 4 joins the arm. That change is
+[#57](https://github.com/Adhithyan245/OpsPilot/pull/57) (verdict record 1.2.0).
+[PENDING: #57 merged, applicable-checks score; Rohit]
 
 **Config hash.** The hash is taken over the parsed config, so comment edits do not change it and any value change
 does. The validator refuses a record whose hash does not match the config it is checked against. Adding checks 4,
@@ -308,8 +310,10 @@ judged for correctness, and the verifier was not run on any sweep. All runs used
 Mac (D8), at $0. Run folders and logs stay on that machine and are not committed.*
 
 The Stage 1 sweep runs the 60 cases of `splits/dev_sweep60.csv` with the three roster models, one repeat each:
-180 runs. Seven of the 60 cases are reserved re-measurement cases (D6). Per the runbook they stay in the sweep,
-but every check below leaves them out.
+180 runs. Seven of the 60 cases are reserved re-measurement cases (D6). Per the runbook they stay in the sweep.
+The first diagnosis on #49 read the run statuses, error messages and token counts of all 180 runs, reserved runs
+included. It read no labels, diagnoses or verdicts. The later breakdowns (the #47 and #52 batches, the
+per-turn counts and the rerun check) left the reserved runs out, as disclosed for D11.
 
 ### The first sweep was set aside
 
@@ -323,8 +327,12 @@ not from the models:
   logged no cut in any of these runs.
 - **35 qwen runs: real cuts.** A single tool result often added 17,000 to 25,000 tokens, against a 32,768-token
   window on qwen3-14b.
-- **36 runs filled the window.** 21 hit the 16,000-token output cap. 17 qwen3-8b runs made a 25-tool-call burst in
-  their first few turns.
+- **36 runs filled the window.** 33 of them are on the 53 non-reserved cases:
+  - in 26, a reply hit the 16,000-token output cap;
+  - 16 of those 26 were qwen3-8b runs that made 25 tool calls in their first 3 turns (all 16 also hit the cap);
+  - 7 did neither.
+
+  The other 3 are on reserved cases and were not inspected.
 - **3 Ollama HTTP 500 errors.**
 - **The guard also missed cuts.** 8 qwen3-8b runs ended as submitted even though Ollama had cut their prompt. The
   cut came on a request where the prompt still grew, so a "smaller than last time" test could not see it.
@@ -365,9 +373,12 @@ code. Rohit tested its versions on real Ollama as they came. The guard broke in 
      characters, the estimate was always above the real prompt. Two qwen3-14b runs would stop one request earlier
      than before.
 
-D10 records that the guard changes in agent 0.4.2 and 0.4.3 went to `dev` without review or a real-Ollama test, and
-that they broke the first sweep. Since D10, every change reaches `dev` by a reviewed PR. A change that affects a
-sweep or model run is also tested on real Ollama by the run operator before it merges.
+D10 records that both context-guard versions (agent 0.4.2 and 0.4.3) were among the commits that went straight to
+`dev` without review, that they were never tested on real Ollama before they were used, and that they are what broke
+the Stage 1 sweep. The causes of the failures are diagnosed on [#49](https://github.com/Adhithyan245/OpsPilot/issues/49)
+(above). Since D10 (2026-11-17), every change reaches `dev` through a pull request with one approving review from
+another member. By team convention, a change that affects a sweep or a model run is also tested on real Ollama by the
+run operator before it merges.
 
 #47 also capped tool results at 24,000 characters for every model, allowed at most 5 tool calls per turn, and
 ended a reply cut off by the output cap as max_tokens. It also sent a fixed seed per run and each model's own
@@ -472,11 +483,11 @@ At the time of writing (not frozen):
 
 | Item | Where | Value now |
 |---|---|---|
-| Verdict-record schema | `schemas/verdict_record.v1.json` | 1.1.0 |
-| Verifier version | `opspilot.verifier.VERIFIER_VERSION` | 0.1.0 |
+| Verdict-record schema | `schemas/verdict_record.v1.json` | 1.1.0 on dev [PENDING: #57, 1.2.0; Rohit] |
+| Verifier version | `opspilot.verifier.VERIFIER_VERSION` | 0.1.0 on dev [PENDING: #57, 0.2.0; Rohit] |
 | Verifier config hash | `versions.verifier_config_sha256` in every record | changes with any value change |
 | Signature library hash | `configs/verifier.toml [check5] library_sha256` | pinned; part of the config hash |
-| BARO ranker version | `opspilot.verifier.baro.RANKER_VERSION` | 0.5.0 |
+| BARO ranker version | `opspilot.verifier.baro.RANKER_VERSION` | 0.5.0 on dev [PENDING: BARO-onset PR, 0.6.0; Rohit] |
 | BARO source | `pyproject.toml` extra `baro` | RCAEval 1.12.0 |
 
 [RESULT: the full list of versions and hashes used in the held-out run; Table 12.1; Rohit and Adhi, Stage 3 run record]

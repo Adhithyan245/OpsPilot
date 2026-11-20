@@ -339,7 +339,7 @@ to update its table in the same PR.
   test), and 12.1/12.3/12.5 (setup, versions, replay). It follows Sonika's skeleton numbering on PR #46,
   which is not on dev yet; once #46 merges, each part moves into her section file and this file goes.
 - **How to check it:** `python scripts/list_report_placeholders.py` (on #46's branch) lists its markers:
-  7 `[RESULT]`, 7 `[PENDING]`, 0 malformed. No accuracy figure is claimed.
+  7 `[RESULT]`, 11 `[PENDING]`, 0 malformed. No accuracy figure is claimed.
 - **Who's unblocked:** Sonika, once Rohit opens the PR. Message: "My report text (sections 3.4–3.9, 5.1a,
   5.3a, 7.4 and the verifier parts of 12) is on #<PR>, numbered to fit your skeleton on #46. Results are
   [RESULT] markers in your format, open items [PENDING]. Could you check that the mapping table at the top
