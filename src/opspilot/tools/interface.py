@@ -22,14 +22,13 @@ Design rules:
 """
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from opspilot.agent.config import TOOL_LIMITS
 
-INTERFACE_VERSION = "1.0.0"
+INTERFACE_VERSION = "1.1.0"   # 1.1.0: compact query_metrics text for the model (#52); arguments unchanged
 
 
 class Backend(Protocol):
@@ -239,7 +238,10 @@ class CaseTools:
             msg = f"{type(e).__name__}: {e}"
             self.calls.append(ToolCallRecord(name, a, False, error=msg))
             return f"Tool error: {msg}", True
-        text = json.dumps(result, default=str, ensure_ascii=False)
+        # The text the model reads (compact for query_metrics, Pavani's #52); `result` itself, the
+        # tool-call log and the evidence IDs recorded below are unchanged. The size cap applies to it.
+        from opspilot.tools.backend import render_tool_result
+        text = render_tool_result(name, result)
         limit = TOOL_LIMITS["max_result_chars"]
         if len(text) > limit:
             msg = (f"result too large ({len(text)} characters; limit {limit}). Nothing was returned. "

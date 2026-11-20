@@ -22,10 +22,10 @@ KEY_SOURCES = {
     "valid_services.exclude": "docs/eval/deviations.md D-7",
     "ranking.judge_order": "docs/eval/metrics.md section 5 and sync_agenda.md item 20",
     "bootstrap.n_resamples": "docs/eval/metrics.md section 7",
-    "bootstrap.seed": "docs/eval/metrics.md section 7 [TBD: team]",
+    "bootstrap.seed": "docs/eval/metrics.md section 7 signed off 2026-11-15 (#22)",
     "bootstrap.percentile_interpolation": "docs/eval/metrics.md section 7",
-    "bootstrap.max_undefined_fraction": "docs/eval/metrics.md section 7 [TBD: team]; sync_agenda.md item 17",
-    "bootstrap.min_groups_for_cluster_ci": "docs/eval/metrics.md section 7 [TBD: team]",
+    "bootstrap.max_undefined_fraction": "docs/eval/metrics.md section 7 signed off 2026-11-15 (#22); sync_agenda.md item 17",
+    "bootstrap.min_groups_for_cluster_ci": "docs/eval/metrics.md section 7 signed off 2026-11-15 (#22)",
     "reserved.seed": "docs/DECISIONS.md D6 (scripts/draw_reserved_groups.py)",
     "reserved.sha256": "docs/DECISIONS.md D6 (set: hash of splits/reserved_remeasure.json)",
     "pilot.seed": "docs/DECISIONS.md D6; PR #22 (scripts/draw_reserved_groups.py)",
@@ -37,9 +37,9 @@ KEY_SOURCES = {
     "failure_modes.second_coder_fraction": "docs/eval/failure_modes.md section 4 (proposal, team sign-off pending)",
     "failure_modes.second_coder_min": "docs/eval/failure_modes.md section 4 (proposal, team sign-off pending)",
     "gate1.tau": "docs/eval/gate1_rules.md section 1 (G1b); signed off 2026-11-15 (#22); [gate1] is in configs/eval.toml",
-    "chance.seed":"docs/eval/metrics.md section 7 [TBD: team]",
-    "coverage.target": "docs/eval/metrics.md section 6 [TBD: team] (plan section 1, [NEEDS])",
-    "coverage.match_tolerance": "docs/eval/metrics.md section 6 [TBD: team]",
+    "chance.seed":"docs/eval/metrics.md section 7 signed off 2026-11-15 (#22)",
+    "coverage.target": "docs/eval/metrics.md section 6 signed off 2026-11-15 (#22) (plan section 1, [NEEDS])",
+    "coverage.match_tolerance": "docs/eval/metrics.md section 6 signed off 2026-11-15 (#22)",
 }
 
 JUDGE_ORDERS = ("confidence_only", "tier_first")
