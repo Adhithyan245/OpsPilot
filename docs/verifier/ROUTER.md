@@ -20,7 +20,18 @@ Applied in this order to one attempt's `checks[]`; the first match wins:
 | 2 | Any check has status `abstain` **and a non-empty `missing_evidence`** (it couldn't run for missing data) | `on_abstain_missing` = `not_sure` |
 | 3 | A check has status `abstain` with **empty** `missing_evidence` (the check doesn't apply, e.g. check 3 when the root cause is the symptom service) | `on_abstain_not_applicable` = `neutral`: ignored, the other checks decide. Set it to a verdict to make it decide instead |
 | 4 | Otherwise (every check that isn't a neutral abstain passed) | `on_all_pass` = `accept` |
-| 4a | …but no check passed at all (`score` 0: every check abstained as not applicable) and `accept_requires_pass` = `true` | `not_sure`: an accept needs at least one passing check |
+| 4a | …but **no check applies** (every check abstained as not applicable) and `accept_requires_pass` = `true` | `not_sure`: an accept needs at least one applicable check |
+
+Rule 4a read "no check passed" until D9 (c) (2026-11-20, verifier 0.2.0). Once rules 1–3 have not
+matched, no check failed and every abstain is a not-applicable one, so every applicable check
+passed and the two readings give the same verdict. `tests/test_router.py` checks this
+exhaustively (every list of 1–4 check results over every kind of result, every `[router]` verdict
+value, every attempt) and on every committed fixture.
+
+**The router never compares against `score`.** `score` (passes over the applicable checks, D9 (c);
+[VERDICT_RECORD.md](VERDICT_RECORD.md)) only orders records inside a verdict tier, in the harness.
+"Applicable" uses the same line as rule 3: an abstain with an empty `missing_evidence` does not
+apply.
 
 "Missing data" is read from the check result itself: an abstain that names missing evidence. A
 check author who wants an abstain to count as missing data must fill `missing_evidence`.
@@ -107,10 +118,11 @@ run_retry_loop(case_id, diagnose, verify, audit=None, root=None, repeat=1,
 ## Open points
 
 1. **Team confirmation of all rules above** (Q8, Q9). Until then they are provisional.
-2. **`accept_requires_pass = true`**: if every check abstains as not applicable (score 0), the
+2. **`accept_requires_pass = true`**: if every check abstains as not applicable (no check applies), the
    verdict is `not_sure`, not `accept`. Provisional (Rohit, 2026-11-10).
 3. **Neutral not-applicable abstains:** an attempt can be accepted with fewer passing checks than
-   configured (e.g. 2 of 3). The pass count (`score`) still orders it below a 3-of-3 accept.
+   configured (e.g. 2 of 3). Since D9 (c) (verifier 0.2.0) `score` is passes over the applicable
+   checks, so such an accept scores 1.0, the same as a 3-of-3 accept (it used to rank below it).
 4. **Runs without a diagnosis** (`invalid_submission`, `turn_limit`, `cost_limit`, ...) get no
    verdict record and are not retried. **Answered by Sonika (PR #10 review):** no record is needed;
    their run record is, and the loop now always saves it. Her harness amends R3(c) on her side.

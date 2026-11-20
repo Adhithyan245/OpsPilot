@@ -1,4 +1,4 @@
-# Verdict record schema v1.1.0
+# Verdict record schema v1.2.0
 
 Owner: Rohit. Consumer: Sonika (evaluation harness). Task 0.4. This is a shared interface
 (CLAUDE.md section 4): it does not change without telling everyone, and any change bumps the version.
@@ -22,7 +22,23 @@ values: `accept / reject / not_sure`.
 > [verifier_interfaces.md](verifier_interfaces.md) §6A). The router mapping and retry cap (Q8, Q9)
 > have provisional answers in [ROUTER.md](ROUTER.md). The schema fixes the *shape*. The check
 > results in the examples are made up and are **not** expected outputs. Q10 (`score`) is answered
-> by decision V3 (below).
+> by decision V3 (below), with the score changed by D9 (c) in v1.2.0.
+
+## Changes from v1.1.0 (D9 (c), 2026-11-20)
+
+| Change | Why |
+|---|---|
+| `score` = **passes over the applicable checks**: the number of checks with status `pass` divided by the number of applicable checks, a number in 0..1; **0.0 when no check applies** (D5, behaviour rule). A check does **not apply** when it abstains with an empty `missing_evidence`; `pass`, `fail` and an abstain that names missing evidence all apply. Schema type `integer` → `number`, maximum 1. Validator rule 7 changed to match | [D9 (c)](../DECISIONS.md) (sync agenda item 52, option (b)): a diagnosis to which a check does not apply should not rank below fully-scored ones. With check 4 in the arm, same-service diagnoses and every Sock Shop case would otherwise have a lower ceiling |
+| `schema_version` `"1.2.0"`; the validator still accepts `"1.1.0"` records under their own rule 7 (score = pass count, integer) | Stored records stay readable, as Adhi's diagnosis schema does with 1.0.0. The file name stays `verdict_record.v1.json` |
+| `verifier_version` 0.2.0 | The score's meaning changed; the harness never mixes verifier versions in one comparison (metrics.md §8) |
+| Router rule 4a reads "no check applies" instead of "no check passed" ([ROUTER.md](ROUTER.md)) | Uses the same applicability line as the score. Identical verdicts and router actions on every input (exhaustive test in `tests/test_router.py`) |
+
+**Not changed:** verdicts, router actions, feedback, `configs/verifier.toml` values and so
+`verifier_config_sha256` (still `bc5ad633…`), and the ordering rule (verdict tier, then score, then
+confidence). Only the order inside a tier can change.
+
+**Harness (Sonika) must change before 1.2.0 records are read:** `src/opspilot/eval/adapters.py`
+`_parse_verdict` (R1 check, lines 357–362) and `_Verdict.score: int`, and metrics.md §8 and §9 R1.
 
 ## Changes from v1.0.0
 
@@ -35,18 +51,18 @@ values: `accept / reject / not_sure`.
 
 No v1.0.0 records were produced, so nothing needs migrating.
 
-## Example (abridged from the joinable set: OpsPilot on attempt 2)
+## Example (the joinable set's OpsPilot attempt 2, as the router writes it in v1.2.0; the joinable fixtures themselves are still v1.1.0 until the harness reads 1.2.0)
 
 ```json
 {
-  "schema_version": "1.1.0",
+  "schema_version": "1.2.0",
   "case_id": "re2-tt-004",
   "arm": "opspilot",
   "variant": null,
   "diagnosis": {"run_id": "example-agent-run-a2", "attempt": 2, "model_id": "example-model",
                 "previous_run_id": "example-agent-run-a1"},
   "verdict": "accept",
-  "score": 3,
+  "score": 1.0,
   "checks": [
     {"check_id": "check1", "status": "pass", "reason": "...",
      "evidence_ids_used": ["re2-tt-004/M/1159008"], "missing_evidence": []},
@@ -55,7 +71,7 @@ No v1.0.0 records were produced, so nothing needs migrating.
   ],
   "missing_evidence": [],
   "router": {"action": "final", "feedback": null},
-  "versions": {"verifier_version": "0.1.0", "verifier_config_sha256": "04cbeb00...",
+  "versions": {"verifier_version": "0.2.0", "verifier_config_sha256": "bc5ad633...",
                "store_schema_version": "1.0.0", "diagnosis_schema_version": "1.0.0"},
   "produced_at": "2026-11-09T12:11:00+00:00"
 }
@@ -67,13 +83,13 @@ All fields are required unless marked optional. No extra fields are allowed at a
 
 | Field | Meaning |
 |---|---|
-| `schema_version` | Always `"1.1.0"` for this version. |
+| `schema_version` | `"1.2.0"` for records produced now; `"1.1.0"` is still accepted (older score rule). |
 | `case_id` | The case the diagnosis is about. |
 | `arm` | `opspilot` or `baro_filter` (the BARO-agreement filter). Both are Rohit's arms (TEAM_PLAN §1). |
 | `variant` | Optional. `null` or absent for the main version of the arm; otherwise a name for an ablation, e.g. `baro_onset` for the BARO-onset ablation of check 2 (task 3.3). |
 | `diagnosis` | Which attempt was judged: `run_id`, `attempt` (1 = first pass, 2+ = router retries; same meaning as Adhi's `produced_by.attempt`), `model_id`, all copied from the agent's run record; and `previous_run_id`, the `run_id` of the attempt this one retries (`null` exactly when `attempt` is 1). |
 | `verdict` | `accept`, `reject` or `not_sure`. |
-| `score` | Integer ≥ 0: the number of checks in this record with status `pass` (so 0..`len(checks)`). Set on every record, whatever the verdict. `pass_count(checks)` computes it. See decision V3. |
+| `score` | v1.2.0: **passes over the applicable checks**, a number in 0..1 (`applicable_score(checks)`): `pass_count(checks) / applicable_count(checks)`, or 0.0 when no check applies. A check does not apply when it abstains with an empty `missing_evidence` (`is_applicable`). Set on every record, whatever the verdict. Decisions V3 and D9 (c). v1.1.0: the integer pass count. |
 | `checks` | One `check_result` per check **configured for the arm**, in the configured order (see below). |
 | `missing_evidence` | The union of every check's `missing_evidence`, in check order, without duplicates. Build it with `union_missing_evidence(checks)`. |
 | `router` | What the router did with this attempt (see below). |
@@ -150,7 +166,8 @@ Agreed with Sonika in her PR #2 review (2026-11-09); answers Q10. The harness or
 4. `diagnosis.previous_run_id` is `null` exactly when `diagnosis.attempt` is 1.
 5. `produced_at` has a UTC offset.
 6. A `baro_filter` record holds exactly one check, `baro_agreement`. An `opspilot` record never holds it.
-7. `score` equals the number of checks with status `pass`.
+7. `score` equals passes over the applicable checks (0.0 when none applies) in a v1.2.0 record;
+   the integer number of checks with status `pass` in a v1.1.0 record.
 8. `router.feedback` is set exactly when `router.action` is `sent_back`. An `accept`, and any `baro_filter` record, is always `final`.
 9. `checks[].check_id` equals the arm's list in `configs/verifier.toml [checks]`: same checks, same
    order. `validate_verdict_record(rec, config_path=...)` takes the config the record was produced

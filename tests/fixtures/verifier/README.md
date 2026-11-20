@@ -29,7 +29,7 @@ No expected verdicts are given here: the plans don't define checks 1, 2, 3, 5 an
 `verdict_record.valid.json` and `verdict_record.invalid.json` are hand-made examples of the
 verdict-record schema v1 (`schemas/verdict_record.v1.json`, doc `docs/verifier/VERDICT_RECORD.md`).
 They are **shape-only**: run IDs and model ID are placeholders, and the check results, verdict and
-router action are made up, not expected outputs of any check. Schema version 1.1.0. Each record lists every check configured for its arm in `configs/verifier.toml` (`check1`–`check3` for `opspilot`, `baro_agreement` for `baro_filter`), with `abstain` where a check couldn't run, and carries that config's hash. The invalid one has three schema errors:
+router action are made up, not expected outputs of any check. Schema version 1.1.0 (the router writes 1.2.0 since D9 (c), whose score is passes over the applicable checks; 1.1.0 still validates, and these stay 1.1.0 until Sonika's harness reads 1.2.0. `tests/test_verdict_record.py` derives its 1.2.0 cases from `valid`). Each record lists every check configured for its arm in `configs/verifier.toml` (`check1`–`check3` for `opspilot`, `baro_agreement` for `baro_filter`), with `abstain` where a check couldn't run, and carries that config's hash. The invalid one has three schema errors:
 `arm` is missing, `verdict` is `accepted`, and `check_id` is `check6`.
 `tests/test_verdict_record.py` checks both.
 

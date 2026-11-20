@@ -1,4 +1,4 @@
-"""Verdict-record schema v1.1.0 (task 0.4, owner Rohit): Pydantic model, loading and validation.
+"""Verdict-record schema v1.2.0 (task 0.4, owner Rohit): Pydantic model, loading and validation.
 
 Import: from opspilot.verifier.record import VerdictRecord, validate_verdict_record
 
@@ -11,7 +11,12 @@ verifier can build records in code, and add the rules JSON Schema cannot express
 4. diagnosis.previous_run_id is null exactly when diagnosis.attempt is 1.
 5. produced_at is ISO-8601 with a UTC offset.
 6. arm 'baro_filter' holds exactly one check, 'baro_agreement'; arm 'opspilot' never holds it.
-7. score equals the number of checks with status 'pass'.
+7. score: in a v1.2.0 record, passes over the APPLICABLE checks (decision D9 (c)): the number of
+   checks with status 'pass' divided by the number of applicable checks, 0.0 when no check
+   applies (D5, behaviour rule). A check does NOT apply when it abstains with an empty
+   missing_evidence (the router's rule 3 line, sync agenda item 52); every other check
+   (pass, fail, abstain naming missing evidence) applies. In a v1.1.0 record (still accepted so
+   stored records stay readable): the number of checks with status 'pass'.
 8. router.feedback is set exactly when router.action is 'sent_back'; an accept and any
    baro_filter record are always 'final'.
 9. checks[] lists exactly the checks configured for the arm in configs/verifier.toml [checks],
@@ -48,7 +53,9 @@ from pydantic import (
 
 from . import VERIFIER_VERSION
 
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"   # 1.2.0: score = passes over the applicable checks (D9 (c))
+# Versions the validator accepts. A 1.1.0 record keeps its own rule 7 (score = pass count).
+ACCEPTED_SCHEMA_VERSIONS = ("1.1.0", "1.2.0")
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = PROJECT_ROOT / "schemas" / "verdict_record.v1.json"
 CONFIG_PATH = PROJECT_ROOT / "configs" / "verifier.toml"
@@ -96,13 +103,14 @@ class Versions(_Strict):
 
 
 class VerdictRecord(_Strict):
-    schema_version: Literal["1.1.0"] = SCHEMA_VERSION
+    schema_version: Literal["1.1.0", "1.2.0"] = SCHEMA_VERSION
     case_id: NonEmpty
     arm: Arm
     variant: NonEmpty | None = None
     diagnosis: DiagnosisRef
     verdict: Verdict
-    score: Annotated[int, Field(ge=0)]  # number of checks with status 'pass' (decision V3)
+    # v1.2.0: passes over the applicable checks, 0..1 (D9 (c)); v1.1.0: pass count (V3). Rule 7.
+    score: Annotated[int | float, Field(ge=0)]
     checks: Annotated[list[CheckResult], Field(min_length=1)]
     missing_evidence: list[NonEmpty]
     router: Router
@@ -150,9 +158,17 @@ class VerdictRecord(_Strict):
                 if not eid.startswith(f"{self.case_id}/"):
                     errs.append(f"{c.check_id}: evidence {eid!r} is not from case {self.case_id}")
 
-        n_pass = sum(c.status == "pass" for c in self.checks)
-        if self.score != n_pass:
-            errs.append(f"score must equal the number of checks with status 'pass' ({n_pass}), got {self.score}")
+        if self.schema_version == "1.1.0":
+            n_pass = pass_count(self.checks)
+            if isinstance(self.score, float) or self.score != n_pass:
+                errs.append(f"score must equal the number of checks with status 'pass' ({n_pass}), "
+                            f"got {self.score} (v1.1.0 rule 7)")
+        else:
+            want_score = applicable_score(self.checks)
+            if self.score != want_score:
+                errs.append(f"score must equal passes over the applicable checks ({pass_count(self.checks)}/"
+                            f"{applicable_count(self.checks)} = {want_score}; 0.0 when no check applies), "
+                            f"got {self.score} (rule 7, D9 (c))")
 
         expected = union_missing_evidence(self.checks)
         if self.missing_evidence != expected:
@@ -258,8 +274,33 @@ def current_versions(diagnosis_schema_version: str, config_path: Path = CONFIG_P
 
 
 def pass_count(checks: list[CheckResult] | list[dict]) -> int:
-    """The score for a record: how many checks have status 'pass'."""
+    """How many checks have status 'pass' (the v1.1.0 score; the numerator of the v1.2.0 one)."""
     return sum((c.status if isinstance(c, CheckResult) else c.get("status")) == "pass" for c in checks)
+
+
+def is_applicable(check: CheckResult | dict) -> bool:
+    """False only for a check that does not apply: status 'abstain' with an empty missing_evidence
+    (e.g. check 3 when the root cause is the symptom service). The same line as router rule 3. An
+    abstain that names missing evidence could not run, but the check applied (D9 (c))."""
+    if isinstance(check, CheckResult):
+        status, missing = check.status, check.missing_evidence
+    else:
+        status, missing = check.get("status"), check.get("missing_evidence")
+    return not (status == "abstain" and not missing)
+
+
+def applicable_count(checks: list[CheckResult] | list[dict]) -> int:
+    """How many checks apply (the denominator of the v1.2.0 score)."""
+    return sum(is_applicable(c) for c in checks)
+
+
+def applicable_score(checks: list[CheckResult] | list[dict]) -> float:
+    """The v1.2.0 score (decision D9 (c)): passes over the applicable checks, in 0..1. 0.0 when no
+    check applies (D5, behaviour rule: such a record is never accepted while accept_requires_pass
+    is true, and ranks last in its tier). A not-applicable check is left out of both counts; a pass
+    always applies, so the result never exceeds 1."""
+    n = applicable_count(checks)
+    return pass_count(checks) / n if n else 0.0
 
 
 def utc_now() -> str:

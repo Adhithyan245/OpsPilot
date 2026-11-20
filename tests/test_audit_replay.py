@@ -20,6 +20,7 @@ from opspilot.audit import (
     write_records,
 )
 from opspilot.audit.replay import compare_records, replay_audit
+from opspilot.eval.errors import RecordError
 from opspilot.router import run_retry_loop
 from opspilot.verifier.record import CONFIG_PATH, config_hash, validate_verdict_record
 from tests.test_router import JOIN, MISSING, F, FakeAgent, P, _c, _read
@@ -481,6 +482,11 @@ def test_s5_paths_inside_the_repo_are_stored_relative(tmp_path):
     assert to_portable(tmp_path / "x.json") == str((tmp_path / "x.json").resolve())   # outside: absolute
 
 
+@pytest.mark.xfail(strict=True, raises=RecordError, reason=(
+    "D9 (c): the router now writes verdict record 1.2.0 (score = passes over the applicable checks, "
+    "e.g. 1/3), and Sonika's harness adapter still requires an integer pass count (R1, "
+    "src/opspilot/eval/adapters.py _parse_verdict). Remove this mark when her adapter change merges "
+    "together with this one; strict, so it fails loudly as soon as her change is in."))
 def test_s6_harness_reads_sweep_file_runs_and_records_without_duplicates(tmp_path, monkeypatch):
     """Sonika's point 6: the loop's output, fed through her readers, makes one consistent run table."""
     from opspilot.eval import io
