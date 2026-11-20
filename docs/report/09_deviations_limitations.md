@@ -28,12 +28,35 @@ study is a proposal on Adhi's Stage E branch, not a decision.
 
 **Knock-on effects.**
 
-- Every roster model costs $0, so **G1d's cost tie-break** and **RQ3's cost-precision comparison** have no cost
-  signal. Both are **open: to be decided**. A proposal, not a decision, is to use time per case instead; its
-  definition is also open (section 4.9). What RQ3 can say in this report is therefore limited to latency.
+- Every roster model costs $0, so cost cannot separate models. Decision D9 (e) and (f) (2026-11-17) replaces cost with
+  time: **G1d's tie-break** uses time per case, and **RQ3** uses time per accepted diagnosis (section 4.9; below).
+  The RQ3 margin is still open. What RQ3 can say is an answer in seconds on one machine, not in dollars.
 - The signed-off Gate 1 rules and success thresholds apply to this roster; where a rule says "frontier model" it
   means a model of the roster.
 - G1f's budget is now 0, but its planned runs and repeats are still open.
+
+### Time instead of cost (D9 (e) and (f))
+
+| Field | Value |
+|---|---|
+| What the plan said | G1d picks the cheapest model within `δ` of the top model and breaks ties on cost; RQ3 compares cost against precision |
+| What was done | **Time per case** = the sum of saved repeat-1 agent wall-clock seconds (`latency_s`) over `N`, whatever each run's status; a missing repeat-1 run makes it **not computable** (the sweep is not valid and must be rerun), never 0. RQ3 uses **time per accepted diagnosis**. The cost figures stay in the report for provenance |
+| Why | Cost cannot separate models at $0 |
+| Condition | Times are comparable only because all roster models run on Rohit's Mac, one at a time, under the same load; a run made otherwise is not covered |
+| Effect | RQ3 is answered in seconds on one machine; wall-clock time depends on the hardware and on Ollama, so the result does not carry to API pricing |
+| Who and when | 2026-11-17, D9: Adhi proposed; Adhi, Rohit and Sonika agreed; Pavani to confirm on the PR |
+| Where pinned | `src/opspilot/eval/cost.py` (`SpendReport.time_per_case`), `src/opspilot/eval/gate1/rules.py` (G1d); cross-check `python -m opspilot.agent latency` |
+
+### Poisoning success is a paired rise (D9 (a))
+
+| Field | Value |
+|---|---|
+| What the plan said | A "poisoned false-accept ceiling" among the success thresholds: an absolute limit on the injection false-accept rate |
+| What was done | A **paired rise of at most 5 percentage points** in OpsPilot's injection false-accept rate (same cases clean and poisoned), pooled over both payload families, decided on the point estimate. No absolute ceiling is set |
+| Why | The rise measures what poisoning adds; an absolute ceiling would also count false accepts that happen without poisoning |
+| Effect | A low rise can sit next to a high absolute false-accept rate; the report states both numbers |
+| Who and when | 2026-11-17, D9: Adhi, Rohit, Sonika; Pavani to confirm on the PR |
+| Where pinned | `configs/eval.toml [success] poisoning_rise_points`; gate1_rules.md §5 |
 
 ### Other plan changes
 
@@ -127,5 +150,5 @@ Behaviour choices that D5 explicitly leaves **open** and that could affect resul
     test runs once. A mistake found after M2 is reported, not fixed.
 12. **The Revised Proposal is not in this repository.** Wording of the research questions beyond the core question,
     and the definitions of the DiagGuard and sanitization arms, are not restated here (see section 1).
-13. **Open decisions** at the time of writing: the RQ3 margin, G1d's tie-break at $0, G1f's planned runs, G1c's taxonomy and the
+13. **Open decisions** at the time of writing: the RQ3 margin (its form; D9 (f) fixed the quantity as time), G1f's planned runs, G1c's taxonomy and the
     choice between point estimates and interval bounds (section 4.10). Each is reported as open until the team decides.

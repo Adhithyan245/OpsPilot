@@ -8,9 +8,8 @@ Owner: Sonika. The motivating-case text is Adhi's (Stage E, task E.1). Status: *
    root-cause diagnosis; a wrong diagnosis that sounds confident is costly. Who checks it?
 2. **Motivating case.** One dev case, `re2-tt-004`, with every recorded run, its diagnosis and confidence, and the
    dev label: [motivating_case.md](motivating_case.md).
-   > **Note: this file arrives with PR #44** (Adhi's Stage E branch). Until that PR merges, the link is dead on
-   > this branch. It is an example, not a measurement: one case, run while the agent and its settings were still
-   > changing. Rates come from the Stage 1 sweep (section 5).
+   It is an example, not a measurement: one case, run while the agent and its settings were still
+   changing. Rates come from the Stage 1 sweep (section 5).
 3. **What OpsPilot is.** A deterministic, agent-agnostic verifier: it runs deterministic checks against stored
    evidence and returns Accept, Reject or Not sure (CLAUDE.md §1; section 3).
 4. **Core question** (verbatim from PROJECT_PLAN §1): at matched coverage, does a deterministic verifier accept
@@ -27,4 +26,4 @@ Owner: Sonika. The motivating-case text is Adhi's (Stage E, task E.1). Status: *
 ## Draws from
 
 [PROJECT_PLAN.md](../PROJECT_PLAN.md) §1, §2, §9 · [CLAUDE.md](../../CLAUDE.md) §1–§2 · [motivating_case.md](motivating_case.md)
-(PR #44) · [DECISIONS.md](../DECISIONS.md) D8.
+· [DECISIONS.md](../DECISIONS.md) D8.

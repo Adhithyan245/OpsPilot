@@ -25,7 +25,7 @@ python scripts/list_report_placeholders.py
 
 | # | File | Owner | State |
 |---|---|---|---|
-| 1 | [01_introduction.md](01_introduction.md) | Sonika (motivating case: Adhi) | outline; links the motivating case, which arrives with PR #44 |
+| 1 | [01_introduction.md](01_introduction.md) | Sonika (motivating case: Adhi) | outline; links the motivating case |
 | 1a | [01a_related_work.md](01a_related_work.md) | team, **to be assigned** | outline only |
 | 2 | [02_problem_and_data.md](02_problem_and_data.md) | Pavani | outline with pointers |
 | 3 | [03_system.md](03_system.md) | Adhi (agent), Rohit (verifier, router, audit), Pavani (store) | outline with pointers |

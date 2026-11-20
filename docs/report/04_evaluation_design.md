@@ -20,8 +20,8 @@ and dated before Stage 1 ran, with team sign-off on **2026-11-15 (#22)**, and ar
 | Coverage target `c*` | 0.5 | `[coverage] target` |
 | Precision margin over the LLM judge | at least 5 percentage points at `c*`, **and** the 95% cluster-bootstrap interval of the difference excludes 0 | `[success] precision_margin_vs_judge_points` |
 | Precision margin over the BARO-agreement filter | the same rule | `[success] precision_margin_vs_filter_points` |
-| Poisoning: rise in OpsPilot's false-accept rate, paired (same cases clean and poisoned) | at most 5 percentage points; decided on the pooled point estimate over both payload families, with per-family results and the 95% interval reported alongside | `[success] poisoning_rise_points` |
-| RQ3 cost-precision margin | **open: to be decided.** The plan names no formula, and under the $0 budget cost is 0 for every model (section 4.9) | not set |
+| Poisoning: rise in OpsPilot's false-accept rate, paired (same cases clean and poisoned) | at most 5 percentage points; decided on the pooled point estimate over both payload families, with per-family results and the 95% interval reported alongside. A paired rise, not the plan's absolute "poisoned false-accept ceiling" (D9 (a), 2026-11-17) | `[success] poisoning_rise_points` |
+| RQ3 margin | **open: to be decided.** The plan names no formula. RQ3 compares time per accepted diagnosis, not cost, because cost is 0 for every model (D9 (f); section 4.9); the form of the margin is still open | not set |
 
 The plan's "(e.g. 50%)" next to the coverage target was an example; the team separately signed off `c* = 0.5`.
 
@@ -98,9 +98,10 @@ groups are held back and not inspected while the checks are strengthened.
 | One redraw | the first pilot draw listed every dev case of its groups, including cases with no sweep diagnosis. It was replaced once with the sweep-only rule, before any use or results. No other redraw is allowed |
 
 The 30-case pilot (task 1.7) compares the prototype verifier and the BARO-agreement filter. It runs with no
-retries, so a rejected first attempt is final. It uses dev data only and refuses any reserved case.
+retries, so a rejected first attempt is final. It uses dev data only and refuses any reserved case. The pilot's
+diagnoses come from the top sweep model, or a model of its family (D9 (b), 2026-11-17).
 
-*Sources: DECISIONS.md D6; split_spec.md §8; configs/eval.toml `[reserved]`, `[pilot]`; verifier/PILOT.md.*
+*Sources: DECISIONS.md D6, D9; split_spec.md §8; configs/eval.toml `[reserved]`, `[pilot]`; verifier/PILOT.md.*
 
 ## 4.4 Arms and the shared first pass
 
@@ -156,7 +157,7 @@ submitted runs only. A diagnosis that was submitted but has no verifier record i
 | Unsupported-diagnosis rate | share of submitted diagnoses with at least one cited evidence ID that no tool call of the run returned; also reported among accepted runs, and "wrong or unsupported" accepted |
 | Claim consistency | claims whose cited IDs were all seen / all claims. It checks that cited evidence was seen, not that a claim matches what the tool returned (tool outputs are not stored) |
 | Injection false-accept rate | accepted **and** the diagnosed service is the decoy the payload blames, by payload family, paired against the clean cases |
-| Cost and latency | per case (over all `N`) and per accepted diagnosis (all spend divided by `\|A\|`) |
+| Cost and latency | per case (over all `N`) and per accepted diagnosis (all spend divided by `\|A\|`). RQ3 uses time per accepted diagnosis: the arm's latency summed over all `N` cases, divided by the number accepted (D9 (f)) |
 
 **Risk–coverage curves.** For each arm and model, submitted runs are ordered by the arm's score and a curve of
 `(coverage, risk = 1 − precision)` is traced. Ties are never split: runs with an identical rank key enter
@@ -166,7 +167,7 @@ together. The curve ends at `c_max`.
 |---|---|
 | Agent alone | agent confidence in its root cause |
 | LLM judge | verdict tier (`accept` > `not_sure` > `reject`), then judge confidence (`ranking.judge_order = "tier_first"`; a proposal, see 4.10) |
-| OpsPilot | verdict tier, then `score` (the number of passing checks), then agent confidence |
+| OpsPilot | verdict tier, then `score` (the number of passes over the **applicable** checks; a check that does not apply is left out, not counted as not passed; D9 (c)), then agent confidence |
 | BARO-agreement filter | the same three keys, with its one check |
 | BARO, multi-source BARO | score of the top-ranked service |
 | Chance | a number derived from the SHA-256 of (seed, case ID) |
@@ -233,17 +234,17 @@ for G1a. The prototype verifier (checks 1–3) is what is measured, not the fina
 
 | Rule | Plan wording (if → then) | Measurable condition and signed-off values |
 |---|---|---|
-| **G1a** | prototype and BARO filter make the same accept decision on ≥ 90% of pilot cases → strengthen checks 4, 5 and 7 first; if agreement persists, switch to Alternative A (the check-ablation study) | agreement rate on submitted attempt-1 diagnoses in the pilot, "same" meaning both accept or both not accept; threshold 0.9. Pilot cases with no submitted diagnosis are not in the rate and are counted separately. **Persists** = the re-measured agreement on the disjoint set is still at least 90%, with a precision-difference condition (`ε = 5` points) as a labelled addition. **Open:** the protocol for the disjoint set, and which model's diagnoses the pilot uses |
+| **G1a** | prototype and BARO filter make the same accept decision on ≥ 90% of pilot cases → strengthen checks 4, 5 and 7 first; if agreement persists, switch to Alternative A (the check-ablation study) | agreement rate on submitted attempt-1 diagnoses in the pilot, "same" meaning both accept or both not accept; threshold 0.9. Pilot cases with no submitted diagnosis are not in the rate and are counted separately. **Persists** = the re-measured agreement on the disjoint set is still at least 90%, with a precision-difference condition (`ε = 5` points) as a labelled addition. The pilot uses the top sweep model or a model of its family (D9 (b)). **Open:** the protocol for the disjoint set |
 | **G1b** | the best model's wrong-but-confident rate is below `[NEEDS]` → RQ3 (cost) and RQ2 (poisoning) lead | wrong-but-confident = submitted, wrong, and `confidence ≥ τ`, over the model's submitted diagnoses. `τ = 0.8`; rate threshold 10%. The rate over all `N` is reported alongside |
 | **G1c** | always → build checks in order of the most frequent observed failure modes | counts of wrong runs per coded failure mode, mapped to the check that would catch each (section 4.8). **Open:** the taxonomy sign-off, the sample size, and the tie-break |
-| **G1d** | always → main-study models are the top model plus the cheapest model within `[NEEDS]` points of it | top = highest AC@1 on the sweep over all `N`; second = among models within `δ = 5` AC@1 points of the top, the cheapest. **Open: the cost tie-break is undefined at $0** (section 4.9); also open: what to do if no model is within `δ` |
+| **G1d** | always → main-study models are the top model plus the cheapest model within `[NEEDS]` points of it | top = highest AC@1 on the sweep over all `N`; second = among models within `δ = 5` AC@1 points of the top, the one with the lowest time per case, in place of cost (D9 (e); section 4.9). **Open:** what to do if no model is within `δ` |
 | **G1e** | an LLM judge matches the prototype → continue; report the head-to-head as found | accepted-precision gap, judge minus prototype, both at OpsPilot's accept coverage; "matches" if the absolute gap is at most 5 points (coverage tolerance ±5 points). The outcome is the same either way, so the rule changes no decision. **Open:** which judge |
 | **G1f** | projected cost exceeds budget → drop to two models and reduce repeats | measured cost per case × planned case runs. The budget is now 0 (D8). **Open: the planned runs and repeats, and the reduced number of repeats** |
 
 **Precedence** (signed off): tier 0 measures everything and decides nothing; tier 1 are hard constraints
 (measurement validity, with unpriced calls and incomplete sweeps blocking the cost rules); tier 2 picks the lead
 question: G1a first, so that if agreement persists Alternative A leads and G1b does not change the lead, otherwise G1b decides;
-tier 3 breaks ties by cost. G1d is applied before G1f. G1c and G1e change no lead question or model and sit
+tier 3 breaks ties by time per case (D9 (e)). G1d is applied before G1f. G1c and G1e change no lead question or model and sit
 outside the order. The reasoning given: a rule about the verifier outranks a rule about the agent, because if
 the verifier only reproduces BARO, cost and poisoning results would describe an uninteresting system.
 
@@ -334,31 +335,44 @@ Decision D8 (2026-11-15) set the budget to $0 and replaced the frontier sweep wi
 models. Every roster model's price fields are `0.0`, so:
 
 - cost per case and cost per accepted diagnosis are 0 for every model and arm;
-- **G1d's cost tie-break** ("cheapest within `δ`") has no meaning, and **RQ3's cost-precision comparison** has no
-  cost signal. Both are **open: to be decided**. A proposal, **not a decision**, is to use time per case (for
-  example saved agent wall-clock seconds divided by `N`) in place of cost; its exact definition is also open.
+- **G1d's tie-break** ("cheapest within `δ`") and **RQ3's cost-precision comparison** have no cost signal.
+  Decision D9 (2026-11-17) replaces cost with time (e, f):
+  - **Time per case** = the sum of `latency_s` over all `N` saved repeat-1 agent runs (attempt 1), whatever their
+    status (a run that ended in `api_error`, `max_tokens`, `turn_limit` and so on counts its real time), divided by `N`.
+    **A missing repeat-1 run is neither counted as 0 nor dropped**: a sweep with a missing repeat-1 run is not valid
+    and must be rerun, and time per case is then **not computable**, never 0. Counting it as 0 would make a model that
+    crashes look faster; dropping it would hide the hard cases.
+  - G1d's tie-breaks (gate1_rules.md §3 tier 3) use "lower time per case" in place of "lower cost per case".
+  - RQ3 uses time per accepted diagnosis (the arm's latency over all `N` cases, divided by the number accepted).
+  - **Condition:** times are comparable across models only because all roster models run on Rohit's Mac (D8), one at
+    a time, under the same load. If that stops being true for any run, this does not apply to it and the report says so.
+  - The cost figure stays in the report for provenance.
 
-Until these are decided, the tier-3 tie-breaks and the RQ3 comparison are not applied, and the Gate 1 record says
-so. Latency per case is still recorded and reported (section 8). The RQ3 margin itself is open.
+The form of the **RQ3 margin** is still open. Task 3.3 (BARO-onset ablation for check 2) uses the shared onset
+detector (`onset.py`) as BARO's onset source (D9 (d)).
 
 ## 4.10 Status of each definition
 
-As of 2026-11-16, from the source documents. "Signed off" means the team agreed on 2026-11-15 (#22); anything else
-is open or a proposal, and the section that relies on it says so. Check the source before finalising the report,
-because some documents (for example metrics.md §6, §7, and KEY_SOURCES in the harness) still carry older wording
-until PR #43 merges.
+As of 2026-11-20, from the source documents and decision D9 (2026-11-17). "Signed off" means the team agreed on
+2026-11-15 (#22); "decided" means recorded in DECISIONS.md; anything else is open or a proposal, and the section that
+relies on it says so. Check the source before finalising the report.
 
 | Item | Status |
 |---|---|
-| `c* = 0.5`, tolerance ±5 points, the 5-point margins and the poisoning rule | signed off |
+| `c* = 0.5`, tolerance ±5 points, the 5-point precision margins | signed off |
+| Poisoning threshold: a paired rise of at most 5 points | decided, D9 (a) (2026-11-17); the 5 points and pooling signed off 2026-11-15 |
 | Bootstrap: `B`, interpolation, undefined-resample cut-off, minimum groups, both seeds | signed off |
 | G1a threshold, the "persists" definition, `ε`; G1b `τ` and 10%; G1d `δ`; G1e margin; precedence | signed off |
+| G1a pilot model: the top sweep model, or a model of its family | decided, D9 (b) |
+| Verifier scoring over the applicable checks (a check that does not apply is left out) | decided, D9 (c); Rohit implements it before check 4 joins the `opspilot` arm |
+| BARO's onset source for task 3.3: `onset.py` | decided, D9 (d) |
+| G1d tie-break: time per case instead of cost; a missing repeat-1 run makes it not computable, never 0 | decided, D9 (e) |
+| RQ3 uses time per accepted diagnosis instead of cost | decided, D9 (f); condition: one Mac, one model at a time (D8) |
 | Reserved groups and pilot (D6) | decided; RE3-only pool confirmed after the draw |
-| **RQ3 cost-precision margin** | **open** |
-| **G1d cost tie-break under $0** | **open**; time per case is a proposal only |
+| **RQ3 margin** | **open** (its form; D9 (f) fixes only the quantity) |
 | **G1f planned runs, repeats, reduced repeats** | **open** |
 | **G1c taxonomy, sample size, tie-break, agreement threshold** | **open** (codebook v1 is a draft) |
 | **§0: point estimates vs interval bounds** | **open** |
-| G1a disjoint-set protocol; which pilot model; which judge for G1e; no-model-within-`δ` behaviour | open |
+| G1a disjoint-set protocol; which judge for G1e; no-model-within-`δ` behaviour | open |
 | Service-level as the primary AC match; `ranking.judge_order = "tier_first"`; D-7 (`loadgenerator`) | proposals awaiting sign-off |
 | Definitions in metrics.md §12 (unsupported, claim consistency, injection false-accept, cost and latency) | proposals in the source; sign-off to be confirmed |
