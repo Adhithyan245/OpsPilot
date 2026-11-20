@@ -60,6 +60,25 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   4. As for every sweep, the Ollama server log is kept and scanned for cuts ("truncating input messages which
      exceed context length"). Any run it flags is a setup failure, reported, and decided on together, not
      silently redone.
+- **The rerun (outcome, recorded 2026-11-20):** `sweep-20261120T015320Z-a09b6f`, dev `e4d38b7`, agent 0.7.1,
+  Ollama 0.40.11, 180 runs: 87 submitted, 45 invalid_submission, 27 api_error, 19 max_tokens, 2 no_submission;
+  10.5 h. Rohit's post-sweep setup check (#49; read-only, no labels, verifier not run, reserved cases' run files
+  not opened): all 2,338 chat calls HTTP 200, no input truncation, all 27 api_errors are guard stops (about 20
+  genuinely full windows). Hashes (2026-11-20): folder `8b24f1817ff032dea987e4e861ee2371adcb09af9bec11686db191d71555880c`,
+  `ollama-rerun-20261119.log` `191e171bb7d87d599c1549f179eedea83c808e2204c1ab031a7162a35b4e8443`,
+  `sweep-rerun.log` `11972ee27c8767d0263f9c7989028f9b1d66556a3cc2a03eb43994acdd651cc7`.
+- **Flags on the rerun** (Sonika's proposal on #49, agreed by Adhi and Rohit, decided before anyone saw accuracy):
+  1. qwen3-14b `re2-tt-046`: recorded as **"api_error that would otherwise have been max_tokens"** (a 16k
+     runaway reply on a 16.9k prompt was context-shifted; it is a non-submitted run either way). No rerun, no
+     exclusion.
+  2. qwen3-8b `re2-ss-063`: **flagged as setup-caused** (the guard stopped it at 16% of its window). Not rerun:
+     the same code and seed reproduce the stop, and a fixed guard would mix agent versions in one sweep.
+  3. Six borderline guard stops at 65–70% of `num_ctx` (qwen3-14b `re2-ss-040`, `re2-ss-059`, `re2-ss-084`,
+     `re3-ss-021`; qwen3-8b `re2-tt-059`, `re2-tt-060`): **recorded as unresolved**; their real token counts
+     were not recorded and can't be measured now.
+  **Analysis rule:** the main analysis counts every run as recorded (they are saved runs, so the sweep is valid
+  under D9 (e)). The Gate 1 report adds a sensitivity analysis (a) without `re2-ss-063` and (b) without all 7
+  flagged stops; if any Gate 1 outcome changes, the decision record says so.
 - **Why:** the 7812a7 failures came from our setup, so its results would measure our bugs, not the models.
   Rerunning every case rather than only the failed ones keeps the sample the same and avoids choosing runs by
   their outcome.
