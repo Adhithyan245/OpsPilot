@@ -41,7 +41,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 1.7 | BARO-agreement pilot runner | **On dev** (#30, merged 2026-11-15). Tested on fixtures, the real pilot list and pin, and the real `re2-tt-004` checks and BARO. Has not judged a real pilot case (needs the sweep). [PILOT.md](PILOT.md) |
 | 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **On dev** (#26, merged 2026-11-15, `aa3cd5c`). [TUNING.md](TUNING.md) |
 | 4.2 (prototype) | Hidden-fault test | **On dev** (#25). [HIDDEN_FAULT.md](HIDDEN_FAULT.md). The real test is Stage 4, after M2 |
-| 3.3 (prep) | BARO-onset ablation: the `baro_onset` ranker variant | **Open PR** (`rohit/baro-onset`, builds on D9 (d), #48 merged). BARO splits at check 3's symptom onset (shared `onset.py`) instead of `alert_ts`; `RANKER_VERSION` 0.6.0; main arm unchanged apart from the version string. Case-onset rule added to D5 for the team to confirm. On `re2-tt-004` the variant gives **no ranking** (symptom onset cut off). The 3.3 run itself waits for 3.1; its verdict side (router `variant`) is not built |
+| 3.3 (prep) | BARO-onset ablation: the `baro_onset` ranker variant | **Open PR #60** (`rohit/baro-onset`, builds on D9 (d), #48 merged). BARO splits at check 3's symptom onset (shared `onset.py`) instead of `alert_ts`; `RANKER_VERSION` 0.6.0; main arm unchanged apart from the version string. Case-onset rule added to D5 for the team to confirm. On `re2-tt-004` the variant gives **no ranking** (symptom onset cut off). The 3.3 run itself waits for 3.1; its verdict side (router `variant`) is not built |
 | 3.4 | Path-check sanity (random wrong services) | Not started. The vacuous-path finding below feeds it |
 | — | Multi-source BARO arm | Inputs written up ([mmbaro_inputs.md](mmbaro_inputs.md)); wrapper not built |
 
@@ -89,7 +89,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#35](https://github.com/Adhithyan245/OpsPilot/pull/35) | `rohit/baro-valid-services-view` | 1.6 / D-7 | Merged 2026-11-15 (UTC) |
 | [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | Merged 2026-11-15 (UTC) |
 | [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | **Open**: Adhi approved; Sonika's requested changes pushed, waiting for her re-review |
-| (new) | `rohit/baro-onset` | 3.3 prep | **Open** 2026-11-20: reviewers Sonika and Adhi (state as of this commit; check GitHub) |
+| [#60](https://github.com/Adhithyan245/OpsPilot/pull/60) | `rohit/baro-onset` | 3.3 prep | **Open** 2026-11-20: reviewers Sonika and Adhi; depends on #48 (merged) |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
@@ -222,7 +222,7 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 Messages to send now:
 
-- **To Sonika and Adhi (task 3.3 prep PR, `rohit/baro-onset`):** "Review request: the `baro_onset`
+- **To Sonika and Adhi (PR #60, task 3.3 prep):** "Review request: the `baro_onset`
   BARO variant for task 3.3 (D9 (d)). BARO splits at check 3's symptom onset from onset.py instead of
   alert_ts; records carry variant baro_onset and their own run_id; RANKER_VERSION 0.6.0. The main
   arm's ranking and ranker output are identical to 0.5.0 apart from ranker_version and produced_at
@@ -349,7 +349,7 @@ to update its table in the same PR.
 
 ## Next step
 
-0. **Task 3.3 prep PR (`rohit/baro-onset`):** get Sonika's and Adhi's reviews and the team's
+0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** get Sonika's and Adhi's reviews and the team's
    confirmation of the D5 case-onset rule. The 3.3 run itself comes after 3.1 (multi-case, so it
    must call `load_reserved_case_ids()` first).
 1. **#41, negative findings:** waiting for Sonika's re-review; once approved, Adhi or a reviewer
