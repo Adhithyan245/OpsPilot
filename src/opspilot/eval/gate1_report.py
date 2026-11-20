@@ -3,7 +3,7 @@
     python -m opspilot.eval.gate1_report --sweep data/runs/<sweep_id> --out reports/gate1 \\
         [--judge-dir DIR] [--cost-log F] [--judge-cost-log F] [--ranker-dir DIR] [--sweep-verdicts DIR] \\
         [--pilot-verdicts DIR [--pilot-cases splits/pilot_cases.json] --pilot-model KEY] [--remeasure-verdicts DIR --remeasure-cases CSV] \\
-        [--cases splits/dev_sweep60.csv] [--labels labels/dev_labels.csv] [--config configs/eval.toml] [--store data/store]
+        [--flagged-runs FILE] [--cases splits/dev_sweep60.csv] [--labels labels/dev_labels.csv] [--config configs/eval.toml] [--store data/store]
 
 Writes `gate1_report.md`, `gate1_report.json` and `gate1_decision_record.draft.md` into `--out`. Dev data only:
 every path goes through the sealed-data guard and every case must be a dev case. The report states what the
@@ -24,6 +24,7 @@ from .gate1.inputs import (SweepLayoutError, check_output_dir, load_agreement_se
 from .gate1.metrics import compute_sweep_metrics
 from .gate1.render import (dumps_json, provenance, render_decision_record, render_markdown, report_dict)
 from .gate1.rules import evaluate_rules
+from .gate1.sensitivity import compute_sensitivity, load_flag_file
 from .gate1.validity import AGENT_TOML, build_sweep, run_validity
 from .guards import PROJECT_ROOT, SealedPaths
 from .reserved import PILOT_FILE, load_pilot_case_ids, load_reserved_case_ids
@@ -38,7 +39,7 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
                judge_dir=None, cost_log=None, judge_cost_log=None, ranker_dir=None, sweep_verdicts=None,
                pilot_verdicts=None, pilot_cases=None, pilot_model=None, remeasure_verdicts=None, remeasure_cases=None,
                store=None, con=None, agent_toml=AGENT_TOML, reserved_file=None, sealed: SealedPaths | None = None,
-               commit: str | None = None, now: str | None = None, config_archive_dir=None) -> int:
+               commit: str | None = None, now: str | None = None, config_archive_dir=None, flagged_runs=None) -> int:
     out_dir = check_output_dir(out, sealed)
     if pilot_verdicts is not None and pilot_model is None:
         raise SweepLayoutError("--pilot-verdicts needs --pilot-model (whose diagnoses the pilot uses is [TBD: team], "
@@ -67,7 +68,7 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
             con.close()
 
     built = build_sweep(inputs, config, valid, config_archive_dir=config_archive_dir)
-    pilot = remeasure = None
+    pilot = remeasure = pset = rset = None
     extra_files: list = []
     if pilot_verdicts is not None:
         # the pilot list is splits/pilot_cases.json (D6), read through the hash-checked, fail-closed loader
@@ -95,17 +96,25 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
     rules = evaluate_rules(inputs, built, validity, metrics, config, pilot=pilot, remeasure=remeasure,
                            pilot_model=pilot_model, reserved=reserved)
 
+    sensitivity = flags = None
+    if flagged_runs is not None:
+        # a sensitivity view only: validity above and the main rules are untouched by it
+        flags = load_flag_file(flagged_runs, inputs, sealed=sealed)
+        sensitivity = compute_sensitivity(flags, inputs, built, valid, config, validity, metrics, rules, reserved,
+                                          pilot_set=pset, remeasure_set=rset, pilot_model=pilot_model,
+                                          config_archive_dir=config_archive_dir)
+        extra_files.append(("flagged_runs", Path(flagged_runs)))
     prov = provenance(inputs, config, validity, extra_files, commit=commit, config_path=config_path,
-                   store_cases_schema_versions=store_versions)
+                   store_cases_schema_versions=store_versions, flagged=flags)
     generated_at = now or datetime.now(UTC).isoformat()
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "gate1_report.md").write_text(render_markdown(prov, validity, metrics, rules, pilot, remeasure, reserved, inputs),
+    (out_dir / "gate1_report.md").write_text(render_markdown(prov, validity, metrics, rules, pilot, remeasure, reserved, inputs, sensitivity),
                                              encoding="utf-8")
     (out_dir / "gate1_report.json").write_text(
-        dumps_json(report_dict(prov, validity, metrics, rules, pilot, remeasure, reserved, inputs, generated_at)),
+        dumps_json(report_dict(prov, validity, metrics, rules, pilot, remeasure, reserved, inputs, generated_at, sensitivity)),
         encoding="utf-8")
     (out_dir / "gate1_decision_record.draft.md").write_text(
-        render_decision_record(prov, validity, metrics, rules, reserved), encoding="utf-8")
+        render_decision_record(prov, validity, metrics, rules, reserved, sensitivity), encoding="utf-8")
     return 0 if validity.valid_for_decisions else 1
 
 
@@ -126,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
                     "the folder of the model named here (other models' records are ignored if present)")
     ap.add_argument("--remeasure-verdicts", help="G1a re-measurement verdict records ('persists')")
     ap.add_argument("--remeasure-cases", help="the re-measurement set's case list")
+    ap.add_argument("--flagged-runs", help="a committed JSON file of named sets of flagged runs (case_id, model_key): adds a "
+                    "sensitivity view with those runs excluded, beside the main analysis (which decides); see gate1/sensitivity.py")
     ap.add_argument("--cases", default=str(DEFAULT_CASES), help="the sweep's case list (default: splits/dev_sweep60.csv)")
     ap.add_argument("--labels", default=str(DEV_LABELS), help="dev labels (default: labels/dev_labels.csv)")
     ap.add_argument("--config", default=str(EVAL_CONFIG), help="default: configs/eval.toml")
@@ -139,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
                           ranker_dir=a.ranker_dir, sweep_verdicts=a.sweep_verdicts, pilot_verdicts=a.pilot_verdicts,
                           pilot_cases=a.pilot_cases, pilot_model=a.pilot_model, remeasure_verdicts=a.remeasure_verdicts,
                           remeasure_cases=a.remeasure_cases, store=a.store, agent_toml=Path(a.agent_toml),
-                          reserved_file=a.reserved_file)
+                          reserved_file=a.reserved_file, flagged_runs=a.flagged_runs)
     except HarnessError as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
