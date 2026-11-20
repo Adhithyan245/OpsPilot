@@ -168,9 +168,9 @@ Ollama logged `truncated = 0` on every request (38 of 38). Correctness against d
 
 Short entries, newest last; details are on the linked PRs and issue. Everything ran on Rohit's Mac on
 local Ollama 0.40.11, at $0. No labels were read and no diagnosis was judged for correctness. Run folders
-and logs are local and not committed (D3). The hashes below are SHA-256 values, computed on
-2026-11-20. A folder digest is `find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256`,
-run inside the folder.
+and logs are local and not committed (D3). The hashes below are SHA-256. A folder digest is computed
+from `data/runs/` (the paths in the listing count toward the digest, so run it from there):
+`find <sweep-folder> -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256`.
 
 - **Guard tests (2026-11-16, dev `6ae89a3`, agent 0.4.3, `re2-tt-004`).** gpt-oss-20b at `num_ctx` 8192
   stopped as `api_error` (ContextLimitError, cut detected). qwen3-8b at 32768 submitted with no false stop
@@ -186,10 +186,10 @@ run inside the folder.
   [#49](https://github.com/Adhithyan245/OpsPilot/issues/49): most api_errors were setup failures, not
   model behaviour. **Set aside:** it isn't used for metrics (agreed on #49). The fixes went into #47 and
   the sweep was rerun as `a09b6f` below. The set-aside isn't in docs/DECISIONS.md yet: on #49, Adhi asked
-  Sonika to record it. Hashes:
-  folder digest `ba8ab01273f3d1b8faf1c78342e86e37091f7be7816a6caf748ef9d30b714a77` (183 files);
-  `manifest.json` `a795bc37…84ba6`, `summary.json` `9980c230…00bd0`, `cost_log.jsonl` `f6fbf59e…94994`;
-  Ollama log `ollama-sweep-20261116.log` `b9b4fff3…a41d`; console log `sweep-run.log` `b1cfc76f…9161`.
+  Sonika to record it. Hashes (the values recorded for D11):
+  - folder (183 files): `104df42caf0817c31f47086a1cb6006ae162197fdf69b6d18d833cf17e2f6de0`
+  - `ollama-sweep-20261116.log`: `b9b4fff31ed414c834fb018c79fa40ac92dc1105bf75f196174e3c9d9a6ca41d`
+  - `sweep-run.log`: `b1cfc76f72de6a8171ce085cabe8b9b253291c9f061cc73e7c54229a096b9161`
 - **[#47](https://github.com/Adhithyan245/OpsPilot/pull/47) (Adhi, agent 0.6.x: pre-send context guard,
   24,000-char result cap, 5 calls per turn, max_tokens on a cut-off reply, per-run seed).** Reviewed and
   tested `6ddbf78` with an 18-run batch (6 `dev_sweep60` cases × 3 models, none reserved). There were no
@@ -219,9 +219,10 @@ run inside the folder.
     13 runs put `path: []` on non-path claims, and the retry message doesn't tell the model to drop the
     field; and 15 of qwen3-8b's 18 non-reserved max_tokens runs ran away on turn 2.
   - Setup-affected, for the team decision: `re2-tt-046` (14b) and 1–7 possible early guard stops.
-  - Hashes: folder digest `6bbad989a8410f70f3acd62901bda8e6cd83d59324c65161c2be4bf23addb118` (183 files);
-    `manifest.json` `7aaeecfd…a7d5`, `summary.json` `3c0800fa…1a37`, `cost_log.jsonl` `d28588aa…01c1`;
-    Ollama log `ollama-rerun-20261119.log` `191e171b…8443`; console log `sweep-rerun.log` `11972ee2…51cc7`.
+  - Hashes (2026-11-20, same command):
+    - folder (183 files): `8b24f1817ff032dea987e4e861ee2371adcb09af9bec11686db191d71555880c`
+    - `ollama-rerun-20261119.log`: `191e171bb7d87d599c1549f179eedea83c808e2204c1ab031a7162a35b4e8443`
+    - `sweep-rerun.log`: `11972ee27c8767d0263f9c7989028f9b1d66556a3cc2a03eb43994acdd651cc7`
 
 ## How to run it
 
