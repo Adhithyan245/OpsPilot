@@ -27,7 +27,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | Task | What | State |
 |---|---|---|
 | 0.4 | Verdict-record schema v1.1.0 | **On dev** (#2, #3; config-hash rule #5, #8). [VERDICT_RECORD.md](VERDICT_RECORD.md) |
-| 0.4 / D9 (c) | Verdict record v1.2.0: `score` = passes over the applicable checks; router rule 4a "no check applies" | **Open PR** (`rohit/score-applicable-checks`). Verdicts, router actions and feedback unchanged (exhaustive test); config hash unchanged (`bc5ad633…`). Must merge together with Sonika's harness change |
+| 0.4 / D9 (c) | Verdict record v1.2.0: `score` = passes over the applicable checks; router rule 4a "no check applies" | **Open, [#57](https://github.com/Adhithyan245/OpsPilot/pull/57)** (`rohit/score-applicable-checks`). Verdicts, router actions and feedback unchanged (exhaustive test); config hash unchanged (`bc5ad633…`). Must merge together with Sonika's harness change |
 | 1.6 | Check 1: evidence exists | **On dev** (#13). Provisional `[check1]` |
 | 1.6 | Checks 2 and 3, shared onset detector `onset.py` | **On dev** (#15). Provisional `[onset]`, `[check2]`, `[check3]`. [CHECKS_2_3.md](CHECKS_2_3.md) |
 | 1.6 | BARO-agreement filter (single case) | **On dev** (#11). Provisional `[baro]`. [baro_filter_plan.md](baro_filter_plan.md) |
@@ -90,7 +90,8 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#30](https://github.com/Adhithyan245/OpsPilot/pull/30) | `rohit/pilot-runner` | 1.7 | Merged 2026-11-15 (2026-11-16 UTC) |
 | [#35](https://github.com/Adhithyan245/OpsPilot/pull/35) | `rohit/baro-valid-services-view` | 1.6 / D-7 | Merged 2026-11-15 (UTC) |
 | [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | Merged 2026-11-15 (UTC) |
-| [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | **Open**: Adhi approved; Sonika's requested changes pushed, waiting for her re-review |
+| [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | Merged (`9c1c515`) |
+| [#57](https://github.com/Adhithyan245/OpsPilot/pull/57) | `rohit/score-applicable-checks` | 0.4 / D9 (c) | **Open** (2026-11-20): reviews requested from Sonika and Adhi; merges together with Sonika's harness change |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
@@ -215,12 +216,12 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 Messages to send now:
 
-- **To Sonika (D9 (c) PR):** "D9 (c) is up: verdict record 1.2.0, score = passes over the
+- **To Sonika (D9 (c), #57):** "D9 (c) is up: verdict record 1.2.0, score = passes over the
   applicable checks (not applicable = abstain with no missing evidence; 0.0 if none applies). Your
   adapter needs a matching change so the two PRs merge together: adapters.py 357–362 (R1) and the
   `score: int` type, plus metrics.md §8 and §9 R1. Your ordering already uses float(score). The PR
   lists exactly what. Verdicts and router actions don't change; config hash is still bc5ad633."
-- **To Adhi (D9 (c) PR):** "Review request: score change for D9 (c). No change to the agent or to
+- **To Adhi (D9 (c), #57):** "Review request: score change for D9 (c). No change to the agent or to
   retry feedback; verdicts and router actions identical (exhaustive test)."
 
 - **To Sonika (PR #26, posted on the PR 2026-11-15):** the `--g1a-result` flag is gone. Pilot
@@ -338,7 +339,7 @@ to update its table in the same PR.
 
 ## Next step
 
-0. **D9 (c) PR (`rohit/score-applicable-checks`):** reviews from Sonika and Adhi; Sonika's harness
+0. **D9 (c), [#57](https://github.com/Adhithyan245/OpsPilot/pull/57) (`rohit/score-applicable-checks`):** reviews from Sonika and Adhi; Sonika's harness
    change merges together with it (Open issues). Then remove the strict xfail and bump the joinable
    fixtures to 1.2.0. This must be on dev **before check 4 joins `[checks].opspilot`** (D9 (c)).
 1. **#41, negative findings:** waiting for Sonika's re-review; once approved, Adhi or a reviewer
