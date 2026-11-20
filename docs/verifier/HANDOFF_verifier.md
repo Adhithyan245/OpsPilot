@@ -1,6 +1,8 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-16 UTC (roster rerun on `re2-tt-004` with Adhi's `1a3279b` and `2fcd970`;
+**Last updated:** 2026-11-20 UTC (Stage 1 sweep log: guard tests, #45, #47, #52, #53, the set-aside sweep
+`7812a7` (#49) and the rerun `a09b6f` with its post-sweep check; see
+[Stage 1 sweep log](#stage-1-sweep-log-2026-11-16-to-2026-11-20)). Before that: 2026-11-16 UTC (roster rerun on `re2-tt-004` with Adhi's `1a3279b` and `2fcd970`;
 see [Roster rerun](#roster-rerun-re2-tt-004-2026-11-16-utc)). Before that: 2026-11-15 (PR #41, `rohit/negative-findings`: Sonika's review points B1 and
 non-blocking 1 and 2 addressed, `origin/dev` `aa3cd5c` merged in, after #24, #26, #30, #39 and #40).
 Earlier the same day: #41 opened from `origin/dev` `264ac5d` (checks 2 and 7 list quiet signals as
@@ -162,6 +164,65 @@ Ollama logged `truncated = 0` on every request (38 of 38). Correctness against d
   fired on real data. Every served digest matched its pin, so the digest-mismatch refusal is untested
   too.
 
+## Stage 1 sweep log (2026-11-16 to 2026-11-20)
+
+Short entries, newest last; details are on the linked PRs and issue. Everything ran on Rohit's Mac on
+local Ollama 0.40.11, at $0. No labels were read and no diagnosis was judged for correctness. Run folders
+and logs are local and not committed (D3). The hashes below are SHA-256 values, computed on
+2026-11-20. A folder digest is `find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256`,
+run inside the folder.
+
+- **Guard tests (2026-11-16, dev `6ae89a3`, agent 0.4.3, `re2-tt-004`).** gpt-oss-20b at `num_ctx` 8192
+  stopped as `api_error` (ContextLimitError, cut detected). qwen3-8b at 32768 submitted with no false stop
+  (peak 30,687). Recorded prompt tokens matched Ollama's `task.n_tokens`, so the double count above is
+  fixed. Gap found: if Ollama cuts a prompt to about `num_ctx`/2 and the result is still larger than the
+  previous prompt, the guard can't see it. #49 later found 8 such runs. #47 replaced cut detection with
+  a pre-send check. Records: `data/runs/guard-tests/`.
+- **[#45](https://github.com/Adhithyan245/OpsPilot/pull/45) (Adhi, agent 0.4.4):** qwen3-8b `num_ctx`
+  32768 → 40960. Reviewed and tested on real Ollama (40960 matches `ollama show`; digest matches its pin).
+  Approved; merged 2026-11-16 (`5f217c9`).
+- **First sweep `sweep-20261117T013013Z-7812a7` (`5f217c9`, agent 0.4.4).** 180 runs: 54 submitted,
+  14 invalid_submission, 109 api_error, 3 max_tokens; 18.2 h. The diagnosis is on
+  [#49](https://github.com/Adhithyan245/OpsPilot/issues/49): most api_errors were setup failures, not
+  model behaviour. **Set aside:** it isn't used for metrics (agreed on #49). The fixes went into #47 and
+  the sweep was rerun as `a09b6f` below. The set-aside isn't in docs/DECISIONS.md yet: on #49, Adhi asked
+  Sonika to record it. Hashes:
+  folder digest `ba8ab01273f3d1b8faf1c78342e86e37091f7be7816a6caf748ef9d30b714a77` (183 files);
+  `manifest.json` `a795bc37…84ba6`, `summary.json` `9980c230…00bd0`, `cost_log.jsonl` `f6fbf59e…94994`;
+  Ollama log `ollama-sweep-20261116.log` `b9b4fff3…a41d`; console log `sweep-run.log` `b1cfc76f…9161`.
+- **[#47](https://github.com/Adhithyan245/OpsPilot/pull/47) (Adhi, agent 0.6.x: pre-send context guard,
+  24,000-char result cap, 5 calls per turn, max_tokens on a cut-off reply, per-run seed).** Reviewed and
+  tested `6ddbf78` with an 18-run batch (6 `dev_sweep60` cases × 3 models, none reserved). There were no
+  cuts, but the estimate ran low on the request that brought a big result. Approved 2026-11-19 after the
+  combined #52 test; merged `3509b7a`.
+- **[#52](https://github.com/Adhithyan245/OpsPilot/pull/52) (Pavani, compact `query_metrics` text).**
+  Reviewed from the verifier side: evidence IDs and stored results are unchanged, and the result cap now
+  measures the compact text. Tested `bdfa867` (includes #47) with 18 dev runs, none reserved: no cuts,
+  and every guard stop was needed. Finding: compact text is about 1.3 characters per token on qwen
+  (about 2.0 on gpt-oss), so the guard's 1.8 was unsafe for qwen. Approved; merged `beab6f6`. Report:
+  local `data/runs/pr52-review-20261118/`.
+- **[#53](https://github.com/Adhithyan245/OpsPilot/pull/53) (Adhi, agent 0.7.1):** per-model guard rate,
+  gpt-oss 1.8 and qwen 1.2. Reviewed by recomputing every pre-send estimate from the #52 batch. Approved;
+  merged 2026-11-19 (`e4d38b7`).
+- **Rerun `sweep-20261120T015320Z-a09b6f` (`e4d38b7`, agent 0.7.1).** 180 runs: 87 submitted,
+  45 invalid_submission, 27 api_error, 19 max_tokens, 2 no_submission; 10.5 h (gpt-oss 3.1 h, qwen3-14b
+  2.9 h, qwen3-8b 4.5 h). Post-sweep setup check (2026-11-20, read-only; `load_reserved_case_ids()` run
+  first; the 7 reserved cases' statuses come from the console log only):
+  - Ollama returned HTTP 200 for all 2,338 chat calls, with no warnings, errors or timeouts. No input was
+    truncated ("truncating input messages": 0).
+  - One `truncated = 1`: qwen3-14b `re2-tt-046`. The reply was context-shifted during generation
+    (16,917 prompt + 16,000 output > 32,768). The after-response check stopped the run as `api_error`,
+    so nothing from that reply was submitted.
+  - All 27 api_errors are guard stops; about 20 hit a genuinely full window. Possible early stops: 1
+    clear (qwen3-8b `re2-ss-063`, prompt at 16% of `num_ctx`) and 6 borderline (prompt at 65–70%).
+  - invalid_submission, max_tokens and no_submission look like model behaviour. Two things to watch:
+    13 runs put `path: []` on non-path claims, and the retry message doesn't tell the model to drop the
+    field; and 15 of qwen3-8b's 18 non-reserved max_tokens runs ran away on turn 2.
+  - Setup-affected, for the team decision: `re2-tt-046` (14b) and 1–7 possible early guard stops.
+  - Hashes: folder digest `6bbad989a8410f70f3acd62901bda8e6cd83d59324c65161c2be4bf23addb118` (183 files);
+    `manifest.json` `7aaeecfd…a7d5`, `summary.json` `3c0800fa…1a37`, `cost_log.jsonl` `d28588aa…01c1`;
+    Ollama log `ollama-rerun-20261119.log` `191e171b…8443`; console log `sweep-rerun.log` `11972ee2…51cc7`.
+
 ## How to run it
 
 ```bash
@@ -284,9 +345,11 @@ Messages to send now:
 
 ## Open issues
 
-- **Ollama context guard (Adhi's, agent 0.4.2).** Counts cached prompt tokens twice, and is untested,
-  as is the digest-mismatch refusal. See [Roster rerun](#roster-rerun-re2-tt-004-2026-11-16-utc).
-  Waiting on Adhi.
+- **Ollama context guard (Adhi's).** The double count is fixed (agent 0.4.3), and the guard is now a
+  pre-send check (#47, #53, agent 0.7.1). Still open from `a09b6f`: the reply reserve doesn't cover
+  `max_tokens` on qwen3-14b (one context-shifted reply), and 1–7 guard stops may have fired early. Both
+  are for the team's setup-failure decision. See
+  [Stage 1 sweep log](#stage-1-sweep-log-2026-11-16-to-2026-11-20).
 
 - **Vacuous-path finding (task 3.4).** On `re2-tt-004`, checks 4 and 7 both **pass the hand-made
   wrong-service diagnosis**: latency rises on many services during the fault. Recorded, not tuned
