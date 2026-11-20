@@ -309,3 +309,20 @@ def test_match_flags_compare_each_arm_with_opspilot():
     assert match_flags(cmp_, EvalConfig(wide))["agent_alone", None, None, "c_star"].matched
     with pytest.raises(ConfigUnsetError, match=r"coverage\.match_tolerance"):
         match_flags(cmp_, EvalConfig({"coverage": {"target": 0.25}}))
+
+
+def test_fractional_verdict_scores_order_and_tie_exactly():
+    """D9 (c): scores are fractions. Order is tier, then score, then confidence; equal fractions
+    (1/3 and 2/6) tie exactly, a zero-applicable record (0.0) ranks last in its tier."""
+    from opspilot.eval.curves import rank_key
+    from opspilot.eval.table import RunRow
+
+    def r(decision, score, conf):
+        return RunRow("c", "m", 1, "opspilot", None, None, "r", 1, "submitted", decision, score, conf)
+
+    ns = [r("not_sure", 0.0, 0.9), r("not_sure", 1 / 3, 0.1), r("not_sure", 2 / 6, 0.5), r("not_sure", 0.5, 0.2)]
+    keys = [rank_key(x, "tier_first") for x in ns]
+    assert keys[1][:2] == keys[2][:2]                                   # tie on (tier, score)
+    assert sorted(keys, reverse=True)[-1] == keys[0]                    # 0.0 last despite top confidence
+    assert rank_key(ns[3], "tier_first") > keys[1]
+    assert rank_key(r("reject", 1.0, 0.9), "tier_first") < keys[0]      # tier dominates the score

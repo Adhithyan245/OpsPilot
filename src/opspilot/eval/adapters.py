@@ -343,23 +343,48 @@ class _Verdict:
     previous_run_id: str | None
     model_id: str
     verdict: str
-    score: int
+    score: int | float      # 1.1.0: pass count; 1.2.0: passes / applicable, 0..1 (D9 (c))
     router_action: str
     diagnosis_schema_version: str
     verifier_version: str
     config_sha256: str
 
 
+def _is_applicable(check: dict) -> bool:
+    """False only for a check that abstains with an empty missing_evidence (D9 (c), verdict record
+    1.2.0: it does not apply). Same line as opspilot.verifier.record.is_applicable and router rule 3;
+    kept here so the harness does not depend on the verifier's code for its own consistency check."""
+    return not (check.get("status") == "abstain" and not check.get("missing_evidence"))
+
+
+def _check_score(source: str, d: dict) -> None:
+    """R1 pre-check, before the schema, for a precise message. The score must agree with its parts:
+    schema_version 1.1.0: the integer count of passed checks (decision V3);
+    schema_version 1.2.0: passes / applicable checks as a number in 0..1, exactly 0.0 when no check
+    applies (D9 (c) and D5, as in verdict record 1.2.0). The record carries only the checks, so the
+    counts are derived from them and the division is compared exactly: the same expression gives
+    the same float, so no tolerance is needed."""
+    checks = d.get("checks")
+    if not (isinstance(checks, list) and all(isinstance(c, dict) for c in checks)):
+        return                                      # the schema reports a malformed checks list
+    passed = sum(c.get("status") == "pass" for c in checks)
+    s = d.get("score")
+    if d.get("schema_version") == "1.2.0":
+        n = sum(_is_applicable(c) for c in checks)
+        want = passed / n if n else 0.0
+        if not _is_num(s) or not 0 <= s <= 1 or s != want:
+            raise RecordError(f"{source}: score must be passes over applicable checks ({passed}/{n} = "
+                              f"{want!r}; 0.0 when no check applies); got {s!r} (R1, D9 (c)).")
+        return
+    if not _is_int(s) or s < 0 or s != passed:
+        raise RecordError(f"{source}: score must be an integer equal to the number of passed checks "
+                          f"({passed}); got {s!r} (R1).")
+
+
 def _parse_verdict(rec: Record, *, archive: Path | None = None, current_config: Path = VERIFIER_CONFIG
                    ) -> _Verdict:
     d = rec.data
-    checks = d.get("checks")
-    if isinstance(checks, list) and all(isinstance(c, dict) for c in checks):   # R1, before the schema,
-        passed = sum(c.get("status") == "pass" for c in checks)                 # for a precise message
-        s = d.get("score")
-        if not _is_int(s) or s < 0 or s != passed:
-            raise RecordError(f"{rec.source}: score must be an integer equal to the number of passed checks "
-                              f"({passed}); got {s!r} (R1).")
+    _check_score(rec.source, d)                                                  # R1, before the schema
     problems = schema_problems("verdict_record.v1.json", d)
     if problems:
         raise RecordError(f"{rec.source}: fails verdict_record.v1.json: {problems}")
