@@ -202,6 +202,97 @@ def test_feedback_is_deterministic_and_names_missing_evidence():
     ]
 
 
+# ---------------------------------------------------------------- negative findings in feedback (#41 NB3)
+
+# Check 3's real items on re2-tt-004 `wrong_service` (local store): a negative finding and a cut-off gap.
+NEG = ("root-cause onset for ts-route-service (signals ['container-cpu-usage-seconds-total']) in "
+       "[2024-01-23T04:47:46+00:00, 2024-01-23T04:58:01+00:00]: data present, no onset (negative finding) "
+       "for ['container-cpu-usage-seconds-total']")
+GAP = ("onset for ts-ui-dashboard istio-latency-99: cut off at window start (anomalous from the first point "
+       "in [2024-01-23T04:47:46+00:00, 2024-01-23T04:58:01+00:00]; the true onset may be earlier)")
+QUIET7 = ("quiet families ['logs'] for ts-route-service (signals ['log_rate']) in [w]: data present, "
+          "no onset (negative finding) for ['log_rate']")
+
+
+def _build_feedback_v010(verdict, checks):
+    """build_feedback before NB3 (dev at 9c1c515), kept verbatim as the reference."""
+    from opspilot.verifier.record import CheckResult
+    lines = [f"Verifier verdict on your previous diagnosis: {verdict}."]
+    for c in [c if isinstance(c, CheckResult) else CheckResult.model_validate(c) for c in checks]:
+        if c.status == "fail":
+            lines.append(f"- {c.check_id} failed: {c.reason}")
+        elif c.status == "abstain" and c.missing_evidence:
+            lines.append(f"- {c.check_id} could not run; missing evidence: {'; '.join(c.missing_evidence)}")
+    return "\n".join(lines)
+
+
+def test_feedback_puts_negative_findings_on_their_own_line():
+    checks = [_c("check1", P), _c("check2", F), _c("check3", "abstain", [NEG, GAP])]
+    assert build_feedback("reject", checks).splitlines() == [
+        "Verifier verdict on your previous diagnosis: reject.",
+        "- check2 failed: hand-made fail",
+        f"- check3 could not run; missing evidence: {GAP}",
+        f"- check3 checked, no supporting evidence found: {NEG}",
+    ]
+
+
+def test_feedback_negative_only_abstain_has_no_could_not_run_line():
+    checks = [_c("check1", F), _c("check3", "abstain", [NEG]), _c("check7", "abstain", [QUIET7, GAP])]
+    assert build_feedback("reject", checks).splitlines() == [
+        "Verifier verdict on your previous diagnosis: reject.",
+        "- check1 failed: hand-made fail",
+        f"- check3 checked, no supporting evidence found: {NEG}",
+        f"- check7 could not run; missing evidence: {GAP}",
+        f"- check7 checked, no supporting evidence found: {QUIET7}",
+    ]
+
+
+def test_feedback_keeps_item_order_within_each_line():
+    a, b = NEG.replace("ts-route-service", "a"), NEG.replace("ts-route-service", "b")
+    fb = build_feedback("reject", [_c("check3", "abstain", ["g1", b, "g2", a])]).splitlines()
+    assert fb[1:] == ["- check3 could not run; missing evidence: g1; g2",
+                      f"- check3 checked, no supporting evidence found: {b}; {a}"]
+
+
+def test_feedback_unchanged_without_negative_findings_and_on_fails():
+    """No negative item: byte-identical to the old text. A fail's missing_evidence (negative or not)
+    was never printed and still isn't."""
+    cases = [
+        [_c("check1", F), _c("check2", P), _c("check3", "abstain", MISSING)],
+        [_c("check1", "abstain", ["x", "y"]), _c("check2", "abstain"), _c("check3", P)],
+        [{**_c("check2", F), "missing_evidence": [NEG]}, _c("check3", P)],
+        [_c("check1", P), _c("check2", P), _c("check3", P)],
+    ]
+    for checks in cases:
+        assert build_feedback("reject", checks) == _build_feedback_v010("reject", checks)
+
+
+def test_negative_findings_never_change_verdict_or_router_action(cfg, monkeypatch):
+    """The split is text only: every list of 1-3 checks whose abstains/fails carry gap, negative or
+    mixed items gets the same verdict and router action as with the old feedback builder."""
+    import itertools
+
+    import opspilot.router.router as R
+    kinds = [("pass", []), ("fail", []), ("fail", [NEG]), ("abstain", []), ("abstain", [GAP]),
+             ("abstain", [NEG]), ("abstain", [NEG, GAP])]
+    lists = [[_c(f"check{i + 1}", *k) for i, k in enumerate(combo)]
+             for n in (1, 2, 3) for combo in itertools.product(kinds, repeat=n)]
+    new = [(d.verdict, d.router.action) for d in (route(x, a, cfg) for x in lists for a in (1, 2, 3))]
+    monkeypatch.setattr(R, "build_feedback", _build_feedback_v010)
+    old = [(d.verdict, d.router.action) for d in (route(x, a, cfg) for x in lists for a in (1, 2, 3))]
+    assert new == old and len(new) == 3 * (7 + 49 + 343)
+
+
+def test_negative_finding_mark_matches_the_checks_and_the_coding():
+    """The router splits on the same marker the checks write and failure-mode coding reads."""
+    from opspilot.eval.failure_modes import NEGATIVE_MARK
+    from opspilot.router.router import NEGATIVE_FINDING_MARK, is_negative_finding
+    from opspilot.verifier import check2, check7
+    assert NEGATIVE_FINDING_MARK == NEGATIVE_MARK
+    assert NEGATIVE_FINDING_MARK in check2._NEGATIVE and NEGATIVE_FINDING_MARK in check7._NEGATIVE
+    assert is_negative_finding(NEG) and is_negative_finding(QUIET7) and not is_negative_finding(GAP)
+
+
 # ---------------------------------------------------------------- joinable fixtures
 
 

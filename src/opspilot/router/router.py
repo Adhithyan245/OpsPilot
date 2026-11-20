@@ -148,15 +148,34 @@ def decide_verdict(checks: list[CheckResult] | list[dict], cfg: RouterConfig) ->
     return verdict
 
 
+# The marker checks 2, 3 and 7 put inside a missing_evidence item that is a negative finding (the data
+# is present and shows no onset), not a data gap. Same string Sonika's failure-mode coding looks for
+# (docs/eval/metrics.md section 12.5; opspilot.eval.failure_modes.NEGATIVE_MARK).
+NEGATIVE_FINDING_MARK = "(negative finding)"
+
+
+def is_negative_finding(item: str) -> bool:
+    """True for a missing_evidence item that is a negative finding (marker anywhere in the item)."""
+    return NEGATIVE_FINDING_MARK in item
+
+
 def build_feedback(verdict: str, checks: list[CheckResult] | list[dict]) -> str:
     """Text sent to the agent with a retry (run_agent(feedback=...)). Deterministic: one line per
-    failed check (its reason) and per check that could not run for missing evidence."""
+    failed check (its reason); for an abstain, one line for the evidence that is really missing
+    ("could not run; missing evidence:") and one for its negative findings ("checked, no supporting
+    evidence found:"; Sonika's PR #41 NB3), each only when it has items, in check order and item order.
+    Text only: the verdict and the router action never depend on it."""
     lines = [f"Verifier verdict on your previous diagnosis: {verdict}."]
     for c in _as_results(checks):
         if c.status == "fail":
             lines.append(f"- {c.check_id} failed: {c.reason}")
         elif c.status == "abstain" and c.missing_evidence:
-            lines.append(f"- {c.check_id} could not run; missing evidence: {'; '.join(c.missing_evidence)}")
+            gaps = [m for m in c.missing_evidence if not is_negative_finding(m)]
+            negative = [m for m in c.missing_evidence if is_negative_finding(m)]
+            if gaps:
+                lines.append(f"- {c.check_id} could not run; missing evidence: {'; '.join(gaps)}")
+            if negative:
+                lines.append(f"- {c.check_id} checked, no supporting evidence found: {'; '.join(negative)}")
     return "\n".join(lines)
 
 
