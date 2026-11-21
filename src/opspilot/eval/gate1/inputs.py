@@ -59,7 +59,7 @@ class AgreementSetInputs:
 
 @dataclass(frozen=True)
 class ReservedInfo:
-    """Whether the D4 reserved groups could be identified (they may not be drawn yet)."""
+    """Whether the D6 reserved groups could be identified (they may not be drawn yet)."""
     available: bool
     ids: frozenset[str]
     reason: str | None
@@ -201,7 +201,7 @@ def load_agreement_set(label: str, verdicts_dir, cases_file=None, *, sweep_cases
 
 def load_reserved(config: EvalConfig, sweep_cases, path=None) -> ReservedInfo:
     """The D4 reserved case IDs, if the file exists and matches its recorded hash; else unavailable, with why.
-    The report states which, because the reserved groups count normally in measurements (D4) while
+    The report states which, because the reserved groups count normally in measurements (D6, D12) while
     Rohit's V4 guard keeps verifier runs off them."""
     from ..reserved import load_reserved_case_ids
     try:
