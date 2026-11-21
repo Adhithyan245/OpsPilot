@@ -447,14 +447,19 @@ class OllamaSession:
         #47's guard-test the run averaged 3.85 characters per token but one result was ~1.9, and the
         average-based estimate let it through. The last reply counts in full even if the template
         later hides its thinking, so the estimate errs high. It stops when estimate + a reply reserve
-        (the largest reply so far in this run, at least guard_reply_reserve_min) reaches num_ctx; on
+        (a model with its own reply cap: that cap, which no reply can exceed; otherwise the largest reply so
+        far in this run, at least guard_reply_reserve_min) reaches num_ctx; on
         #47 a reply that started at 99% of the window was context-shifted. Before the first response
         there is nothing measured; the first message is small. Erring high means some runs stop a
         little early (a setup failure, visible), never that the model works on a cut prompt."""
         if self._last_prompt is None:
             return
         est = self._last_prompt + self._last_out + new_chars / self.guard_chars_per_token
-        reserve = max(self._max_out, self.guard_reply_reserve_min)
+        # A model with its own reply cap reserves exactly that: a reply can never be longer than num_predict,
+        # so it can never overflow the window (#49: a 16k runaway reply on a 16.9k prompt was context-shifted
+        # on qwen3-14b). Without a model cap, the largest reply so far, at least guard_reply_reserve_min.
+        reserve = (self.options["num_predict"] if self.spec.max_tokens
+                   else max(self._max_out, self.guard_reply_reserve_min))
         ctx = self.options["num_ctx"]
         if est + reserve >= ctx:
             raise ContextLimitError(

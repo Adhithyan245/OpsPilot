@@ -207,7 +207,8 @@ def ollama_block(session: Any, spec: ModelSpec) -> dict | None:
             "temperature": getattr(session, "options", {}).get("temperature"),
             "temperature_source": getattr(session, "temperature_source", None),
             "server_version": getattr(session, "server_version", None),
-            "guard_chars_per_token": getattr(session, "guard_chars_per_token", None)}
+            "guard_chars_per_token": getattr(session, "guard_chars_per_token", None),
+            "num_predict": getattr(session, "options", {}).get("num_predict")}
 
 
 def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None = None,
@@ -226,7 +227,8 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
     assert_store_version(alert)
     services = list(alert.get("case", {}).get("services") or [])
 
-    session = session_factory(spec, prompts.AGENT_SYSTEM, TOOL_SPECS + [SUBMIT_DIAGNOSIS_SPEC], caps.max_tokens)
+    session = session_factory(spec, prompts.AGENT_SYSTEM, TOOL_SPECS + [SUBMIT_DIAGNOSIS_SPEC],
+                              config.reply_cap(spec, caps.max_tokens))
     apply_run_seed(session, spec, "agent", case_id, repeat, attempt)
     res = tool_loop(
         session=session, tools=tools, submit_name="submit_diagnosis",

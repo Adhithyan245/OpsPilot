@@ -29,6 +29,7 @@ class ModelSpec:
     num_ctx: int | None = None    # Ollama only: per-model context window (else [ollama] num_ctx)
     digest: str | None = None     # Ollama only: pinned weights digest (GET /api/tags); None = unpinned
     guard_chars_per_token: float | None = None   # Ollama only: per-model guard rate; None = [ollama] default
+    max_tokens: int | None = None   # per-model reply cap (num_predict); None = the role's cap ([agent]/[judge])
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,8 @@ MODELS: dict[str, ModelSpec] = {
         cache_read_per_mtok=m.get("cache_read_per_mtok"),
         cache_write_per_mtok=m.get("cache_write_per_mtok"), effort=m.get("effort"),
         num_ctx=int(m["num_ctx"]) if m.get("num_ctx") else None, digest=m.get("digest") or None,
-        guard_chars_per_token=float(m["guard_chars_per_token"]) if m.get("guard_chars_per_token") else None)
+        guard_chars_per_token=float(m["guard_chars_per_token"]) if m.get("guard_chars_per_token") else None,
+        max_tokens=int(m["max_tokens"]) if m.get("max_tokens") else None)
     for m in _CFG["roster"].get("models", [])
 }
 # Task 1.3. The roster counts as frozen only with frozen = true, a real YYYY-MM-DD freeze_date and a
@@ -63,6 +65,12 @@ if _unknown := [k for k in FROZEN_KEYS if k not in MODELS]:
     raise ValueError(f"configs/agent.toml [roster] frozen_keys names unknown entries: {_unknown}")
 ROSTER_FROZEN: bool = (bool(_CFG["roster"]["frozen"]) and bool(FROZEN_KEYS)
                        and bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(ROSTER_FREEZE_DATE))))
+
+
+def reply_cap(spec: ModelSpec, role_cap: int) -> int:
+    """Tokens a reply may use: the role's cap ([agent] or [judge] max_tokens), lowered to the model's own cap
+    if its roster entry has one (#49: the largest normal reply plus a little, measured on sweep a09b6f)."""
+    return min(role_cap, spec.max_tokens) if spec.max_tokens else role_cap
 
 
 def in_frozen_roster(key: str) -> bool:

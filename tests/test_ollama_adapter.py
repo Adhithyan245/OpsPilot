@@ -539,7 +539,8 @@ def test_guard_rate_is_per_model_from_the_roster():
 
 def test_qwen_rate_stops_what_the_shared_rate_let_through():
     """At 1.8 a qwen prompt could be estimated low; at qwen's own 1.2 the same content is stopped."""
-    spec = replace(config.MODELS["qwen3-14b"], num_ctx=32768, digest=None)
+    # max_tokens=None: this test is about the rate, with the 2,048 reserve floor (the reply cap has its own test)
+    spec = replace(config.MODELS["qwen3-14b"], num_ctx=32768, digest=None, max_tokens=None)
     h = FakeHTTP([reply(calls=[("search_logs", {"query": "e"})], p=20000, e=100)])
     s = OllamaSession(spec, "s", TOOL_SPECS, 100, client=h)
     t = s.send(user_text="alert")
@@ -556,3 +557,36 @@ def test_run_record_states_the_guard_rate(tmp_path):
     factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
     rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
     assert rec["ollama"]["guard_chars_per_token"] == 1.2
+
+
+# ---------------------------------------------------------------- per-model reply cap (#49, agent 0.8.0)
+def test_reply_cap_is_per_model_and_reserved_by_the_guard():
+    """Rohit's a09b6f reply sizes (#49): caps just above each model's largest normal reply."""
+    caps = {k: config.MODELS[k].max_tokens for k in config.FROZEN_KEYS}
+    assert caps == {"gpt-oss-20b": 5000, "qwen3-14b": 4500, "qwen3-8b": 6500}
+    for k, largest_normal in (("gpt-oss-20b", 4834), ("qwen3-14b", 4067), ("qwen3-8b", 6369)):
+        assert caps[k] > largest_normal
+        assert config.reply_cap(config.MODELS[k], config.AGENT_CAPS.max_tokens) == caps[k]
+        assert config.reply_cap(config.MODELS[k], config.JUDGE_CAPS.max_tokens) == min(caps[k], config.JUDGE_CAPS.max_tokens)
+    assert config.reply_cap(SPEC, 16000) == 16000                    # no model cap: the role's cap
+
+
+def test_capped_model_reserves_its_whole_cap():
+    """re2-tt-046 on a09b6f: a 16k runaway reply on a 16.9k prompt overflowed 32,768. With the reserve equal to
+    the cap sent, a prompt that leaves less room than the cap is stopped before sending."""
+    spec = replace(config.MODELS["qwen3-14b"], digest=None)        # num_ctx 32768, max_tokens 4500
+    h = FakeHTTP([reply(calls=[("search_logs", {"query": "e"})], p=26000, e=300)])
+    s = OllamaSession(spec, "s", TOOL_SPECS, config.reply_cap(spec, 16000), client=h)
+    assert s.options["num_predict"] == 4500
+    t = s.send(user_text="alert")
+    # 26,000 + 300 + 2,500/1.2 (2,084) + 4,500 = 32,884 >= 32,768 -> stopped; the 2,048 floor would have let it go
+    with pytest.raises(ContextLimitError, match="4500 reserved"):
+        s.send(tool_results=[ToolResult(t.tool_calls[0].id, "x" * 2500)])
+
+
+def test_run_record_states_the_reply_cap(tmp_path):
+    spec = config.MODELS["gpt-oss-20b"]
+    h = TagsHTTP([reply(calls=[("submit_diagnosis", good_diag())])], {"gpt-oss:20b": spec.digest})
+    factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
+    rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
+    assert rec["ollama"]["num_predict"] == 5000 == h.requests[0]["json"]["options"]["num_predict"]
