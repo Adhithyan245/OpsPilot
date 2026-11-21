@@ -169,7 +169,8 @@ def test_compare_ignores_only_produced_at():
     other["checks"][0]["reason"] = "changed"
     assert compare_records(rec, other) == [("checks.0.reason: original 'Illustrative: re2-tt-004/M/9999999 "
                                            "does not resolve to a stored record.', replay 'changed'"),
-                                           "score: original 1, replay 2"]
+                                           f"score: original {rec['score']!r}, replay 2"]
+    assert rec["score"] == 1 / 3          # the joinable a1 fixture is v1.2.0 (D9 (c))
 
 
 def test_replay_three_attempt_reject_loop(tmp_path, store):

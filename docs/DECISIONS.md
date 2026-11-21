@@ -216,6 +216,14 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   until PR #29 moved it to `onset.py` and deleted the stand-in (docs pass, 2026-11-13; updated
   2026-11-14 after #29 merged). It is covered by this decision the same way. Other code-level rules are not listed here; they are documented per check in
   `docs/verifier/`.
+  *Added 2026-11-20 (Rohit, implementing D9 (c); in force once the team approves the PR that adds
+  it, as above):* **the score when no check applies.** D9 (c) makes `score` the passes over the
+  applicable checks; it does not say what that is when no check applies (0/0). The verifier sets
+  it to **0.0** (`applicable_score()` in `opspilot.verifier.record`, verdict record 1.2.0, rule 7).
+  Such a record is all not-applicable abstains, so while `accept_requires_pass = true` the router
+  never accepts it (rule 4a gives `not_sure`), and 0.0 ranks it last in its tier. Kind:
+  `behaviour`, PROVISIONAL until M2 like every value here. It is a code rule, not a config key,
+  so it has no row in the `provisional-values` table and does not change the config hash.
 - **Open behaviour choices, not decided by this entry** (each needs a team decision before it can
   become a value):
   - whether a K series with no data before the fault (so no K baseline; 185 series across the 360
@@ -274,7 +282,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | router | on_abstain_missing | `"not_sure"` | behaviour | dev | An abstain that names missing evidence makes the verdict not_sure (rule 2) |
 | verifier.toml | router | on_abstain_not_applicable | `"neutral"` | behaviour | dev | An abstain with no missing evidence is ignored; the other checks decide (rule 3) |
 | verifier.toml | router | on_all_pass | `"accept"` | behaviour | dev | Every remaining check passes: accept (rule 4) |
-| verifier.toml | router | accept_requires_pass | `true` | behaviour | dev | Accept needs at least one passing check; all not-applicable abstains (score 0) give not_sure |
+| verifier.toml | router | accept_requires_pass | `true` | behaviour | dev | Accept needs at least one applicable check (rule 4a, reworded by D9 (c); same verdicts as "at least one passing check"); all not-applicable abstains give not_sure |
 | verifier_pilot.toml | router | max_retries | `0` | number | 30 | Pilot (task 1.7) only: no retries, so a rejected attempt 1 is final and R3 holds (Sonika's answer: https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702) |
 | verifier.toml | baro | source_table | `"simple_metrics"` | behaviour | dev | Single-source BARO reads the store's simple_metrics (K) table (Q7b) |
 | verifier.toml | baro | package | `"RCAEval"` | behaviour | dev | BARO comes from the RCAEval package on PyPI (Q7c) |

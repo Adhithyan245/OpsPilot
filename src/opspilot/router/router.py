@@ -4,7 +4,7 @@
 
 The router turns one attempt's check results into a verdict (accept / reject / not_sure), decides
 whether the attempt goes back to the agent, and builds the verdict record for it (one record per
-attempt, verdict record v1.1.0). Every rule is read from configs/verifier.toml [router]; all of
+attempt, verdict record v1.2.0). Every rule is read from configs/verifier.toml [router]; all of
 them are PROVISIONAL (Rohit's answers to Q8 and Q9, 2026-11-10, team to confirm). See
 docs/verifier/ROUTER.md.
 
@@ -14,7 +14,12 @@ Rule order (first match wins):
   3. checks 'abstain' without missing_evidence        -> on_abstain_not_applicable
      ('neutral' = ignored, the remaining checks decide)
   4. otherwise                                        -> on_all_pass, except that with
-     accept_requires_pass an accept needs at least one passing check (score 0 -> not_sure)
+     accept_requires_pass an accept needs at least one APPLICABLE check (none applies -> not_sure).
+     Rule 4a used to read "no check passed"; once rules 1-3 have not matched, every applicable
+     check passed, so the two readings give the same verdict on every input (D9 (c); tested).
+
+The router never compares against `score` (passes over the applicable checks, D9 (c)); the score
+only orders records inside a verdict tier, in the harness.
 
 Only the opspilot arm is routed. The BARO-agreement filter has no router and no retry loop
 (verdict record rule 8).
@@ -39,8 +44,9 @@ from opspilot.verifier.record import (
     CheckResult,
     Router,
     VerdictRecord,
+    applicable_count,
+    applicable_score,
     current_versions,
-    pass_count,
     union_missing_evidence,
     utc_now,
 )
@@ -143,7 +149,9 @@ def decide_verdict(checks: list[CheckResult] | list[dict], cfg: RouterConfig) ->
     if cfg.on_abstain_not_applicable != NEUTRAL and any(c.status == "abstain" for c in results):
         return cfg.on_abstain_not_applicable
     verdict = cfg.on_all_pass
-    if verdict == "accept" and cfg.accept_requires_pass and pass_count(results) == 0:
+    # Rule 4a: no check applies (D9 (c)). Equivalent to "no check passed" here, as every applicable
+    # check passed once rules 1-3 have not matched.
+    if verdict == "accept" and cfg.accept_requires_pass and applicable_count(results) == 0:
         return "not_sure"
     return verdict
 
@@ -186,7 +194,7 @@ def route(checks: list[CheckResult] | list[dict], attempt: int, cfg: RouterConfi
 def make_record(run_record: dict, checks: list[CheckResult] | list[dict], *,
                 previous_run_id: str | None, config_path: Path = CONFIG_PATH, arm: str = ROUTED_ARM,
                 produced_at: str | None = None) -> VerdictRecord:
-    """Verdict record (v1.1.0) for one attempt of the opspilot arm, from the agent's run record
+    """Verdict record (v1.2.0) for one attempt of the opspilot arm, from the agent's run record
     and that attempt's check results. The router config is read from `config_path` only, the same
     file whose hash is stamped in versions.verifier_config_sha256, so the routing rules and the
     stamped hash can't differ (Sonika's PR #10 review, point 4). Validated against it (rules 1-10).
@@ -205,7 +213,7 @@ def make_record(run_record: dict, checks: list[CheckResult] | list[dict], *,
         "diagnosis": {"run_id": run_record["run_id"], "attempt": attempt,
                       "model_id": run_record["model_id"], "previous_run_id": previous_run_id},
         "verdict": decision.verdict,
-        "score": pass_count(results),
+        "score": applicable_score(results),
         "checks": [c.model_dump() for c in results],
         "missing_evidence": union_missing_evidence(results),
         "router": decision.router.model_dump(),
