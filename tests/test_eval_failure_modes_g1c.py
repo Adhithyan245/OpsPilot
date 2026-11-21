@@ -429,3 +429,38 @@ def test_blank_hash_rows_do_not_count_as_a_second_config(tmp_path):
     rs = rows()
     rs[1]["verifier_config_sha256"] = ""            # a run with no verdict record lists no config
     assert run(tmp_path, rs)["input"]["verifier_config_sha256"] == ["", "h"]
+
+
+def test_calibration_rows_are_left_out_of_the_agreement_and_counted(tmp_path):
+    """rows() has 5 second-coded runs (1, 4, 7, 9, 10). Marking 1 (agrees) and 7 (disagrees at the check level)
+    as calibration leaves 4, 9, 10: mode 2 of 3 agree (10 differs), check level 3 of 3 (10 is none vs none)."""
+    rs = rows()
+    for r in rs:
+        if r["run_id"] in ("run01", "run07"):
+            r["calibration"] = "1"
+    s = run(tmp_path, rs)
+    a = s["second_coder_agreement"]
+    assert a["n_calibration_excluded"] == 2 and a["n_calibration_excluded_with_second_coding"] == 2
+    assert a["n_second_coded"] == 3 and a["n_expected_by_rule"] == 10        # size rule over 12 - 2 coded rows
+    m, c = a["levels"]["mode"], a["levels"]["check"]
+    assert (m["n_agree"], m["raw_agreement"]) == (2, pytest.approx(2 / 3))
+    assert (c["n_agree"], c["raw_agreement"]) == (3, pytest.approx(1.0))
+    assert m["disagreement_pairs"] == {f"{PN}|{SL}": 1}
+    assert s["input"]["n_codable"] == 12                                     # still counted by G1c like any coded row
+
+
+def test_a_calibration_row_without_second_coding_is_excluded_and_counted(tmp_path):
+    rs = rows()
+    rs[1]["calibration"] = "1"                                               # run02: coded, no second coding
+    a = run(tmp_path, rs)["second_coder_agreement"]
+    assert a["n_calibration_excluded"] == 1 and a["n_calibration_excluded_with_second_coding"] == 0
+    assert a["n_second_coded"] == 5 and a["n_expected_by_rule"] == 11
+    (tmp_path / "plain").mkdir()
+    assert run(tmp_path / "plain")["second_coder_agreement"]["n_calibration_excluded"] == 0
+
+
+def test_an_invalid_calibration_value_is_refused(tmp_path):
+    rs = rows()
+    rs[0]["calibration"] = "maybe"
+    with pytest.raises(RecordError, match="calibration must be"):
+        run(tmp_path, rs)

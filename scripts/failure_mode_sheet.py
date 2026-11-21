@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Failure-mode coding sheets (task 1.8, rule G1c; codebook: docs/eval/failure_modes.md). Owner: Sonika.
 
-Four steps. Every command prints counts only, never case IDs, and error messages have reserved case IDs removed.
+Six steps. Every command prints counts only, never case IDs, and error messages have reserved case IDs removed.
 Dev data only: splits/test* and data/sealed/ are refused by the harness guards, and the D6 reserved cases are
 skipped before their records are read.
 
@@ -9,11 +9,18 @@ skipped before their records are read.
                 level, how many would be coded, census or sample; writes nothing.
   sheet         writes the coding sheet (what the coder sees) and, apart from it, the auto file (check statuses,
                 unseen citations, confidence, ...). Neither is overwritten if it exists.
-  second-sheet  the second coder's sheet: a seeded subset of the coded rows, with no mode and no auto column.
+  auto          regenerates only the auto file (e.g. once --verdicts exist) for the same sampled rows as the coding
+                sheet, which it reads for run keys only and never writes. The draw is seeded; if it does not give
+                exactly the sheet's rows it refuses and writes nothing. Replacing an existing auto file needs --overwrite.
+  calibrate     marks rows (by run ID) as calibration rows, coded jointly by both coders: calibration = 1 in the sheet.
+  second-sheet  the second coder's sheet: a seeded subset of the coded rows, with no mode and no auto column;
+                calibration rows are left out of the draw (their number is printed).
   reveal        merges the auto columns into coding_v1.csv for the rows whose manual coding is saved only.
 
     python scripts/failure_mode_sheet.py list  --sweep data/runs/<sweep_id> [--verdicts DIR]
     python scripts/failure_mode_sheet.py sheet --sweep data/runs/<sweep_id> [--verdicts DIR]
+    python scripts/failure_mode_sheet.py auto  --sweep data/runs/<sweep_id> --verdicts DIR [--overwrite]
+    python scripts/failure_mode_sheet.py calibrate --run-id ID [ID ...]
     python scripts/failure_mode_sheet.py second-sheet
     python scripts/failure_mode_sheet.py reveal [--second failure_modes/second_sheet_v1.csv] [--overwrite]
 
@@ -75,14 +82,19 @@ def report(reserved, agent, elig: fm.Eligibility, chosen, mode: str) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("list", "sheet"):
+    for name in ("list", "sheet", "auto"):
         p = sub.add_parser(name)
         p.add_argument("--sweep", required=True, help="sweep output directory (agent run records)")
         p.add_argument("--verdicts", help="directory of verdict records (optional; auto columns only)")
         p.add_argument("--split", default=str(DEFAULT_SPLIT))
-        if name == "sheet":
+        if name in ("sheet", "auto"):
             p.add_argument("--sheet", default=str(DEFAULT_SHEET))
             p.add_argument("--auto", default=str(DEFAULT_AUTO))
+        if name == "auto":
+            p.add_argument("--overwrite", action="store_true", help="replace an existing auto file")
+    p = sub.add_parser("calibrate")
+    p.add_argument("--sheet", default=str(DEFAULT_SHEET))
+    p.add_argument("--run-id", nargs="+", required=True, help="run IDs of the jointly coded calibration rows")
     p = sub.add_parser("second-sheet")
     p.add_argument("--sheet", default=str(DEFAULT_SHEET))
     p.add_argument("--out", default=str(DEFAULT_SECOND))
@@ -98,21 +110,32 @@ def main(argv=None) -> int:
     reserved = frozenset()
     try:
         reserved = load_reserved_case_ids(cfg)
-        if args.cmd in ("list", "sheet"):
+        if args.cmd in ("list", "sheet", "auto"):
             reserved, agent, elig, run_recs = gather(args, cfg)
             chosen, mode = fm.select_runs(elig.eligible, cfg)
             report(reserved, agent, elig, chosen, mode)
-            if args.cmd == "sheet":
+            if args.cmd in ("sheet", "auto"):
                 verdicts = {}
                 if args.verdicts:
                     v = fm.load_non_reserved(args.verdicts, reserved, frozenset(load_split(args.split)),
                                              want="verdict")
                     verdicts = fm.verdict_for_run(v.records)
-                n = fm.write_sheets(chosen, run_recs, verdicts, args.sheet, args.auto)
-                print(f"wrote {n} rows to the coding sheet and the auto file "
-                      f"({sum(1 for r in chosen if r.run_id in verdicts)} with a verdict record)")
+                with_v = sum(1 for r in chosen if r.run_id in verdicts)
+                if args.cmd == "sheet":
+                    n = fm.write_sheets(chosen, run_recs, verdicts, args.sheet, args.auto)
+                    print(f"wrote {n} rows to the coding sheet and the auto file ({with_v} with a verdict record)")
+                else:
+                    n = fm.write_auto_only(chosen, run_recs, verdicts, args.sheet, args.auto,
+                                           overwrite=args.overwrite)
+                    print(f"wrote {n} rows to the auto file ({with_v} with a verdict record); "
+                          "same rows as the coding sheet, which was not touched")
+        elif args.cmd == "calibrate":
+            n = fm.mark_calibration(args.sheet, args.run_id)
+            print(f"{n} calibration row(s) now marked in the sheet")
         elif args.cmd == "second-sheet":
-            print(f"wrote {fm.write_second_sheet(args.sheet, args.out, cfg)} rows to the second coder's sheet")
+            n_cal = fm.count_calibration(args.sheet)
+            print(f"wrote {fm.write_second_sheet(args.sheet, args.out, cfg)} rows to the second coder's sheet "
+                  f"({n_cal} calibration row(s) in the sheet, left out of the draw)")
         else:
             stats = fm.reveal(args.sheet, args.auto, args.out, args.second, overwrite=args.overwrite)
             print(f"{stats['rows']} rows; auto columns revealed for {stats['saved']}, "

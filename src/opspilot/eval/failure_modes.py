@@ -65,7 +65,11 @@ KEY_COLS = ("case_id", "model_key", "repeat", "attempt", "run_id")
 GROUP_COLS = ("dataset", "system", "root_cause_service", "fault_type")
 MANUAL_COLS = ("primary_mode", "secondary_modes", "ambiguous", "alt_mode", "codable", "coder", "coded_at",
                "evidence_note", "final_mode")
-SHEET_COLS = KEY_COLS + GROUP_COLS + ("wrongness_level",) + MANUAL_COLS
+# `calibration` = 1 marks a row coded jointly by both coders while settling the codebook. Such rows are left out
+# of the second coder's seeded subset and of the agreement check (docs/eval/failure_modes.md section 4). The
+# column is optional on read (a sheet made before it existed has none: every row counts as not calibration).
+OPTIONAL_COLS = ("calibration",)
+SHEET_COLS = KEY_COLS + GROUP_COLS + ("wrongness_level", "calibration") + MANUAL_COLS
 AUTO_COLS = ("auto_confidence", "auto_tool_calls_n", "auto_unseen_n", "auto_non_service") + tuple(
     f"auto_{c}_status" for c in CHECK_IDS) + (
     "auto_missing_negative_n", "auto_missing_negative_other_n", "auto_missing_gap_n", "auto_m6_candidate")
@@ -359,10 +363,14 @@ def _write_csv(path: Path, cols: tuple[str, ...], rows: Iterable[Mapping[str, st
 def _read_csv(path, cols: tuple[str, ...]) -> list[dict[str, str]]:
     with open_text(path, newline="") as fh:
         rd = csv.DictReader(fh)
-        missing = [c for c in cols if c not in (rd.fieldnames or [])]
+        missing = [c for c in cols if c not in (rd.fieldnames or []) and c not in OPTIONAL_COLS]
         if missing:
             raise RecordError(f"{path}: missing column(s) {missing}.")
-        return list(rd)
+        rows = list(rd)
+    for r in rows:
+        for c in OPTIONAL_COLS:
+            r.setdefault(c, "")
+    return rows
 
 
 def _key_of(row: Mapping[str, str]) -> tuple:
@@ -373,25 +381,74 @@ def sheet_row(r: EligibleRun) -> dict[str, str]:
     row = {"case_id": r.case_id, "model_key": r.model_key, "repeat": str(r.repeat), "attempt": str(r.attempt),
            "run_id": r.run_id, "dataset": r.dataset, "system": r.system,
            "root_cause_service": r.root_cause_service, "fault_type": r.fault_type,
-           "wrongness_level": r.wrongness_level}
+           "wrongness_level": r.wrongness_level, "calibration": ""}
     row.update({c: "" for c in MANUAL_COLS})
     return row
 
 
-def write_sheets(chosen: list[EligibleRun], run_recs: Mapping[str, dict], verdicts: Mapping[str, dict],
-                 sheet_path, auto_path) -> int:
-    """The coding sheet (manual columns only) and the auto file. Neither is overwritten."""
-    _write_csv(sheet_path, SHEET_COLS, (sheet_row(r) for r in chosen))
-    auto_rows = []
+AUTO_FILE_COLS = KEY_COLS + AUTO_COLS + ("verifier_config_sha256", "store_schema_version")
+
+
+def auto_file_rows(chosen: list[EligibleRun], run_recs: Mapping[str, dict],
+                   verdicts: Mapping[str, dict]) -> list[dict[str, str]]:
+    rows = []
     for r in chosen:
         a = auto_values(r, run_recs[r.run_id], verdicts.get(r.run_id))
         a.update(dict(zip(KEY_COLS, map(str, r.key()))))
         a["verifier_config_sha256"] = ((verdicts.get(r.run_id) or {}).get("versions") or {}).get(
             "verifier_config_sha256", "")
         a["store_schema_version"] = str(run_recs[r.run_id].get("store_schema_version", ""))
-        auto_rows.append(a)
-    return _write_csv(auto_path, KEY_COLS + AUTO_COLS + ("verifier_config_sha256", "store_schema_version"),
-                      auto_rows)
+        rows.append(a)
+    return rows
+
+
+def write_sheets(chosen: list[EligibleRun], run_recs: Mapping[str, dict], verdicts: Mapping[str, dict],
+                 sheet_path, auto_path) -> int:
+    """The coding sheet (manual columns only) and the auto file. Neither is overwritten."""
+    _write_csv(sheet_path, SHEET_COLS, (sheet_row(r) for r in chosen))
+    return _write_csv(auto_path, AUTO_FILE_COLS, auto_file_rows(chosen, run_recs, verdicts))
+
+
+def write_auto_only(chosen: list[EligibleRun], run_recs: Mapping[str, dict], verdicts: Mapping[str, dict],
+                    sheet_path, auto_path, *, overwrite=False) -> int:
+    """Regenerate the auto file alone (e.g. once verdict records exist), for the rows already in the coding sheet.
+
+    The coding sheet is only read for its run keys, never written, and nothing from it is printed. The sampling is
+    seeded, so `chosen` must be exactly the sheet's rows; if it is not (a different sweep directory, split, seed or
+    config), nothing is written. The message gives counts only, never case or run IDs."""
+    sheet_keys = {_key_of(r) for r in _read_csv(sheet_path, KEY_COLS)}
+    new_keys = {tuple(map(str, r.key())) for r in chosen}
+    if sheet_keys != new_keys:
+        raise HarnessError(
+            f"the sample drawn now ({len(new_keys)} runs) is not the sheet's ({len(sheet_keys)} runs): "
+            f"{len(new_keys - sheet_keys)} drawn now are not in the sheet, {len(sheet_keys - new_keys)} in the sheet "
+            "were not drawn. Refusing to write the auto file; check --sweep, --split, the seed and the config.")
+    rows = auto_file_rows(chosen, run_recs, verdicts)          # built before the file is opened
+    return _write_csv(auto_path, AUTO_FILE_COLS, rows, overwrite=overwrite)
+
+
+def mark_calibration(sheet_path, run_ids: Iterable[str]) -> int:
+    """Set calibration = 1 on the sheet rows with these run IDs (adds the column if the sheet has none), in place.
+    Every other cell is kept as it is. An ID that is not in the sheet stops everything (nothing is written); the
+    message gives the count only. Returns the number of rows now marked."""
+    ids = set(run_ids)
+    rows = _read_csv(sheet_path, SHEET_COLS)
+    present = {r["run_id"] for r in rows}
+    if ids - present:
+        raise HarnessError(f"{len(ids - present)} of the {len(ids)} run ID(s) given are not in the sheet; nothing written.")
+    for i, r in enumerate(rows, start=2):
+        is_calibration(r, f"sheet row {i}")                    # an invalid value stops here, before any write
+        if r["run_id"] in ids:
+            r["calibration"] = "1"
+    _write_csv(sheet_path, SHEET_COLS, rows, overwrite=True)
+    return sum(1 for r in rows if r["calibration"].strip() == "1")
+
+
+def is_calibration(row: Mapping[str, str], where: str) -> bool:
+    v = (row.get("calibration") or "").strip()
+    if v not in ("", "0", "1"):
+        raise RecordError(f"{where}: calibration must be empty, 0 or 1 (got {v!r}).")
+    return v == "1"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -491,14 +548,15 @@ def second_coder_size(n_coded: int, config: EvalConfig) -> int:
 
 
 def second_coder_rows(sheet_path, config: EvalConfig) -> list[dict[str, str]]:
-    """The rows for the second coder: a seeded random subset of the saved, codable rows (size by
-    `second_coder_size`, seed `failure_modes.seed`), with key, group and wrongness only: no mode, no note,
-    no auto column."""
+    """The rows for the second coder: a seeded random subset of the saved, codable rows that are not calibration
+    rows (size by `second_coder_size` over those rows, seed `failure_modes.seed`), with key, group and wrongness
+    only: no mode, no note, no auto column."""
     seed = config.require("failure_modes.seed")
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ConfigError(f"{config.source}: failure_modes.seed must be a non-negative integer, got {seed!r}.")
     rows = _read_csv(sheet_path, SHEET_COLS)
-    saved = [r for i, r in enumerate(rows, start=2) if validate_manual(r, f"sheet row {i}") and r["codable"] == "1"]
+    saved = [r for i, r in enumerate(rows, start=2)
+             if validate_manual(r, f"sheet row {i}") and r["codable"] == "1" and not is_calibration(r, f"sheet row {i}")]
     n = second_coder_size(len(saved), config)
     saved.sort(key=lambda r: (_rank(seed, "second", r["run_id"]), r["run_id"]))
     pick = sorted(saved[:n], key=_key_of)
@@ -507,6 +565,12 @@ def second_coder_rows(sheet_path, config: EvalConfig) -> list[dict[str, str]]:
 
 
 SECOND_SHEET_COLS = KEY_COLS + GROUP_COLS + ("wrongness_level",) + SECOND_COLS
+
+
+def count_calibration(sheet_path) -> int:
+    """Calibration rows in the sheet (saved or not), for reporting how many a draw leaves out."""
+    return sum(1 for i, r in enumerate(_read_csv(sheet_path, SHEET_COLS), start=2)
+               if is_calibration(r, f"sheet row {i}"))
 
 
 def write_second_sheet(sheet_path, out_path, config: EvalConfig) -> int:

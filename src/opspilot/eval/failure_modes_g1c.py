@@ -43,7 +43,7 @@ from .config import BootstrapSettings, EvalConfig
 from .errors import ConfigUnsetError, HarnessError, RecordError
 from .failure_modes import (CHECK_IDS, CODEBOOK_VERSION, FINAL_COLS, GROUP_COLS, KEY_COLS, MODE_BY_NAME,
                             MODE_NAMES, MODES, WRONG_SERVICE, WRONG_STRICT_ONLY, _read_csv,
-                            second_coder_size, validate_manual)
+                            is_calibration, second_coder_size, validate_manual)
 from .guards import assert_not_sealed
 
 SUMMARY_VERSION = 1
@@ -111,6 +111,7 @@ def load_coded(path, reserved: frozenset[str], split_cases: frozenset[str]) -> l
         for c in CHECK_IDS:
             if r[f"auto_{c}_status"] not in ("",) + STATUSES:
                 raise RecordError(f"{where}: auto_{c}_status must be empty or one of {STATUSES}.")
+        r["_cal"] = is_calibration(r, where)
         _validate_second(r, where)
         r["_eff"] = r["final_mode"].strip() or r["primary_mode"].strip()
         r["_alt"] = r["alt_mode"].strip() if r["ambiguous"].strip() == "1" else ""
@@ -397,9 +398,15 @@ def _ratio_rows(num: np.ndarray, den: np.ndarray) -> np.ndarray:
 
 
 def _agreement(rows: list[dict], settings: BootstrapSettings, config: EvalConfig, n_codable: int) -> dict:
+    # calibration rows were coded jointly, so they are no independent second coding: left out of the agreement
+    # and of the size the rule expects
+    n_cal = sum(1 for r in rows if r["_cal"])
+    n_cal_second = sum(1 for r in rows if r["_cal"] and r["primary_mode_2"].strip())
+    rows = [r for r in rows if not r["_cal"]]
     sec = [r for r in rows if r["primary_mode_2"].strip()]
-    expected = second_coder_size(n_codable, config)
-    out = {"n_second_coded": len(sec), "n_expected_by_rule": expected, "complete": len(sec) >= expected,
+    expected = second_coder_size(n_codable - n_cal, config)
+    out = {"n_calibration_excluded": n_cal, "n_calibration_excluded_with_second_coding": n_cal_second,
+           "n_second_coded": len(sec), "n_expected_by_rule": expected, "complete": len(sec) >= expected,
            "acceptance_threshold": TBD, "levels": {}}
     if not sec:
         out["note"] = "no second-coded rows"

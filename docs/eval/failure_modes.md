@@ -143,7 +143,7 @@ that the file name equals the run record's `run_id` follows from `src/opspilot/a
 
 | File | What | Committed |
 |---|---|---|
-| `failure_modes/coding_sheet_v1.csv` | The coder's sheet: key, group, wrongness level, manual columns. No auto column. | yes |
+| `failure_modes/coding_sheet_v1.csv` | The coder's sheet: key, group, wrongness level, `calibration`, manual columns. No auto column. | **yes, but only after the second coding is done** (see below) |
 | `data/failure_modes/auto_v1.csv` | The auto columns, kept apart while coding. | no (`data/` is git-ignored) |
 | `failure_modes/second_sheet_v1.csv` | The second coder's sheet: key, group, wrongness level, `primary_mode_2`, `coder_2`. | yes |
 | `failure_modes/coding_v1.csv` | The result: the sheet plus the second coder plus the auto columns, **auto columns filled only for rows whose manual coding is saved**. This is what G1c reads. | yes |
@@ -152,6 +152,17 @@ that the file name equals the run record's `run_id` follows from `src/opspilot/a
 fills the auto cells only for saved rows, so the result file can be rebuilt as coding goes on (`--overwrite`).
 Existing sheets are never overwritten by `sheet` or `second-sheet`.
 
+**The coded sheet is committed only after the second coding.** Until Pavani has coded the second subset, the
+coding sheet stays out of every commit (it is a local file), so the second coding stays blind: her sheet is drawn from it
+but she never sees a mode, and nothing in the repository history shows the first coder's modes before her coding is in.
+The same holds for the auto file (git-ignored, closed until coding is done).
+
+**Regenerating only the auto file.** `failure_mode_sheet.py auto --sweep ... --verdicts DIR [--overwrite]` rebuilds
+`auto_v1.csv` alone, for example once verdict records exist. The sample is seeded, so it draws the same rows as before;
+the script reads the coding sheet for its run keys only and **refuses (writes nothing) if the rows drawn are not exactly the
+sheet's** (different sweep directory, split, seed or config). The coding sheet is never written by this command, and
+an existing auto file is replaced only with `--overwrite`.
+
 **`coding_v1.csv` columns (one row per coded run):**
 
 | Group | Columns |
@@ -159,6 +170,7 @@ Existing sheets are never overwritten by `sheet` or `second-sheet`.
 | Run key | `case_id, model_key, repeat, attempt, run_id` |
 | Group (bootstrap unit) | `dataset, system, root_cause_service, fault_type` (from the dev label) |
 | Wrongness | `wrongness_level` = `service` or `strict_only` |
+| Calibration | `calibration` = `1` for a row coded jointly by both coders (§4); empty or `0` otherwise. Optional on read: a sheet without the column counts every row as not calibration. `failure_mode_sheet.py calibrate --run-id ID [ID ...]` sets it. |
 | Manual | `primary_mode`, `secondary_modes` (`;`-separated, ≤ 2), `ambiguous` (0/1), `alt_mode`, `codable` (0/1), `coder`, `coded_at`, `evidence_note`, `final_mode` |
 | Second coder | `primary_mode_2`, `coder_2` (blank if not second-coded) |
 | Auto (records only) | `auto_confidence`, `auto_tool_calls_n`, `auto_unseen_n`, `auto_non_service`, `auto_check{1,2,3,4,5,7}_status` (blank if no verdict record lists it), `auto_missing_negative_n` (root-cause side), `auto_missing_negative_other_n` (symptom side or no side), `auto_missing_gap_n`, `auto_m6_candidate` (`1`/`0`; blank if no verdict record or no check 7 status) |
@@ -178,7 +190,13 @@ is `final_mode` if set, else `primary_mode`.
   `failure_modes.second_coder_fraction = 0.25` and `failure_modes.second_coder_min = 15`. Examples: 10 coded → 10; 40 → 15; 60 → 15;
   61 → 16; 100 → 25. Seed: `failure_modes.seed`. The second coder codes every row of the subset.
 - **Calibration:** before the counted coding, Sonika and Pavani code about 8 runs together to settle the codebook. Calibration
-  changes only the wording of codebook v1; the runs are then coded under the frozen wording like all others.
+  changes only the wording of codebook v1; the runs are then coded under the frozen wording like all others. These runs
+  are marked `calibration = 1` in the sheet. Because both coders saw them together, they are **not independent second
+  codings and are excluded from the agreement check**: `second-sheet` leaves them out of the seeded draw (the subset size
+  rule is applied to the remaining coded rows, and the script prints how many calibration rows it left out), and the agreement
+  (raw and κ, at the mode and the check level) is computed without them. The stage 2 summary reports the number excluded
+  (`n_calibration_excluded`, and how many of those carried a second coding). They stay in the G1c counts of §5 like any
+  other coded row.
 - **Agreement reported (stage 2):** raw agreement and Cohen's κ on the primary mode, and the same **at the check level**
   (the mapped check, with `none` for `M7`/`M8`) — the check level is what G1c uses. CIs by the group bootstrap.
   The **acceptance threshold is `[TBD: team]`**; no number is assumed here.
