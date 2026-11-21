@@ -286,6 +286,100 @@ def _check_run(run: object, p: Path, cid: str, mk: str, agent_version: str) -> d
     return run
 
 
+class Judge:
+    """Judges one stored attempt-1 run with both arms under one config. Shared by the pilot and the
+    G1e sweep-verdicts runner (opspilot.verifier.sweep_verdicts), so both judge with the same code.
+    BARO ranks each case once (cached here, shared by every model key). It makes no model call: it
+    reads the run, runs the configured checks and BARO on the store, and builds the records."""
+
+    def __init__(self, *, sha: str, bcfg, config_path: Path, registry: dict[str, CheckFn], check_ids: list[str],
+                 ctx: StoreContext, baro_fn: Callable, rankers_dir: Path, what: str = "pilot"):
+        self.sha, self.bcfg, self.config_path = sha, bcfg, Path(config_path)
+        self.registry, self.check_ids, self.ctx, self.baro_fn = registry, check_ids, ctx, baro_fn
+        self.rankers_dir, self.what = Path(rankers_dir), what
+        self.rankings: dict[str, dict] = {}
+        self.ranker_files: list[tuple[dict, Path]] = []
+
+    def rank(self, cid: str) -> dict:
+        from opspilot.verifier.baro import to_ranker_output
+        if cid not in self.rankings:
+            ranking = self.baro_fn(cid, self.bcfg, self.ctx)
+            ro = to_ranker_output(ranking)
+            for what, h in (("ranking", ranking["versions"]["verifier_config_sha256"]),
+                            ("ranker output", ro["versions"]["config_sha256"])):
+                if h != self.sha:
+                    raise PilotError(f"BARO {what} for {cid} carries config {str(h)[:12]}, not the {self.what} "
+                                     f"config {self.sha[:12]}; refusing")
+            self.rankings[cid] = ranking
+            self.ranker_files += [(ranking, self._ranking_path(cid)), (ro, self._ranker_output_path(cid))]
+        return self.rankings[cid]
+
+    def _ranking_path(self, cid: str) -> Path:
+        return self.rankers_dir / f"{cid}.ranking.json"
+
+    def _ranker_output_path(self, cid: str) -> Path:
+        return self.rankers_dir / f"{cid}.ranker_output.json"
+
+    def judge(self, cid: str, run: dict):
+        """(baro_filter record dict, check results, opspilot VerdictRecord) for one submitted run.
+        Every record must carry the config hash and be final (max_retries = 0, R3)."""
+        from opspilot.router.router import make_record
+        from opspilot.verifier.baro_filter import record_from_agent_run
+        try:
+            check_store_version(run)                   # rule 7.6; the audit log refuses it too
+        except ValueError as e:
+            raise PilotError(str(e)) from e
+        bf = record_from_agent_run(run, self.rank(cid), cfg=self.bcfg, config_path=self.config_path)
+        results = [self.registry[c](cid, run, self.config_path, self.ctx) for c in self.check_ids]
+        ops = make_record(run, results, previous_run_id=None, config_path=self.config_path)
+        for arm, d in (("baro_filter", bf), ("opspilot", ops.model_dump())):
+            if d["versions"]["verifier_config_sha256"] != self.sha:
+                raise PilotError(f"{arm} record for {cid} carries another config hash; refusing")
+            if d["router"]["action"] != "final":
+                raise PilotError(f"{arm} record for {cid} is {d['router']['action']!r}, not final; "
+                                 f"the {self.what} config must have max_retries = 0 (R3)")
+        return bf, results, ops
+
+    def write_rankers(self) -> list[Path]:
+        """Write the ranker files; one that already exists must match (apart from produced_at)."""
+        new = []
+        for obj, path in self.ranker_files:
+            if path.exists():
+                if not _same_ranker_file(path, obj):
+                    raise PilotError(f"{path} exists and differs from this run's BARO output; refusing")
+            else:
+                new.append((obj, path))
+        return [_write_once(obj, path) for obj, path in new]
+
+
+def check_store_version(run: dict):
+    from opspilot.audit.log import check_store_version as _csv
+    return _csv(run)
+
+
+def write_audit(run: dict, run_path: Path, results, rec, *, audit_root: Path, records_dir: Path, config_path: Path,
+                router_cfg, sha: str, log_path: Path | None = None) -> list[Path]:
+    """One attempt-1 audit log (loop_start, attempt, checks, verdict, loop_end 'final') and the
+    original opspilot record, so scripts/replay.py can replay it (rule 7.6). No retry is logged:
+    the record is final. `log_path` moves the log file (the sweep runner groups logs by model)."""
+    from opspilot.audit.log import AuditLog
+    from opspilot.audit.records import record_filename, record_key
+    log = AuditLog(run["case_id"], root=audit_root, config_path=config_path)
+    log.records_dir = Path(records_dir)          # originals go next to the other verdicts, never records/
+    if log_path is not None:
+        log.path = Path(log_path) / run["case_id"] / f"{log.loop_id}.jsonl"
+    log.loop_start(router_cfg)
+    if log.config_sha256 != sha:
+        raise PilotError(f"the audit log archived config {log.config_sha256[:12]}, not {sha[:12]}")
+    log.attempt(run, None, None, saved_by="sweep", run_record_path=to_portable(run_path))
+    log.checks(1, results)
+    path = log.write_record(rec)
+    log.loop_end("final", 1)
+    if Path(records_dir) / run["case_id"] / record_filename(rec) != path or record_key(rec)[4] != 1:
+        raise PilotError(f"unexpected record path {path}")
+    return [path, log.path]
+
+
 def run_pilot(*, model_keys: list[str], sweep_dir: Path | str,
               pilot_cases_path: Path | str = PILOT_CASES, config_path: Path | str = PILOT_CONFIG,
               base_config_path: Path | str = CONFIG_PATH, eval_config_path=None, reserved_path=None,
@@ -293,11 +387,9 @@ def run_pilot(*, model_keys: list[str], sweep_dir: Path | str,
               baro: Callable | None = None, store: StoreContext | None = None,
               baro_config=None) -> PilotResult:
     """The whole pilot. `checks`, `baro`, `store` and `baro_config` are injectable for tests only."""
-    from opspilot.audit.log import AuditLog, check_store_version
-    from opspilot.audit.records import record_filename, record_key, write_records
-    from opspilot.router.router import load_router_config, make_record
-    from opspilot.verifier.baro import load_baro_config, to_ranker_output
-    from opspilot.verifier.baro_filter import record_from_agent_run
+    from opspilot.audit.records import write_records
+    from opspilot.router.router import load_router_config
+    from opspilot.verifier.baro import load_baro_config
 
     # 1. Reserved groups first (rule V4). Fails closed.
     reserved = load_reserved(eval_config_path, reserved_path)
@@ -328,21 +420,19 @@ def run_pilot(*, model_keys: list[str], sweep_dir: Path | str,
         raise PilotError(f"the BARO config hash {bcfg.config_sha256[:12]} differs from the archived pilot config "
                          f"{sha[:12]}; refusing")
     router_cfg = load_router_config(config_path)
-    baro_fn = baro or _real_baro
-    ctx = store or StoreContext()
 
     out = verifier_dir(root) / "pilot" / f"{pilot_sha[:12]}-{sha[:12]}"
     rankers_dir = out / "rankers"
     if taken := [mk for mk in model_keys if (out / mk).exists()]:
         raise PilotError(f"{out / taken[0]} already exists; each model's pilot folder is written once.")
+    judge = Judge(sha=sha, bcfg=bcfg, config_path=config_path, registry=registry, check_ids=check_ids,
+                  ctx=store or StoreContext(), baro_fn=baro or _real_baro, rankers_dir=rankers_dir)
 
     def same_config(what: str) -> None:
         if (now := config_hash(config_path)) != sha:
             raise PilotError(f"{config_path} changed during the run ({sha[:12]} -> {now[:12]}) before {what}; "
                              "refusing to write anything")
 
-    rankings: dict[str, dict] = {}
-    ranker_files: list[tuple[dict, Path]] = []
     per_model: dict[str, dict] = {mk: {"rows": [], "not_submitted": [], "no_stored_run": [], "bf": [], "ops": []}
                                   for mk in model_keys}
 
@@ -361,32 +451,7 @@ def run_pilot(*, model_keys: list[str], sweep_dir: Path | str,
             if run.get("status") != "submitted" or not run.get("diagnosis"):
                 acc["not_submitted"].append({"case_id": cid, "run_id": run.get("run_id"), "status": run.get("status")})
                 continue
-            try:
-                check_store_version(run)                   # rule 7.6; the audit log refuses it too
-            except ValueError as e:
-                raise PilotError(str(e)) from e
-
-            if cid not in rankings:          # BARO ranks each case once, for every model key
-                ranking = baro_fn(cid, bcfg, ctx)
-                ro = to_ranker_output(ranking)
-                for what, h in (("ranking", ranking["versions"]["verifier_config_sha256"]),
-                                ("ranker output", ro["versions"]["config_sha256"])):
-                    if h != sha:
-                        raise PilotError(f"BARO {what} for {cid} carries config {str(h)[:12]}, not the pilot "
-                                         f"config {sha[:12]}; refusing")
-                rankings[cid] = ranking
-                ranker_files += [(ranking, rankers_dir / f"{cid}.ranking.json"),
-                                 (ro, rankers_dir / f"{cid}.ranker_output.json")]
-
-            bf = record_from_agent_run(run, rankings[cid], cfg=bcfg, config_path=config_path)
-            results = [registry[c](cid, run, config_path, ctx) for c in check_ids]
-            ops = make_record(run, results, previous_run_id=None, config_path=config_path)
-            for arm, d in (("baro_filter", bf), ("opspilot", ops.model_dump())):
-                if d["versions"]["verifier_config_sha256"] != sha:
-                    raise PilotError(f"{arm} record for {cid} carries another config hash; refusing")
-                if d["router"]["action"] != "final":
-                    raise PilotError(f"{arm} record for {cid} is {d['router']['action']!r}, not final; "
-                                     "the pilot config must have max_retries = 0 (R3)")
+            bf, results, ops = judge.judge(cid, run)
             acc["bf"].append(bf)
             acc["ops"].append((run, p, results, ops))
             b_acc, o_acc = bf["verdict"] == "accept", ops.verdict == "accept"
@@ -419,31 +484,14 @@ def run_pilot(*, model_keys: list[str], sweep_dir: Path | str,
     same_config("writing the outputs")
     if taken := [mk for mk in model_keys if (out / mk).exists()]:
         raise PilotError(f"{out / taken[0]} already exists; each model's pilot folder is written once.")
-    new_rankers = []
-    for obj, path in ranker_files:
-        if path.exists():
-            if not _same_ranker_file(path, obj):
-                raise PilotError(f"{path} exists and differs from this run's BARO output; refusing")
-        else:
-            new_rankers.append((obj, path))
-    written = [_write_once(obj, path) for obj, path in new_rankers]
+    written = judge.write_rankers()
     for mk in model_keys:
         acc, mdir = per_model[mk], out / mk
         vdir = mdir / "verdicts"
         written += write_records(acc["bf"], vdir)
         for run, p, results, rec in acc["ops"]:
-            log = AuditLog(run["case_id"], root=mdir, config_path=config_path)
-            log.records_dir = vdir                   # originals go to the pilot verdicts, never records/
-            log.loop_start(router_cfg)
-            if log.config_sha256 != sha:
-                raise PilotError(f"the audit log archived config {log.config_sha256[:12]}, not {sha[:12]}")
-            log.attempt(run, None, None, saved_by="sweep", run_record_path=to_portable(p))
-            log.checks(1, results)
-            path = log.write_record(rec)
-            log.loop_end("final", 1)
-            written += [path, log.path]
-            if vdir / run["case_id"] / record_filename(rec) != path or record_key(rec)[4] != 1:
-                raise PilotError(f"unexpected record path {path}")
+            written += write_audit(run, p, results, rec, audit_root=mdir, records_dir=vdir, config_path=config_path,
+                                   router_cfg=router_cfg, sha=sha)
         written.append(_write_once(summaries[mk], mdir / "summary.json"))
     return PilotResult(out_dir=out, summaries=summaries, written=written)
 

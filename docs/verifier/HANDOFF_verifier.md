@@ -1,6 +1,8 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-21 (`rohit/score-applicable-checks`, #57: D9 (c), the score counts only
+**Last updated:** 2026-11-21 UTC (`rohit/g1e-sweep-verdicts`: the G1e sweep-verdicts runner, built and tested,
+**not run**; choices A, B, C wait for Sonika's OK; see [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md)).
+Before that: 2026-11-21 (`rohit/score-applicable-checks`, #57: D9 (c), the score counts only
 applicable checks; verdict record 1.2.0, verifier 0.2.0; `origin/dev` `d7747b4` merged in, after Sonika's
 harness change #61; strict xfail removed, joinable fixtures bumped to 1.2.0).
 Before that: 2026-11-20 UTC (Stage 1 sweep log: guard tests, #45, #47, #52, #53, the set-aside sweep
@@ -44,6 +46,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | — | D5 provisional-values table and its checker | **On dev** (#19). `python scripts/check_provisional_values.py` |
 | — | Follow-ups (fixture `store_schema_version`, replay docstring, eval.toml text) | **On dev** (#27) |
 | 1.7 | BARO-agreement pilot runner | **On dev** (#30, merged 2026-11-15). Tested on fixtures, the real pilot list and pin, and the real `re2-tt-004` checks and BARO. Has not judged a real pilot case (needs the sweep). [PILOT.md](PILOT.md) |
+| 1.6 / G1e | Sweep-verdicts runner: both arms + BARO on all 60 sweep cases, 3 models, attempt 1 only, no model calls | **Open PR** (`rohit/g1e-sweep-verdicts`). Fixture tests + real `re2-tt-004` checks/BARO pass. **Not run on the sweep** until the PR is approved. Choices A (pilot config, `max_retries = 0`), B (reserved only behind `--include-reserved-for-measurement`, counts only in output), C (one-tree layout) need Sonika's OK. Shares `pilot.Judge` / `pilot.write_audit` with the pilot. [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md) |
 | 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **On dev** (#26, merged 2026-11-15, `aa3cd5c`). [TUNING.md](TUNING.md) |
 | 4.2 (prototype) | Hidden-fault test | **On dev** (#25). [HIDDEN_FAULT.md](HIDDEN_FAULT.md). The real test is Stage 4, after M2 |
 | 3.3 | BARO-onset ablation | Not started. RCAEval's `baro()` gives no onset (Q7h) |
@@ -269,6 +272,12 @@ the pilot runner (#30), which calls `load_reserved_case_ids()` first (rule V4).
 # team's pilot model key ([TBD: team], sync agenda item 33). Doc: PILOT.md
 python -m opspilot.verifier.pilot --model-key <sweep model key> --sweep-dir <sweep output folder>
 pytest -q tests/test_pilot.py        # fakes, plus the real pilot list; the re2-tt-004 test needs the store
+
+# G1e sweep verdicts (all sweep cases, both arms, BARO). No model calls. Run ONLY after the PR is approved.
+# Doc: SWEEP_VERDICTS.md. Without the flag, the 7 reserved sweep cases make it refuse.
+python -m opspilot.verifier.sweep_verdicts --sweep-dir data/runs/sweep-20261120T015320Z-a09b6f \
+    --model-key gpt-oss-20b --model-key qwen3-14b --model-key qwen3-8b --include-reserved-for-measurement
+pytest -q tests/test_sweep_verdicts.py
 ```
 Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 
@@ -297,6 +306,11 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 ## Who's unblocked
 
+- **Sonika and Pavani (review):** message: "PR `rohit/g1e-sweep-verdicts` adds the G1e sweep-verdicts runner
+  (both arms + BARO on all 60 sweep cases, attempt 1 only, no model calls). Three choices need Sonika's OK:
+  A pilot config (max_retries = 0) because the main config's sent_back records break R3; B reserved cases only
+  behind --include-reserved-for-measurement, counts only in output; C a one-tree layout the report reads
+  directly. Nothing has been run on the sweep yet."
 - **Sonika:** can read real `baro_filter` verdict records and ranker output, and run her harness
   reader on the joinable fixtures. Every check's `CheckResult` code is on dev.
   Since #35, BARO's `ranked` list and her harness's `valid_services_by_case()` read the same view
@@ -357,6 +371,15 @@ Messages to send now:
   you take a quick look before it merges?"
 
 ## Open issues
+
+- **G1e sweep verdicts, choices needing Sonika's OK** (PR from `rohit/g1e-sweep-verdicts`):
+  A. `configs/verifier_pilot.toml` instead of `verifier.toml`, because with `max_retries = 2` a rejected attempt 1 is
+  `sent_back` and the report's R3 check raises `ChainError` (no attempt 2 in the sweep). Sweep and pilot
+  verdicts then share one config hash. B. Reserved cases are judged only with
+  `--include-reserved-for-measurement`; output and errors show counts only. `split_spec.md` §8 names only
+  G1b/G1d as measurements where reserved groups count; adding G1e there is Sonika's call. This is a
+  deliberate, flagged exception to the verifier's V4 guard (multi-case runs refuse reserved cases), for
+  measurement only, on Rohit's instruction. C. One-tree layout so `--sweep-verdicts` covers all models.
 
 - **D9 (c) harness side is in (#61, merged 2026-11-21).** Sonika's adapter now reads verdict record
   1.2.0 (score = passes over the applicable checks). On `rohit/score-applicable-checks` (#57) the strict
@@ -437,6 +460,9 @@ to update its table in the same PR.
 
 ## Next step
 
+- **First, G1e sweep verdicts:** get Sonika's OK on A, B, C and approval from Sonika and Pavani on the PR. Then,
+   only when Rohit says so, run the command under "How to run it" and hand Sonika
+   `<out>/verdicts` (`--sweep-verdicts`) and `<out>/rankers/ranker_output` (`--ranker-dir`).
 0. **D9 (c), [#57](https://github.com/Adhithyan245/OpsPilot/pull/57) (`rohit/score-applicable-checks`):** Sonika's harness change is merged (#61);
    the strict xfail is removed and the joinable fixtures are 1.2.0. Waiting for re-approval from Sonika
    and Adhi; then a reviewer merges. This must be on dev **before check 4 joins `[checks].opspilot`** (D9 (c)).
