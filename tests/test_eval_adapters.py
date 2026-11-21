@@ -1,6 +1,8 @@
 """Run table and the four adapters (src/opspilot/eval/table.py, adapters.py), against docs/eval/metrics.md
 sections 3, 8, 9 and 10. Synthetic fixtures plus Rohit's joinable re2-tt-004 set; dev labels only;
 no metric is computed."""
+from pathlib import Path
+
 import pytest
 
 from opspilot.eval import adapters as ad
@@ -220,6 +222,58 @@ def test_r1_score_rules():
     assert "score" not in gone.data
     with pytest.raises(RecordError, match="R1"):
         ad.verdict_rows([gone], runs, ["c1"], arms=["opspilot"])
+
+
+def _chk(*pairs):
+    return [{"check_id": f"check{i}", "status": st, "reason": "r", "evidence_ids_used": [],
+             "missing_evidence": list(me)} for i, (st, me) in enumerate(pairs, 1)]
+
+
+def _d(version, score, checks):
+    return {"schema_version": version, "score": score, "checks": checks}
+
+
+@pytest.mark.parametrize("pairs, good", [
+    ([("pass", ()), ("fail", ()), ("abstain", ())], 1 / 2),            # not-applicable abstain left out
+    ([("pass", ()), ("abstain", ("e",)), ("fail", ())], 1 / 3),        # abstain naming evidence applies
+    ([("pass", ()), ("pass", ()), ("pass", ())], 1.0),
+    ([("fail", ()), ("fail", ())], 0.0),
+    ([("abstain", ()), ("abstain", ())], 0.0),                          # nothing applies: 0.0 (D9 (c), D5)
+])
+def test_r1_v120_score_is_passes_over_applicable(pairs, good):
+    ad._check_score("s", _d("1.2.0", good, _chk(*pairs)))             # exact, incl. 1/3
+    for bad in (None, True, float("nan"), -0.1, 1.5, "0.5", good + 0.01 if good < 0.98 else good - 0.01):
+        with pytest.raises(RecordError, match="R1"):
+            ad._check_score("s", _d("1.2.0", bad, _chk(*pairs)))
+
+
+def test_r1_v120_rejects_the_pass_count_and_zero_applicable_must_be_zero():
+    with pytest.raises(RecordError, match="R1"):                       # 1.1.0-style count in a 1.2.0 record
+        ad._check_score("s", _d("1.2.0", 2, _chk(("pass", ()), ("pass", ()), ("fail", ()))))
+    with pytest.raises(RecordError, match="R1"):                       # no applicable check -> not 1.0
+        ad._check_score("s", _d("1.2.0", 1.0, _chk(("abstain", ()))))
+
+
+def test_r1_v110_keeps_the_pass_count_and_refuses_fractions():
+    ad._check_score("s", _d("1.1.0", 2, _chk(("pass", ()), ("pass", ()), ("abstain", ()))))
+    with pytest.raises(RecordError, match="R1"):
+        ad._check_score("s", _d("1.1.0", 2 / 3, _chk(("pass", ()), ("pass", ()), ("abstain", ()))))
+
+
+needs_120 = pytest.mark.skipif(
+    '"1.2.0"' not in (Path(__file__).resolve().parents[1] / "schemas" / "verdict_record.v1.json").read_text(),
+    reason="verdict_record schema 1.2.0 (PR #57) is not on this branch")
+
+
+@needs_120
+def test_v120_record_rows_carry_the_fractional_score_and_zero_applicable_ranks_last():
+    a, runs = setup_one()
+    one = ad.verdict_rows([verdict(a, rv="1.2.0", v="reject", checks=("pass", "fail", "fail"))], runs, ["c1"],
+                          arms=["opspilot"])
+    assert one[0].score == 1 / 3
+    none = ad.verdict_rows([verdict(a, rv="1.2.0", v="not_sure", checks=("abstain", "abstain", "abstain"))],
+                           runs, ["c1"], arms=["opspilot"])
+    assert none[0].score == 0.0
 
 
 def test_schema_violation_and_previous_run_id_rule():
