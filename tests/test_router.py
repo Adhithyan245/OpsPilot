@@ -350,13 +350,15 @@ def test_make_record_from_joinable_runs():
     for made, fixture in [(r1, v1), (r2, v2)]:
         d = made.model_dump()
         assert validate_verdict_record(d) == []
-        # Same as the hand-made record except the router's own feedback text, the store version
-        # (current_versions() reads it in code) and the score: the fixture is a v1.1.0 record (pass
-        # count), the router makes v1.2.0 (passes over the applicable checks, D9 (c)).
-        for k in ("case_id", "arm", "diagnosis", "verdict", "checks", "missing_evidence"):
+        # Same as the hand-made record except the router's own feedback text and the store version
+        # (current_versions() reads it in code). Both are v1.2.0: score = passes over the applicable
+        # checks (D9 (c)), and verifier 0.2.0.
+        for k in ("schema_version", "case_id", "arm", "diagnosis", "verdict", "score", "checks",
+                  "missing_evidence"):
             assert d[k] == fixture[k], k
-        assert fixture["schema_version"] == "1.1.0" and d["schema_version"] == SCHEMA_VERSION == "1.2.0"
+        assert d["schema_version"] == SCHEMA_VERSION == "1.2.0"
         assert d["score"] == applicable_score(fixture["checks"])
+        assert d["versions"]["verifier_version"] == fixture["versions"]["verifier_version"]
         assert d["router"]["action"] == fixture["router"]["action"]
         assert d["versions"]["verifier_config_sha256"] == config_hash()
     assert r1.router.feedback.startswith("Verifier verdict on your previous diagnosis: reject.")

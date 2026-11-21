@@ -60,7 +60,7 @@ from opspilot.router import load_router_config, decide_verdict, route, make_reco
 cfg = load_router_config()                       # configs/verifier.toml [router], cached by mtime
 decide_verdict(checks, cfg)                      # -> "accept" | "reject" | "not_sure"
 route(checks, attempt, cfg)                      # -> RouteDecision(verdict, Router(action, feedback))
-make_record(run_record, checks, previous_run_id=None, config_path=CONFIG_PATH)  # -> VerdictRecord v1.1.0
+make_record(run_record, checks, previous_run_id=None, config_path=CONFIG_PATH)  # -> VerdictRecord v1.2.0
 run_retry_loop(case_id, diagnose, verify, audit=None, root=None, repeat=1,
                sweep_run=None)                                                # -> [VerdictRecord, ...]
 ```

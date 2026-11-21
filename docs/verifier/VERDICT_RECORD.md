@@ -37,8 +37,9 @@ values: `accept / reject / not_sure`.
 `verifier_config_sha256` (still `bc5ad633…`), and the ordering rule (verdict tier, then score, then
 confidence). Only the order inside a tier can change.
 
-**Harness (Sonika) must change before 1.2.0 records are read:** `src/opspilot/eval/adapters.py`
-`_parse_verdict` (R1 check, lines 357–362) and `_Verdict.score: int`, and metrics.md §8 and §9 R1.
+**Harness (Sonika):** reads 1.2.0 since #61 (merged 2026-11-21): `src/opspilot/eval/adapters.py`
+accepts the fractional score (passes / applicable) for 1.2.0 and keeps the pass count for 1.1.0, and
+metrics.md §8 and §9 R1 describe it. The joinable `re2-tt-004` fixtures are 1.2.0 since then.
 
 ## Changes from v1.0.0
 
@@ -51,7 +52,7 @@ confidence). Only the order inside a tier can change.
 
 No v1.0.0 records were produced, so nothing needs migrating.
 
-## Example (the joinable set's OpsPilot attempt 2, as the router writes it in v1.2.0; the joinable fixtures themselves are still v1.1.0 until the harness reads 1.2.0)
+## Example (abridged from the joinable set: OpsPilot on attempt 2, v1.2.0)
 
 ```json
 {
