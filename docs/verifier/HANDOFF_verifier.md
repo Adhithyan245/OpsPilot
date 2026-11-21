@@ -1,8 +1,12 @@
 # Handoff: verifier and router workstream (Rohit)
 
 **Last updated:** 2026-11-20 (task 3.3 prep, `rohit/baro-onset` from `origin/dev` `a8fe883`: the
-`baro_onset` BARO variant, D9 (d); see the 3.3 row and "Open issues").
-Before that: 2026-11-15 (PR #41, `rohit/negative-findings`: Sonika's review points B1 and
+`baro_onset` BARO variant, D9 (d); see the 3.3 row and "Open issues"; `origin/dev` `cca42be` merged in
+after #56 and #59, the handoff conflict kept both sides).
+Before that: 2026-11-20 UTC (Stage 1 sweep log: guard tests, #45, #47, #52, #53, the set-aside sweep
+`7812a7` (#49) and the rerun `a09b6f` with its post-sweep check; see
+[Stage 1 sweep log](#stage-1-sweep-log-2026-11-16-to-2026-11-20)). Before that: 2026-11-16 UTC (roster rerun on `re2-tt-004` with Adhi's `1a3279b` and `2fcd970`;
+see [Roster rerun](#roster-rerun-re2-tt-004-2026-11-16-utc)). Before that: 2026-11-15 (PR #41, `rohit/negative-findings`: Sonika's review points B1 and
 non-blocking 1 and 2 addressed, `origin/dev` `aa3cd5c` merged in, after #24, #26, #30, #39 and #40).
 Earlier the same day: #41 opened from `origin/dev` `264ac5d` (checks 2 and 7 list quiet signals as
 negative findings; #33 and #36 merged).
@@ -136,6 +140,94 @@ whoever re-runs locally: the macOS `hidden` flag on the editable-install `.pth` 
 skip it (`PYTHONPATH=src` or `chflags nohidden <file>`), and the old store is kept as
 `data/store_backup_v1.2.0`.
 
+## Roster rerun (`re2-tt-004`, 2026-11-16 UTC)
+
+Rohit's Mac, `origin/dev` at `38f6487`, which includes Adhi's `1a3279b` (agent 0.4.2: a cut or full
+Ollama context stops the run as `api_error`; `num_ctx` 131072 for gpt-oss-20b, 32768 for both qwen) and
+`2fcd970` (digests pinned). Ollama server 0.40.11. Run one at a time with
+`python -m opspilot.agent sweep --models <key> --case re2-tt-004 --max-cost-usd 0`, one run per
+model, $0, no context or model env overrides (only `PYTHONPATH=src` and `OPSPILOT_STORE_DIR` to
+reach the code and store from a worktree). Run folders are local under `data/runs/`, not committed.
+
+| Model | Sweep folder | Status | Root cause (service, fault, confidence) | `num_ctx` sent | Real peak prompt | Wall time |
+|---|---|---|---|---|---|---|
+| gpt-oss-20b | `sweep-20261116T032819Z-7d5b82` | `submitted` | ts-admin-order-service, `mem`, 0.90 | 131072 | 54,112 | 254 s |
+| qwen3-14b | `sweep-20261116T033248Z-83a8d4` | `submitted` | ts-ui-dashboard, `f5`, 0.95 | 32768 | 14,810 | 289 s |
+| qwen3-8b | `sweep-20261116T033754Z-5cb3a9` | `submitted` | ts-ui-dashboard, `delay`, 0.95 | 32768 | 16,296 | 95 s |
+
+All three ran with the pinned digest, 100% on GPU (every layer offloaded) and with no memory errors, and
+Ollama logged `truncated = 0` on every request (38 of 38). Correctness against dev labels was not checked.
+
+- **Guard double-count bug (Adhi's area, reported, not fixed here).** `_check_context` takes prompt
+  size as `prompt_eval_count + prompt_eval_cached_count`. On Ollama 0.40.11, `prompt_eval_count`
+  is already the whole prompt (it equals llama-server's `task.n_tokens` on all 38 requests), so the
+  recorded `peak_prompt_tokens` are about double the real ones (107,749 / 27,912 / 32,048 above) and
+  the context-full stop fires at about half of `num_ctx`. qwen3-8b came within 249 tokens of a false
+  `api_error` while really using about 16.8K of 32K.
+- **Untested.** No request was cut and no window filled, so neither guard path (cut or full) has
+  fired on real data. Every served digest matched its pin, so the digest-mismatch refusal is untested
+  too.
+
+## Stage 1 sweep log (2026-11-16 to 2026-11-20)
+
+Short entries, newest last; details are on the linked PRs and issue. Everything ran on Rohit's Mac on
+local Ollama 0.40.11, at $0. No labels were read and no diagnosis was judged for correctness. Run folders
+and logs are local and not committed (D3). The hashes below are SHA-256. A folder digest is computed
+from `data/runs/` (the paths in the listing count toward the digest, so run it from there):
+`find <sweep-folder> -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256`.
+
+- **Guard tests (2026-11-16, dev `6ae89a3`, agent 0.4.3, `re2-tt-004`).** gpt-oss-20b at `num_ctx` 8192
+  stopped as `api_error` (ContextLimitError, cut detected). qwen3-8b at 32768 submitted with no false stop
+  (peak 30,687). Recorded prompt tokens matched Ollama's `task.n_tokens`, so the double count above is
+  fixed. Gap found: if Ollama cuts a prompt to about `num_ctx`/2 and the result is still larger than the
+  previous prompt, the guard can't see it. #49 later found 8 such runs. #47 replaced cut detection with
+  a pre-send check. Records: `data/runs/guard-tests/`.
+- **[#45](https://github.com/Adhithyan245/OpsPilot/pull/45) (Adhi, agent 0.4.4):** qwen3-8b `num_ctx`
+  32768 → 40960. Reviewed and tested on real Ollama (40960 matches `ollama show`; digest matches its pin).
+  Approved; merged 2026-11-16 (`5f217c9`).
+- **First sweep `sweep-20261117T013013Z-7812a7` (`5f217c9`, agent 0.4.4).** 180 runs: 54 submitted,
+  14 invalid_submission, 109 api_error, 3 max_tokens; 18.2 h. The diagnosis is on
+  [#49](https://github.com/Adhithyan245/OpsPilot/issues/49): most api_errors were setup failures, not
+  model behaviour. **Set aside:** it isn't used for metrics (agreed on #49). The fixes went into #47 and
+  the sweep was rerun as `a09b6f` below. The set-aside isn't in docs/DECISIONS.md yet: on #49, Adhi asked
+  Sonika to record it. Hashes (the values recorded for D11):
+  - folder (183 files): `104df42caf0817c31f47086a1cb6006ae162197fdf69b6d18d833cf17e2f6de0`
+  - `ollama-sweep-20261116.log`: `b9b4fff31ed414c834fb018c79fa40ac92dc1105bf75f196174e3c9d9a6ca41d`
+  - `sweep-run.log`: `b1cfc76f72de6a8171ce085cabe8b9b253291c9f061cc73e7c54229a096b9161`
+- **[#47](https://github.com/Adhithyan245/OpsPilot/pull/47) (Adhi, agent 0.6.x: pre-send context guard,
+  24,000-char result cap, 5 calls per turn, max_tokens on a cut-off reply, per-run seed).** Reviewed and
+  tested `6ddbf78` with an 18-run batch (6 `dev_sweep60` cases × 3 models, none reserved). There were no
+  cuts, but the estimate ran low on the request that brought a big result. Approved 2026-11-19 after the
+  combined #52 test; merged `3509b7a`.
+- **[#52](https://github.com/Adhithyan245/OpsPilot/pull/52) (Pavani, compact `query_metrics` text).**
+  Reviewed from the verifier side: evidence IDs and stored results are unchanged, and the result cap now
+  measures the compact text. Tested `bdfa867` (includes #47) with 18 dev runs, none reserved: no cuts,
+  and every guard stop was needed. Finding: compact text is about 1.3 characters per token on qwen
+  (about 2.0 on gpt-oss), so the guard's 1.8 was unsafe for qwen. Approved; merged `beab6f6`. Report:
+  local `data/runs/pr52-review-20261118/`.
+- **[#53](https://github.com/Adhithyan245/OpsPilot/pull/53) (Adhi, agent 0.7.1):** per-model guard rate,
+  gpt-oss 1.8 and qwen 1.2. Reviewed by recomputing every pre-send estimate from the #52 batch. Approved;
+  merged 2026-11-19 (`e4d38b7`).
+- **Rerun `sweep-20261120T015320Z-a09b6f` (`e4d38b7`, agent 0.7.1).** 180 runs: 87 submitted,
+  45 invalid_submission, 27 api_error, 19 max_tokens, 2 no_submission; 10.5 h (gpt-oss 3.1 h, qwen3-14b
+  2.9 h, qwen3-8b 4.5 h). Post-sweep setup check (2026-11-20, read-only; `load_reserved_case_ids()` run
+  first; the 7 reserved cases' statuses come from the console log only):
+  - Ollama returned HTTP 200 for all 2,338 chat calls, with no warnings, errors or timeouts. No input was
+    truncated ("truncating input messages": 0).
+  - One `truncated = 1`: qwen3-14b `re2-tt-046`. The reply was context-shifted during generation
+    (16,917 prompt + 16,000 output > 32,768). The after-response check stopped the run as `api_error`,
+    so nothing from that reply was submitted.
+  - All 27 api_errors are guard stops; about 20 hit a genuinely full window. Possible early stops: 1
+    clear (qwen3-8b `re2-ss-063`, prompt at 16% of `num_ctx`) and 6 borderline (prompt at 65–70%).
+  - invalid_submission, max_tokens and no_submission look like model behaviour. Two things to watch:
+    13 runs put `path: []` on non-path claims, and the retry message doesn't tell the model to drop the
+    field; and 15 of qwen3-8b's 18 non-reserved max_tokens runs ran away on turn 2.
+  - Setup-affected, for the team decision: `re2-tt-046` (14b) and 1–7 possible early guard stops.
+  - Hashes (2026-11-20, same command):
+    - folder (183 files): `8b24f1817ff032dea987e4e861ee2371adcb09af9bec11686db191d71555880c`
+    - `ollama-rerun-20261119.log`: `191e171bb7d87d599c1549f179eedea83c808e2204c1ab031a7162a35b4e8443`
+    - `sweep-rerun.log`: `11972ee27c8767d0263f9c7989028f9b1d66556a3cc2a03eb43994acdd651cc7`
+
 ## How to run it
 
 ```bash
@@ -232,6 +324,13 @@ Messages to send now:
   added to D5 (symptom onset; cut-off -> error; no onset -> no_anomaly; never alert_ts). Sonika: your
   harness already accepts no_anomaly; the variant can emit it. On re2-tt-004 the variant gives no
   ranking (istio-latency-99 cut off at the window start)."
+- **To Adhi (roster rerun, not posted yet):** "Roster rerun on dev (1a3279b + 2fcd970), re2-tt-004,
+  one run per model: all three submitted, num_ctx sent matches the roster, pinned digests served, 100%
+  GPU, no truncation. Bug in `_check_context`: on Ollama 0.40.11 `prompt_eval_count` already includes
+  the cached tokens (equals llama-server's `task.n_tokens` on all 38 requests), so adding
+  `prompt_eval_cached_count` doubles the count and the full check fires at about half of num_ctx;
+  qwen3-8b was 249 tokens from a false api_error at about 16.8K of 32K. Neither guard path nor the
+  digest-mismatch refusal has fired on real data yet. Details in docs/verifier/HANDOFF_verifier.md."
 
 - **To Sonika (PR #26, posted on the PR 2026-11-15):** the `--g1a-result` flag is gone. Pilot
   cases unlock only through `configs/eval.toml` `[pilot] g1a_result` and `g1a_result_sha256`,
@@ -292,6 +391,11 @@ Messages to send now:
   mentions `variant = "baro_onset"` for check 2. D9 (d) settles the onset source; whether 3.3 also
   needs a verdict-record side (check 2 or `baro_filter` built from the variant) is open. The PR
   builds the ranker side only, and `baro_filter_record` refuses a variant ranking.
+- **Ollama context guard (Adhi's).** The double count is fixed (agent 0.4.3), and the guard is now a
+  pre-send check (#47, #53, agent 0.7.1). Still open from `a09b6f`: the reply reserve doesn't cover
+  `max_tokens` on qwen3-14b (one context-shifted reply), and 1–7 guard stops may have fired early. Both
+  are for the team's setup-failure decision. See
+  [Stage 1 sweep log](#stage-1-sweep-log-2026-11-16-to-2026-11-20).
 
 - **Vacuous-path finding (task 3.4).** On `re2-tt-004`, checks 4 and 7 both **pass the hand-made
   wrong-service diagnosis**: latency rises on many services during the fault. Recorded, not tuned
@@ -376,3 +480,23 @@ to update its table in the same PR.
 4. **#39:** confirm Sonika's mode → check mapping for G1c.
 5. At the Gate 1 meeting, take the vacuous-path finding, Q7 and the check-definition questions.
    After Gate 1, add checks 4, 5, 7 to `[checks].opspilot` in the G1c order.
+
+## Report section draft (task 5.3, 2026-11-20)
+
+- **Status:** draft of Rohit's report text in
+  [docs/report/verifier_sections.md](../report/verifier_sections.md), on branch `rohit/report-verifier`
+  (pushed, **no PR yet**: Rohit reads it first). Docs only, no code or config.
+- **What's in it:** sections 3.4–3.9 (checks, router, verdict record, audit and replay, BARO filter and
+  multi-source BARO, frozen config), 5.1a (Stage 1 setup findings: sweep `7812a7` set aside (#49), the five
+  context-guard bugs, the compact format (#52), the rerun `a09b6f`), 5.3a (pilot runner), 7.4 (hidden-fault
+  test), and 12.1/12.3/12.5 (setup, versions, replay). It follows Sonika's skeleton numbering on PR #46,
+  which is not on dev yet; once #46 merges, each part moves into her section file and this file goes.
+- **How to check it:** `python scripts/list_report_placeholders.py` (on #46's branch) lists its markers:
+  7 `[RESULT]`, 11 `[PENDING]`, 0 malformed. No accuracy figure is claimed.
+- **Who's unblocked:** Sonika, once Rohit opens the PR. Message: "My report text (sections 3.4–3.9, 5.1a,
+  5.3a, 7.4 and the verifier parts of 12) is on #<PR>, numbered to fit your skeleton on #46. Results are
+  [RESULT] markers in your format, open items [PENDING]. Could you check that the mapping table at the top
+  matches where you want each part?"
+- **Open:** this branch edits the end of this handoff, and PR #56 edits the same file elsewhere, so whichever
+  merges second may need a small docs-only merge.
+- **Next step:** Rohit reviews the draft, then opens a PR into dev (full `pytest -q` first).
