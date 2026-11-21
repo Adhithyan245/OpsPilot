@@ -158,6 +158,8 @@ python -m opspilot.verifier baro --case re2-tt-004 --run <agent_run.json>
 # Task 3.3 variant (ranking + ranker output only; split at check 3's symptom onset, D9 (d)).
 # Writes <case>.baro_onset.json and <case>.baro_onset.ranker_output.json next to the main files.
 python -m opspilot.verifier baro --case re2-tt-004 --variant baro_onset
+# Onset step of that variant on the local store's dev cases, minus reserved and pilot cases (counts only)
+python scripts/onset_counts.py
 
 # Tuning harness (PR #26): dev cases only; refuses reserved cases, and refuses
 # G1a pilot cases until configs/eval.toml [pilot] g1a_result + g1a_result_sha256 are set at Gate 1
@@ -187,7 +189,7 @@ Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
-Last full run (2026-11-20, `rohit/baro-onset` on `origin/dev` `a8fe883`): empty store → 1160 passed,
+Last full run (2026-11-20, `rohit/baro-onset` on `origin/dev` `a8fe883`): empty store → 1167 passed (with tests/test_onset_counts.py),
 56 skipped, 0 failed; `fixture_hashes --check` 0 stale (hash `bc5ad633…` unchanged: `verifier.toml` not edited);
 `check_provisional_values.py` OK (71 rows). With the local store and RCAEval 1.12.0, `tests/test_baro_onset.py`
 and `tests/test_baro_filter.py`: 81 passed (real `re2-tt-004` tests included).
@@ -277,12 +279,15 @@ Messages to send now:
   already hits on this case (below). How often this happens across cases is unknown; measuring it
   needs a multi-case run, which needs `load_reserved_case_ids()` first and waits for 3.1. Not tuned
   on this case.
-  **Onset-step counts (2026-11-20, posted on #60):** on the 54 non-reserved dev cases in the local
-  store (61 dev cases there, 7 reserved skipped before loading; `load_reserved_case_ids()` first), the
-  rule gives 42 ok, 9 cut off (all 9 had another symptom signal with a clean onset), 0 no onset,
-  3 no data (all RE3 TT: no B baselines for the `[check3] symptom_signals` on ts-ui-dashboard). Onset
-  step only, no BARO; 32 of the 54 are pilot cases (counts only). Rule unchanged; keeping cut-off →
-  error and the RE3 TT gap are team questions on #60. The one-off script was not committed.
+  **Onset-step counts (2026-11-20, posted on #60):** `python scripts/onset_counts.py` reads
+  `load_reserved_case_ids()` and `load_pilot_case_ids()` first, drops reserved **and G1a pilot** cases
+  before loading any data (pilot cases stay locked until G1a is recorded: Sonika's condition; this count
+  informs a rule choice), then re-checks the list with `tuning.guard_cases`. On the 22 dev cases left
+  in the local store (61 dev cases there): 15 ok, 4 cut off (all 4 had another symptom signal with a
+  clean onset), 0 no onset, 3 no data (all RE3 TT: no B baselines for the `[check3] symptom_signals` on
+  ts-ui-dashboard). Onset step only, no BARO. Rule unchanged; keeping cut-off → error and the RE3 TT gap
+  are team questions on #60. A first version of the #60 comment included pilot cases; it was edited to
+  exclude them (GitHub keeps the edit history).
 - **3.3 wording.** The plan says "BARO-onset ablation for check 2" and the verdict-record schema
   mentions `variant = "baro_onset"` for check 2. D9 (d) settles the onset source; whether 3.3 also
   needs a verdict-record side (check 2 or `baro_filter` built from the variant) is open. The PR
