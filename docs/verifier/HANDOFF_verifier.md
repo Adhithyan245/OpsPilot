@@ -281,7 +281,7 @@ Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
-Last full run (2026-11-20, `rohit/baro-onset` on `origin/dev` `a8fe883`): empty store → 1167 passed (with tests/test_onset_counts.py),
+Last full run (2026-11-20, `rohit/baro-onset` after merging `origin/dev` `cca42be` (#56, #59)): empty store → 1167 passed (with tests/test_onset_counts.py),
 56 skipped, 0 failed; `fixture_hashes --check` 0 stale (hash `bc5ad633…` unchanged: `verifier.toml` not edited);
 `check_provisional_values.py` OK (71 rows). With the local store and RCAEval 1.12.0, `tests/test_baro_onset.py`
 and `tests/test_baro_filter.py`: 81 passed (real `re2-tt-004` tests included).
