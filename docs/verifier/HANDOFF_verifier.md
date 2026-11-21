@@ -277,6 +277,12 @@ Messages to send now:
   already hits on this case (below). How often this happens across cases is unknown; measuring it
   needs a multi-case run, which needs `load_reserved_case_ids()` first and waits for 3.1. Not tuned
   on this case.
+  **Onset-step counts (2026-11-20, posted on #60):** on the 54 non-reserved dev cases in the local
+  store (61 dev cases there, 7 reserved skipped before loading; `load_reserved_case_ids()` first), the
+  rule gives 42 ok, 9 cut off (all 9 had another symptom signal with a clean onset), 0 no onset,
+  3 no data (all RE3 TT: no B baselines for the `[check3] symptom_signals` on ts-ui-dashboard). Onset
+  step only, no BARO; 32 of the 54 are pilot cases (counts only). Rule unchanged; keeping cut-off →
+  error and the RE3 TT gap are team questions on #60. The one-off script was not committed.
 - **3.3 wording.** The plan says "BARO-onset ablation for check 2" and the verdict-record schema
   mentions `variant = "baro_onset"` for check 2. D9 (d) settles the onset source; whether 3.3 also
   needs a verdict-record side (check 2 or `baro_filter` built from the variant) is open. The PR
