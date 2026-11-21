@@ -344,3 +344,22 @@ the same PR (CLAUDE.md §10).
   did not submit), as in #30's `summary.json`. Neither is in the agreement rate.
 - The report prints `verifier_config_sha256` (from the records' `versions`) of the pilot verdict set, and refuses a set that
   mixes more than one hash.
+
+## Sensitivity view: flagged runs excluded (`--flagged-runs`)
+
+`python -m opspilot.eval.gate1_report ... --flagged-runs FILE` adds a sensitivity view. FILE is a small committed
+JSON file of **named sets** of flagged runs, `{"sets": {"<name>": [{"case_id": ..., "model_key": ...}, ...]}}`; the
+intended names are `clear_flag_only` (the clear flag only) and `all_flagged` (every flagged run; the first must be a
+subset of the second). For each set the report recomputes every model's metrics and every rule above with those runs
+left out, and shows each rule's outcome **beside the main analysis (all runs as recorded)**.
+
+- **The main analysis decides.** The sensitivity view is never a decision and changes nothing in the main result.
+- An excluded run is a flagged run left out of the measurement, not a missing run: validity (Tier 0/1) is computed on
+  all runs and is the same for every view, so exclusion cannot make a report "not valid for decisions".
+- Exclusion is per (case, model): a model is measured on the cases it still has, so N differs between models.
+  The report prints each N. For G1a, flagged runs of the pilot model are dropped from the pilot and re-measurement sets.
+- A flagged pair that is not a run of the sweep (unknown case or model) is refused, not ignored.
+- **If any rule outcome, the lead question or the G1d models differ between the main analysis and a set**, the report
+  and the draft decision record say so in a banner before section 1.
+- The file's path and SHA-256 are in the report's provenance (`provenance.flagged_runs`, and `input_files.flagged_runs`).
+- The real flag list does not exist yet; it waits for the team's agreement on #49. Tests use synthetic flags only.
