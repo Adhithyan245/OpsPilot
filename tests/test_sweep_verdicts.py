@@ -424,3 +424,31 @@ def test_re2_tt_004_real_checks_and_baro(tmp_path):
         rec = json.loads(f.read_text())
         assert validate_verdict_record(rec, P.PILOT_CONFIG) == [] and rec["router"]["action"] == "final"
     assert (res.ranker_output_dir / f"{CASE}.ranker_output.json").is_file()
+
+
+def test_the_report_finds_the_archived_config_through_OPSPILOT_VERIFIER_DIR(tmp_path, monkeypatch):
+    # #63 review: the report resolves a record's config hash in $OPSPILOT_VERIFIER_DIR/configs (else
+    # data/verifier/configs), never in <out>/configs. With OPSPILOT_VERIFIER_DIR=<out>, as SWEEP_VERDICTS.md
+    # says, it finds the archived pilot config; data/verifier/configs is pointed at an empty folder, so no
+    # copy there can mask a failure. config_archive_dir is not passed: the gate1_report CLI never passes it.
+    from opspilot.eval import verifier_config as VC
+    from opspilot.eval.errors import RecordError
+    env = Env(tmp_path, models=("m1",))
+    env.fill(models=("m1",))
+    res = env.go(model_keys=["m1"])
+    sha = config_hash(P.PILOT_CONFIG)
+    assert (res.out_dir / "configs" / f"{sha}.toml").is_file()
+    empty = tmp_path / "default-verifier-root"
+    monkeypatch.setattr(VC, "DEFAULT_ROOT", empty)
+    assert not (empty / "configs" / f"{sha}.toml").exists()
+    assert config_hash(CONFIG_PATH) != sha                  # no fallback to configs/verifier.toml either
+    runs = ad.parse_agent_runs([Record(str(p), json.loads(p.read_text())) for p in (env.sweep / "m1").glob("*.json")])
+    recs = [Record(str(p), json.loads(p.read_text())) for p in res.verdicts_dir.rglob("*.json")]
+
+    monkeypatch.delenv(VC.ARCHIVE_ENV, raising=False)
+    with pytest.raises((RecordError, VC.VerifierConfigError), match=f"no verifier config for hash {sha}"):
+        ad.verdict_rows(recs, runs, CASES)
+    monkeypatch.setenv(VC.ARCHIVE_ENV, str(res.out_dir))
+    assert VC.resolve_verifier_config(sha) == res.out_dir / "configs" / f"{sha}.toml"
+    rows = ad.verdict_rows(recs, runs, CASES)
+    assert {r.verifier_config_sha256 for r in rows if r.arm in ("opspilot", "baro_filter")} == {sha}

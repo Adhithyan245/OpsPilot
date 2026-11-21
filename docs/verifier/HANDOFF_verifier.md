@@ -463,6 +463,8 @@ to update its table in the same PR.
 - **First, G1e sweep verdicts:** get Sonika's OK on A, B, C and approval from Sonika and Pavani on the PR. Then,
    only when Rohit says so, run the command under "How to run it" and hand Sonika
    `<out>/verdicts` (`--sweep-verdicts`) and `<out>/rankers/ranker_output` (`--ranker-dir`).
+   The report command must set `OPSPILOT_VERIFIER_DIR=<out>` so it finds the archived config in
+   `<out>/configs/` (#63 review; command in SWEEP_VERDICTS.md, "Feeding the Gate 1 report").
 0. **D9 (c), [#57](https://github.com/Adhithyan245/OpsPilot/pull/57) (`rohit/score-applicable-checks`):** Sonika's harness change is merged (#61);
    the strict xfail is removed and the joinable fixtures are 1.2.0. Waiting for re-approval from Sonika
    and Adhi; then a reviewer merges. This must be on dev **before check 4 joins `[checks].opspilot`** (D9 (c)).

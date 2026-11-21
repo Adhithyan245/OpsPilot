@@ -73,6 +73,29 @@ python -m opspilot.verifier.sweep_verdicts --sweep-dir data/runs/sweep-20261120T
 - There is no `--repeat` or `--attempt` option.
 - Exit 0 prints the per-model counts and the two report folders. Exit 2 prints `REFUSED: ...`.
 
+## Feeding the Gate 1 report
+
+The report checks every verdict record against the config its hash names
+(`opspilot.eval.verifier_config.resolve_verifier_config`). It looks for that config in
+`$OPSPILOT_VERIFIER_DIR/configs/<hash>.toml`, or in `data/verifier/configs/` when the variable is unset.
+After that it falls back only to `configs/verifier.toml`, which has a different hash (choice A).
+It does **not** look in `<out>/configs/`, and `gate1_report` has no option for it (found in the #63 review).
+So **set `OPSPILOT_VERIFIER_DIR=<out>` for the report command**, so the report reads the config archived
+with these verdicts:
+
+```bash
+OUT=data/verifier/sweep_verdicts/sweep-20261120T015320Z-a09b6f-<config sha[:12]>   # printed as out_dir
+OPSPILOT_VERIFIER_DIR="$OUT" python -m opspilot.eval.gate1_report \
+    --sweep data/runs/sweep-20261120T015320Z-a09b6f --out reports/gate1 \
+    --sweep-verdicts "$OUT/verdicts" --ranker-dir "$OUT/rankers/ranker_output"
+#   plus the report's other options (--pilot-verdicts, --pilot-model, ...) as needed
+```
+
+Without the variable, the report only works if a copy of the config happens to be in
+`data/verifier/configs/`. The pilot run leaves one there, with the same hash, but don't rely on it.
+`test_the_report_finds_the_archived_config_through_OPSPILOT_VERIFIER_DIR` checks that the report finds the
+config this way with no copy in `data/verifier/configs/`, and that it refuses without the variable.
+
 Replay one opspilot record (rule 7.6):
 
 ```bash
