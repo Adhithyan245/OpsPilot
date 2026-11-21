@@ -432,3 +432,23 @@ to update its table in the same PR.
 4. **#39:** confirm Sonika's mode → check mapping for G1c.
 5. At the Gate 1 meeting, take the vacuous-path finding, Q7 and the check-definition questions.
    After Gate 1, add checks 4, 5, 7 to `[checks].opspilot` in the G1c order.
+
+## Report section draft (task 5.3, 2026-11-20)
+
+- **Status:** draft of Rohit's report text in
+  [docs/report/verifier_sections.md](../report/verifier_sections.md), on branch `rohit/report-verifier`
+  (pushed, **no PR yet**: Rohit reads it first). Docs only, no code or config.
+- **What's in it:** sections 3.4–3.9 (checks, router, verdict record, audit and replay, BARO filter and
+  multi-source BARO, frozen config), 5.1a (Stage 1 setup findings: sweep `7812a7` set aside (#49), the five
+  context-guard bugs, the compact format (#52), the rerun `a09b6f`), 5.3a (pilot runner), 7.4 (hidden-fault
+  test), and 12.1/12.3/12.5 (setup, versions, replay). It follows Sonika's skeleton numbering on PR #46,
+  which is not on dev yet; once #46 merges, each part moves into her section file and this file goes.
+- **How to check it:** `python scripts/list_report_placeholders.py` (on #46's branch) lists its markers:
+  7 `[RESULT]`, 11 `[PENDING]`, 0 malformed. No accuracy figure is claimed.
+- **Who's unblocked:** Sonika, once Rohit opens the PR. Message: "My report text (sections 3.4–3.9, 5.1a,
+  5.3a, 7.4 and the verifier parts of 12) is on #<PR>, numbered to fit your skeleton on #46. Results are
+  [RESULT] markers in your format, open items [PENDING]. Could you check that the mapping table at the top
+  matches where you want each part?"
+- **Open:** this branch edits the end of this handoff, and PR #56 edits the same file elsewhere, so whichever
+  merges second may need a small docs-only merge.
+- **Next step:** Rohit reviews the draft, then opens a PR into dev (full `pytest -q` first).
