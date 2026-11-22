@@ -44,20 +44,26 @@ Newest first. Each entry says who decided, what, why, and what happens next.
     so the prompt shrank and the guard read that as a cut. Ollama logged no truncation in any of them.
   - 35 qwen runs (27 qwen3-14b, 8 qwen3-8b): real cuts, because single tool results of 17–25k tokens did not
     fit the windows.
-  - 36 runs filled the window: 21 hit the 16k output cap, and 17 qwen3-8b runs made 25-tool-call bursts.
+  - 36 runs filled the window. Of the 33 non-reserved ones: 26 had at least one reply at the 16,000-token
+    output cap, the 16 qwen3-8b 25-tool-call bursts (25 tool calls in their first 3 turns) all fall inside
+    those 26, and 7 were neither (the prompt itself filled the window); the 3 reserved runs were not inspected.
   - 3 Ollama HTTP 500s.
   Also, 8 qwen3-8b runs *submitted* on a prompt Ollama had cut, which the guard missed, so some "submitted"
   runs were not valid either.
+  In total, 117 of 180 runs were affected by setup (109 api_error + 8 submitted on a cut prompt).
   **Decoding (confirmed by Adhi from the code):** up to agent 0.4.4, `OllamaSession` sent only `num_predict`
   and `num_ctx`. No seed and no temperature were sent or recorded, so every run used the server's default
   sampling (rule 7.6). #47 fixed that.
 - **Who looked at results before the decision:** nobody looked at the set-aside sweep's accuracy or verdicts.
-  - **Rohit** read only run statuses, error messages, token counts and the Ollama log. He did not read labels,
-    judge any diagnosis or run the verifier on it.
+  - **Rohit**'s first diagnosis (#49) read run statuses, error messages and token counts for all 180 runs,
+    including the reserved cases, and the Ollama log. He read no labels, diagnoses or verdicts and did not run
+    the verifier. His later breakdowns excluded the reserved runs entirely.
   - **Adhi** did not look at accuracy or verdicts. The sweep's records stayed on Rohit's Mac; he saw only
     #49's statuses, errors and timings and the per-model guard figures posted later.
-  - **Sonika and Pavani** did not; the outputs were held from them until the decision.
-  The decision came from the setup failures alone.
+  - **Sonika and Pavani** never received the set-aside outputs and will not.
+  The decision came from the setup failures alone. The #47 fixes were derived only from run statuses, error
+  messages and token and tool-call counts, including those of the 21 runs on the 7 reserved cases; no diagnosis
+  content, label or verdict informed them, so the reserved groups stay clean for the D6 re-measurement.
 - **Kept, not deleted** (on Rohit's Mac, git-ignored, not in the repo), with SHA-256 hashes taken 2026-11-19:
   - sweep folder `data/runs/sweep-20261117T013013Z-7812a7`:
     `104df42caf0817c31f47086a1cb6006ae162197fdf69b6d18d833cf17e2f6de0` (SHA-256 of every file's hash, sorted
@@ -68,7 +74,8 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   - the sweep's console output `~/dev/sweep-run.log`:
     `b1cfc76f72de6a8171ce085cabe8b9b253291c9f061cc73e7c54229a096b9161`.
 - **Decision:**
-  1. **`7812a7` is not used** for any metric, Gate 1 rule, failure-mode coding or Stage E figure. It is kept as
+  1. **`7812a7` is not used** in any analysis or tuning, or as input to any arm (including the LLM-judge pass,
+     the BARO-agreement pilot, threshold tuning and Stage E). It is kept as
      the evidence for #49, and the report says it was set aside and why.
   2. **The whole sweep is rerun:** every case in `splits/dev_sweep60.csv`, all three roster models, one repeat,
      as before. It is not a rerun of selected or failed runs, so nothing is picked by outcome (rule 0.6).
