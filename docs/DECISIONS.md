@@ -5,6 +5,37 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D13: Codebook v1 after calibration; second-coder agreement threshold κ ≥ 0.6; adjudication; G1d with no second model
+
+- **Date:** 2026-11-21 (before the second coding and before any sweep result is read)
+- **Proposed by:** Sonika. **Status:** for team sign-off on the PR; Adhi, Rohit and Pavani are asked to review because
+  it is a decision. Part (c) was agreed by Sonika, Pavani and Rohit; **Adhi is to confirm it on this PR.**
+- **Decision:**
+  1. **(a) Agreement threshold.** The second-coder agreement on failure-mode coding (task 1.8, G1c) must reach
+     **Cohen's κ ≥ 0.6 at the check level**, the level G1c uses (`failure_modes.agreement_kappa_min` in
+     `configs/eval.toml`). Mode-level agreement is reported alongside and does not decide. Fixed before the second
+     coding. If it is not met, the codebook is fixed before any count is looked at (`failure_modes.md` section 4).
+  2. **(b) Adjudication.** Disagreements are discussed by the two coders first. Where they still differ, **Adhi makes
+     the final call**, recorded in `final_mode`. Rohit owns the checks G1c ranks, so he does not adjudicate.
+  3. **(c) G1d with no second model.** When no other roster model is within `δ` of the top model (G1d, `δ = 5`
+     AC@1 points), the main study uses the **top model alone**, and the second model stays a Should-tier item. This is
+     the default written on the #37 sync sheet (item 6 and the agenda's item 7) before any results existed.
+  4. **Codebook v1 is finalised after calibration** (`docs/eval/failure_modes.md`): `CODEBOOK_VERSION` stays 1 since
+     no counted coding has started. Coders read the raw series, not the team onset detector (which checks 2 and 3 run
+     on, so using it would make the mode × check cross-tab agree partly by construction). Decision rules 1–11 are
+     numbered in the file; Rohit's mapping sign-off on #62 (against dev at 65197d9) is applied. Calibration: 8 runs
+     from a seeded draw stratified by model, coded independently by Sonika and Pavani; the primary mode agreed on
+     5 of 8 with the original codes and on 7 of 8 once both read the series directly; the rest was settled by
+     discussion (rules 5–11). The 8 rows are excluded from the agreement check.
+- **Where:** `docs/eval/failure_modes.md` (sections 1, 2, 4, 7); `docs/eval/gate1_rules.md` (G1d row, section 4);
+  `configs/eval.toml` `[failure_modes]`.
+- **Not changed:** the second-coder subset size, the seed, and the census/sample rule (proposals, still for sign-off);
+  the G1c tie-break and `[bootstrap]` settings (open).
+- **Numbering:** D12 is on dev and D11 is taken by open PR #55 (Adhi). No open PR or remote branch uses a number above
+  D12 (checked 2026-11-21), so D13 is the next one free.
+
+---
+
 ## D12: D6 extends to G1e: reserved groups count normally; G1e's prototype is the single-pass verifier
 
 - **Date:** 2026-11-20 (decided before the sweep verdicts are run)
