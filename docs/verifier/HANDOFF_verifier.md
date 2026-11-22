@@ -1,6 +1,9 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-22 (PR #60, `rohit/baro-onset`: the revised `baro_onset` case-onset rule (earliest
+**Last updated:** 2026-11-22 (`rohit/replay-no-diagnosis` from `origin/dev` `bd5acc2`: `scripts/replay.py` now exits 0 on a
+complete audit log whose attempt 1 produced no diagnosis (it used to exit 2 with `FileNotFoundError` on the report);
+found in the real-Ollama test of PR #58, whose result is posted on #58).
+Before that: 2026-11-22 (PR #60, `rohit/baro-onset`: the revised `baro_onset` case-onset rule (earliest
 clean symptom onset, cut-off signals skipped) is **confirmed by Sonika** on #60, with Adhi and Pavani; D5 marked
 confirmed; `origin/dev` `3fd98ba` (#69) merged in. Earlier the same day: the rule revised, `RANKER_VERSION`
 0.6.1, `origin/dev` `bb3272a` merged in (#62, #63, #64, #66)).
@@ -107,6 +110,8 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | Merged (`9c1c515`) |
 | [#57](https://github.com/Adhithyan245/OpsPilot/pull/57) | `rohit/score-applicable-checks` | 0.4 / D9 (c) | **Open**: caught up with dev after Sonika's #61 (2026-11-21); re-approval requested from Sonika and Adhi |
 | [#60](https://github.com/Adhithyan245/OpsPilot/pull/60) | `rohit/baro-onset` | 3.3 prep | **Open** 2026-11-20: reviewers Sonika and Adhi; depends on #48 (merged) |
+| [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | **Open**: real-Ollama test (D10) passed 2026-11-22, result posted on #58; approval asked from Adhi and Sonika |
+| (new) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; review requested from Sonika |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
@@ -343,6 +348,11 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 Messages to send now:
 
+- **To Sonika (`rohit/replay-no-diagnosis`):** "Small 2.4 fix: `scripts/replay.py` exited 2 on a complete audit
+  log whose attempt 1 produced no diagnosis (loop_end `no_diagnosis`), because nothing created `replays/` before
+  the report was written. It now creates the (empty) replay folder and writes the report: exit 0. Four new tests;
+  the real #58 log (gpt-oss, `invalid_submission`) replays with exit 0. No change to records, exit codes or the
+  report format."
 - **To Pavani or Sonika (PR #60, posted there 2026-11-22):** a quick re-approval after the docs-only push
   (D5 marked confirmed with Sonika's reason; handoff A/B/C line removed). The push dismissed Pavani's approval.
 - **To Sonika (D9 (c), #57):** "D9 (c) is up: verdict record 1.2.0, score = passes over the
@@ -396,6 +406,12 @@ Messages to send now:
 
 ## Open issues
 
+- **Replay of a no-diagnosis log (2026-11-22, `rohit/replay-no-diagnosis`, open).** With the default `out_dir`,
+  `scripts/replay.py` exited 2 (`FileNotFoundError` on `replays/<id>.report.json`) on a complete log with no verdict
+  record, because `write_records([])` creates nothing. Fixed by creating `out_dir` before writing; tests in
+  `tests/test_audit_replay.py` (no-diagnosis section). Not merged yet: until it is, such logs need `--out` under an
+  existing folder. Found in the PR #58 real-Ollama test: fresh gpt-oss attempt 1 on `re2-ss-090` ended
+  `invalid_submission` (claims missing `signal`), so the rerun used the a09b6f sweep run as attempt 1.
 - **`baro_onset` case-onset rule (task 3.3 prep, PR #60).** D9 (d) names `onset.py` but not how per-signal
   onsets become one case onset. **Rule since 2026-11-22:** the earliest clean onset among `[check3]
   symptom_signals` of the symptom service; a cut-off or missing signal is skipped; `no_anomaly` only when every
@@ -503,6 +519,8 @@ to update its table in the same PR.
 
 ## Next step
 
+0. **`rohit/replay-no-diagnosis`:** get Sonika's review and merge. **#58:** real-Ollama test done; needs one approval
+   (Adhi or Sonika), then a reviewer merges.
 0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** rule confirmed by Sonika (2026-11-22); Pavani approved
    4524f87. Needs one re-approval (Pavani or Sonika) after the docs push, then a reviewer merges. The 3.3 run itself comes after 3.1 (multi-case, so it
    must call `load_reserved_case_ids()` first).
