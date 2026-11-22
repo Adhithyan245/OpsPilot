@@ -1,8 +1,10 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-20 (task 3.3 prep, `rohit/baro-onset` from `origin/dev` `a8fe883`: the
-`baro_onset` BARO variant, D9 (d); see the 3.3 row and "Open issues"; `origin/dev` `cca42be` merged in
-after #56 and #59, the handoff conflict kept both sides).
+**Last updated:** 2026-11-22 (PR #60, `rohit/baro-onset`: `baro_onset` case onset revised to the earliest
+clean symptom onset (cut-off signals skipped), agreed on #60 by Adhi, no objection from Pavani, Sonika pending;
+`RANKER_VERSION` 0.6.1; `origin/dev` `bb3272a` merged in (#62, #63, #64, #66), docs conflicts kept both sides).
+Before that: 2026-11-20 (task 3.3 prep, `rohit/baro-onset` from `origin/dev` `a8fe883`: the `baro_onset` BARO
+variant, D9 (d); `origin/dev` `cca42be` merged in after #56 and #59).
 Before that: 2026-11-21 UTC (`rohit/g1e-sweep-verdicts`: the G1e sweep-verdicts runner, built and tested,
 **not run**; choices A, B, C wait for Sonika's OK; see [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md)).
 Before that: 2026-11-21 (`rohit/score-applicable-checks`, #57: D9 (c), the score counts only
@@ -52,7 +54,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 1.6 / G1e | Sweep-verdicts runner: both arms + BARO on all 60 sweep cases, 3 models, attempt 1 only, no model calls | **Open PR** (`rohit/g1e-sweep-verdicts`). Fixture tests + real `re2-tt-004` checks/BARO pass. **Not run on the sweep** until the PR is approved. Choices A (pilot config, `max_retries = 0`), B (reserved only behind `--include-reserved-for-measurement`, counts only in output), C (one-tree layout) need Sonika's OK. Shares `pilot.Judge` / `pilot.write_audit` with the pilot. [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md) |
 | 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **On dev** (#26, merged 2026-11-15, `aa3cd5c`). [TUNING.md](TUNING.md) |
 | 4.2 (prototype) | Hidden-fault test | **On dev** (#25). [HIDDEN_FAULT.md](HIDDEN_FAULT.md). The real test is Stage 4, after M2 |
-| 3.3 (prep) | BARO-onset ablation: the `baro_onset` ranker variant | **Open PR #60** (`rohit/baro-onset`, builds on D9 (d), #48 merged). BARO splits at check 3's symptom onset (shared `onset.py`) instead of `alert_ts`; `RANKER_VERSION` 0.6.0; main arm unchanged apart from the version string. Case-onset rule added to D5 for the team to confirm. On `re2-tt-004` the variant gives **no ranking** (symptom onset cut off). The 3.3 run itself waits for 3.1; its verdict side (router `variant`) is not built |
+| 3.3 (prep) | BARO-onset ablation: the `baro_onset` ranker variant | **Open PR #60** (`rohit/baro-onset`, builds on D9 (d), #48 merged). BARO splits at the **earliest clean onset** of check 3's symptom signals (shared `onset.py`; cut-off signals skipped) instead of `alert_ts`; `RANKER_VERSION` 0.6.1; main arm unchanged apart from the version string. Rule in D5 (revised 2026-11-22 before 3.3 ran; Sonika's confirmation pending). On `re2-tt-004` the variant ranks: split at `istio-latency-95`'s onset 04:49:42 (`istio-latency-99` cut off, skipped). The 3.3 run itself waits for 3.1; its verdict side (router `variant`) is not built |
 | 3.4 | Path-check sanity (random wrong services) | Not started. The vacuous-path finding below feeds it |
 | — | Multi-source BARO arm | Inputs written up ([mmbaro_inputs.md](mmbaro_inputs.md)); wrapper not built |
 
@@ -295,7 +297,9 @@ Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
-Last full run (2026-11-20, `rohit/baro-onset` after merging `origin/dev` `cca42be` (#56, #59)): empty store → 1167 passed (with tests/test_onset_counts.py),
+Last full run (2026-11-22, `rohit/baro-onset` after merging `origin/dev` `bb3272a`, revised case-onset rule): empty store → 1272 passed, 57 skipped, 0 failed; `fixture_hashes --check` 0 stale (`bc5ad633…`); `check_provisional_values.py` OK. With the local store, `tests/test_baro_onset.py` and `tests/test_onset_counts.py`: 36 passed (real `re2-tt-004` included).
+
+Earlier (2026-11-20, `rohit/baro-onset` after merging `origin/dev` `cca42be` (#56, #59)): empty store → 1167 passed (with tests/test_onset_counts.py),
 56 skipped, 0 failed; `fixture_hashes --check` 0 stale (hash `bc5ad633…` unchanged: `verifier.toml` not edited);
 `check_provisional_values.py` OK (71 rows). With the local store and RCAEval 1.12.0, `tests/test_baro_onset.py`
 and `tests/test_baro_filter.py`: 81 passed (real `re2-tt-004` tests included).
@@ -314,7 +318,7 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 | Verdict record v1.1.0 (`schemas/verdict_record.v1.json`, `opspilot.verifier.record`) | On dev. One record per attempt; `checks[]` lists every check configured for the arm (rule 9); `score` = pass count (V3); `versions.verifier_config_sha256` must match the config (rule 10). [VERDICT_RECORD.md](VERDICT_RECORD.md). **v1.2.0 in an open PR:** `score` = passes over the applicable checks (D9 (c)), a number in 0..1, 0.0 when none applies; 1.1.0 records still validate | Sonika |
 | `configs/verifier.toml` | On dev. Sections `[checks]`, `[check1]`(+3 field tables), `[onset]`, `[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`, `[router]`, `[baro]`, `[baro.valid_services]`, `[service_aliases]`. Dev hash `bc5ad633…` since #35 (the Gate 0 run above used `04cbeb00…`). Every value PROVISIONAL (D5). `[checks].opspilot` is still `check1`–`check3` (checks 4, 5, 7 join after Gate 1) | Sonika (via the hash) |
 | `configs/fault_signatures.toml` | On dev. DRAFT library, every entry `source = "hypothesis"`, hash pinned in `[check5]` | — |
-| BARO ranker output (format is Sonika's `ranker_output.v1.json`) | On dev, `opspilot.verifier.baro.to_ranker_output`. `RANKER_VERSION` 0.5.0 on dev (#35: valid services from the store's view); 0.6.0 on `rohit/baro-onset` adds `variant = "baro_onset"` records (run_id `baro-baro_onset-<case>-<hash12>`, `onset_ts` set when status ok, `no_anomaly` when no symptom onset). The main record's content is unchanged | Sonika |
+| BARO ranker output (format is Sonika's `ranker_output.v1.json`) | On dev, `opspilot.verifier.baro.to_ranker_output`. `RANKER_VERSION` 0.5.0 on dev (#35: valid services from the store's view); 0.6.1 on `rohit/baro-onset` (#60) adds `variant = "baro_onset"` records (run_id `baro-baro_onset-<case>-<hash12>`, `onset_ts` set when status ok, `no_anomaly` when no symptom onset). The main record's content is unchanged | Sonika |
 | Router API `opspilot.router` | On dev. `run_retry_loop(case_id, diagnose, verify)`, one case. [ROUTER.md](ROUTER.md) | Adhi (feedback), Sonika (records) |
 | Audit/replay layout `data/verifier/{runs,records,audit,configs,replays}/` | On dev. The harness reads `records/` or one replay folder, never both. [AUDIT_REPLAY.md](AUDIT_REPLAY.md) | Sonika |
 
@@ -335,14 +339,11 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 Messages to send now:
 
-- **To Sonika and Adhi (PR #60, task 3.3 prep):** "Review request: the `baro_onset`
-  BARO variant for task 3.3 (D9 (d)). BARO splits at check 3's symptom onset from onset.py instead of
-  alert_ts; records carry variant baro_onset and their own run_id; RANKER_VERSION 0.6.0. The main
-  arm's ranking and ranker output are identical to 0.5.0 apart from ranker_version and produced_at
-  (tested against a 0.5.0 fixture and checked on re2-tt-004). Please confirm the case-onset rule I
-  added to D5 (symptom onset; cut-off -> error; no onset -> no_anomaly; never alert_ts). Sonika: your
-  harness already accepts no_anomaly; the variant can emit it. On re2-tt-004 the variant gives no
-  ranking (istio-latency-99 cut off at the window start)."
+- **To Sonika (PR #60, after the 2026-11-22 push):** "#60 now uses the earliest clean onset among the
+  [check3] symptom signals (a cut-off signal is skipped; error only when no clean onset; quiet mixed with
+  cut-off or missing is an error, not no_anomaly). Adhi agreed and Pavani had no objection; could you confirm
+  on #60? The D5 entry records it as decided before 3.3 ran, on dev cases excluding reserved and pilot."
+- **To Pavani (PR #60):** re-review requested on #60 after the 2026-11-22 push (posted there).
 - **To Sonika (D9 (c), #57):** "D9 (c) is up: verdict record 1.2.0, score = passes over the
   applicable checks (not applicable = abstain with no missing evidence; 0.0 if none applies). Your
   adapter needs a matching change so the two PRs merge together: adapters.py 357–362 (R1) and the
@@ -394,25 +395,24 @@ Messages to send now:
 
 ## Open issues
 
-- **`baro_onset` case-onset rule (task 3.3 prep).** D9 (d) names `onset.py` but not how per-signal
-  onsets become one case onset. The PR uses check 3's symptom onset, cut-off → `error`, no onset →
-  `no_anomaly`, no fallback to `alert_ts`, listed in D5 as PROVISIONAL for the team to confirm. The
-  alternative raised in planning, earliest onset over every valid service's metric signals (closer to
-  original BARO's change-point idea), was not built. On `re2-tt-004` the symptom side is cut off
-  (`istio-latency-99` anomalous from the first point; `istio-latency-95` has a clean onset at
-  04:49:42, unused by the rule), so the variant gives no ranking there: the same cut-off check 3
-  already hits on this case (below). How often this happens across cases is unknown; measuring it
-  needs a multi-case run, which needs `load_reserved_case_ids()` first and waits for 3.1. Not tuned
-  on this case.
-  **Onset-step counts (2026-11-20, posted on #60):** `python scripts/onset_counts.py` reads
-  `load_reserved_case_ids()` and `load_pilot_case_ids()` first, drops reserved **and G1a pilot** cases
-  before loading any data (pilot cases stay locked until G1a is recorded: Sonika's condition; this count
-  informs a rule choice), then re-checks the list with `tuning.guard_cases`. On the 22 dev cases left
-  in the local store (61 dev cases there): 15 ok, 4 cut off (all 4 had another symptom signal with a
-  clean onset), 0 no onset, 3 no data (all RE3 TT: no B baselines for the `[check3] symptom_signals` on
-  ts-ui-dashboard). Onset step only, no BARO. Rule unchanged; keeping cut-off → error and the RE3 TT gap
-  are team questions on #60. A first version of the #60 comment included pilot cases; it was edited to
-  exclude them (GitHub keeps the edit history).
+- **`baro_onset` case-onset rule (task 3.3 prep, PR #60).** D9 (d) names `onset.py` but not how per-signal
+  onsets become one case onset. **Rule since 2026-11-22:** the earliest clean onset among `[check3]
+  symptom_signals` of the symptom service; a cut-off or missing signal is skipped; `no_anomaly` only when every
+  signal has data and none shows an onset; any other case without a clean onset is `error`; never `alert_ts`.
+  The first rule (any cut-off → error) was revised before 3.3 ran, on Pavani's 80-case count (non-reserved,
+  non-pilot dev cases: 12 of 13 cut-off cases had another clean signal). Adhi agreed, Pavani no objection,
+  **Sonika's confirmation pending**. Recorded in D5.
+  **Onset-step counts.** `python scripts/onset_counts.py` reads `load_reserved_case_ids()` and
+  `load_pilot_case_ids()` first, drops reserved **and G1a pilot** cases before loading any data (pilot cases
+  stay locked until G1a is recorded: Sonika's condition), then re-checks the list with `tuning.guard_cases`.
+  Local store, 22 cases left (61 dev cases there): first rule 15 ok, 4 cut off, 3 no data; **new rule 19 ok
+  (4 of them skipped a cut-off signal), 0 cut off, 0 no onset, 3 no data**. Pavani's full store (80 cases,
+  first rule): 58 ok, 13 cut off, 2 no onset, 7 no data. A first version of the 2026-11-20 #60 comment
+  included pilot cases; it was edited to exclude them, and the edit history is kept on purpose.
+  **RE3 TT:** `ts-ui-dashboard` has no latency, error or span signals there (Pavani), so the variant returns
+  `error` and check 3 abstains: a documented limitation, no proxy signal (agreed on #60).
+  **re2-tt-004, both arms (label-free):** top-1 is ts-order-service in both; top-3 / top-5 / top-10 overlap
+  2 / 3 / 4; Kendall tau over the 68 services 0.474. Not a result: one case, no labels used.
 - **3.3 wording.** The plan says "BARO-onset ablation for check 2" and the verdict-record schema
   mentions `variant = "baro_onset"` for check 2. D9 (d) settles the onset source; whether 3.3 also
   needs a verdict-record side (check 2 or `baro_filter` built from the variant) is open. The PR
@@ -505,8 +505,8 @@ to update its table in the same PR.
 
 ## Next step
 
-0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** get Sonika's and Adhi's reviews and the team's
-   confirmation of the D5 case-onset rule. The 3.3 run itself comes after 3.1 (multi-case, so it
+0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** Pavani's re-review (requested 2026-11-22) and Sonika's
+   confirmation of the revised case-onset rule. The 3.3 run itself comes after 3.1 (multi-case, so it
    must call `load_reserved_case_ids()` first).
 - **First, G1e sweep verdicts:** get Sonika's OK on A, B, C and approval from Sonika and Pavani on the PR. Then,
    only when Rohit says so, run the command under "How to run it" and hand Sonika

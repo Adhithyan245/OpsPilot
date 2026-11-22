@@ -4,19 +4,25 @@ RCAEval's `baro()` has no onset detection of its own: it splits normal from anom
 time it is given (baro_filter_plan.md Q7h). The main BARO arm gives it `cases.alert_ts`. D9 (d) says
 task 3.3 uses the shared onset detector (`onset.py`) as BARO's onset source instead. D9 does not say
 how the detector's per-signal onsets become ONE case onset, so this module fixes that rule. It is a
-behaviour rule in code, listed under D5 "Behaviour rules in code" and PROVISIONAL until the team
-confirms it:
+behaviour rule in code, listed under D5 "Behaviour rules in code" (PROVISIONAL until M2). Revised
+2026-11-22 on PR #60, before task 3.3 ran (Adhi agreed, Pavani no objection; Sonika's confirmation
+pending), from "any cut-off signal -> error" to "earliest clean onset", on Pavani's onset-step count
+(80 non-reserved, non-pilot dev cases: 12 of 13 cut-off cases had another clean symptom signal):
 
-  case onset   check 3's symptom onset: the earliest [onset] onset over [check3] symptom_signals of
-               `cases.symptom_service`, on metric baselines (B) and series (M), in the [onset] search
-               window. Same inputs, settings and scan as check 3's symptom side; no new value.
-  ok           an onset was found and no symptom signal's onset is cut off.
-  cut_off      some symptom signal is anomalous from the window's first point, so the earliest onset
-               is unknown (check 3's rule) -> the ranking abstains (ranker output status "error").
-  no_onset     every symptom signal has a baseline and points in the window, and none shows an onset
-               -> ranker output status "no_anomaly".
-  no_data      anything else (no symptom service, no usable baseline or series for some signal and no
-               onset found) -> the ranking abstains (status "error").
+  signals      [check3] symptom_signals of `cases.symptom_service`, scanned exactly as check 3's
+               symptom side: metric baselines (B) and series (M), [onset] settings and search window.
+  ok           the case onset is the EARLIEST CLEAN onset among those signals. A signal whose onset is
+               cut off at the window start (anomalous from the first point, true onset unknown) is
+               skipped, as is a signal with no usable baseline or no points; both stay listed in the
+               onset block's missing_evidence.
+  no_onset     every symptom signal has a baseline and points in the window, none is cut off and none
+               shows an onset -> ranker output status "no_anomaly".
+  cut_off      no clean onset, and at least one signal is cut off (the others quiet or missing)
+               -> the ranking abstains (ranker output status "error").
+  no_data      no clean onset, none cut off, and some signal has no usable baseline or points (or there
+               is no symptom service / alert_ts) -> status "error".
+  A quiet signal next to a cut-off or missing one is not "no anomaly": a cut-off signal is anomalous and
+  a missing one is unknown, so that mix is an error, not no_anomaly (Rohit, 2026-11-22).
   Never a fallback to alert_ts: that would mix the two arms silently.
 
 Read-only; one case per call. Uses no labels (symptom_service is the alerting service, which the
@@ -46,24 +52,23 @@ def case_onset_from_scan(scan: Scan, signals: list[str], window: Window) -> dict
             "cut_off_signals": list(scan.cut_off), "quiet_signals": list(scan.quiet),
             "baseline_evidence_ids": list(scan.baseline_ids), "missing_evidence": list(scan.missing),
             "onset_ts": None, "onset_unix": None, "signal": None, "rule": None, "evidence_ids": []}
-    if scan.cut_off:
-        return {**base, "status": "cut_off",
-                "reason": f"symptom onset on {scan.entity} unknown: onset of {scan.cut_off} cut off at the window "
-                          f"start {window} (the true onset may be earlier); no fallback to alert_ts"}
-    o = scan.earliest
+    o = scan.earliest   # scan.onsets holds clean onsets only: cut-off signals are in scan.cut_off
     if o is not None:
+        skipped = f"; skipped (cut off at the window start): {scan.cut_off}" if scan.cut_off else ""
         return {**base, "status": "ok", "onset_ts": _iso(o.ts), "onset_unix": math.floor(o.ts.timestamp()),
                 "signal": o.signal, "rule": o.rule, "evidence_ids": list(o.evidence_ids),
-                "reason": f"symptom {scan.entity}: {describe(o)}"}
-    if scan.quiet and not scan.missing:
+                "reason": f"symptom {scan.entity}: earliest clean onset: {describe(o)}{skipped}"}
+    if scan.quiet and not scan.missing:   # scan.missing also lists cut-off signals
         return {**base, "status": "no_onset",
                 "reason": f"no onset on symptom service {scan.entity} (signals {list(signals)}) in {window}: "
                           f"data present, no onset"}
-    return {**base, "status": "no_data",
-            "reason": f"symptom onset on {scan.entity} not found in {window} and some signals lack data; "
-                      "no fallback to alert_ts",
-            "missing_evidence": [f"symptom onset for {scan.entity} (signals {list(signals)}) in {window}: not found",
-                                 *scan.missing]}
+    gap = (f"no clean onset on symptom service {scan.entity} (signals {list(signals)}) in {window}: "
+           f"cut off {scan.cut_off}, quiet {scan.quiet}, without usable data "
+           f"{[x for x in signals if x not in scan.cut_off and x not in scan.quiet]}")
+    return {**base, "status": "cut_off" if scan.cut_off else "no_data",
+            "reason": f"{gap}; no fallback to alert_ts",
+            "missing_evidence": [f"symptom onset for {scan.entity} (signals {list(signals)}) in {window}: "
+                                 "no clean onset", *scan.missing]}
 
 
 def case_onset(symptom_service: str, data: dict[str, SignalData], window: Window, cfg: Check3Config) -> dict:

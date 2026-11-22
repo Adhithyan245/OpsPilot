@@ -35,7 +35,7 @@ from .record import CONFIG_PATH, PROJECT_ROOT, config_hash, utc_now
 
 # Version of this wrapper (the code that prepares BARO's input and writes the ranking and the
 # ranker output). Not RCAEval's version, which is in the config. Bump on any behaviour change.
-RANKER_VERSION = "0.6.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort;
+RANKER_VERSION = "0.6.1"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort;
                            # 0.4.0: ranker output run_id = {ranker}-{variant or "main"}-{case_id}-{hash12}
                            # 0.5.0: valid services = the store's valid_services view (v1.3.0) minus the
                            #        D-7 exclude (was cases.services minus it); paired with #28 and #34.
@@ -43,6 +43,8 @@ RANKER_VERSION = "0.6.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rou
                            # 0.6.0: the baro_onset variant (task 3.3, D9 (d)): onset from onset.py via
                            #        baro_onset.py instead of alert_ts. The main arm's output is unchanged
                            #        apart from this version string.
+                           # 0.6.1: baro_onset case onset = earliest CLEAN symptom onset (a cut-off signal is
+                           #        skipped, not an error); revised on PR #60 before 3.3 ran. Main arm unchanged.
 RANKING_FORMAT_VERSION = "0.1.0"   # the format-neutral ranking file (plan §6)
 RANKER_OUTPUT_SCHEMA_VERSION = "1.0.0"   # Sonika's schemas/ranker_output.v1.json (on dev, PR #14)
 DEFAULT_OUT_ROOT = PROJECT_ROOT / "data" / "baro"
@@ -431,8 +433,8 @@ def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None
 
     variant None: the main arm, split at cases.alert_ts (unchanged). variant "baro_onset" (task 3.3,
     D9 (d)): split at the case onset from baro_onset.load_case_onset (check 3's symptom onset through
-    onset.py), the window centred on it; no onset -> status no_anomaly, cut-off or no data -> abstain,
-    never alert_ts. onset_cfg: a Check3Config (tests); default [check3] of configs/verifier.toml."""
+    onset.py; the earliest clean onset, cut-off signals skipped), the window centred on it; no onset
+    on full data -> status no_anomaly; no clean onset otherwise -> abstain; never alert_ts. onset_cfg: a Check3Config (tests); default [check3] of configs/verifier.toml."""
     from opspilot.agent.guards import assert_dev_cases
     from opspilot.ingest import config as ingest_config
 

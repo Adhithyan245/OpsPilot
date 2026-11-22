@@ -52,13 +52,13 @@ def test_main_fails_closed_when_the_pilot_loader_fails(monkeypatch):
         OC.main([])
 
 
-def test_table_counts_cut_off_with_clean_onsets():
-    rows = [{"dataset": "RE2", "system": "TT", "status": "ok", "cut_off": [], "clean_onsets_unused": []},
-            {"dataset": "RE2", "system": "TT", "status": "cut_off", "cut_off": ["a"], "clean_onsets_unused": ["b"]},
-            {"dataset": "RE2", "system": "TT", "status": "cut_off", "cut_off": ["a"], "clean_onsets_unused": []},
-            {"dataset": "RE3", "system": "OB", "status": "no_data", "cut_off": [], "clean_onsets_unused": []}]
+def test_table_counts_ok_cases_that_skipped_a_cut_off_signal():
+    rows = [{"dataset": "RE2", "system": "TT", "status": "ok", "cut_off": []},
+            {"dataset": "RE2", "system": "TT", "status": "ok", "cut_off": ["a"]},
+            {"dataset": "RE2", "system": "TT", "status": "cut_off", "cut_off": ["a"]},
+            {"dataset": "RE3", "system": "OB", "status": "no_data", "cut_off": []}]
     t = OC.table(rows)
-    assert t[2] == "| RE2 | TT | 3 | 1 | 2 | 1 | 0 | 0 |"
+    assert t[2] == "| RE2 | TT | 3 | 2 | 1 | 1 | 0 | 0 |"
     assert t[3] == "| RE3 | OB | 1 | 0 | 0 | 0 | 0 | 1 |"
     assert "**4**" in t[4]
 

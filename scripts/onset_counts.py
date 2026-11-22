@@ -4,8 +4,9 @@
 
 Runs only `opspilot.verifier.baro_onset.load_case_onset` (the case-onset rule listed in D5) on every dev case in
 the local evidence store that is neither reserved (D6) nor a G1a pilot case, and prints counts per (dataset,
-system): onset found (ok), cut off, no onset, no data. For cut-off cases it also counts how many had at least one
-other symptom signal with a clean onset that the rule does not use.
+system): onset found (ok), of those how many skipped a cut-off signal (the earliest-clean-onset rule, PR #60;
+the earlier any-cut-off rule turned these into errors), no clean onset because of a cut-off (error), no onset
+(no_anomaly), no data (error).
 
 Guards, in this order, all fail closed (a loader error stops the run):
 1. `load_reserved_case_ids()` and `load_pilot_case_ids()` (Sonika's, src/opspilot/eval/reserved.py) are read
@@ -44,42 +45,30 @@ def check_run_list(case_ids, reserved, pilot) -> None:
 
 
 def onset_row(con, case_id: str, c3) -> dict:
-    """The rule's outcome for one case, plus the clean onsets it leaves unused when a signal is cut off."""
+    """The rule's outcome for one case (load_case_onset), with the cut-off signals it skipped or hit."""
     from opspilot.verifier import baro_onset as BO
-    from opspilot.verifier.onset import load_case_times, load_signal, scan_signals, search_window
 
     o = BO.load_case_onset(con, case_id, c3)
-    clean: list[str] = []
-    if o["status"] == "cut_off":   # the same scan as load_case_onset, to see the onsets the rule doesn't use
-        t = load_case_times(con, case_id)
-        w = search_window(t["alert_ts"], c3.check2.onset)
-        data = {s: load_signal(con, case_id, t["symptom_service"], s, w, c3.check2.signal_type)
-                for s in c3.symptom_signals}
-        scan = scan_signals(t["symptom_service"], data, w, c3.check2.onset)
-        if BO.case_onset_from_scan(scan, list(c3.symptom_signals), w)["status"] != "cut_off":
-            raise RuntimeError(f"{case_id}: rescan disagrees with load_case_onset")
-        clean = sorted(x.signal for x in scan.onsets)
-    return {"case_id": case_id, "status": o["status"], "cut_off": o["cut_off_signals"],
-            "clean_onsets_unused": clean}
+    return {"case_id": case_id, "status": o["status"], "cut_off": o["cut_off_signals"], "onset_signal": o["signal"]}
 
 
 def table(rows: list[dict]) -> list[str]:
-    by, clean = Counter(), Counter()
+    by, skipped = Counter(), Counter()
     for r in rows:
         k = (r["dataset"], r["system"])
         by[(k, r["status"])] += 1
-        clean[k] += r["status"] == "cut_off" and bool(r["clean_onsets_unused"])
-    out = ["| dataset | system | n | onset found (ok) | cut off → error | of those: another symptom signal had a "
-           "clean onset | no onset → no_anomaly | no data → error |", "|---|---|---:|---:|---:|---:|---:|---:|"]
+        skipped[k] += r["status"] == "ok" and bool(r["cut_off"])
+    out = ["| dataset | system | n | onset found (ok) | of those: a cut-off signal skipped | no clean onset, cut off "
+           "→ error | no onset → no_anomaly | no data → error |", "|---|---|---:|---:|---:|---:|---:|---:|"]
     tot = Counter()
     for k in sorted({(r["dataset"], r["system"]) for r in rows}):
         n = sum(by[(k, s)] for s in STATUSES)
-        out.append(f"| {k[0]} | {k[1]} | {n} | {by[(k, 'ok')]} | {by[(k, 'cut_off')]} | {clean[k]} | "
+        out.append(f"| {k[0]} | {k[1]} | {n} | {by[(k, 'ok')]} | {skipped[k]} | {by[(k, 'cut_off')]} | "
                    f"{by[(k, 'no_onset')]} | {by[(k, 'no_data')]} |")
         for s in STATUSES:
             tot[s] += by[(k, s)]
-        tot["clean"] += clean[k]
-    out.append(f"| **all** | | **{len(rows)}** | **{tot['ok']}** | **{tot['cut_off']}** | **{tot['clean']}** | "
+        tot["skipped"] += skipped[k]
+    out.append(f"| **all** | | **{len(rows)}** | **{tot['ok']}** | **{tot['skipped']}** | **{tot['cut_off']}** | "
                f"**{tot['no_onset']}** | **{tot['no_data']}** |")
     return out
 

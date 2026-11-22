@@ -138,7 +138,7 @@ def test_main_arm_unchanged_from_0_5_0(cfg):
     r = B.run_baro(CASE, con=make_store(), cfg=cfg, baro_fn=StubBaro())
     assert strip(r) == strip(golden["ranking"])
     assert strip(B.to_ranker_output(r)) == strip(golden["ranker_output"])
-    assert r["versions"]["ranker_version"] == B.RANKER_VERSION == "0.6.0"
+    assert r["versions"]["ranker_version"] == B.RANKER_VERSION == "0.6.1"
 
 
 def test_main_arm_splits_at_alert_ts_and_never_sets_onset(cfg):
@@ -221,23 +221,63 @@ def test_variant_without_a_usable_onset_never_falls_back_to_alert_ts(cfg, c3, sy
 def test_cut_off_onset_is_missing_evidence(cfg, c3):
     r = B.run_baro(CASE, con=make_store("cut_off"), cfg=cfg, baro_fn=StubBaro(), variant="baro_onset", onset_cfg=c3)
     assert r["onset"]["cut_off_signals"] == ["lat"]
-    assert len(r["missing_evidence"]) == 1 and "cut off at window start" in r["missing_evidence"][0]
+    assert len(r["missing_evidence"]) == 2 and "no clean onset" in r["missing_evidence"][0]
+    assert "cut off at window start" in r["missing_evidence"][1]
     assert "no fallback to alert_ts" in r["reason"]
 
 
-def test_cut_off_wins_over_an_onset_on_another_signal(c3):
-    """Check 3's rule: any cut-off symptom signal makes the earliest onset unknown, even if another
-    signal has a clean onset."""
-    from opspilot.verifier.onset import SignalData, load_signal, search_window
-    con = make_store("onset")
+def _two_signal_data(first, second):
+    """Symptom data for signals ('lat', 'lat2'), each taken from a store built with that series kind
+    ('onset', 'cut_off', 'quiet' or 'none')."""
+    from opspilot.verifier.onset import load_signal, search_window
+    w = search_window(T0, load_check3_config().check2.onset)
+    return w, {name: load_signal(make_store(kind), CASE, "svc-ui", "lat", w, "metric")
+               for name, kind in (("lat", first), ("lat2", second))}
+
+
+def test_earliest_clean_onset_wins_and_a_cut_off_signal_is_skipped(c3):
+    """PR #60 rule (2026-11-22): a cut-off signal no longer blocks the case; the earliest clean onset
+    among the other symptom signals is the case onset. The skipped signal stays listed."""
     cfg2 = dataclasses.replace(c3, symptom_signals=("lat", "lat2"))
-    w = search_window(T0, cfg2.check2.onset)
-    ok = load_signal(con, CASE, "svc-ui", "lat", w, "metric")
-    cut = make_store("cut_off")
-    data = {"lat": ok, "lat2": load_signal(cut, CASE, "svc-ui", "lat", w, "metric")}
-    assert isinstance(data["lat2"], SignalData)
+    w, data = _two_signal_data("onset", "cut_off")
     o = BO.case_onset("svc-ui", data, w, cfg2)
-    assert o["status"] == "cut_off" and o["onset_unix"] is None and o["cut_off_signals"] == ["lat2"]
+    assert o["status"] == "ok" and o["signal"] == "lat" and o["onset_unix"] == T0_UNIX + ONSET_AFTER_S
+    assert o["cut_off_signals"] == ["lat2"]
+    assert any("lat2" in m and "cut off at window start" in m for m in o["missing_evidence"])
+    assert "skipped" in o["reason"] and "lat2" in o["reason"]
+
+
+def test_variant_ranks_when_one_signal_is_cut_off_and_another_is_clean(cfg, c3, monkeypatch):
+    """End to end: BARO is called once, at the clean onset, despite the cut-off signal."""
+    cfg2 = dataclasses.replace(c3, symptom_signals=("lat", "lat2"))
+    w, data = _two_signal_data("onset", "cut_off")
+    monkeypatch.setattr(BO, "load_signal", lambda con, cid, ent, sig, win, st: data[sig])
+    stub = StubBaro()
+    r = B.run_baro(CASE, con=make_store(), cfg=cfg, baro_fn=stub, variant="baro_onset", onset_cfg=cfg2)
+    assert [c["inject_time"] for c in stub.calls] == [T0_UNIX + ONSET_AFTER_S]
+    assert r["status"] == "ok" and r["missing_evidence"] == [] and r["onset"]["cut_off_signals"] == ["lat2"]
+    assert B.to_ranker_output(r)["status"] == "ok"
+
+
+@pytest.mark.parametrize("first, second, status", [
+    ("onset", "onset", "ok"),
+    ("onset", "quiet", "ok"),
+    ("onset", "none", "ok"),          # a missing signal is skipped too
+    ("cut_off", "cut_off", "cut_off"),  # every signal cut off -> error
+    ("cut_off", "none", "cut_off"),     # cut off or missing -> error
+    ("none", "none", "no_data"),        # every signal missing -> error
+    ("quiet", "cut_off", "cut_off"),    # quiet + cut off: not no_anomaly (Rohit, 2026-11-22) -> error
+    ("quiet", "none", "no_data"),       # quiet + missing: not no_anomaly -> error
+    ("quiet", "quiet", "no_onset"),     # full data, no onset -> no_anomaly
+])
+def test_two_signal_outcomes(c3, first, second, status):
+    cfg2 = dataclasses.replace(c3, symptom_signals=("lat", "lat2"))
+    w, data = _two_signal_data(first, second)
+    o = BO.case_onset("svc-ui", data, w, cfg2)
+    assert o["status"] == status
+    assert (o["onset_unix"] is not None) == (status == "ok")
+    if status in ("cut_off", "no_data"):
+        assert "no clean onset" in o["missing_evidence"][0] and "no fallback to alert_ts" in o["reason"]
 
 
 def test_missing_symptom_service_is_no_data(cfg, c3):
@@ -293,11 +333,13 @@ def test_cli_writes_variant_files_apart_from_main(cfg, c3, tmp_path, monkeypatch
 
 @needs_case
 @needs_rcaeval
-def test_real_case_variant_is_cut_off(cfg):
-    """re2-tt-004 (inspected 2026-11-20): istio-latency-99 on ts-ui-dashboard is anomalous from the
-    window's first point, so the case onset is unknown and the variant reports error, not a ranking."""
+def test_real_case_variant_uses_the_earliest_clean_onset(cfg):
+    """re2-tt-004 (inspected 2026-11-20): istio-latency-99 on ts-ui-dashboard is cut off at the window
+    start and is skipped; the earliest clean onset is istio-latency-95 at 04:49:42 UTC."""
     r = B.run_baro(CASE, cfg=cfg, variant="baro_onset")
-    assert r["onset"]["status"] == "cut_off" and r["onset"]["service"] == "ts-ui-dashboard"
-    assert r["onset"]["cut_off_signals"] == ["istio-latency-99"]
+    o = r["onset"]
+    assert o["status"] == "ok" and o["service"] == "ts-ui-dashboard"
+    assert o["cut_off_signals"] == ["istio-latency-99"] and o["signal"] == "istio-latency-95"
+    assert o["onset_ts"] == "2024-01-23T04:49:42+00:00"
     out = B.to_ranker_output(r)
-    assert out["status"] == "error" and out["onset_ts"] is None and out["ranked"] == []
+    assert out["status"] == "ok" and out["onset_ts"] == o["onset_ts"] and out["ranked"]
