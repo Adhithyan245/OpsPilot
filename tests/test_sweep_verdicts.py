@@ -452,3 +452,46 @@ def test_the_report_finds_the_archived_config_through_OPSPILOT_VERIFIER_DIR(tmp_
     assert VC.resolve_verifier_config(sha) == res.out_dir / "configs" / f"{sha}.toml"
     rows = ad.verdict_rows(recs, runs, CASES)
     assert {r.verifier_config_sha256 for r in rows if r.arm in ("opspilot", "baro_filter")} == {sha}
+
+
+def test_every_listed_case_is_ranked_even_when_no_model_submits(tmp_path):
+    # The first real run ranked only cases some model had submitted for, and left 10 of 60 unranked; the
+    # report's --ranker-dir needs ranker output for every case (adapters.ranker_rows, MissingRecordError).
+    env = Env(tmp_path, models=("m1", "m2"))
+    env.fill(models=("m1", "m2"), cases=[A, R])
+    env.add_run(_run(B_, model_key="m1", status="turn_limit"))     # B_: no model submits (one never stored)
+    env.add_run(_run(D, model_key="m1", status="max_tokens"))      # D: no model submits
+    env.add_run(_run(D, model_key="m2", status="api_error"))
+    res = env.go(model_keys=["m1", "m2"])
+    assert env.baro_calls == sorted(CASES)                         # once per case, B_ and D included
+    assert sorted(p.name for p in res.ranker_output_dir.glob("*.json")) == [f"{c}.ranker_output.json" for c in sorted(CASES)]
+    assert all(s["n_cases_ranked"] == 4 and s["n_judged"] == 2 for s in res.summaries.values())
+    assert not list(res.verdicts_dir.rglob(f"{B_}/*.json")) and not list(res.verdicts_dir.rglob(f"{D}/*.json"))
+    rrecs = [Record(str(p), json.loads(p.read_text())) for p in res.ranker_output_dir.glob("*.json")]
+    valid = {c: ["ts-order-service", "ts-route-service"] for c in CASES}
+    assert len(ad.ranker_rows(rrecs, CASES, valid)) == 4         # the report's coverage check passes
+
+
+def test_a_baro_error_on_a_reserved_case_does_not_name_it(tmp_path):
+    env = Env(tmp_path)
+    env.fill()
+
+    def boom(case_id, cfg, ctx):
+        if case_id == R:
+            raise RuntimeError(f"BARO failed on {case_id} at /store/case_id={case_id}")
+        return env.baro(case_id, cfg, ctx)
+    with pytest.raises(SV.SweepVerdictsError, match=r"a reserved case \(case 4 of 4.*BARO failed") as ei:
+        env.go(baro=boom)
+    assert R not in str(ei.value) and not env.root.exists()
+
+
+def test_an_unranked_case_means_nothing_is_written(tmp_path, monkeypatch):
+    # Guard behind the fix: if any listed case ends up without a BARO ranking, nothing is written.
+    env = Env(tmp_path)
+    env.fill(cases=[B_, R, D])
+    env.add_run(_run(A, status="turn_limit"))                     # A is never judged, so only step 5a ranks it
+    real = SV._Judge.rank
+    monkeypatch.setattr(SV._Judge, "rank", lambda self, cid: None if cid == A else real(self, cid))
+    with pytest.raises(SV.SweepVerdictsError, match="1 listed case.*no BARO ranking"):
+        env.go()
+    assert not env.root.exists()
