@@ -9,7 +9,8 @@ Owner: Rohit. Code: `src/opspilot/verifier/sweep_verdicts.py`. Tests: `tests/tes
 
 It judges the frontier sweep's stored attempt-1, repeat-1 agent runs (task 1.4) of **every case in the
 sweep's case list** with both verifier arms: OpsPilot (`[checks].opspilot`, checks 1–3 until Gate 1) and
-the BARO-agreement filter. It also writes BARO ranker output for every case. These are the Gate 1
+the BARO-agreement filter. It also writes BARO ranker output for **every case in the list**, whether or not any
+model submitted a diagnosis for it (the report's `--ranker-dir` needs all of them). These are the Gate 1
 report's `--sweep-verdicts` and `--ranker-dir` inputs (G1e; matched precision at `c_ops`).
 
 **It makes no model call of any kind:** no agent, no judge, no retry. The router's action is computed
@@ -73,6 +74,11 @@ python -m opspilot.verifier.sweep_verdicts --sweep-dir data/runs/sweep-20261120T
 - There is no `--repeat` or `--attempt` option.
 - Exit 0 prints the per-model counts and the two report folders. Exit 2 prints `REFUSED: ...`.
 
+**Fixed 2026-11-22 (PR from `rohit/sweep-verdicts-rank-all`).** The first real run (#64's code) ranked a case only
+when some model had submitted a diagnosis for it, like the pilot does. It wrote ranker output for 50 of the 60 cases;
+the 10 missing ones are the cases with no submitted diagnosis from any model, and none of them is reserved. That
+output is kept, renamed `…-incomplete-50rankers`, and is not used.
+
 ## Feeding the Gate 1 report
 
 The report checks every verdict record against the config its hash names
@@ -111,12 +117,13 @@ python scripts/replay.py --audit <out>/audit/<model_key>/<case>/<loop_id>.jsonl 
 4. The sweep `manifest.json` must be an agent sweep listing every requested model key. Each model folder
    may hold only `<case_id>.json` files for listed cases. A repeat file (`.rN`), a subfolder or an
    unlisted case is refused. A listed case with no file is counted as "no stored run".
-5. Per model and per case:
+5. BARO ranks every listed case once, shared by all models, before any judging, including cases where no model
+   submitted. The summaries record `n_cases_ranked`; a run that leaves a case unranked writes nothing.
+   Then, per model and per case:
    - the reserved list is reloaded and must not have changed;
    - the run must be attempt 1, repeat 1, with the right case, model key and `agent_version`, and the
      code's store schema;
    - a non-submitted run is counted, not judged;
-   - BARO ranks each case once, shared by all models;
    - every record must carry the config hash and `router.action = "final"`.
 6. Nothing is written until every case is judged and the config is re-hashed. Each model's verdicts,
    audit logs and summary are written once. A ranker file that already exists must match the new one,
