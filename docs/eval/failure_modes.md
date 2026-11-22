@@ -195,7 +195,10 @@ is `final_mode` if set, else `primary_mode`.
   codings and are excluded from the agreement check**: `second-sheet` leaves them out of the seeded draw (the subset size
   rule is applied to the remaining coded rows, and the script prints how many calibration rows it left out), and the agreement
   (raw and κ, at the mode and the check level) is computed without them. The stage 2 summary reports the number excluded
-  (`n_calibration_excluded`, and how many of those carried a second coding). They stay in the G1c counts of §5 like any
+  (`n_calibration_excluded`, and how many of those carried a second coding) and `calibration_run_ids_sha256`, the SHA-256 of
+  the sorted calibration run IDs (joined by newlines), so the record shows the set was fixed before the agreement was
+  computed. Calibration rows are chosen and marked before the second sheet is drawn; `calibrate` enforces this and refuses,
+  writing nothing, once the second sheet file exists or any row has `primary_mode_2` or `coder_2` set. They stay in the G1c counts of §5 like any
   other coded row.
 - **Agreement reported (stage 2):** raw agreement and Cohen's κ on the primary mode, and the same **at the check level**
   (the mapped check, with `none` for `M7`/`M8`) — the check level is what G1c uses. CIs by the group bootstrap.

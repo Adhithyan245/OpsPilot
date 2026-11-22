@@ -516,3 +516,41 @@ def test_write_auto_only_refuses_a_different_sample_and_writes_nothing(tmp_path)
     with pytest.raises(HarnessError):                                    # same count, a different key
         fm.write_auto_only(other, recs, {}, sheet, auto, overwrite=True)
     assert auto.read_bytes() == auto_bytes
+
+
+def test_calibrate_after_the_second_sheet_is_drawn_raises_and_writes_nothing(tmp_path):
+    import csv
+    sheet, _ = make_sheets(tmp_path, n=4)
+    before = sheet.read_bytes()
+    second = tmp_path / "second_sheet_v1.csv"
+    second.write_text("run_id\n")                                        # the second sheet file exists
+    with pytest.raises(HarnessError, match="second coder's sheet has already been drawn"):
+        fm.mark_calibration(sheet, ["r1"])
+    assert sheet.read_bytes() == before
+    second.unlink()
+    for col in ("primary_mode_2", "coder_2"):                            # or a row carries a second coding
+        with open(sheet, newline="") as fh:
+            rd = csv.DictReader(fh)
+            names, rs = list(rd.fieldnames) + [col], list(rd)
+        rs[1][col] = "broken_path"
+        with open(sheet, "w", newline="") as fh:
+            w = csv.DictWriter(fh, names)
+            w.writeheader()
+            w.writerows({**r, col: r.get(col, "")} for r in rs)
+        snapshot = sheet.read_bytes()
+        with pytest.raises(HarnessError, match="already been drawn"):
+            fm.mark_calibration(sheet, ["r1"])
+        assert sheet.read_bytes() == snapshot
+
+
+def test_calibrate_before_the_second_sheet_still_works(tmp_path):
+    sheet, _ = make_sheets(tmp_path, n=2)
+    assert fm.mark_calibration(sheet, ["r1"]) == 1
+
+
+def test_calibration_ids_hash_is_stable_and_order_free():
+    from opspilot.eval.failure_modes_g1c import calibration_ids_sha256
+    import hashlib
+    h = calibration_ids_sha256(["b", "a", "c"])
+    assert h == calibration_ids_sha256(["c", "b", "a"]) == hashlib.sha256(b"a\nb\nc").hexdigest()
+    assert h != calibration_ids_sha256(["a", "b"])

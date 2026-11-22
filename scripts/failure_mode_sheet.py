@@ -95,6 +95,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("calibrate")
     p.add_argument("--sheet", default=str(DEFAULT_SHEET))
     p.add_argument("--run-id", nargs="+", required=True, help="run IDs of the jointly coded calibration rows")
+    p.add_argument("--second", default=None, help="the second coder's sheet (default: second_sheet_v1.csv next to "
+                   "--sheet); calibrate refuses once it exists")
     p = sub.add_parser("second-sheet")
     p.add_argument("--sheet", default=str(DEFAULT_SHEET))
     p.add_argument("--out", default=str(DEFAULT_SECOND))
@@ -130,7 +132,7 @@ def main(argv=None) -> int:
                     print(f"wrote {n} rows to the auto file ({with_v} with a verdict record); "
                           "same rows as the coding sheet, which was not touched")
         elif args.cmd == "calibrate":
-            n = fm.mark_calibration(args.sheet, args.run_id)
+            n = fm.mark_calibration(args.sheet, args.run_id, args.second)
             print(f"{n} calibration row(s) now marked in the sheet")
         elif args.cmd == "second-sheet":
             n_cal = fm.count_calibration(args.sheet)

@@ -427,10 +427,28 @@ def write_auto_only(chosen: list[EligibleRun], run_recs: Mapping[str, dict], ver
     return _write_csv(auto_path, AUTO_FILE_COLS, rows, overwrite=overwrite)
 
 
-def mark_calibration(sheet_path, run_ids: Iterable[str]) -> int:
+DEFAULT_SECOND_NAME = "second_sheet_v1.csv"
+
+
+def second_sheet_drawn(sheet_path, second_path=None) -> bool:
+    """True once the second coder's sheet has been drawn: its file exists (default: next to the sheet), or any row of
+    the sheet carries primary_mode_2 or coder_2."""
+    sheet_path = Path(sheet_path)
+    second = Path(second_path) if second_path is not None else sheet_path.parent / DEFAULT_SECOND_NAME
+    if second.exists():
+        return True
+    with open_text(sheet_path, newline="") as fh:
+        return any((r.get(c) or "").strip() for r in csv.DictReader(fh) for c in SECOND_COLS)
+
+
+def mark_calibration(sheet_path, run_ids: Iterable[str], second_path=None) -> int:
     """Set calibration = 1 on the sheet rows with these run IDs (adds the column if the sheet has none), in place.
     Every other cell is kept as it is. An ID that is not in the sheet stops everything (nothing is written); the
-    message gives the count only. Returns the number of rows now marked."""
+    message gives the count only. Refuses, writing nothing, once the second coder's sheet has been drawn (the
+    calibration set must be fixed before the second draw). Returns the number of rows now marked."""
+    if second_sheet_drawn(sheet_path, second_path):
+        raise HarnessError("the second coder's sheet has already been drawn (its file exists, or a row has "
+                           "primary_mode_2 or coder_2); calibration rows must be marked before it. Nothing written.")
     ids = set(run_ids)
     rows = _read_csv(sheet_path, SHEET_COLS)
     present = {r["run_id"] for r in rows}

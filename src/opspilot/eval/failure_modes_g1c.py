@@ -397,15 +397,24 @@ def _ratio_rows(num: np.ndarray, den: np.ndarray) -> np.ndarray:
     return out
 
 
+def calibration_ids_sha256(run_ids) -> str:
+    """SHA-256 (hex) of the sorted calibration run IDs joined by newlines. Recorded in the stage 2 summary so the
+    record shows which set was excluded; marking is refused once the second sheet is drawn, so the set was fixed
+    before the agreement was computed."""
+    return hashlib.sha256("\n".join(sorted(run_ids)).encode("utf-8")).hexdigest()
+
+
 def _agreement(rows: list[dict], settings: BootstrapSettings, config: EvalConfig, n_codable: int) -> dict:
     # calibration rows were coded jointly, so they are no independent second coding: left out of the agreement
     # and of the size the rule expects
+    all_rows = rows
     n_cal = sum(1 for r in rows if r["_cal"])
     n_cal_second = sum(1 for r in rows if r["_cal"] and r["primary_mode_2"].strip())
     rows = [r for r in rows if not r["_cal"]]
     sec = [r for r in rows if r["primary_mode_2"].strip()]
     expected = second_coder_size(n_codable - n_cal, config)
-    out = {"n_calibration_excluded": n_cal, "n_calibration_excluded_with_second_coding": n_cal_second,
+    cal_ids = sorted(r["run_id"] for r in all_rows if r["_cal"])
+    out = {"n_calibration_excluded": n_cal, "calibration_run_ids_sha256": calibration_ids_sha256(cal_ids), "n_calibration_excluded_with_second_coding": n_cal_second,
            "n_second_coded": len(sec), "n_expected_by_rule": expected, "complete": len(sec) >= expected,
            "acceptance_threshold": TBD, "levels": {}}
     if not sec:

@@ -464,3 +464,15 @@ def test_an_invalid_calibration_value_is_refused(tmp_path):
     rs[0]["calibration"] = "maybe"
     with pytest.raises(RecordError, match="calibration must be"):
         run(tmp_path, rs)
+
+
+def test_the_summary_records_the_hash_of_the_calibration_run_ids(tmp_path):
+    from opspilot.eval.failure_modes_g1c import calibration_ids_sha256
+    rs = rows()
+    for r in rs:
+        if r["run_id"] in ("run07", "run01"):
+            r["calibration"] = "1"
+    a = run(tmp_path, rs)["second_coder_agreement"]
+    assert a["calibration_run_ids_sha256"] == calibration_ids_sha256(["run01", "run07"])
+    (tmp_path / "plain").mkdir()
+    assert run(tmp_path / "plain")["second_coder_agreement"]["calibration_run_ids_sha256"] == calibration_ids_sha256([])
