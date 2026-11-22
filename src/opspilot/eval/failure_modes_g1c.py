@@ -24,6 +24,9 @@ What is computed (every number is a count of coded runs; nothing is a population
   tie-break is applied and every tie is `[TBD: team]`. Two orders: the six-way order and the actionable order among checks 4, 5, 7.
 * rank stability: under the bootstrap (share of resamples with the same ranks, the share where each check is first,
   pairwise ahead / tied / behind), and with every ambiguous run switched to its `alt_mode` (also one run at a time).
+* the same counts and orders without the runs no check can catch (RE3 f1-f5 strict-only runs counted toward check 5; M3 runs
+  on RE3 Train Ticket counted toward check 3; failure_modes.md says why), as `uncatchable` and
+  `pooled.all_wrong_runs_excluding_uncatchable`. The main count keeps every run and decides.
 * the cross-tab of effective mode by `auto_check*_status`.
 * second-coder agreement: raw and Cohen's kappa on the primary mode and on the mapped check (`none` for M7 and M8),
   with group-bootstrap CIs. The acceptance threshold is `[TBD: team]` and is not applied.
@@ -46,10 +49,22 @@ from .failure_modes import (CHECK_IDS, CODEBOOK_VERSION, FINAL_COLS, GROUP_COLS,
                             is_calibration, second_coder_size, validate_manual)
 from .guards import assert_not_sealed
 
-SUMMARY_VERSION = 1
+SUMMARY_VERSION = 2                           # 2: adds the counts and orders without the uncatchable runs (Rohit's note, #67)
 TBD = "[TBD: team]"
 ACTIONABLE = ("check4", "check5", "check7")
 RESIDUAL = ("plausible_neighbor", "scope_or_label_issue")
+# Runs no check can catch (failure_modes.md, "limits of each check"). Reported beside the main count; the main count
+# decides (every run stays in it). A run is matched by the check its effective mode counts toward.
+RE3_FAULT_TYPES = ("f1", "f2", "f3", "f4", "f5")          # share one signature ("error up"): check 5 cannot tell them apart
+UNCATCHABLE_RULES = (
+    {"id": "check5_re3_f_strict_only", "check": "check5",
+     "description": "RE3 f1-f5 strict-only runs (right service, wrong f-type), counted toward check 5: the f-types share "
+                    "one signature, so check 5 cannot catch them"},
+    {"id": "check3_re3_train_ticket", "check": "check3",
+     "description": "M3 runs on RE3 Train Ticket, counted toward check 3: check 3 always abstains there (the symptom "
+                    "service has none of the five istio symptom signals)"},
+)
+RE3, TRAIN_TICKET = "RE3", "TT"                            # `dataset` and `system` values of the labels file
 UNCODABLE = "uncodable"                       # the second coder's value for a run they cannot code
 STATUSES = ("pass", "fail", "abstain")
 NO_STATUS = "(none)"
@@ -168,6 +183,11 @@ def _ranks(counts: np.ndarray, tie: np.ndarray | None) -> np.ndarray:
     return 1 + ahead.sum(axis=2)
 
 
+def _same_order(a: list[dict], b: list[dict]) -> bool:
+    """Same checks in the same rank groups (counts may differ)."""
+    return [(o["rank"], tuple(o["checks"])) for o in a] == [(o["rank"], tuple(o["checks"])) for o in b]
+
+
 def _order(ranks: np.ndarray, cols: list[int], counts: np.ndarray, tie: np.ndarray | None) -> list[dict]:
     out = []
     for rk in sorted(set(ranks.tolist())):
@@ -179,6 +199,23 @@ def _order(ranks: np.ndarray, cols: list[int], counts: np.ndarray, tie: np.ndarr
             item["order_within_tie"] = TBD
         out.append(item)
     return out
+
+
+def uncatchable_mask(rows: list[dict]) -> tuple[np.ndarray, dict[str, int]]:
+    """Which coded runs no check can catch, and how many each rule removed. A run counts toward one check only, so
+    each run matches at most one rule."""
+    out = np.zeros(len(rows), dtype=bool)
+    per = {r["id"]: 0 for r in UNCATCHABLE_RULES}
+    for i, r in enumerate(rows):
+        chk = CHECK_OF[r["_eff"]]
+        if chk == "check5" and r["dataset"] == RE3 and r["fault_type"] in RE3_FAULT_TYPES \
+                and r["wrongness_level"] == WRONG_STRICT_ONLY:
+            out[i] = True
+            per["check5_re3_f_strict_only"] += 1
+        elif chk == "check3" and r["dataset"] == RE3 and r["system"] == TRAIN_TICKET:
+            out[i] = True
+            per["check3_re3_train_ticket"] += 1
+    return out, per
 
 
 # ---------------------------------------------------------------------------------------------
@@ -491,6 +528,10 @@ def g1c_summary(coded_csv, config: EvalConfig, reserved: frozenset[str], split_c
     per_model = {m: _block(t, np.flatnonzero(t.model == m), W, settings, no_ci, stability=False, alt=False)
                  for m in models}
     head = pooled["all_wrong_runs"]
+    drop, dropped_by_rule = uncatchable_mask(t.rows)
+    kept = np.flatnonzero(~drop)
+    pooled["all_wrong_runs_excluding_uncatchable"] = _block(t, kept, W, settings, no_ci, stability=True, alt=True)
+    excl = pooled["all_wrong_runs_excluding_uncatchable"]
     return {
         "summary_version": SUMMARY_VERSION,
         "kind": "g1c_failure_mode_counts",
@@ -512,6 +553,19 @@ def g1c_summary(coded_csv, config: EvalConfig, reserved: frozenset[str], split_c
         "headline": {"order_full": head["order_full"], "order_actionable": head["order_actionable"],
                      "tie_break": head["tie_break"],
                      "residual_share": head["residual"]["share"], "residual_ci_share": head["residual"]["ci_share"]},
+        "uncatchable": {
+            "note": "Runs no check can catch (failure_modes.md). The main count (headline) keeps every run and decides; this "
+                    "is the same count with those runs removed, reported beside it, with the same bootstrap draws.",
+            "rules": [dict(r) for r in UNCATCHABLE_RULES],
+            "n_excluded": int(drop.sum()), "n_excluded_by_rule": dropped_by_rule, "n_kept": int(len(kept)),
+            "check_counts_main": {c: head["checks"][c]["count"] for c in CHECK_IDS},
+            "check_counts_excluding": ({c: excl["checks"][c]["count"] for c in CHECK_IDS} if len(kept) else None),
+            "order_full": None if not len(kept) else excl["order_full"],
+            "order_actionable": None if not len(kept) else excl["order_actionable"],
+            "residual_share": None if not len(kept) else excl["residual"]["share"],
+            "same_order_as_main_full": None if not len(kept) else _same_order(head["order_full"], excl["order_full"]),
+            "same_order_as_main_actionable": None if not len(kept) else _same_order(head["order_actionable"],
+                                                                                    excl["order_actionable"])},
         "pooled": pooled,
         "per_model": per_model,
         "crosstab_mode_by_auto_check_status": _crosstab(codable),

@@ -16,6 +16,7 @@ from ..config import EvalConfig
 from ..cost import SpendReport
 from ..guards import PROJECT_ROOT
 from .agreement_sets import AgreementSet
+from .g1c import show_order
 from .inputs import ReservedInfo, SweepInputs
 from .metrics import ModelMetrics, Num, SweepMetrics
 from .rules import RulesReport
@@ -41,13 +42,14 @@ def file_hashes(files) -> dict[str, str]:
 
 
 def provenance(inputs: SweepInputs, config: EvalConfig, validity: Validity, extra_files=(), commit: str | None = None,
-               config_path=None, store_cases_schema_versions=None, flagged=None) -> dict:
+               config_path=None, store_cases_schema_versions=None, flagged=None, g1c=None) -> dict:
     files = list(inputs.input_files) + list(extra_files)
     if config_path is not None:
         files.append(("config/eval.toml", config_path))
     return {
         "flagged_runs": None if flagged is None else {"path": flagged.path, "sha256": flagged.sha256,
                                                       "sets": {k: len(v) for k, v in sorted(flagged.sets.items())}},
+        "g1c_summary": None if g1c is None else {"path": g1c.path, "sha256": g1c.sha256},
         "tool": "python -m opspilot.eval.gate1_report", "report_schema": REPORT_SCHEMA,
         "git_commit": git_commit() if commit is None else commit,
         "config": config.data, "store_schema_version": config.store_schema_version(),
@@ -166,6 +168,8 @@ def render_markdown(prov: dict, validity: Validity, metrics: SweepMetrics, rules
     L += _table(["Model"] + statuses + ["Refusal categories", "Missing cases"],
                 [(m.model_key, *[m.status_counts.get(s, 0) for s in statuses], m.refusal_categories or "—",
                   ", ".join(m.missing_cases) or "—") for m in metrics.models])
+    if any(m.invalid_submission or m.api_error for m in metrics.non_submitted):
+        L += _non_submitted_section(metrics.non_submitted)
     L += ["### Cost and time (D9: G1d's tie-break is time per case = saved repeat-1 agent seconds over N; cost per case is kept for provenance; judge spend is separate)" + _tag(validity.tainted("cost")), ""]
     L += _table(["Model", "Cost per case", "Time per case (s, G1d tie-break)", "Main $", "Repeats $", "Unsaved $", "Retries $", "Cost per accepted",
                  "Latency per case (s)", "Latency per accepted (s)", "Cases without a record"],
@@ -229,7 +233,9 @@ def render_markdown(prov: dict, validity: Validity, metrics: SweepMetrics, rules
             L += ["Thresholds (from `configs/eval.toml`):"] + [
                 f"- {k}: " + (f"{v['value']} (`{v['key']}`)" if v["value"] is not None else f"**{v['note']}**")
                 for k, v in r.thresholds.items()] + [""]
-        if r.inputs and r.rule != "Tier 0/1":
+        if r.rule == "G1c" and r.inputs:
+            L += _g1c_section(r)
+        elif r.inputs and r.rule != "Tier 0/1":
             L += ["Inputs:"] + [f"- {k}: `{json.dumps(jsonable(v), sort_keys=True)}`" for k, v in r.inputs.items()] + [""]
         if r.missing:
             L += ["Not yet computable, needs:"] + [f"- {x}" for x in r.missing] + [""]
@@ -245,6 +251,64 @@ def render_markdown(prov: dict, validity: Validity, metrics: SweepMetrics, rules
     if sensitivity is not None:
         L += _sensitivity_section(sensitivity)
     return "\n".join(L).rstrip("\n") + "\n"
+
+
+def _non_submitted_section(rows) -> list[str]:
+    from .nonsubmitted import INVALID_REASONS
+    L = ["### Why runs did not submit (agent runs, attempt 1, repeat 1)", "",
+         "`invalid_submission`: the last rejected submission's validation errors, by reason. A run is counted under every "
+         "reason among its errors, so the reasons can add up to more than the runs; a run with no recorded error is under "
+         "`other`.", ""]
+    L += _table(["Model", "invalid_submission"] + list(INVALID_REASONS),
+                [(m.model_key, m.invalid_submission, *[m.invalid_reasons.get(k, 0) for k in INVALID_REASONS]) for m in rows])
+    L += ["`api_error`, split by kind. A context limit (ContextLimitError: the local model's context window was cut or full) "
+          "is a setup limit that docs/agent/RUNBOOK.md says to look at, not a model mistake; read a high `api_error` share "
+          "with that split in mind.", ""]
+    L += _table(["Model", "Runs", "api_error", "context limit", "other"],
+                [(m.model_key, m.n_runs, m.api_error, m.api_error_context_limit, m.api_error_other) for m in rows])
+    return L
+
+
+def _g1c_section(r) -> list[str]:
+    """G1c: the residual first and prominently, then both orders (main decides), counts, stability, agreement."""
+    i = r.inputs
+    res = i["residual_m7_m8"]
+    ci = res.get("ci_share") or {}
+    ci_txt = "" if ci.get("lo") is None else f" (95% CI {ci['lo']:.3f} to {ci['hi']:.3f})"
+    L = [f"> **Residual (M7 and M8, no check addresses these): {res['count']} of {res['of_runs']} coded runs, share "
+         f"{res['share']:.3f}{ci_txt}.** The order below says nothing about them.", ""]
+    if i.get("not_valid_reason"):
+        L += [f"> **G1c is NOT VALID FOR DECISIONS:** {i['not_valid_reason']}.", ""]
+    s = i["summary"]
+    L += [f"Summary: `{s['path']}`, SHA-256 `{s['sha256']}` (codebook {s['codebook_version']}, summary version "
+          f"{s['summary_version']}); {i['n_codable']} codable runs in {i['n_groups']} groups, {i['n_cases']} cases; models "
+          f"{i['models']}.", ""]
+    exc = i["excluding_uncatchable"]
+    rows = [("Main count (every coded run; **decides**)", show_order(i["order_full"]), show_order(i["order_actionable"]))]
+    if exc is None:
+        rows.append(("Without runs no check can catch", "not in this summary", "not in this summary"))
+    elif exc["n_kept"]:
+        rows.append((f"Without the {exc['n_excluded']} run(s) no check can catch (shown beside the main count)",
+                     show_order(exc["order_full"]), show_order(exc["order_actionable"])))
+    L += ["Check order (count of coded runs in brackets; ties stay `[TBD: team]`):", ""]
+    L += _table(["Count", "All checks", "Among checks 4, 5, 7"], rows)
+    if exc is not None:
+        L += [f"No check can catch: {exc['n_excluded']} run(s), by rule {exc['n_excluded_by_rule']}: "
+              + "; ".join(x["description"] for x in exc["rules"]) + ". The main count decides.", ""]
+        if exc["n_kept"]:
+            L += [f"Same order as the main count: all checks {exc['same_order_as_main_full']}, among 4, 5, 7 "
+                  f"{exc['same_order_as_main_actionable']}.", ""]
+    st = i["stability"]
+    L += ["Stability of the main order: share of bootstrap resamples with the same ranks "
+          f"{f(st['bootstrap_same_ranks_full'])} (all checks), {f(st['bootstrap_same_ranks_actionable'])} (4, 5, 7); "
+          f"with the {st['alt_mode_n_ambiguous']} ambiguous run(s) switched to their alt_mode, same ranks: "
+          f"{st['alt_mode_same_ranks_full']} (all), {st['alt_mode_same_ranks_actionable']} (4, 5, 7)."
+          + (f" Bootstrap: {st['bootstrap_note']}" if st["bootstrap_note"] else ""), ""]
+    sc = i["second_coder"]
+    L += [f"Second-coder agreement at the check level: Cohen's kappa {f(sc['kappa_check_level'])}, threshold "
+          f"{sc['kappa_min'] if sc['kappa_min'] is not None else 'unset'} (`failure_modes.agreement_kappa_min`); "
+          f"{sc['n_second_coded']} second-coded runs of {sc['n_expected_by_rule']} expected.", ""]
+    return L
 
 
 # ---------------------------------------------------------------------------------------------- decision record
@@ -268,8 +332,16 @@ def render_decision_record(prov: dict, validity: Validity, metrics: SweepMetrics
     if g1d.missing:
         L += ["Not yet computable: " + "; ".join(g1d.missing) + "."]
     L += ["", "Decision: [EDIT: the team's choice of main-study models]", ""]
-    L += ["## 2. Check build order (G1c)", "", f"The rules give: {byrule['G1c'].says}. Needs: " + "; ".join(byrule["G1c"].missing) + ".",
-          "", "Decision: [EDIT]", ""]
+    g1c = byrule["G1c"]
+    L += ["## 2. Check build order (G1c)", "", f"The rules give: {g1c.says}." + (" Needs: " + "; ".join(g1c.missing) + "." if g1c.missing else "")]
+    if g1c.inputs:
+        res = g1c.inputs["residual_m7_m8"]
+        L += ["", f"**Residual (M7/M8, no check addresses these): {res['count']} of {res['of_runs']} coded runs, share {res['share']:.3f}.**"]
+        exc = g1c.inputs["excluding_uncatchable"]
+        if exc and exc["n_kept"]:
+            L += ["", f"Without the {exc['n_excluded']} run(s) no check can catch: {show_order(exc['order_full'])}; among checks "
+                  f"4, 5, 7: {show_order(exc['order_actionable'])}. The main count decides."]
+    L += ["", "Decision: [EDIT]", ""]
     L += ["## 3. Lead research question (G1a, then G1b, §3)", "",
           f"The rules give: {rules.lead.value}" + (" (PROVISIONAL)" if rules.lead.provisional else "") + f". {rules.lead.reason}", "",
           "Decision: [EDIT]", ""]

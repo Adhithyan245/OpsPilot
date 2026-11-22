@@ -130,10 +130,11 @@ g1b_rate_threshold = 0.10
 # G1e: the judge "matches" OpsPilot if their accepted-precision gap is within this many percentage points.
 # Signed off 2026-11-15 (#22).
 g1e_margin_points = 5
-# G1f (gate1_rules.md section 4). Both are [TBD: team], with no proposal yet, so they are left unset; the Gate 1
-# report (python -m opspilot.eval.gate1_report) names them as "threshold unset" and cannot compute G1f until
-# they are set. Open (D8: the budget is $0, but the planned runs are still [TBD: team]):
-# g1f_budget_usd = ...               # the budget in USD (plan: [NEEDS]); from Adhi's D6
+# G1f (gate1_rules.md section 4). The budget is $0 (D8, 2026-11-15, which closed the plan's [NEEDS]: no API budget,
+# open-weights models on local Ollama). The planned case runs are still [TBD: team] (Adhi's run plan), so they stay
+# unset; the Gate 1 report (python -m opspilot.eval.gate1_report) names that as "threshold unset" and cannot compute
+# G1f until it is set.
+g1f_budget_usd = 0                  # D8: budget = $0
 # g1f_planned_case_runs = ...        # case runs planned for the rest of the study, repeats included; from the run plan
 
 [success]

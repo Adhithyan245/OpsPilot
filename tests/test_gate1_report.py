@@ -79,7 +79,7 @@ def test_report_on_a_valid_sweep_writes_three_files_and_computes_what_it_can(env
     # rules that need inputs that were not given say what is missing
     g1a = rule(rep, "G1a")
     assert g1a["status"] == "not_yet_computable" and any("pilot" in m for m in g1a["missing"])
-    assert rule(rep, "G1c")["status"] == "not_yet_computable" and any("coding scheme" in m for m in rule(rep, "G1c")["missing"])
+    assert rule(rep, "G1c")["status"] == "not_yet_computable" and any("--g1c-summary" in m for m in rule(rep, "G1c")["missing"])
     g1f = rule(rep, "G1f")
     assert g1f["status"] == "not_yet_computable"
     assert g1f["thresholds"]["budget_usd"]["note"] == "threshold unset: gate1.g1f_budget_usd"

@@ -199,6 +199,13 @@ def run_validity(inputs: SweepInputs, built: BuiltSweep, config: EvalConfig, *,
     checks.append(Check("non_submitted", "Non-submitted share", "info",
                         "; ".join(parts) + ". No cut-off is set ([TBD: team], gate1_rules.md §3 Tier 1), so it is not judged."))
 
+    # 3b. judge pass absent: G1e cannot be computed. Information, not a failure (an incomplete pass is the failed
+    # 'judge_complete' check from build_sweep)
+    if not inputs.judge_records:
+        checks.append(Check("judge_pass", "Judge pass present", "info",
+                            "No judge records were found, so the judge arm is left out and G1e cannot be computed. "
+                            "This is not a failure: run the judge pass (task 1.5) and re-run the report to get G1e."))
+
     # 4. pilot size (reported; the minimum is [TBD: team])
     if n_pilot_submitted is not None:
         checks.append(Check("pilot_size", "Usable pilot diagnoses", "info",

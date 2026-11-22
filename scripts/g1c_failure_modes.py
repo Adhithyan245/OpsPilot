@@ -61,6 +61,11 @@ def main(argv=None) -> int:
     print("order, 4 / 5 / 7:   " + show(h["order_actionable"]))
     tb = h["tie_break"]
     print("tie-break: " + ("applied" if tb["applied"] else f"not applied ({tb['reason_not_applied']})"))
+    u = summary["uncatchable"]
+    print(f"without {u['n_excluded']} run(s) no check can catch ({u['n_excluded_by_rule']}); the main count decides:")
+    if u["n_kept"]:
+        print("  order, all checks:  " + show(u["order_full"]))
+        print("  order, 4 / 5 / 7:   " + show(u["order_actionable"]))
     print(f"residual (M7, M8): {h['residual_share']:.3f} of coded runs")
     print(f"wrote {out}")
     return 0

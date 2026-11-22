@@ -110,12 +110,13 @@ def load_flag_file(path, inputs: SweepInputs, *, sealed: SealedPaths | None = No
     p = assert_not_sealed(path, sealed=sealed)
     if not p.is_file():
         raise FlagFileError(f"{p}: flagged-runs file not found.")
-    raw = p.read_bytes()
-    with open_text(p, sealed=sealed) as fh:                      # the guard also covers the read
-        try:
-            data = json.load(fh)
-        except json.JSONDecodeError as e:
-            raise FlagFileError(f"{p}: not valid JSON ({e}).") from e
+    with open_text(p, sealed=sealed, newline="") as fh:          # the guard also covers the read; one read, no newline translation
+        text = fh.read()
+    raw = text.encode("utf-8")                                   # the same bytes as on disk, for the SHA-256
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise FlagFileError(f"{p}: not valid JSON ({e}).") from e
     if not isinstance(data, dict) or set(data) != {"sets"} or not isinstance(data["sets"], dict) or not data["sets"]:
         raise FlagFileError(f"{p}: expected an object with exactly one key 'sets', a non-empty object of named lists.")
     cases, models = set(inputs.cases), set(inputs.model_keys)
@@ -178,7 +179,8 @@ def _outcome(r: RuleResult) -> tuple:
 def compute_sensitivity(flags: FlagFile, inputs: SweepInputs, built: BuiltSweep, valid, config: EvalConfig,
                         validity: Validity, main_metrics: SweepMetrics, main_rules: RulesReport, reserved: ReservedInfo, *,
                         pilot_set: AgreementSetInputs | None = None, remeasure_set: AgreementSetInputs | None = None,
-                        pilot_model: str | None = None, config_archive_dir=None) -> SensitivityReport:
+                        pilot_model: str | None = None, config_archive_dir=None,
+                        g1c=None) -> SensitivityReport:
     """One SensitivitySet per named set. `validity` is the main one, passed through unchanged."""
     main_by_model = {m.model_key: m for m in main_metrics.models}
     out = []
@@ -204,7 +206,7 @@ def compute_sensitivity(flags: FlagFile, inputs: SweepInputs, built: BuiltSweep,
         if remeasure_set is not None:
             remeasure = compute_agreement_set(_restrict_set(remeasure_set, drop_pilot), inputs, pilot_model, valid, config)
         rules = evaluate_rules(inputs, built, validity, metrics, config, pilot=pilot, remeasure=remeasure,
-                               pilot_model=pilot_model, reserved=reserved)
+                               pilot_model=pilot_model, reserved=reserved, g1c=g1c)
         comparison = tuple(
             RuleComparison(a.rule, a.title, a.status, a.says, b.status, b.says, _outcome(a) != _outcome(b))
             for a, b in zip(main_rules.results, rules.results))

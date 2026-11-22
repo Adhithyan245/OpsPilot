@@ -15,12 +15,14 @@ from dataclasses import dataclass, field, replace
 
 from ..config import EvalConfig
 from .agreement_sets import AgreementSet
+from .g1c import KAPPA_KEY, G1cSummary, g1c_inputs, show_order, why_not_valid
 from .inputs import ReservedInfo, SweepInputs
 from .metrics import ModelMetrics, SweepMetrics
 from .validity import BuiltSweep, Validity
 
 _EPS = 1e-12
 HOLDS, NOT_HOLD, APPLIES, NOT_YET = "holds", "does_not_hold", "applies", "not_yet_computable"
+NOT_VALID = "not_valid"    # computed, but the measurement it rests on fails its validity condition (G1c: second-coder agreement)
 PROPOSAL = "proposal"      # the outcome rests on a pending proposal value (Gate 1 is not signed off): not a decision
 
 
@@ -28,7 +30,7 @@ PROPOSAL = "proposal"      # the outcome rests on a pending proposal value (Gate
 class RuleResult:
     rule: str
     title: str
-    status: str                                   # holds | does_not_hold | applies | not_yet_computable
+    status: str                                   # holds | does_not_hold | applies | not_yet_computable | not_valid
     says: str                                     # "the rule gives ..." (what the rule says, not a decision)
     inputs: dict
     thresholds: dict                              # name -> {"key", "value", "note"}
@@ -105,8 +107,9 @@ def _g1d(models: tuple[ModelMetrics, ...], config: EvalConfig, inputs: SweepInpu
         eligible = [k for k in ac if k != top and ac[k] >= ac[top] - delta / 100 - _EPS]
         ins["within_delta"] = sorted(eligible)
         if not eligible:
-            notes.append("No other model is within delta of the top model: the rule gives no second model, and the "
-                         "behaviour in that case is [TBD: team].")
+            notes.append("No other model is within delta of the top model: the rule gives no second model. D13 (c) "
+                         "(PR #67, pending merge) decides this case: the main study uses the top model alone, and the "
+                         "second model stays a Should-tier item.")
         elif any(cost[k] is None for k in eligible):
             missing.append("time per case (D9 (e)) for the models within delta")
         else:
@@ -172,8 +175,10 @@ def _g1a(pilot: AgreementSet | None, remeasure: AgreementSet | None, config, pil
            **_thr(config, "epsilon_points", "gate1.epsilon_points")}
     t = thr["agreement_threshold"]["value"]
     ins: dict = {"pilot_model": pilot_model}
-    notes = ["The pilot model (whose diagnoses the pilot uses) is [TBD: team]: it was given on the command line."
-             if pilot_model else "Which model's diagnoses the pilot uses is [TBD: team]."]
+    notes = [f"The pilot uses the diagnoses of {pilot_model!r}, given on the command line. D9 (b) says the pilot model is the "
+             "top sweep model or a model of its family; this report does not check that."
+             if pilot_model else "The pilot model (whose diagnoses the pilot uses) is the top sweep model or a model of its "
+             "family (D9 (b)); it must be named with --pilot-model."]
     if pilot is None:
         return (RuleResult("G1a", "Agreement of the prototype and the BARO-agreement filter", NOT_YET, "nothing yet (not computable)", ins, thr,
                            ("the 30-case BARO-agreement pilot (task 1.7): --pilot-verdicts, --pilot-cases, --pilot-model",
@@ -238,8 +243,8 @@ def _g1f(models, config, validity):
     tainted = validity.tainted("cost")
     missing = [v["note"] for v in thr.values() if v["note"]]
     if missing:
-        missing.append("Adhi's D6 (the budget) and the planned runs and repeats; the reduced number of repeats is "
-                       "also [TBD: team]")
+        missing.append("the planned case runs and repeats (the run plan, Adhi); the reduced number of repeats is "
+                       "also [TBD: team]. The budget is $0 (D8)")
         return RuleResult("G1f", "Projected cost against the budget", NOT_YET, "nothing yet (not computable)", ins, thr, tuple(missing),
                           (), tainted)
     if any(v is None for v in ins["measured_cost_per_case_g1d"].values()):
@@ -254,17 +259,56 @@ def _g1f(models, config, validity):
                       "the rule changes nothing: the projection does not exceed the budget", ins, thr, (), (), tainted)
 
 
-def _g1c():
-    return RuleResult("G1c", "Check build order", NOT_YET, "nothing yet (not computable)", {}, {},
-                      ("the failure-mode coding scheme (task 1.8, Sonika): taxonomy, mode -> check mapping, sample size "
-                       "of coded wrong runs, tie-break",), ("Not computable until the coding scheme exists.",), False)
+def _g1c(summary: G1cSummary | None, config: EvalConfig) -> RuleResult:
+    title = "Check build order"
+    thr = _thr(config, "agreement_kappa_min", KAPPA_KEY)
+    kappa_min = thr["agreement_kappa_min"]["value"]
+    if summary is None:
+        return RuleResult("G1c", title, NOT_YET, "nothing yet (not computable)", {}, thr,
+                          ("the G1c summary JSON from the failure-mode coding (task 1.8, Sonika): run "
+                           "scripts/g1c_failure_modes.py on the fully coded CSV, then pass it with --g1c-summary",),
+                          ("Not computable without the summary: the check order comes from the coded failure modes.",), False)
+    ins = g1c_inputs(summary, kappa_min)
+    full, act = show_order(ins["order_full"]), show_order(ins["order_actionable"])
+    resid = ins["residual_m7_m8"]
+    notes = [
+        f"Residual: {resid['count']} of {resid['of_runs']} coded runs (share {resid['share']:.3f}) are M7/M8, which no check "
+        "addresses. The order says nothing about them.",
+        "The order is the summary's own, from the main count, which keeps every coded run and decides. Counts are of coded "
+        "runs; if the eligible runs were sampled they are sample counts.",
+    ]
+    exc = ins["excluding_uncatchable"]
+    if exc is None:
+        notes.append("This summary has no count without the uncatchable runs (summary_version 1): rerun "
+                     "scripts/g1c_failure_modes.py to get it.")
+    elif exc["n_kept"]:
+        notes.append(f"Without the {exc['n_excluded']} run(s) no check can catch ({exc['n_excluded_by_rule']}): order {show_order(exc['order_full'])}; "
+                     f"among checks 4, 5 and 7: {show_order(exc['order_actionable'])}. The main count decides; this one is shown beside it.")
+    else:
+        notes.append("Every coded run is one no check can catch: nothing is left to count without them.")
+    sec = ins["second_coder"]
+    if sec["complete"] is False:
+        notes.append(f"Second coding is incomplete: {sec['n_second_coded']} of the {sec['n_expected_by_rule']} runs the rule expects.")
+    if not ins["tie_break"].get("applied"):
+        notes.append(f"The wrong-but-confident tie-break was not applied ({ins['tie_break'].get('reason_not_applied')}); "
+                     "ties are left [TBD: team].")
+    bad = why_not_valid(summary, kappa_min)
+    if bad is not None:
+        ins["not_valid_reason"] = bad
+        return RuleResult("G1c", title, NOT_VALID,
+                          f"NOT VALID for decisions: {bad}. The order is shown for information only: {full}; among checks 4, 5 and 7: {act}",
+                          ins, thr, (), tuple(notes), True)
+    return RuleResult("G1c", title, APPLIES, f"build the checks in this order: {full}. Among checks 4, 5 and 7: {act}",
+                      ins, thr, (), tuple(notes), False)
 
 
 def _g1e(models, config, built, validity, inputs, reserved: ReservedInfo):
     thr = _thr(config, "margin_points", "gate1.g1e_margin_points")
     margin = thr["margin_points"]["value"]
     tainted = validity.tainted("judge") or validity.tainted("verdicts")
-    notes = ["Which judge model is the one compared with the prototype is [TBD: team]: each judge is shown."]
+    notes = ["Which judge model is the one compared with the prototype is [TBD: team]: each judge is shown.",
+             "G1e's prototype is the single-pass verifier (D12): configs/verifier_pilot.toml (max_retries = 0), so every router "
+             "action is final. This is not a result about the main study's retry loop."]
     cases = set(inputs.cases)
     # reserved cases (D6 / D12 / V4): said explicitly
     if reserved.available:
@@ -322,7 +366,8 @@ def _label_proposal(r: RuleResult) -> RuleResult:
 
 def evaluate_rules(inputs: SweepInputs, built: BuiltSweep, validity: Validity, metrics: SweepMetrics,
                    config: EvalConfig, *, pilot: AgreementSet | None = None, remeasure: AgreementSet | None = None,
-                   pilot_model: str | None = None, reserved: ReservedInfo) -> RulesReport:
+                   pilot_model: str | None = None, reserved: ReservedInfo,
+                   g1c: G1cSummary | None = None) -> RulesReport:
     g1d, g1d_state = _g1d(metrics.models, config, inputs, validity)
     g1a, a_state = _g1a(pilot, remeasure, config, pilot_model)
     g1b = _g1b(metrics.models, config, validity, g1d_state.get("top"))
@@ -360,7 +405,7 @@ def evaluate_rules(inputs: SweepInputs, built: BuiltSweep, validity: Validity, m
         "valid for decisions" if validity.valid_for_decisions else "NOT VALID FOR DECISIONS: "
         + "; ".join(c.title for c in validity.failed),
         {"checks": [{"id": c.id, "status": c.status, "title": c.title} for c in validity.checks]}, {}, (), (), False)
-    results = (validity_result, g1a, g1b, g1d, g1f, _g1c(), g1e)
+    results = (validity_result, g1a, g1b, g1d, g1f, _g1c(g1c, config), g1e)
     main = {"top": g1d_state.get("top"), "second": g1d_state.get("second"), "status": g1d_state["status"]}
     if not validity.signed_off:
         results = (results[0],) + tuple(_label_proposal(x) for x in results[1:])
