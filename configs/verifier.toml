@@ -227,7 +227,7 @@ OB = { frontendservice = "frontend" }
 #   3. checks "abstain" with no missing_evidence          -> on_abstain_not_applicable
 #      ("neutral" = ignored, so the remaining checks decide)
 #   4. otherwise (every remaining check passes)           -> on_all_pass,
-#      unless accept_requires_pass and no check passed (score 0) -> "not_sure"
+#      unless accept_requires_pass and no check applies (D9 (c); was "no check passed", same verdicts) -> "not_sure"
 [router]
 # Q9, provisional: "capped at 2" read as 2 retries = 3 attempts at most.
 max_retries = 2
@@ -238,8 +238,9 @@ on_fail = "reject"
 on_abstain_missing = "not_sure"
 on_abstain_not_applicable = "neutral"
 on_all_pass = "accept"
-# Provisional (Rohit, 2026-11-10): an accept needs at least one passing check, so a record where
-# every check abstains as not applicable (score 0) is not_sure, not accept.
+# Provisional (Rohit, 2026-11-10): an accept needs at least one applicable check, so a record where
+# every check abstains as not applicable is not_sure, not accept. Reworded for D9 (c) (2026-11-20)
+# from "at least one passing check"; the two give the same verdicts (tests/test_router.py).
 accept_requires_pass = true
 
 # Check 2: the root-cause service shows an anomaly onset (task 1.6). Code: check2.py.

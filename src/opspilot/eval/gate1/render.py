@@ -41,11 +41,13 @@ def file_hashes(files) -> dict[str, str]:
 
 
 def provenance(inputs: SweepInputs, config: EvalConfig, validity: Validity, extra_files=(), commit: str | None = None,
-               config_path=None, store_cases_schema_versions=None) -> dict:
+               config_path=None, store_cases_schema_versions=None, flagged=None) -> dict:
     files = list(inputs.input_files) + list(extra_files)
     if config_path is not None:
         files.append(("config/eval.toml", config_path))
     return {
+        "flagged_runs": None if flagged is None else {"path": flagged.path, "sha256": flagged.sha256,
+                                                      "sets": {k: len(v) for k, v in sorted(flagged.sets.items())}},
         "tool": "python -m opspilot.eval.gate1_report", "report_schema": REPORT_SCHEMA,
         "git_commit": git_commit() if commit is None else commit,
         "config": config.data, "store_schema_version": config.store_schema_version(),
@@ -78,7 +80,8 @@ def jsonable(obj):
 
 
 def report_dict(prov: dict, validity: Validity, metrics: SweepMetrics, rules: RulesReport, pilot: AgreementSet | None,
-                remeasure: AgreementSet | None, reserved: ReservedInfo, inputs: SweepInputs, generated_at: str) -> dict:
+                remeasure: AgreementSet | None, reserved: ReservedInfo, inputs: SweepInputs, generated_at: str,
+                sensitivity=None) -> dict:
     return jsonable({
         "generated_at": generated_at,
         "valid_for_decisions": validity.valid_for_decisions,
@@ -89,6 +92,9 @@ def report_dict(prov: dict, validity: Validity, metrics: SweepMetrics, rules: Ru
         "reserved": {"available": reserved.available, "reason": reserved.reason, "n_ids": len(reserved.ids),
                      "in_sweep": sorted(reserved.ids & set(inputs.cases))},
         "rules": rules.results, "lead_question": rules.lead, "main_study_models": rules.main_study_models,
+        "sensitivity": None if sensitivity is None else {
+            "main_analysis_decides": True, "any_difference": sensitivity.any_difference,
+            "file": sensitivity.file, "sets": sensitivity.sets},
     })
 
 
@@ -129,12 +135,14 @@ def _tag(tainted: bool) -> str:
 
 def render_markdown(prov: dict, validity: Validity, metrics: SweepMetrics, rules: RulesReport,
                     pilot: AgreementSet | None, remeasure: AgreementSet | None, reserved: ReservedInfo,
-                    inputs: SweepInputs) -> str:
+                    inputs: SweepInputs, sensitivity=None) -> str:
     L: list[str] = ["# Gate 1 report", ""]
     if not validity.valid_for_decisions:
         L += ["> **NOT VALID FOR DECISIONS.** Failed checks: " + "; ".join(f"{x.title} ({x.id})" for x in validity.failed)
               + ". Everything that could still be computed is shown below, each part marked where a failed check "
                 "touches it.", ""]
+    if sensitivity is not None and sensitivity.any_difference:
+        L += _sensitivity_banner(sensitivity)
     sign = next((x.detail for x in validity.checks if x.id == "sign_off"), "")
     L += [f"Generated from `{prov['report_schema']}` inputs at commit `{prov['git_commit']}`. {sign}",
           "This report states what the rules give. It takes no decision (the team does, at the Gate 1 meeting).",
@@ -229,18 +237,20 @@ def render_markdown(prov: dict, validity: Validity, metrics: SweepMetrics, rules
             L += ["Notes:"] + [f"- {x}" for x in r.notes] + [""]
     L += ["## 4. Lead research question", "",
           f"The rules give: **{rules.lead.value}**{' (PROVISIONAL)' if rules.lead.provisional else ''}. {rules.lead.reason}", ""]
-    L += ["## 5. Reserved cases (decision D4)", "",
+    L += ["## 5. Reserved cases (decisions D6 and D12)", "",
           (f"{len(reserved.ids & set(inputs.cases))} of the {len(inputs.cases)} sweep cases are in the reserved groups; "
-           "all sweep cases are used in every measurement, as D4 says (reserved groups count normally; rule V4 bars only "
+           "all sweep cases are used in every measurement, as D6 says, extended to G1e by D12 (reserved groups count normally; rule V4 bars only "
            "inspecting and tuning on them)." if reserved.available else
            f"The reserved file is not available ({reserved.reason}); all sweep cases are used."), ""]
+    if sensitivity is not None:
+        L += _sensitivity_section(sensitivity)
     return "\n".join(L).rstrip("\n") + "\n"
 
 
 # ---------------------------------------------------------------------------------------------- decision record
 
 def render_decision_record(prov: dict, validity: Validity, metrics: SweepMetrics, rules: RulesReport,
-                           reserved: ReservedInfo) -> str:
+                           reserved: ReservedInfo, sensitivity=None) -> str:
     byrule = {r.rule: r for r in rules.results}
     L = ["# Gate 1 decision record (DRAFT)", "",
          "Generated from the Gate 1 report for Sonika to edit. Every line says what **the rules give**; the decisions "
@@ -248,6 +258,8 @@ def render_decision_record(prov: dict, validity: Validity, metrics: SweepMetrics
     if not validity.valid_for_decisions:
         L += ["> **NOT VALID FOR DECISIONS.** Failed checks: " + "; ".join(x.title for x in validity.failed) +
               ". Do not record decisions from this draft until they are fixed and the report is re-run.", ""]
+    if sensitivity is not None and sensitivity.any_difference:
+        L += _sensitivity_banner(sensitivity)
     L += [f"- Date of the Gate 1 meeting: [PENDING]", "- Attendees: [PENDING] (Adhi, Pavani, Rohit, Sonika)",
           f"- Report commit: `{prov['git_commit']}`; sign-off state: {next((x.detail for x in validity.checks if x.id == 'sign_off'), '')}",
           "- Billing reconciliation (logged minus billed, USD and % of billed): [PENDING] (Adhi)", ""]
@@ -274,5 +286,48 @@ def render_decision_record(prov: dict, validity: Validity, metrics: SweepMetrics
     for sect in ("coverage", "bootstrap", "chance", "gate1", "success"):
         for k, v in sorted(cfg.get(sect, {}).items()):
             L.append(f"- {sect}.{k} = {v}")
-    L += ["", "## 7. Other notes", "", "[EDIT]", ""]
+    if sensitivity is not None:
+        L += ["## 7. Sensitivity: flagged runs excluded", ""] + _sensitivity_summary(sensitivity) + [""]
+    L += ["", f"## {8 if sensitivity is not None else 7}. Other notes", "", "[EDIT]", ""]
     return "\n".join(L).rstrip("\n") + "\n"
+
+
+# ---------------------------------------------------------------------------------------------- sensitivity
+
+def _sensitivity_banner(sens) -> list[str]:
+    diffs = [f"`{s.name}`: " + ", ".join(s.differing_rules) for s in sens.sets if s.any_difference]
+    return ["> **SENSITIVITY: A RULE OUTCOME CHANGES WHEN FLAGGED RUNS ARE EXCLUDED.** " + "; ".join(diffs) +
+            ". The main analysis (all runs as recorded) is the one that decides; this is shown so the team sees that "
+            "the outcome depends on the flagged runs. Details: the sensitivity section.", ""]
+
+
+def _sensitivity_summary(sens) -> list[str]:
+    L = [f"Flag file `{sens.file.path}`, SHA-256 `{sens.file.sha256}`. **The main analysis (all runs as recorded) "
+         "decides; the sensitivity sets are not decisions.**"]
+    for s in sens.sets:
+        L.append(f"- `{s.name}` ({len(s.runs)} run(s) excluded): " + (
+            "**outcome differs for " + ", ".join(s.differing_rules) + "**" if s.any_difference else
+            "every rule outcome, the lead question and the main-study models are the same as in the main analysis"))
+    return L
+
+
+def _sensitivity_section(sens) -> list[str]:
+    L = ["## 6. Sensitivity: flagged runs excluded", "",
+         "**The main analysis (all runs as recorded, sections 2 to 5) decides. This section is a sensitivity view: it is "
+         "not a decision and does not change the main result.** An excluded run is a flagged run left out of the "
+         "measurement; it is not a missing run, so it does not affect validity (section 1 is computed on all runs).", "",
+         f"Flag file: `{sens.file.path}`, SHA-256 `{sens.file.sha256}`. Each model is measured on the cases it still has "
+         "once its flagged runs are excluded, so N differs between models.", ""]
+    if sens.any_difference:
+        L += _sensitivity_banner(sens)
+    for s in sens.sets:
+        L += [f"### Set `{s.name}`: {len(s.runs)} run(s) excluded", "",
+              "Excluded (case, model): " + ", ".join(f"{c}/{m}" for c, m in s.runs), ""]
+        L += _table(["Model", "N (main)", "N (set)", "AC@1 (main)", "AC@1 (set)"],
+                    [(m.model_key, m.n_main, m.n_set, f(m.ac1_main), f(m.ac1_set)) for m in s.models])
+        L += _table(["Rule", "Main analysis (decides)", "Set " + s.name, "Same?"],
+                    [(x.rule, f"{x.main_status}: {x.main_says}", f"{x.set_status}: {x.set_says}",
+                      "**DIFFERS**" if x.differs else "same") for x in s.comparison])
+        L += [f"Lead question: main **{s.lead_main}**; set **{s.lead_set}**" + (" (**DIFFERS**)" if s.lead_main != s.lead_set else " (same)") + ".",
+              f"Main-study models (G1d): main {s.top_second_main}; set {s.top_second_set}" + (" (**DIFFERS**)" if s.top_second_main != s.top_second_set else " (same)") + ".", ""]
+    return L

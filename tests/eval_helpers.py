@@ -51,14 +51,17 @@ def judge(run: Record, judge_key="j1", status="submitted", verdict="accept", con
 
 def verdict(run: Record, arm="opspilot", v="accept", checks=("pass", "pass", "abstain"), previous=None,
             action="final", variant=None, ver="0.1.0", sha=HASH, score=None, source=None, model_id=None,
-            schema=None):
+            schema=None, rv="1.1.0"):
     ids = ["baro_agreement"] if arm == "baro_filter" else ["check1", "check2", "check3", "check4"]
     if arm == "baro_filter":
         checks = checks[:1]
     cr = [{"check_id": cid, "status": st, "reason": "r", "evidence_ids_used": [], "missing_evidence": []}
           for cid, st in zip(ids, checks)]
     a = run.data["attempt"]
-    d = {"schema_version": "1.1.0", "case_id": run.data["case_id"], "arm": arm, "variant": variant,
+    if score is None and rv == "1.2.0":      # D9 (c): passes / applicable, 0.0 when none applies
+        napp = sum(not (c["status"] == "abstain" and not c["missing_evidence"]) for c in cr)
+        score = sum(c["status"] == "pass" for c in cr) / napp if napp else 0.0
+    d = {"schema_version": rv, "case_id": run.data["case_id"], "arm": arm, "variant": variant,
          "diagnosis": {"run_id": run.data["run_id"], "attempt": a, "model_id": model_id or run.data["model_id"],
                        "previous_run_id": previous},
          "verdict": v, "score": sum(c["status"] == "pass" for c in cr) if score is None else score,
