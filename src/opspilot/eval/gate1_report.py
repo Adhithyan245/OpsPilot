@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", default=str(EVAL_CONFIG), help="default: configs/eval.toml")
     ap.add_argument("--store", help="the evidence store (default: data/store)")
     ap.add_argument("--agent-toml", default=str(AGENT_TOML))
-    ap.add_argument("--reserved-file", help="the D4 reserved-groups file (default: splits/reserved_remeasure.json)")
+    ap.add_argument("--reserved-file", help="the D6 reserved-groups file (default: splits/reserved_remeasure.json)")
     a = ap.parse_args(argv)
     try:
         code = run_report(sweep=a.sweep, out=a.out, cases_file=a.cases, labels_file=a.labels, config_path=a.config,

@@ -310,10 +310,10 @@ def test_reserved_cases_are_included_and_the_report_says_so(env):
     rep = env.report(out)
     assert rep["reserved"] == {"available": True, "reason": None, "n_ids": 2, "in_sweep": ["c2", "c3"]}
     note = next(n for n in rule(rep, "G1e")["notes"] if n.startswith("Reserved cases"))
-    assert "2 of the 6 sweep cases are in the reserved groups" in note and "INCLUDED" in note and "D4" in note
+    assert "2 of the 6 sweep cases are in the reserved groups" in note and "INCLUDED" in note and "D6" in note and "D12" in note
     assert "2 of the 6 sweep cases are in the reserved groups" in (out / "gate1_report.md").read_text()
     # the draft decision record carries the statement too
-    assert "Reserved cases in G1e: Reserved cases (D4)" in (out / "gate1_decision_record.draft.md").read_text()
+    assert "Reserved cases in G1e: Reserved cases (D6, extended to G1e by D12)" in (out / "gate1_decision_record.draft.md").read_text()
 
 
 def test_without_the_reserved_file_the_report_says_it_cannot_tell(env):

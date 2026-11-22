@@ -266,19 +266,20 @@ def _g1e(models, config, built, validity, inputs, reserved: ReservedInfo):
     tainted = validity.tainted("judge") or validity.tainted("verdicts")
     notes = ["Which judge model is the one compared with the prototype is [TBD: team]: each judge is shown."]
     cases = set(inputs.cases)
-    # reserved cases (D4 / V4): said explicitly
+    # reserved cases (D6 / D12 / V4): said explicitly
     if reserved.available:
         in_sweep = sorted(reserved.ids & cases)
         with_records = {r.data["case_id"] for r in inputs.verdict_records}
         lacking = [c for c in in_sweep if c not in with_records]
-        notes.append(f"Reserved cases (D4): {len(in_sweep)} of the {len(cases)} sweep cases are in the reserved groups. "
-                     "They are INCLUDED in this measurement: D4 lets reserved groups count normally in measurements "
-                     "(rule V4 only bars inspecting or tuning on them)."
+        notes.append(f"Reserved cases (D6, extended to G1e by D12): {len(in_sweep)} of the {len(cases)} sweep cases are in the reserved groups. "
+                     "They are INCLUDED in this measurement: D6 lets reserved groups count normally in measurements that tune "
+                     "nothing, and D12 extends that to G1e (rule V4 only bars inspecting or tuning on them). The prototype is "
+                     "the single-pass verifier, configs/verifier_pilot.toml (max_retries = 0), as in the G1a pilot (D12)."
                      + (f" Verdict records are missing for {len(lacking)} of them ({', '.join(lacking[:5])}"
                         f"{', ...' if len(lacking) > 5 else ''}); if Rohit's V4 guard kept the verifier off them, G1e "
                         "cannot include them." if lacking else ""))
     else:
-        notes.append("Reserved cases (D4): the reserved file is not available (" + str(reserved.reason) + "), so it "
+        notes.append("Reserved cases (D6, extended to G1e by D12): the reserved file is not available (" + str(reserved.reason) + "), so it "
                      "cannot be told which sweep cases are reserved. All sweep cases are used.")
     if not built.verdict_included:
         why = next((c.detail for c in validity.checks if c.id == "verdicts_complete"), None)
