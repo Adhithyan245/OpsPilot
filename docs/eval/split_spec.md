@@ -192,7 +192,8 @@ Rules once the file exists:
 - Nobody builds or strengthens checks 4, 5 or 7 using these groups: no inspecting their diagnoses, verdicts
   or check outputs for that purpose.
 - Failure-mode coding (G1c) skips them.
-- They count normally in the G1b and G1d measurements, which tune nothing.
+- They count normally in the G1b, G1d and G1e measurements, which tune nothing (G1e added by D12: G1e only measures,
+  and the reserved cases' verdict records are produced by automated runs and never inspected by hand).
 - Rohit's pilot cases come only from non-reserved groups. The draw is made before the pilot cases are
   chosen.
 - If the draw leaves fewer cases than the minimum for the failure-mode coding sample, the team decides;

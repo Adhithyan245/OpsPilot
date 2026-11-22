@@ -237,9 +237,9 @@ def render_markdown(prov: dict, validity: Validity, metrics: SweepMetrics, rules
             L += ["Notes:"] + [f"- {x}" for x in r.notes] + [""]
     L += ["## 4. Lead research question", "",
           f"The rules give: **{rules.lead.value}**{' (PROVISIONAL)' if rules.lead.provisional else ''}. {rules.lead.reason}", ""]
-    L += ["## 5. Reserved cases (decision D4)", "",
+    L += ["## 5. Reserved cases (decisions D6 and D12)", "",
           (f"{len(reserved.ids & set(inputs.cases))} of the {len(inputs.cases)} sweep cases are in the reserved groups; "
-           "all sweep cases are used in every measurement, as D4 says (reserved groups count normally; rule V4 bars only "
+           "all sweep cases are used in every measurement, as D6 says, extended to G1e by D12 (reserved groups count normally; rule V4 bars only "
            "inspecting and tuning on them)." if reserved.available else
            f"The reserved file is not available ({reserved.reason}); all sweep cases are used."), ""]
     if sensitivity is not None:
