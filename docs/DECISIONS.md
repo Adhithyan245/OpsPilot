@@ -240,7 +240,8 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   until PR #29 moved it to `onset.py` and deleted the stand-in (docs pass, 2026-11-13; updated
   2026-11-14 after #29 merged). It is covered by this decision the same way. Other code-level rules are not listed here; they are documented per check in
   `docs/verifier/`.
-  *Added by the task 3.3 prep PR #60 (`rohit/baro-onset`), PROVISIONAL until M2 like every value here:*
+  *Added by the task 3.3 prep PR #60 (`rohit/baro-onset`). **Confirmed** on #60 by Sonika (2026-11-22), with Adhi
+  and Pavani; PROVISIONAL until M2 like every value here:*
   the **case-onset rule of the `baro_onset` BARO variant** (D9 (d) names `onset.py` as the onset source
   but not how its per-signal onsets become one case onset). Kind: `behaviour`; a code rule, not a config
   key, so no row in the `provisional-values` table; `configs/verifier.toml` and its hash are unchanged.
@@ -257,17 +258,18 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   - **Otherwise, no clean onset → `error`:** every signal cut off or missing, or quiet signals mixed with
     cut-off or missing ones (a cut-off signal is anomalous and a missing one unknown, so that mix is not
     "no anomaly"; Rohit, 2026-11-22). Also `error` with no symptom service or no `alert_ts`.
-  - **No fallback to `alert_ts`** in any of these cases.
+  - **No fallback to `alert_ts`** in any of these cases. *Why (Sonika, #60):* `alert_ts` comes from the
+    injection time, so falling back to it would leak the answer's timing into the ablation.
   - **History.** First version (PR #60, 2026-11-20): any cut-off symptom signal → `error`. **Revised
     2026-11-22, before task 3.3 ran**, to the earliest clean onset: Adhi agreed and Pavani had no
-    objection on #60; **Sonika's confirmation is pending** on #60. The revision rests on how often an
+    objection on #60; **Sonika confirmed it on #60 (2026-11-22)**. The revision rests on how often an
     onset is found, not on accuracy, and used **dev cases only, excluding reserved and G1a pilot
     cases**, no labels: Pavani's run of `scripts/onset_counts.py` (533993f) on her full store, **80 such
     cases**, found 13 with a cut-off symptom signal under the first rule, 12 of them with another clean
     symptom signal (#60, 2026-11-21).
   - **Known limitation (not a rule change):** in RE3 Train Ticket, `ts-ui-dashboard` has no latency,
     error or span signals (Pavani on #60), so the variant returns `error` there (7 of the 80 cases), as
-    check 3 abstains. No proxy signal is used (agreed on #60 by Rohit and Pavani, and Adhi).
+    check 3 abstains. No proxy signal is used (agreed on #60 by Rohit, Pavani, Adhi and Sonika).
   *Added 2026-11-20 (Rohit, implementing D9 (c); in force once the team approves the PR that adds
   it, as above):* **the score when no check applies.** D9 (c) makes `score` the passes over the
   applicable checks; it does not say what that is when no check applies (0/0). The verifier sets
