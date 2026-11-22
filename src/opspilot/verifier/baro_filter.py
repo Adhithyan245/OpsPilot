@@ -21,9 +21,10 @@ from pathlib import Path
 from .baro import BaroConfig, load_baro_config
 from .record import (
     CONFIG_PATH,
+    SCHEMA_VERSION,
     CheckResult,
+    applicable_score,
     current_versions,
-    pass_count,
     utc_now,
     validate_verdict_record,
 )
@@ -86,7 +87,7 @@ def baro_filter_record(*, case_id: str, run_id: str, attempt: int, model_id: str
                        previous_run_id: str | None, diagnosis_schema_version: str, diagnosis: dict,
                        ranking: dict, cfg: BaroConfig | None = None,
                        config_path: Path = CONFIG_PATH) -> dict:
-    """One verdict record (v1.1.0, arm baro_filter) for one diagnosis attempt. Validated before it
+    """One verdict record (v1.2.0, arm baro_filter) for one diagnosis attempt. Validated before it
     is returned; raises if it isn't valid."""
     cfg = cfg or load_baro_config(config_path)
     if ranking["case_id"] != case_id:
@@ -103,11 +104,11 @@ def baro_filter_record(*, case_id: str, run_id: str, attempt: int, model_id: str
     if versions["store_schema_version"] != ranking["versions"]["store_schema_version"]:
         raise BaroFilterError("the ranking's store schema differs from the code's; re-run BARO")
     rec = {
-        "schema_version": "1.1.0", "case_id": case_id, "arm": "baro_filter", "variant": None,
+        "schema_version": SCHEMA_VERSION, "case_id": case_id, "arm": "baro_filter", "variant": None,
         "diagnosis": {"run_id": run_id, "attempt": attempt, "model_id": model_id,
                       "previous_run_id": previous_run_id},
         "verdict": cfg.verdict_for(check.status),
-        "score": pass_count([check]),
+        "score": applicable_score([check]),
         "checks": [check.model_dump()],
         "missing_evidence": list(check.missing_evidence),
         "router": {"action": "final", "feedback": None},

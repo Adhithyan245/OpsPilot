@@ -310,10 +310,10 @@ def test_reserved_cases_are_included_and_the_report_says_so(env):
     rep = env.report(out)
     assert rep["reserved"] == {"available": True, "reason": None, "n_ids": 2, "in_sweep": ["c2", "c3"]}
     note = next(n for n in rule(rep, "G1e")["notes"] if n.startswith("Reserved cases"))
-    assert "2 of the 6 sweep cases are in the reserved groups" in note and "INCLUDED" in note and "D4" in note
+    assert "2 of the 6 sweep cases are in the reserved groups" in note and "INCLUDED" in note and "D6" in note and "D12" in note
     assert "2 of the 6 sweep cases are in the reserved groups" in (out / "gate1_report.md").read_text()
     # the draft decision record carries the statement too
-    assert "Reserved cases in G1e: Reserved cases (D4)" in (out / "gate1_decision_record.draft.md").read_text()
+    assert "Reserved cases in G1e: Reserved cases (D6, extended to G1e by D12)" in (out / "gate1_decision_record.draft.md").read_text()
 
 
 def test_without_the_reserved_file_the_report_says_it_cannot_tell(env):
@@ -568,3 +568,144 @@ def test_an_unavailable_reserved_file_also_refuses_the_pilot(env):
     folder, cases = pilot_files(env, both_agree=True)
     with pytest.raises(ReservedFileError):
         env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m2", reserved_file=env.root / "gone.json")
+
+
+# ---------------------------------------------------------------- sensitivity view: flagged runs excluded (synthetic flags)
+
+def flags_file(env, sets, name="flags.json"):
+    p = env.root / name
+    p.write_text(json.dumps({"sets": {k: [{"case_id": c, "model_key": m} for c, m in v] for k, v in sets.items()}}))
+    return p
+
+
+TWO_SETS = {"clear_flag_only": [("c2", "m2")], "all_flagged": [("c2", "m2"), ("c1", "m1")]}
+
+
+def test_without_the_option_the_report_has_no_sensitivity_section(env):
+    _, out = env.go()
+    rep = env.report(out)
+    assert rep["sensitivity"] is None and rep["provenance"]["flagged_runs"] is None
+    assert "Sensitivity" not in (out / "gate1_report.md").read_text()
+
+
+def test_sensitivity_shows_main_and_each_set_side_by_side_and_main_decides(env):
+    _, main_out = env.go()
+    flags = flags_file(env, TWO_SETS)
+    code, out = env.go(flagged_runs=flags)
+    rep = env.report(out)
+    assert code == 0 and rep["valid_for_decisions"] is True          # excluded runs are not missing runs
+    main = env.report(main_out)
+    assert rep["rules"] == main["rules"] and rep["metrics"] == main["metrics"]      # the main analysis is untouched
+    s = rep["sensitivity"]
+    assert s["main_analysis_decides"] is True and s["any_difference"] is True
+    assert [x["name"] for x in s["sets"]] == ["all_flagged", "clear_flag_only"]
+    # m2/c2 is m2's one wrong-but-confident run: without it G1b's rate is 0/5, below 10%
+    by = {x["name"]: {c["rule"]: c for c in x["comparison"]} for x in s["sets"]}
+    for name in ("clear_flag_only", "all_flagged"):
+        g1b = by[name]["G1b"]
+        assert g1b["main_status"] == "does_not_hold" and g1b["set_status"] == "holds" and g1b["differs"] is True
+        assert by[name]["G1d"]["differs"] is False                      # m2 is still the top model
+    clear = next(x for x in s["sets"] if x["name"] == "clear_flag_only")
+    assert rule({"rules": clear["rules"]["results"]}, "G1b")["inputs"]["rate_over_submitted"] == 0.0
+    m2 = next(m for m in clear["models"] if m["model_key"] == "m2")
+    assert (m2["n_main"], m2["n_set"]) == (6, 5) and m2["ac1_main"] == A(4 / 6) and m2["ac1_set"] == A(4 / 5)
+    m1 = next(m for m in next(x for x in s["sets"] if x["name"] == "all_flagged")["models"] if m["model_key"] == "m1")
+    assert (m1["n_main"], m1["n_set"]) == (6, 5)
+    assert next(m for m in clear["models"] if m["model_key"] == "m1")["n_set"] == 6      # m1 has no flagged run there
+
+
+def test_a_difference_is_prominent_in_the_report_and_the_draft_decision_record(env):
+    _, out = env.go(flagged_runs=flags_file(env, TWO_SETS))
+    md = (out / "gate1_report.md").read_text()
+    rec = (out / "gate1_decision_record.draft.md").read_text()
+    banner = "> **SENSITIVITY: A RULE OUTCOME CHANGES WHEN FLAGGED RUNS ARE EXCLUDED.**"
+    assert banner in md.split("## 1.")[0] and banner in rec.split("## 1.")[0]        # before any section
+    assert "`clear_flag_only`: G1b" in md and "**DIFFERS**" in md and "main analysis" in md and "decides" in md
+    assert "## 6. Sensitivity: flagged runs excluded" in md and "## 7. Sensitivity: flagged runs excluded" in rec
+    assert "not a decision" in md and "NOT VALID" not in md
+
+
+def test_no_banner_when_no_outcome_differs(env):
+    # m1/c5 is a refusal of the lower model: no rule outcome changes
+    _, out = env.go(flagged_runs=flags_file(env, {"clear_flag_only": [("c5", "m1")]}))
+    rep = env.report(out)
+    assert rep["sensitivity"]["any_difference"] is False
+    md = (out / "gate1_report.md").read_text()
+    rec = (out / "gate1_decision_record.draft.md").read_text()
+    assert "SENSITIVITY: A RULE OUTCOME" not in md and "SENSITIVITY: A RULE OUTCOME" not in rec
+    assert "same as in the main analysis" in rec and "## 6. Sensitivity" in md
+
+
+def test_provenance_records_the_flag_file_path_and_sha256(env):
+    flags = flags_file(env, TWO_SETS)
+    _, out = env.go(flagged_runs=flags)
+    prov = env.report(out)["provenance"]
+    want = hashlib.sha256(flags.read_bytes()).hexdigest()
+    assert prov["flagged_runs"]["sha256"] == want and prov["flagged_runs"]["sets"] == {"all_flagged": 2, "clear_flag_only": 1}
+    assert prov["flagged_runs"]["path"].endswith("flags.json") and prov["input_files"]["flagged_runs"] == want
+    assert want in (out / "gate1_report.md").read_text()
+    other = flags_file(env, {"clear_flag_only": [("c2", "m2")]}, name="other.json")
+    _, out2 = env.go(flagged_runs=other)
+    assert env.report(out2)["provenance"]["flagged_runs"]["sha256"] != want
+
+
+def test_excluding_a_run_is_not_the_same_as_a_missing_run(env):
+    (env.sw.sweep / "m2" / "c2.json").unlink()                        # a genuinely missing run
+    for j in (env.sw.sweep / "judge").rglob("*-c2-m2-*.json"):        # and its judge record
+        j.unlink()
+    code, out = env.go(flagged_runs=flags_file(env, {"clear_flag_only": [("c3", "m2")]}))
+    assert code == 1 and env.report(out)["valid_for_decisions"] is False
+    # ... and the same sweep with the run present and flagged stays valid (previous test); the failure is the missing run
+    assert "Sweep complete" in (out / "gate1_report.md").read_text()
+
+
+def test_g1a_sensitivity_drops_flagged_pilot_runs_of_the_pilot_model(env):
+    folder, cases = pilot_files(env, both_agree=False)               # the arms differ on c5 and c6: 4 of 6 agree
+    code, out = env.go(pilot_verdicts=folder, pilot_cases=cases, pilot_model="m2",
+                       flagged_runs=flags_file(env, {"all_flagged": [("c5", "m2"), ("c6", "m2")]}))
+    rep = env.report(out)
+    assert rule(rep, "G1a")["status"] == "does_not_hold" and code == 0
+    g1a = next(c for c in rep["sensitivity"]["sets"][0]["comparison"] if c["rule"] == "G1a")
+    assert g1a["set_status"] == "holds" and g1a["differs"] is True       # 4 of 4 agree once the two are excluded
+    assert rep["sensitivity"]["sets"][0]["lead_main"] != rep["sensitivity"]["sets"][0]["lead_set"]
+
+
+@pytest.mark.parametrize("body, msg", [
+    ({"sets": {"s": [{"case_id": "zzz", "model_key": "m1"}]}}, "not a case of this sweep"),
+    ({"sets": {"s": [{"case_id": "c1", "model_key": "zzz"}]}}, "not a model of this sweep"),
+    ({"sets": {"s": [{"case_id": "c1", "model_key": "m1"}, {"case_id": "c1", "model_key": "m1"}]}}, "listed twice"),
+    ({"sets": {"s": [{"case_id": "c1"}]}}, "exactly"),
+    ({"sets": {}}, "non-empty"),
+    ({"runs": []}, "exactly one key 'sets'"),
+    ({"sets": {"clear_flag_only": [{"case_id": "c1", "model_key": "m1"}], "all_flagged": [{"case_id": "c2", "model_key": "m1"}]}},
+     "must be a subset"),
+    ({"sets": {"s": [{"case_id": c, "model_key": "m1"} for c in CASES]}}, "nothing is left"),
+])
+def test_a_bad_flag_file_is_refused_and_nothing_is_written(env, body, msg):
+    p = env.root / "bad.json"
+    p.write_text(json.dumps(body))
+    out = env.root / "bad_out"
+    with pytest.raises(RecordError, match=msg):
+        env.go(out=out, flagged_runs=p)
+    assert not out.exists()
+
+
+def test_a_sealed_flag_file_and_a_missing_one_are_refused(env):
+    (env.root / "splits").mkdir(exist_ok=True)
+    p = env.root / "splits" / "test_flags.json"
+    p.write_text(json.dumps({"sets": {"s": [{"case_id": "c1", "model_key": "m1"}]}}))
+    with pytest.raises(SealedAccessError):
+        env.go(flagged_runs=p)
+    with pytest.raises(RecordError, match="not found"):
+        env.go(flagged_runs=env.root / "nope.json")
+
+
+def test_the_cli_takes_flagged_runs(env, capsys):
+    flags = flags_file(env, TWO_SETS)
+    argv = ["--sweep", str(env.sw.sweep), "--out", str(env.root / "cli_out"), "--cases", str(env.sw.cases_csv),
+            "--labels", str(env.sw.labels_csv), "--config", str(env.config), "--store", str(env.store),
+            "--agent-toml", str(env.agent_toml), "--reserved-file", str(env.root / "none.json"), "--flagged-runs", str(flags)]
+    assert main(argv) == 0
+    assert json.loads((env.root / "cli_out" / "gate1_report.json").read_text())["sensitivity"]["any_difference"] is True
+    argv[-1] = str(env.root / "missing.json")
+    assert main(argv) == 2 and "REFUSED" in capsys.readouterr().err

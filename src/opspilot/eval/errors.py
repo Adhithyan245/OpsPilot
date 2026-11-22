@@ -54,7 +54,7 @@ class VerifierConfigError(HarnessError):
 
 
 class ReservedFileError(HarnessError):
-    """The reserved re-measurement file is missing or does not match its recorded hash (decision D4).
+    """The reserved re-measurement file is missing or does not match its recorded hash (decision D6).
     The harness fails closed: it never carries on without the list."""
 
 

@@ -5,6 +5,30 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D12: D6 extends to G1e: reserved groups count normally; G1e's prototype is the single-pass verifier
+
+- **Date:** 2026-11-20 (decided before the sweep verdicts are run)
+- **Proposed by:** Sonika (Rohit raised the question). **Status:** for the team to confirm on the PR; Adhi and Pavani
+  are asked to review because it is a decision.
+- **Decision:**
+  1. **D6 extends to G1e.** D6 let reserved groups count normally in G1b and G1d. They now also count normally in
+     G1e (the judge-versus-prototype head-to-head, on all sweep cases). **Why:** G1e measures and tunes nothing,
+     and the reserved cases' verdict records are produced by automated runs and are never inspected by hand, so
+     the rule that bars inspecting or tuning on reserved groups (D6, split_spec.md section 8) is not touched.
+     Everything else in D6 stands: nobody builds or strengthens checks 4, 5 or 7 on these groups, and failure-mode
+     coding skips them.
+  2. **G1e's prototype is the single-pass verifier:** `configs/verifier_pilot.toml` (`max_retries = 0`), the same
+     config as the G1a pilot. Config hash (`opspilot.verifier.record.config_hash`):
+     `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55`. Every router action is therefore final.
+     The main study's OpsPilot arm is a different arm: it includes retries (capped at 2, task 2.3). The G1e
+     head-to-head says which it measured and is not a result about the retry loop.
+- **Where:** `docs/eval/split_spec.md` section 8; `docs/eval/gate1_rules.md` (G1e row and rule notes); the Gate 1
+  report's G1e note and section 5 (`src/opspilot/eval/gate1/rules.py`, `render.py`).
+- **Numbering:** D11 is taken by open PR #55 (Adhi). No other open PR or remote branch uses a number above D11,
+  so D12 is the next one free.
+
+---
+
 ## D10: Branch protection on dev: every change by PR with one approval (replaces D4)
 
 - **Date:** 2026-11-17
@@ -230,6 +254,14 @@ Newest first. Each entry says who decided, what, why, and what happens next.
     shows an onset.
   - Anything else without an onset (no symptom service, a signal without baseline or points) → `error`.
   - **No fallback to `alert_ts`** in any of these cases.
+  *Added 2026-11-20 (Rohit, implementing D9 (c); in force once the team approves the PR that adds
+  it, as above):* **the score when no check applies.** D9 (c) makes `score` the passes over the
+  applicable checks; it does not say what that is when no check applies (0/0). The verifier sets
+  it to **0.0** (`applicable_score()` in `opspilot.verifier.record`, verdict record 1.2.0, rule 7).
+  Such a record is all not-applicable abstains, so while `accept_requires_pass = true` the router
+  never accepts it (rule 4a gives `not_sure`), and 0.0 ranks it last in its tier. Kind:
+  `behaviour`, PROVISIONAL until M2 like every value here. It is a code rule, not a config key,
+  so it has no row in the `provisional-values` table and does not change the config hash.
 - **Open behaviour choices, not decided by this entry** (each needs a team decision before it can
   become a value):
   - whether a K series with no data before the fault (so no K baseline; 185 series across the 360
@@ -288,7 +320,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | router | on_abstain_missing | `"not_sure"` | behaviour | dev | An abstain that names missing evidence makes the verdict not_sure (rule 2) |
 | verifier.toml | router | on_abstain_not_applicable | `"neutral"` | behaviour | dev | An abstain with no missing evidence is ignored; the other checks decide (rule 3) |
 | verifier.toml | router | on_all_pass | `"accept"` | behaviour | dev | Every remaining check passes: accept (rule 4) |
-| verifier.toml | router | accept_requires_pass | `true` | behaviour | dev | Accept needs at least one passing check; all not-applicable abstains (score 0) give not_sure |
+| verifier.toml | router | accept_requires_pass | `true` | behaviour | dev | Accept needs at least one applicable check (rule 4a, reworded by D9 (c); same verdicts as "at least one passing check"); all not-applicable abstains give not_sure |
 | verifier_pilot.toml | router | max_retries | `0` | number | 30 | Pilot (task 1.7) only: no retries, so a rejected attempt 1 is final and R3 holds (Sonika's answer: https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702) |
 | verifier.toml | baro | source_table | `"simple_metrics"` | behaviour | dev | Single-source BARO reads the store's simple_metrics (K) table (Q7b) |
 | verifier.toml | baro | package | `"RCAEval"` | behaviour | dev | BARO comes from the RCAEval package on PyPI (Q7c) |
