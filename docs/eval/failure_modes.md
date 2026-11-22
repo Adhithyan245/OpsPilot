@@ -272,15 +272,18 @@ is `final_mode` if set, else `primary_mode`.
   writing nothing, once the second sheet file exists or any row has `primary_mode_2` or `coder_2` set. They stay in the G1c counts of §5 like any
   other coded row.
 - **Follow-ups after calibration (added 2026-11-21/22).** These five were added **during Sonika's primary coding
-  (2026-11-21/22), after calibration**, and agreed with Pavani **before her second coding**. They change wording
-  only; `CODEBOOK_VERSION` stays 1.
+  (2026-11-21/22), after calibration**. Follow-ups 1 and 4 were agreed with Pavani in the team chat on 2026-11-22, during Sonika's primary
+  coding; follow-ups 2, 3 and 5 were agreed with Pavani on the #67 review on 2026-11-22, before her second coding.
+  They change wording only; `CODEBOOK_VERSION` stays 1.
   1. **Rule 7 extended** (§2): a claim of a rise citing only a baseline row (`B/...`) or only a call edge (`E/...`) is
      M1; when every claim about the blamed service is unsupported this way, M1 is primary, with the data-based mode in
      `alt_mode` (service affected) or as a secondary (not affected).
   2. **Rule 4 wording** (§2): the blamed onset is the earliest onset across the symptom signals (istio latency and error
      metrics), as check 3 computes it, not only the claimed signal.
   3. **Rule 6 wording** (§2): the claimed fault type describes an effect of the true one, and the true type's own
-     signal was available but not checked.
+     signal was available but not checked. Rule 10 already limits M5 to strict-only runs, so the broadened rule 6
+     explains a code rather than changing which runs are M5 (example: 97122c, where latency rose first and larger
+     than the socket signal, so the old wording didn't fit, but the run is M5 either way).
   4. **Cross-tab note (Pavani).** Check 1 only reads cited-but-unseen IDs, so the baseline- or edge-only M1 rows (follow-up
      1) will show as check 1 **passes** in the mode × check cross-tab (§5). That is expected, not a coding issue.
   5. **Disclosure.** Both coders used AI assistance under the same written rules. Each code is the coder's own final
