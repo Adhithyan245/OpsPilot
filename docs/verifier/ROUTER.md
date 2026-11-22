@@ -48,7 +48,13 @@ The last attempt (3) is always `final`. Attempt numbers outside 1..3 raise.
 
 The feedback sent with a retry is deterministic: a first line with the verdict, then one line per
 failed check (`- check1 failed: <reason>`) and per check that couldn't run for missing evidence
-(`- check3 could not run; missing evidence: <items>`). It goes to Adhi's
+(`- check3 could not run; missing evidence: <items>`). **Negative findings get their own line**
+(Sonika's PR #41 NB3, 2026-11-20): an abstain's `missing_evidence` item that holds the marker
+`(negative finding)` (checks 2, 3 and 7: the data is present and shows no onset) is not missing
+data, so it is listed as `- check3 checked, no supporting evidence found: <items>`, after that
+check's `could not run` line (which only appears if real gaps remain). Item order is kept within
+each line. Text only: verdicts and router actions don't change (tested). A fail's
+`missing_evidence` is still not printed. It goes to Adhi's
 `run_agent(feedback=..., previous_diagnosis=..., attempt=...)` (`src/opspilot/agent/loop.py`),
 which already supports it.
 
