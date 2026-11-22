@@ -2,6 +2,7 @@
 
     python -m opspilot.verifier baro --case re2-tt-004 --run path/to/agent_run.json
     python -m opspilot.verifier baro --case re2-tt-004 --diagnosis d.json --run-id ID --model-id M
+    python -m opspilot.verifier baro --case re2-tt-004 --variant baro_onset     (task 3.3, ranking only)
 
 One case per call, by design: multi-case BARO or verifier runs wait for the D4 sign-off and
 Sonika's `load_reserved_case_ids()` on dev (rule V4). Dev cases only. Free: no API calls.
@@ -10,6 +11,7 @@ Writes, under data/baro/<config_sha256[:12]>/ (git-ignored):
   <case_id>.json                                   format-neutral ranking (plan §6)
   <case_id>.ranker_output.json                     Sonika's ranker_output v1.0.0
   <case_id>.verdict.<run_id>.a<attempt>.json       baro_filter verdict record (if a diagnosis is given)
+  <case_id>.baro_onset.json, <case_id>.baro_onset.ranker_output.json   with --variant baro_onset
 """
 from __future__ import annotations
 
@@ -40,12 +42,18 @@ def cmd_baro(a: argparse.Namespace) -> int:
         sys.exit("--diagnosis needs --run-id and --model-id (and they need --diagnosis)")
     if a.run and a.diagnosis:
         sys.exit("give --run or --diagnosis, not both")
+    if a.variant and (a.run or a.diagnosis):
+        sys.exit("--variant writes the ranking and ranker output only; the baro_filter arm uses the main ranking")
     cfg = load_baro_config(eval_config_path=Path(a.eval_config))
-    ranking = run_baro(a.case, cfg=cfg)
+    ranking = run_baro(a.case, cfg=cfg, variant=a.variant)
     d = out_dir(cfg, Path(a.out_root))
-    p_rank = save_json(ranking, d / f"{a.case}.json")
-    p_out = save_json(to_ranker_output(ranking), d / f"{a.case}.ranker_output.json")
+    stem = a.case if a.variant is None else f"{a.case}.{a.variant}"
+    p_rank = save_json(ranking, d / f"{stem}.json")
+    p_out = save_json(to_ranker_output(ranking), d / f"{stem}.ranker_output.json")
     print(f"ranking: {p_rank}\nranker output: {p_out}")
+    if a.variant is not None:
+        o = ranking["onset"]
+        print(f"onset ({o['status']}): {o['reason']}")
     top = next((s for s in ranking["service_ranking"]
                 if s["service"] in ranking["valid_services"] and s["score"] is not None), None)
     print(f"status {ranking['status']}" + (f"; top-1 valid service {top['service']} "
@@ -85,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--attempt", type=int, default=1)
     b.add_argument("--previous-run-id")
     b.add_argument("--out-root", default=str(DEFAULT_OUT_ROOT))
+    b.add_argument("--variant", choices=["baro_onset"], default=None,
+                   help="task 3.3: split at the shared detector's symptom onset instead of alert_ts (D9 (d))")
     b.add_argument("--eval-config", default=str(EVAL_CONFIG_PATH),
                    help="Sonika's configs/eval.toml, compared with [baro.valid_services] (D-7); "
                         "default: the committed configs/eval.toml")

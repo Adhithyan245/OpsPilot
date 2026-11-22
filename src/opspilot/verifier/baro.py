@@ -35,11 +35,16 @@ from .record import CONFIG_PATH, PROJECT_ROOT, config_hash, utc_now
 
 # Version of this wrapper (the code that prepares BARO's input and writes the ranking and the
 # ranker output). Not RCAEval's version, which is in the config. Bump on any behaviour change.
-RANKER_VERSION = "0.5.0"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort;
+RANKER_VERSION = "0.6.1"   # 0.2.0: pinned D-7 valid services; 0.3.0: scores rounded before the sort;
                            # 0.4.0: ranker output run_id = {ranker}-{variant or "main"}-{case_id}-{hash12}
                            # 0.5.0: valid services = the store's valid_services view (v1.3.0) minus the
                            #        D-7 exclude (was cases.services minus it); paired with #28 and #34.
                            #        service_ranking's not_a_service = not a valid service (view or exclude)
+                           # 0.6.0: the baro_onset variant (task 3.3, D9 (d)): onset from onset.py via
+                           #        baro_onset.py instead of alert_ts. The main arm's output is unchanged
+                           #        apart from this version string.
+                           # 0.6.1: baro_onset case onset = earliest CLEAN symptom onset (a cut-off signal is
+                           #        skipped, not an error); revised on PR #60 before 3.3 ran. Main arm unchanged.
 RANKING_FORMAT_VERSION = "0.1.0"   # the format-neutral ranking file (plan §6)
 RANKER_OUTPUT_SCHEMA_VERSION = "1.0.0"   # Sonika's schemas/ranker_output.v1.json (on dev, PR #14)
 DEFAULT_OUT_ROOT = PROJECT_ROOT / "data" / "baro"
@@ -422,13 +427,23 @@ def _iso(unix: int | None) -> str | None:
     return None if unix is None else pd.Timestamp(unix, unit="s", tz="UTC").isoformat()
 
 
-def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None) -> dict:
-    """The complete format-neutral ranking for ONE dev case (plan §6)."""
+def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None, *,
+             variant: str | None = None, onset_cfg=None) -> dict:
+    """The complete format-neutral ranking for ONE dev case (plan §6).
+
+    variant None: the main arm, split at cases.alert_ts (unchanged). variant "baro_onset" (task 3.3,
+    D9 (d)): split at the case onset from baro_onset.load_case_onset (check 3's symptom onset through
+    onset.py; the earliest clean onset, cut-off signals skipped), the window centred on it; no onset
+    on full data -> status no_anomaly; no clean onset otherwise -> abstain; never alert_ts. onset_cfg: a Check3Config (tests); default [check3] of configs/verifier.toml."""
     from opspilot.agent.guards import assert_dev_cases
     from opspilot.ingest import config as ingest_config
 
+    from . import baro_onset
+
     if not isinstance(case_id, str):
         raise TypeError("run_baro takes one case_id; multi-case runs wait for D4 (rule V4)")
+    if variant not in (None, baro_onset.VARIANT):
+        raise ValueError(f"variant must be None (main) or {baro_onset.VARIANT!r}, got {variant!r}")
     assert_dev_cases([case_id])
     cfg = cfg or load_baro_config()
     if baro_fn is None:
@@ -455,19 +470,33 @@ def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None
             "system": case["system"], "implementation": cfg.implementation_block,
             "valid_services": valid,
         }
+        if variant is not None:
+            base["variant"] = variant
         inject_unix = int(case["alert_ts"].timestamp()) if case["alert_ts"] is not None else None
+        onset = baro_onset.load_case_onset(con, case_id, onset_cfg) if variant is not None else None
+        # The time BARO splits at (and centres the window on): alert_ts (main) or the case onset (variant).
+        split_unix = inject_unix if variant is None else onset["onset_unix"]
         wide = load_simple_metrics_wide(con, case_id) if inject_unix is not None else None
         if inject_unix is None:
             res = {"input": {}, "column_ranking": [], "ties": [], "status": "abstain",
                    "reason": "cases.alert_ts is null", "missing": "alert_ts"}
+        elif variant is not None and onset["status"] != "ok":
+            res = {"input": {}, "column_ranking": [], "ties": [],
+                   "status": "no_anomaly" if onset["status"] == "no_onset" else "abstain",
+                   "reason": onset["reason"], "missing": list(onset["missing_evidence"])}
         elif len(wide.columns) <= 1:
             res = {"input": {"n_columns_in": 0}, "column_ranking": [], "ties": [], "status": "abstain",
                    "reason": "no simple_metrics rows for the case", "missing": "none"}
         else:
             baro_dataset = f"{case['dataset']}-{case['system']}".lower()
-            res = rank_frame(wide, inject_unix, baro_dataset, cfg, baro_fn=baro_fn)
-        res["input"] = {"table": cfg.source_table, "inject_ts": _iso(inject_unix), "inject_unix": inject_unix,
-                        **res["input"]}
+            res = rank_frame(wide, split_unix, baro_dataset, cfg, baro_fn=baro_fn)
+            if variant is not None and res["missing"] == "before/after":
+                res["missing"] = "before/after onset"
+                res["reason"] = res["reason"].replace("the inject time", "the detected onset")
+        head = {"table": cfg.source_table, "inject_ts": _iso(inject_unix), "inject_unix": inject_unix}
+        if variant is not None:
+            head |= {"onset_ts": _iso(split_unix), "onset_unix": split_unix}
+        res["input"] = {**head, **res["input"]}
         for k in ("window_start_unix", "window_end_unix"):
             if k in res["input"]:
                 res["input"][k.replace("_unix", "_ts")] = _iso(res["input"][k])
@@ -483,7 +512,7 @@ def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None
     finally:
         if own:
             con.close()
-    return {
+    out = {
         **base, "input": res["input"], "column_ranking": res["column_ranking"], "service_ranking": services,
         "ties": res["ties"], "status": res["status"], "reason": res["reason"],
         "missing_evidence": _missing(case_id, res["missing"], cfg),
@@ -491,13 +520,19 @@ def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None
                      "store_schema_version": case["store_schema_version"]},
         "produced_at": utc_now(),
     }
+    if variant is not None:
+        out["onset"] = onset   # the variant only: how the case onset was found (or why not)
+    return out
 
 
-def _missing(case_id: str, kind: str | None, cfg: BaroConfig) -> list[str]:
+def _missing(case_id: str, kind: str | list | None, cfg: BaroConfig) -> list[str]:
     if kind is None:
         return []
+    if isinstance(kind, list):   # the baro_onset variant's own missing evidence (onset not usable)
+        return list(dict.fromkeys(kind))
     return {"none": [f"{cfg.source_table} (K) for {case_id}"],
             "before/after": [f"{cfg.source_table} (K) before/after alert_ts for {case_id}"],
+            "before/after onset": [f"{cfg.source_table} (K) before/after the detected onset for {case_id}"],
             "alert_ts": [f"cases.alert_ts for {case_id}"]}[kind]
 
 
@@ -559,8 +594,13 @@ def to_ranker_output(ranking: dict) -> dict:
                      "store_schema_version": ranking["versions"]["store_schema_version"]},
         "produced_at": ranking["produced_at"],
     }
+    if ranking.get("variant") is not None:   # baro_onset (task 3.3): the onset it split at, if any
+        rec["variant"] = ranking["variant"]
+        rec["onset_ts"] = ranking["onset"]["onset_ts"] if ranking["status"] == "ok" else None
     rec["run_id"] = ranker_run_id(rec["ranker"], rec["variant"], rec["case_id"], rec["versions"]["config_sha256"])
-    if ranking["status"] != "ok":
+    if ranking["status"] == "no_anomaly":    # the variant only: the detector found no symptom onset
+        rec.update(status="no_anomaly", ranked=[])
+    elif ranking["status"] != "ok":
         rec.update(status="error", ranked=[], error_reason=ranking["reason"])
     elif not scored:
         rec.update(status="error", ranked=[], error_reason="BARO scored no valid service of the case")
