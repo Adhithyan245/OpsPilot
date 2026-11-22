@@ -126,11 +126,16 @@ The tool-call log for that run is `data/store/tool_calls/<run_id>.jsonl`.
 **The roster is frozen** (2026-11-15, `configs/agent.toml [roster] frozen_keys`): three local
 Ollama models, $0.
 
-| Key | Ollama tag | `num_ctx` |
-|---|---|---|
-| `gpt-oss-20b` | `gpt-oss:20b` | 131072 (65536 filled up in the roster test on #42) |
-| `qwen3-14b` | `qwen3:14b` | 32768 (peaked at 13,462 of 16,384 on #42) |
-| `qwen3-8b` | `qwen3:8b` | 40960, the model's own context length (Ollama cut its prompt at 16,384 on #42) |
+| Key | Ollama tag | `num_ctx` | Guard rate (chars/token) | Reply cap (`max_tokens`) |
+|---|---|---|---|---|
+| `gpt-oss-20b` | `gpt-oss:20b` | 131072 (65536 filled up in the roster test on #42) | 1.8 | 5000 |
+| `qwen3-14b` | `qwen3:14b` | 32768 (peaked at 13,462 of 16,384 on #42) | 1.2 | 4500 |
+| `qwen3-8b` | `qwen3:8b` | 40960, the model's own context length (Ollama cut its prompt at 16,384 on #42) | 1.2 | 6500 |
+
+Guard rates are from Rohit's #52 batch on the compact query_metrics text (agent 0.7.1, #53). Reply caps are from
+his reply sizes on sweep a09b6f, non-reserved runs only (agent 0.8.0, #65): each is just above the model's largest
+normal reply, so no normal reply is cut and only runaway replies end early, as `max_tokens`. Agent and judge both
+send `min([agent] or [judge] max_tokens, the model's max_tokens)` as `num_predict`.
 
 Decoding (rule 7.6, agent 0.5.0): every run gets its own seed, derived from `[ollama] seed` and the
 run's identity (role, case, repeat, attempt; a judge run is keyed by the run it judges), so each run
@@ -145,10 +150,13 @@ changes the default for models without their own `num_ctx` (such as `ollama-loca
 
 Ollama's chat API doesn't report when it cuts a prompt to fit `num_ctx`, so the agent stops the run
 *before* that can happen (agent 0.6.1; #49, #47). Before each request it estimates the prompt as the
-last measured prompt + the last reply + the new characters at a dense 1.8 characters per token
-(`[ollama] guard_chars_per_token`), so the estimate errs high. It stops if that, plus room for the
-reply (the largest reply so far in the run, at least `[ollama] guard_reply_reserve_min` = 2048), reaches
-`num_ctx`. It also stops when prompt plus output reached `num_ctx`. Either way the run ends as
+last measured prompt + the last reply + the new characters at the model's guard rate (the table above;
+`[ollama] guard_chars_per_token` = 1.8 for models without their own), so the estimate errs high. It stops
+if that, plus room for the reply, reaches `num_ctx`. The room for the reply is the model's reply cap
+(agent 0.8.0, #65): a reply can never be longer than `num_predict`, so it can never overflow the window
+(on a09b6f a 16k runaway reply on a 16.9k prompt was context-shifted on qwen3-14b, `re2-tt-046`). A
+model without its own cap reserves the largest reply so far in the run, at least
+`[ollama] guard_reply_reserve_min` = 2048. It also stops when prompt plus output reached `num_ctx`. Either way the run ends as
 `api_error` with `ContextLimitError`: a setup problem to look at, not a model mistake. Erring high
 means some runs may stop a little early; it never lets the model work on a cut prompt. The 0.4.x rule
 ("a prompt smaller than the last one is a cut") is gone: the gpt-oss template hides earlier thinking

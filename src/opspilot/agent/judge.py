@@ -57,7 +57,8 @@ def run_judge(diagnosis: dict, *, backend: Any, spec: ModelSpec, run_id: str | N
     tools = CaseTools(backend, case_id)
     alert = tools.alert()
     assert_store_version(alert)
-    session = session_factory(spec, prompts.JUDGE_SYSTEM, TOOL_SPECS + [_submit_spec()], caps.max_tokens)
+    session = session_factory(spec, prompts.JUDGE_SYSTEM, TOOL_SPECS + [_submit_spec()],
+                              config.reply_cap(spec, caps.max_tokens))
     apply_run_seed(session, spec, "judge", case_id, (diagnosis.get("produced_by") or {}).get("run_id"))
     res = tool_loop(
         session=session, tools=tools, submit_name="submit_verdict", validate=validate_verdict,
