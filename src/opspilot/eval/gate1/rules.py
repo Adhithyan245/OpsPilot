@@ -241,22 +241,24 @@ def _g1f(models, config, validity):
     budget, planned = thr["budget_usd"]["value"], thr["planned_case_runs"]["value"]
     ins = {"measured_cost_per_case_g1d": {m.model_key: m.cost.cost_per_case.point for m in models}}
     tainted = validity.tainted("cost")
+    g1f_notes = (("With the $0 budget (D8) and $0 cost per case, the projection can never exceed the budget, so G1f's only "
+                "open input is the planned runs (Adhi's call).",) if budget == 0 else ())
     missing = [v["note"] for v in thr.values() if v["note"]]
     if missing:
         missing.append("the planned case runs and repeats (the run plan, Adhi); the reduced number of repeats is "
                        "also [TBD: team]. The budget is $0 (D8)")
         return RuleResult("G1f", "Projected cost against the budget", NOT_YET, "nothing yet (not computable)", ins, thr, tuple(missing),
-                          (), tainted)
+                          g1f_notes, tainted)
     if any(v is None for v in ins["measured_cost_per_case_g1d"].values()):
         return RuleResult("G1f", "Projected cost against the budget", NOT_YET, "nothing yet (not computable)", ins, thr,
-                          ("the measured cost per case (G1d definition) for every model",), (), tainted)
+                          ("the measured cost per case (G1d definition) for every model",), g1f_notes, tainted)
     proj = {k: v * planned for k, v in ins["measured_cost_per_case_g1d"].items()}
     ins["projection_usd"] = proj
     over = {k: v > budget for k, v in proj.items()}
     holds = any(over.values())
     return RuleResult("G1f", "Projected cost against the budget", HOLDS if holds else NOT_HOLD,
                       "drop to two models and reduce repeats" if holds else
-                      "the rule changes nothing: the projection does not exceed the budget", ins, thr, (), (), tainted)
+                      "the rule changes nothing: the projection does not exceed the budget", ins, thr, (), g1f_notes, tainted)
 
 
 def _g1c(summary: G1cSummary | None, config: EvalConfig) -> RuleResult:
@@ -319,9 +321,8 @@ def _g1e(models, config, built, validity, inputs, reserved: ReservedInfo):
                      "They are INCLUDED in this measurement: D6 lets reserved groups count normally in measurements that tune "
                      "nothing, and D12 extends that to G1e (rule V4 only bars inspecting or tuning on them). The prototype is "
                      "the single-pass verifier, configs/verifier_pilot.toml (max_retries = 0), as in the G1a pilot (D12)."
-                     + (f" Verdict records are missing for {len(lacking)} of them ({', '.join(lacking[:5])}"
-                        f"{', ...' if len(lacking) > 5 else ''}); if Rohit's V4 guard kept the verifier off them, G1e "
-                        "cannot include them." if lacking else ""))
+                     + (f" Verdict records are missing for {len(lacking)} of them; if Rohit's V4 guard kept the verifier off "
+                        "them, G1e cannot include them." if lacking else ""))
     else:
         notes.append("Reserved cases (D6, extended to G1e by D12): the reserved file is not available (" + str(reserved.reason) + "), so it "
                      "cannot be told which sweep cases are reserved. All sweep cases are used.")

@@ -21,8 +21,12 @@ def env(tmp_path):
     return Env(tmp_path)
 
 
-def summary_file(tmp_path, rs=None, name="g1c_summary.json", mutate=None):
+def summary_file(tmp_path, rs=None, name="g1c_summary.json", mutate=None, complete=True):
+    """complete=True marks the second coding complete (the synthetic rows have 5 of 14 second-coded, which the rule
+    calls incomplete); complete=None keeps what the data gives."""
     s = run(tmp_path, rs)
+    if complete is not None:
+        s["second_coder_agreement"]["complete"] = complete
     if mutate:
         mutate(s)
     p = tmp_path / name
@@ -116,7 +120,7 @@ def test_g1c_is_not_valid_when_the_threshold_is_unset(env, tmp_path):
     p, _ = summary_file(tmp_path)
     _, out = env.go(g1c_summary=p)                                  # the test config has no [failure_modes] key
     r = rule(env.report(out), "G1c")
-    assert r["status"] == "not_valid" and "threshold is unset" in r["says"]
+    assert r["status"] == "not_valid" and "failure_modes.agreement_kappa_min is unset" in r["says"] and "#67" not in r["says"]
     assert r["thresholds"]["agreement_kappa_min"]["note"] == "threshold unset: failure_modes.agreement_kappa_min"
 
 
@@ -255,3 +259,132 @@ def test_the_report_tallies_invalid_submission_reasons_and_splits_api_error(tmp_
 def test_no_breakdown_tables_when_every_run_submitted_or_refused(env):
     _, out = env.go()
     assert "Why runs did not submit" not in (out / "gate1_report.md").read_text()
+
+
+# ------------------------------------------------------------------ review of #68 (Rohit): claimed fault type, validity, reserved, calibration
+
+def claimed_rows(claimed):
+    """RE3 f1-labelled strict-only check 5 runs (runs 5 and 6 of rows()), with the given claimed fault types."""
+    rs = rows()
+    for r, c in zip((rs[4], rs[5]), claimed):
+        r["dataset"], r["fault_type"] = "RE3", "f1"
+        r["auto_claimed_fault_type"] = c
+    return rs
+
+
+def test_check5_is_uncatchable_only_when_label_and_claim_are_both_f1_to_f5(tmp_path):
+    u = run(tmp_path, claimed_rows(["f3", "cpu"]))["uncatchable"]          # f1 label: claim f3 (shared) / cpu (own signature)
+    assert u["n_excluded_by_rule"]["check5_re3_f_strict_only"] == 1 and u["check5_rule"] == "label_and_claimed"
+    assert u["check5_n_without_claimed_fault_type"] == 0
+    assert "UPPER" not in json.dumps(u).upper().replace("UPPER_BOUND", "") and "upper bound" not in json.dumps(u)
+    (tmp_path / "none").mkdir()
+    u2 = run(tmp_path / "none", claimed_rows(["cpu", "memory"]))["uncatchable"]
+    assert u2["n_excluded_by_rule"]["check5_re3_f_strict_only"] == 0
+
+
+def test_a_blank_or_absent_claimed_fault_type_falls_back_to_the_label_rule_and_says_upper_bound(tmp_path):
+    u = run(tmp_path, claimed_rows(["f3", ""]))["uncatchable"]
+    assert u["n_excluded_by_rule"]["check5_re3_f_strict_only"] == 2           # the blank row falls back to the label rule
+    assert u["check5_rule"] == "label_only_upper_bound" and u["check5_n_without_claimed_fault_type"] == 1
+    assert any("upper bound: every RE3 f-label strict-only run" in x["description"] for x in u["rules"])
+
+
+def test_an_old_auto_file_without_the_column_is_read_and_falls_back(tmp_path):
+    from opspilot.eval import failure_modes as fm
+    rs = claimed_rows(["cpu", "cpu"])
+    cols = [c for c in fm.FINAL_COLS if c != "auto_claimed_fault_type"]
+    p = tmp_path / "old.csv"
+    fm._write_csv(p, tuple(cols), [{c: r[c] for c in cols} for r in rs])
+    s = g.g1c_summary(p, cfg(), frozenset({"c99"}), frozenset({f"c{i:02d}" for i in range(1, 12)}))
+    assert s["uncatchable"]["check5_rule"] == "label_only_upper_bound"
+    assert s["uncatchable"]["n_excluded_by_rule"]["check5_re3_f_strict_only"] == 2
+
+
+def test_the_claimed_fault_type_is_an_auto_column_taken_from_the_diagnosis():
+    from opspilot.eval import failure_modes as fm
+    assert "auto_claimed_fault_type" in fm.AUTO_COLS and "auto_claimed_fault_type" in fm.AUTO_FILE_COLS
+    assert "auto_claimed_fault_type" not in fm.SHEET_COLS               # hidden while coding, like the other auto values
+    from .test_eval_failure_modes import run_of
+    a = fm.auto_values(run_of(), {"diagnosis": {"root_cause": {"confidence": 0.5, "fault_type": "f2"}}, "tool_calls": []}, None)
+    assert a["auto_claimed_fault_type"] == "f2"
+    assert fm.auto_values(run_of(), {"diagnosis": {"root_cause": {}}, "tool_calls": []}, None)["auto_claimed_fault_type"] == ""
+
+
+def test_the_report_labels_the_check5_side_count_as_an_upper_bound_when_the_claim_is_missing(env, tmp_path):
+    p, _ = summary_file(tmp_path, claimed_rows(["f3", ""]))
+    write_config(env.config, failure_modes={"agreement_kappa_min": 0.0})
+    _, out = env.go(g1c_summary=p)
+    assert "upper bound: every RE3 f-label strict-only run" in (out / "gate1_report.md").read_text()
+    assert rule(env.report(out), "G1c")["inputs"]["excluding_uncatchable"]["check5_rule"] == "label_only_upper_bound"
+
+
+def test_g1c_is_not_valid_when_the_second_coding_is_incomplete_even_if_kappa_is_computable(env, tmp_path):
+    p, s = summary_file(tmp_path, complete=None)
+    sec = s["second_coder_agreement"]
+    assert check_kappa(s) is not None and sec["complete"] is False
+    write_config(env.config, failure_modes={"agreement_kappa_min": 0.0})   # kappa clears this easily
+    _, out = env.go(g1c_summary=p)
+    r = rule(env.report(out), "G1c")
+    reason = f"second coding incomplete ({sec['n_second_coded']} of {sec['n_expected_by_rule']})"
+    assert r["status"] == "not_valid" and r["tainted"] is True and reason in r["says"]
+    assert reason in (out / "gate1_report.md").read_text()
+
+
+def test_no_part_of_the_report_names_a_reserved_case(env):
+    reserved = env.root / "reserved.json"
+    reserved.write_text(json.dumps(["c2", "c3"]))
+    write_config(env.config, reserved={"sha256": hashlib.sha256(reserved.read_bytes()).hexdigest()})
+    _, out = env.go(reserved_file=reserved)
+    rep = env.report(out)
+    assert rep["reserved"]["n_in_sweep"] == 2 and "in_sweep" not in rep["reserved"]
+    note = next(n for n in rule(rep, "G1e")["notes"] if n.startswith("Reserved cases"))
+    assert "2 of the 6" in note
+    # the report, the JSON and the draft record: the reserved IDs appear nowhere as IDs (see the input_files note below)
+    import re
+    for f in ("gate1_report.md", "gate1_report.json", "gate1_decision_record.draft.md"):
+        text = (out / f).read_text()
+        if f == "gate1_report.json":
+            # provenance.input_files labels every sweep file by path (sweep/m1/<case>.json): all sweep cases alike, none
+            # marked reserved. Everything else in the JSON is checked.
+            d = json.loads(text)
+            d["provenance"].pop("input_files")
+            text = json.dumps(d, indent=1)
+        for rid in ("c2", "c3"):
+            assert not re.search(rf"(?<![A-Za-z0-9_]){rid}(?![A-Za-z0-9_])", text), (f, rid)
+
+
+def test_the_missing_verdict_note_gives_a_count_not_ids(env):
+    reserved = env.root / "reserved.json"
+    reserved.write_text(json.dumps(["c2", "c3"]))
+    write_config(env.config, reserved={"sha256": hashlib.sha256(reserved.read_bytes()).hexdigest()})
+    from opspilot.eval.gate1.rules import _g1e
+    # the code path with `lacking` is exercised through the note text in rules.py; assert its wording has no ID list
+    import inspect
+    src = inspect.getsource(_g1e)
+    assert "lacking[:5]" not in src and "{len(lacking)} of them;" in src
+
+
+def test_g1f_with_a_zero_budget_says_the_projection_cannot_exceed_it(env):
+    write_config(env.config, gate1={"tau": 0.8, "delta_ac1_points": 5, "g1f_budget_usd": 0})
+    _, out = env.go()
+    r = rule(env.report(out), "G1f")
+    assert any("$0 budget (D8)" in n and "planned runs (Adhi's call)" in n for n in r["notes"])
+
+
+def test_calibration_provenance_is_in_the_g1c_section_and_the_provenance(env, tmp_path):
+    from opspilot.eval.failure_modes_g1c import calibration_ids_sha256
+    rs = rows()
+    for r in rs:
+        if r["run_id"] in ("run01", "run07"):
+            r["calibration"] = "1"
+    p, s = summary_file(tmp_path, rs)
+    sha = calibration_ids_sha256(["run01", "run07"])
+    assert s["second_coder_agreement"]["calibration_run_ids_sha256"] == sha
+    write_config(env.config, failure_modes={"agreement_kappa_min": 0.0})
+    _, out = env.go(g1c_summary=p)
+    rep = env.report(out)
+    prov = rep["provenance"]["g1c_summary"]
+    assert prov["n_calibration_excluded"] == 2 and prov["calibration_run_ids_sha256"] == sha
+    i = rule(rep, "G1c")["inputs"]["second_coder"]
+    assert i["n_calibration_excluded"] == 2 and i["calibration_run_ids_sha256"] == sha
+    assert sha in (out / "gate1_report.md").read_text()

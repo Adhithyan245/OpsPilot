@@ -49,7 +49,10 @@ def provenance(inputs: SweepInputs, config: EvalConfig, validity: Validity, extr
     return {
         "flagged_runs": None if flagged is None else {"path": flagged.path, "sha256": flagged.sha256,
                                                       "sets": {k: len(v) for k, v in sorted(flagged.sets.items())}},
-        "g1c_summary": None if g1c is None else {"path": g1c.path, "sha256": g1c.sha256},
+        "g1c_summary": None if g1c is None else {
+            "path": g1c.path, "sha256": g1c.sha256,
+            "n_calibration_excluded": g1c.data["second_coder_agreement"].get("n_calibration_excluded"),
+            "calibration_run_ids_sha256": g1c.data["second_coder_agreement"].get("calibration_run_ids_sha256")},
         "tool": "python -m opspilot.eval.gate1_report", "report_schema": REPORT_SCHEMA,
         "git_commit": git_commit() if commit is None else commit,
         "config": config.data, "store_schema_version": config.store_schema_version(),
@@ -92,7 +95,7 @@ def report_dict(prov: dict, validity: Validity, metrics: SweepMetrics, rules: Ru
         "metrics": metrics,
         "agreement_sets": {"pilot": pilot, "remeasure": remeasure},
         "reserved": {"available": reserved.available, "reason": reserved.reason, "n_ids": len(reserved.ids),
-                     "in_sweep": sorted(reserved.ids & set(inputs.cases))},
+                     "n_in_sweep": len(reserved.ids & set(inputs.cases))},
         "rules": rules.results, "lead_question": rules.lead, "main_study_models": rules.main_study_models,
         "sensitivity": None if sensitivity is None else {
             "main_analysis_decides": True, "any_difference": sensitivity.any_difference,
@@ -295,6 +298,9 @@ def _g1c_section(r) -> list[str]:
     if exc is not None:
         L += [f"No check can catch: {exc['n_excluded']} run(s), by rule {exc['n_excluded_by_rule']}: "
               + "; ".join(x["description"] for x in exc["rules"]) + ". The main count decides.", ""]
+        if exc.get("check5_rule") == "label_only_upper_bound":
+            L += ["Check 5 side count: upper bound: every RE3 f-label strict-only run (the auto file has no claimed fault type; "
+                  "regenerate it with `auto`).", ""]
         if exc["n_kept"]:
             L += [f"Same order as the main count: all checks {exc['same_order_as_main_full']}, among 4, 5, 7 "
                   f"{exc['same_order_as_main_actionable']}.", ""]
@@ -307,7 +313,9 @@ def _g1c_section(r) -> list[str]:
     sc = i["second_coder"]
     L += [f"Second-coder agreement at the check level: Cohen's kappa {f(sc['kappa_check_level'])}, threshold "
           f"{sc['kappa_min'] if sc['kappa_min'] is not None else 'unset'} (`failure_modes.agreement_kappa_min`); "
-          f"{sc['n_second_coded']} second-coded runs of {sc['n_expected_by_rule']} expected.", ""]
+          f"{sc['n_second_coded']} second-coded runs of {sc['n_expected_by_rule']} expected.", "",
+          f"Calibration rows (coded jointly, left out of the agreement): {sc['n_calibration_excluded']} excluded; SHA-256 of "
+          f"their sorted run IDs `{sc['calibration_run_ids_sha256']}`.", ""]
     return L
 
 

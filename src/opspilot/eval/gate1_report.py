@@ -79,7 +79,7 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
         reserved_ids = load_reserved_case_ids(config, None if reserved_file is None else Path(reserved_file))
         overlap = sorted(pilot_ids & reserved_ids)
         if overlap:
-            raise JoinError(f"pilot: {len(overlap)} pilot case(s) are in a reserved group (e.g. {overlap[:3]}); "
+            raise JoinError(f"pilot: {len(overlap)} pilot case(s) are in a reserved group; "
                             "the pilot must not touch the reserved re-measurement groups (D6). Refusing.")
         pset = load_agreement_set("pilot", pilot_verdicts, sweep_cases=inputs.cases, sealed=sealed,
                                   case_ids=pilot_ids, cases_source=pilot_path)

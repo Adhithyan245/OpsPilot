@@ -308,7 +308,7 @@ def test_reserved_cases_are_included_and_the_report_says_so(env):
     write_config(env.config, reserved={"sha256": sha})
     _, out = env.go(reserved_file=reserved)
     rep = env.report(out)
-    assert rep["reserved"] == {"available": True, "reason": None, "n_ids": 2, "in_sweep": ["c2", "c3"]}
+    assert rep["reserved"] == {"available": True, "reason": None, "n_ids": 2, "n_in_sweep": 2}
     note = next(n for n in rule(rep, "G1e")["notes"] if n.startswith("Reserved cases"))
     assert "2 of the 6 sweep cases are in the reserved groups" in note and "INCLUDED" in note and "D6" in note and "D12" in note
     assert "2 of the 6 sweep cases are in the reserved groups" in (out / "gate1_report.md").read_text()

@@ -201,21 +201,50 @@ def _order(ranks: np.ndarray, cols: list[int], counts: np.ndarray, tie: np.ndarr
     return out
 
 
-def uncatchable_mask(rows: list[dict]) -> tuple[np.ndarray, dict[str, int]]:
-    """Which coded runs no check can catch, and how many each rule removed. A run counts toward one check only, so
-    each run matches at most one rule."""
+UPPER_BOUND_LABEL = "upper bound: every RE3 f-label strict-only run"
+
+
+def _rule_text(rule: dict, info: dict) -> dict:
+    d = dict(rule)
+    if rule["id"] == "check5_re3_f_strict_only":
+        if info["check5_rule"] == "label_only_upper_bound":
+            d["description"] = (f"{UPPER_BOUND_LABEL} counted toward check 5 (no claimed fault type for "
+                                f"{info['check5_n_without_claimed_fault_type']} such run(s): the auto file has no "
+                                "auto_claimed_fault_type; regenerate it with `auto`)")
+        else:
+            d["description"] = ("RE3 strict-only runs counted toward check 5 where the label's and the claimed fault type are "
+                                "both f1-f5, which share one signature, so check 5 cannot catch them")
+    return d
+
+
+def uncatchable_mask(rows: list[dict]) -> tuple[np.ndarray, dict[str, int], dict]:
+    """Which coded runs no check can catch, how many each rule removed, and how the check 5 rule was applied.
+    A run counts toward one check only, so each run matches at most one rule.
+
+    Check 5 (RE3 strict-only): the run is uncatchable only when the label's fault type and the claimed fault type
+    (`auto_claimed_fault_type`, the diagnosis's root_cause.fault_type) are both f1-f5, which share one signature.
+    A row with no claimed fault type (an old auto file has no such column) falls back to the label-only rule, which
+    over-counts: the side count is then an upper bound ("every RE3 f-label strict-only run")."""
     out = np.zeros(len(rows), dtype=bool)
     per = {r["id"]: 0 for r in UNCATCHABLE_RULES}
+    n_fallback = 0
     for i, r in enumerate(rows):
         chk = CHECK_OF[r["_eff"]]
         if chk == "check5" and r["dataset"] == RE3 and r["fault_type"] in RE3_FAULT_TYPES \
                 and r["wrongness_level"] == WRONG_STRICT_ONLY:
+            claimed = (r.get("auto_claimed_fault_type") or "").strip()
+            if claimed and claimed not in RE3_FAULT_TYPES:
+                continue                       # the claim has its own signature: check 5 can tell it apart
+            if not claimed:
+                n_fallback += 1
             out[i] = True
             per["check5_re3_f_strict_only"] += 1
         elif chk == "check3" and r["dataset"] == RE3 and r["system"] == TRAIN_TICKET:
             out[i] = True
             per["check3_re3_train_ticket"] += 1
-    return out, per
+    info = {"check5_rule": "label_only_upper_bound" if n_fallback else "label_and_claimed",
+            "check5_n_without_claimed_fault_type": n_fallback}
+    return out, per, info
 
 
 # ---------------------------------------------------------------------------------------------
@@ -528,7 +557,7 @@ def g1c_summary(coded_csv, config: EvalConfig, reserved: frozenset[str], split_c
     per_model = {m: _block(t, np.flatnonzero(t.model == m), W, settings, no_ci, stability=False, alt=False)
                  for m in models}
     head = pooled["all_wrong_runs"]
-    drop, dropped_by_rule = uncatchable_mask(t.rows)
+    drop, dropped_by_rule, rule_info = uncatchable_mask(t.rows)
     kept = np.flatnonzero(~drop)
     pooled["all_wrong_runs_excluding_uncatchable"] = _block(t, kept, W, settings, no_ci, stability=True, alt=True)
     excl = pooled["all_wrong_runs_excluding_uncatchable"]
@@ -556,7 +585,9 @@ def g1c_summary(coded_csv, config: EvalConfig, reserved: frozenset[str], split_c
         "uncatchable": {
             "note": "Runs no check can catch (failure_modes.md). The main count (headline) keeps every run and decides; this "
                     "is the same count with those runs removed, reported beside it, with the same bootstrap draws.",
-            "rules": [dict(r) for r in UNCATCHABLE_RULES],
+            "rules": [_rule_text(r, rule_info) for r in UNCATCHABLE_RULES],
+            "check5_rule": rule_info["check5_rule"],
+            "check5_n_without_claimed_fault_type": rule_info["check5_n_without_claimed_fault_type"],
             "n_excluded": int(drop.sum()), "n_excluded_by_rule": dropped_by_rule, "n_kept": int(len(kept)),
             "check_counts_main": {c: head["checks"][c]["count"] for c in CHECK_IDS},
             "check_counts_excluding": ({c: excl["checks"][c]["count"] for c in CHECK_IDS} if len(kept) else None),

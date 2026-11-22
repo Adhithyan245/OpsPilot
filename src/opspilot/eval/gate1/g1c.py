@@ -127,7 +127,9 @@ def g1c_inputs(g: G1cSummary, kappa_min) -> dict:
         "stability": _stability(main),
         "second_coder": {"kappa_check_level": kappa, "kappa_check_level_ci": kappa_ci, "kappa_note": kappa_note,
                          "kappa_min": kappa_min, "n_second_coded": sec.get("n_second_coded"),
-                         "n_expected_by_rule": sec.get("n_expected_by_rule"), "complete": sec.get("complete")},
+                         "n_expected_by_rule": sec.get("n_expected_by_rule"), "complete": sec.get("complete"),
+                         "n_calibration_excluded": sec.get("n_calibration_excluded"),
+                         "calibration_run_ids_sha256": sec.get("calibration_run_ids_sha256")},
         "excluding_uncatchable": None,
     }
     if unc is not None:
@@ -139,6 +141,7 @@ def g1c_inputs(g: G1cSummary, kappa_min) -> dict:
             "order_actionable": unc.get("order_actionable"), "residual_share": unc.get("residual_share"),
             "same_order_as_main_full": unc.get("same_order_as_main_full"),
             "same_order_as_main_actionable": unc.get("same_order_as_main_actionable"),
+            "check5_rule": unc.get("check5_rule"),
             "stability": _stability(excl) if excl.get("n_runs") else None}
     return out
 
@@ -146,9 +149,11 @@ def g1c_inputs(g: G1cSummary, kappa_min) -> dict:
 def why_not_valid(g: G1cSummary, kappa_min) -> str | None:
     """None if second-coder agreement meets the threshold; otherwise the reason G1c is not valid for decisions."""
     kappa, _, note = _kappa(g.data)
+    sec = g.data["second_coder_agreement"]
+    if sec.get("complete") is False:           # the second coding is the validity condition: an incomplete one fails it
+        return f"second coding incomplete ({sec.get('n_second_coded')} of {sec.get('n_expected_by_rule')})"
     if kappa_min is None:
-        return (f"the agreement threshold is unset ({KAPPA_KEY}; D13 (a) sets kappa >= 0.6 at the check level, in PR #67, "
-                "not on this branch until it merges), so the second coders' agreement cannot be judged")
+        return f"{KAPPA_KEY} is unset, so the second coders' agreement cannot be judged"
     if kappa is None:
         return (f"Cohen's kappa at the check level is undefined ({note or 'no reason given'}), so agreement cannot be "
                 f"judged against {KAPPA_KEY} = {kappa_min}")
