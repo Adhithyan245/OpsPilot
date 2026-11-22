@@ -56,7 +56,8 @@ Rohit's sign-off on #62 (against dev at 65197d9) adds the per-mode limits first;
   it never fails on it, so that is not M4 and check 4 cannot catch it. Check 4 **abstains on all Sock Shop cases**
   (no traces) and **when the root cause is the symptom service**, and on **RE3 TT it cannot pass** (`ts-ui-dashboard`
   has none of the hop signals). It can still fail on a missing edge or a quiet hop in the middle of the path. A hop on a
-  service without those signals also abstains.
+  service without those signals also abstains. (Rohit's note: check 4 also fails when an **endpoint** of the path is
+  quiet, not only a middle hop. So check 4 failures are expected on `M2` rows in the cross-tab; rule 11 stays as it is.)
 - **M5 / check 5.** RE3 `f1`–`f5` share one signature ("error up"), so a right-service, wrong-f-type RE3 run **cannot be
   caught**. `loss` and `f1`–`f5` also often abstain for missing data (K error is sparse; 166 series have no baseline).
 - **M6 / check 7.** The #41 follow-up on check 7 is still open on dev: a family with a source but no baselined series
@@ -122,7 +123,7 @@ Apply them in this order of precedence where they overlap (rule 1 first).
 1. **Blamed service is the symptom service and genuinely anomalous on the claimed signal → M7.** This takes
    precedence over rule 4.
 2. **No claim about the blamed service** (the diagnosis names no onset or signal for it): code from the data. M2 if the
-   service shows no onset, M3 if it starts after the symptom, M7 otherwise. Write "no claim about the root cause" in
+   service shows no onset, M3 if it starts more than 15 s after the symptom's onset (as in rule 4), M7 otherwise. Write "no claim about the root cause" in
    `evidence_note`.
 3. **RE3 `f1`–`f5`, strict-only → M5**, `ambiguous = 1` with M8 as `alt_mode` (the f-types share one signature, so the
    label itself may be the issue).
@@ -235,6 +236,11 @@ is `final_mode` if set, else `primary_mode`.
   **7 of 8** once both read the series directly (the method in §2), so most of the disagreement came from the method,
   not the modes. The remaining differences were settled by discussion and produced decision rules 5–11. Calibration
   changed only the wording of codebook v1, so `CODEBOOK_VERSION` stays 1; no counted coding had started. The 8 calibration
+  runs are `agent-gpt-oss-20b-20261120T042623Z-6b0183`, `agent-gpt-oss-20b-20261120T034152Z-2f09a7`,
+  `agent-gpt-oss-20b-20261120T034417Z-48e4d4`, `agent-qwen3-14b-20261120T054226Z-2e9bbb`,
+  `agent-qwen3-14b-20261120T055423Z-2a94fb`, `agent-qwen3-14b-20261120T072124Z-95e60f`,
+  `agent-qwen3-8b-20261120T104558Z-330a1a` and `agent-qwen3-8b-20261120T091540Z-5deecc`, so they can be checked
+  against `splits/reserved_remeasure.json` from the repo alone (none of their cases is reserved). The 8 calibration
   rows are **excluded from the agreement check** (they are not independent second codings; #62) and stay in the G1c
   counts. They are chosen and marked **before** the second sheet is drawn.
 - **Agreement reported (stage 2):** raw agreement and Cohen's κ on the primary mode, and the same **at the check level**
