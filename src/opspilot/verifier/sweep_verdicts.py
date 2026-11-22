@@ -34,9 +34,10 @@ Order. Each step refuses (exit 2) if its input is missing or wrong:
   4. The sweep manifest must be an agent sweep listing every requested model key. Each model folder
      must hold only `<case_id>.json` files of listed cases: a repeat file (`.rN`) or any other JSON is
      refused (repeat 1, attempt 1 only). A listed case with no file is counted as "no stored run".
-  5. Per model key and case: the reserved list is reloaded and must not have changed; the run is
+  5. BARO ranks every listed case once, shared by all models, whether or not any model submitted
+     (the report needs ranker output for every case). Then, per model key and case: the reserved list is reloaded and must not have changed; the run is
      checked (`pilot._check_run`: attempt and repeat must be 1, case, model key, agent_version); a
-     non-submitted run is counted, not judged; BARO ranks each case once for all models; both arms
+     non-submitted run is counted, not judged; both arms
      judge it (`pilot.Judge`), and every record must carry the config hash and be "final".
   6. Nothing is written until every case is done and the config is re-hashed. Every model folder is
      written once; a ranker file that exists must match (apart from produced_at).
@@ -181,6 +182,17 @@ def run_sweep_verdicts(*, model_keys: list[str], sweep_dir: Path | str, include_
                    ctx=store or P.StoreContext(), baro_fn=baro or P._real_baro, rankers_dir=out / "rankers",
                    what="sweep-verdicts")
 
+    # 5a. BARO ranks EVERY listed case once, whether or not any model submitted a diagnosis for it:
+    # the report's --ranker-dir needs ranker output for every case in the split (adapters.ranker_rows).
+    # The pilot ranks only judged cases; the first real run here did too and left 10 cases unranked.
+    for i, cid in enumerate(cases, start=1):
+        try:
+            judge.rank(cid)
+        except Exception as e:
+            if cid in reserved:
+                raise _redacted(e, cid, i, len(cases)) from None
+            raise
+
     per_model = {mk: {"rows": [], "not_submitted": [], "no_stored_run": [], "bf": [], "ops": [],
                       "counts": {"opspilot": Counter(), "baro_filter": Counter()},
                       "reserved": Counter()} for mk in model_keys}
@@ -231,7 +243,7 @@ def run_sweep_verdicts(*, model_keys: list[str], sweep_dir: Path | str, include_
             "format_version": SUMMARY_FORMAT_VERSION, "task": "G1e input (prototype verifier, task 1.6, on the "
             "task 1.4 sweep)", "marker": MARKER, "model_key": mk,
             "note": "Verdicts as found. No Gate 1 threshold is computed or applied here (G1e is the Gate 1 report's).",
-            "n_cases": len(cases), "n_judged": n_judged,
+            "n_cases": len(cases), "n_cases_ranked": len(judge.rankings), "n_judged": n_judged,
             "n_not_submitted": len(acc["not_submitted"]) + acc["reserved"]["not_submitted"],
             "n_no_stored_run": len(acc["no_stored_run"]) + acc["reserved"]["no_stored_run"],
             "verdict_counts": {arm: {v: c[v] for v in ("accept", "reject", "not_sure")}
@@ -249,6 +261,9 @@ def run_sweep_verdicts(*, model_keys: list[str], sweep_dir: Path | str, include_
             "ranker_output_dir": to_portable(out / "rankers" / "ranker_output"),
             "rows": acc["rows"], "not_submitted": acc["not_submitted"], "no_stored_run": acc["no_stored_run"],
         }
+
+    if unranked := len(set(cases) - set(judge.rankings)):
+        raise SweepVerdictsError(f"{unranked} listed case(s) have no BARO ranking; refusing to write anything")
 
     # 6. Write: the config must not have changed, and no target may exist (ranker files may, if equal).
     if (now := config_hash(config_path)) != sha:
@@ -287,7 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     except (P.PilotError, HarnessError, OSError, ValueError) as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
-    keys = ("n_cases", "n_judged", "n_not_submitted", "n_no_stored_run", "verdict_counts", "reserved")
+    keys = ("n_cases", "n_cases_ranked", "n_judged", "n_not_submitted", "n_no_stored_run", "verdict_counts", "reserved")
     print(json.dumps({"out_dir": to_portable(res.out_dir), "sweep_verdicts": to_portable(res.verdicts_dir),
                       "ranker_dir": to_portable(res.ranker_output_dir),
                       "by_model": {mk: {k: s[k] for k in keys} for mk, s in res.summaries.items()}}, indent=2))
