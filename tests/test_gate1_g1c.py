@@ -339,16 +339,10 @@ def test_no_part_of_the_report_names_a_reserved_case(env):
     assert rep["reserved"]["n_in_sweep"] == 2 and "in_sweep" not in rep["reserved"]
     note = next(n for n in rule(rep, "G1e")["notes"] if n.startswith("Reserved cases"))
     assert "2 of the 6" in note
-    # the report, the JSON and the draft record: the reserved IDs appear nowhere as IDs (see the input_files note below)
+    # the report, the JSON and the draft record: the reserved IDs appear nowhere as IDs 
     import re
     for f in ("gate1_report.md", "gate1_report.json", "gate1_decision_record.draft.md"):
         text = (out / f).read_text()
-        if f == "gate1_report.json":
-            # provenance.input_files labels every sweep file by path (sweep/m1/<case>.json): all sweep cases alike, none
-            # marked reserved. Everything else in the JSON is checked.
-            d = json.loads(text)
-            d["provenance"].pop("input_files")
-            text = json.dumps(d, indent=1)
         for rid in ("c2", "c3"):
             assert not re.search(rf"(?<![A-Za-z0-9_]){rid}(?![A-Za-z0-9_])", text), (f, rid)
 
@@ -388,3 +382,24 @@ def test_calibration_provenance_is_in_the_g1c_section_and_the_provenance(env, tm
     i = rule(rep, "G1c")["inputs"]["second_coder"]
     assert i["n_calibration_excluded"] == 2 and i["calibration_run_ids_sha256"] == sha
     assert sha in (out / "gate1_report.md").read_text()
+
+
+def test_reserved_case_files_are_one_aggregated_entry_in_the_provenance(env):
+    reserved = env.root / "reserved.json"
+    reserved.write_text(json.dumps(["c2", "c3"]))
+    write_config(env.config, reserved={"sha256": hashlib.sha256(reserved.read_bytes()).hexdigest()})
+    _, out = env.go(reserved_file=reserved)
+    files = env.report(out)["provenance"]["input_files"]
+    sw = env.sw.sweep
+    hidden = sorted(p for p in sw.rglob("*.json") if any(x in p.stem.split("-") or p.stem == x for x in ("c2", "c3")))
+    assert hidden, "the fixture must have reserved-case files"
+    hashes = sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in hidden)
+    agg = files["reserved_case_files"]
+    assert agg == {"n_files": len(hashes), "sha256": hashlib.sha256("\n".join(hashes).encode()).hexdigest()}
+    assert not any(k.endswith(("c2.json", "c3.json")) or "-c2-" in k or "-c3-" in k for k in files)
+    assert "sweep/m1/c1.json" in files and "sweep/m1/c4.json" in files          # non-reserved files stay individual
+    for f in ("gate1_report.md", "gate1_report.json", "gate1_decision_record.draft.md"):
+        assert '"c2"' not in (out / f).read_text() and "c2.json" not in (out / f).read_text()
+    # the JSON as a whole names no reserved case
+    import re
+    assert not re.search(r"(?<![A-Za-z0-9])c[23](?![A-Za-z0-9])", (out / "gate1_report.json").read_text())

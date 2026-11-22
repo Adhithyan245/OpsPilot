@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -36,13 +37,28 @@ def git_commit() -> str:
         return "unknown"
 
 
-def file_hashes(files) -> dict[str, str]:
-    """SHA-256 of each input file, keyed by a machine-independent label."""
-    return {label: hashlib.sha256(Path(path).read_bytes()).hexdigest() for label, path in sorted(files)}
+RESERVED_FILES_KEY = "reserved_case_files"
+
+
+def file_hashes(files, reserved_ids=frozenset()) -> dict:
+    """SHA-256 of each input file, keyed by a machine-independent label. Files whose label names a reserved case
+    (D6; the ID not inside a longer alphanumeric run) are not listed: one entry gives their number and one SHA-256 over
+    their sorted per-file hashes, so no reserved case is named and the inputs stay verifiable."""
+    pat = re.compile("|".join(f"(?<![A-Za-z0-9]){re.escape(i)}(?![A-Za-z0-9])" for i in sorted(reserved_ids))) if reserved_ids else None
+    out, hidden = {}, []
+    for label, path in sorted(files):
+        h = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        if pat is not None and pat.search(label):
+            hidden.append(h)
+        else:
+            out[label] = h
+    if hidden:
+        out[RESERVED_FILES_KEY] = {"n_files": len(hidden), "sha256": hashlib.sha256("\n".join(sorted(hidden)).encode("utf-8")).hexdigest()}
+    return out
 
 
 def provenance(inputs: SweepInputs, config: EvalConfig, validity: Validity, extra_files=(), commit: str | None = None,
-               config_path=None, store_cases_schema_versions=None, flagged=None, g1c=None) -> dict:
+               config_path=None, store_cases_schema_versions=None, flagged=None, g1c=None, reserved_ids=frozenset()) -> dict:
     files = list(inputs.input_files) + list(extra_files)
     if config_path is not None:
         files.append(("config/eval.toml", config_path))
@@ -60,7 +76,7 @@ def provenance(inputs: SweepInputs, config: EvalConfig, validity: Validity, extr
         "store_cases_schema_versions": None if store_cases_schema_versions is None else sorted(store_cases_schema_versions),
         "manifest": inputs.manifest, "summary": inputs.summary,
         "n_cases": len(inputs.cases), "models": list(inputs.model_keys), "judge_models": list(inputs.judge_keys),
-        "input_files": file_hashes(files),
+        "input_files": file_hashes(files, reserved_ids),
         "sign_off": next((c.detail for c in validity.checks if c.id == "sign_off"), None)}
 
 

@@ -111,7 +111,8 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
                                           config_archive_dir=config_archive_dir, g1c=g1c)
         extra_files.append(("flagged_runs", Path(flagged_runs)))
     prov = provenance(inputs, config, validity, extra_files, commit=commit, config_path=config_path,
-                   store_cases_schema_versions=store_versions, flagged=flags, g1c=g1c)
+                   store_cases_schema_versions=store_versions, flagged=flags, g1c=g1c,
+                   reserved_ids=reserved.ids)
     generated_at = now or datetime.now(UTC).isoformat()
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "gate1_report.md").write_text(render_markdown(prov, validity, metrics, rules, pilot, remeasure, reserved, inputs, sensitivity),
