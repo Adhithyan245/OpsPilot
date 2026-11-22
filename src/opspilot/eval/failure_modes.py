@@ -68,11 +68,14 @@ MANUAL_COLS = ("primary_mode", "secondary_modes", "ambiguous", "alt_mode", "coda
 # `calibration` = 1 marks a row coded jointly by both coders while settling the codebook. Such rows are left out
 # of the second coder's seeded subset and of the agreement check (docs/eval/failure_modes.md section 4). The
 # column is optional on read (a sheet made before it existed has none: every row counts as not calibration).
-OPTIONAL_COLS = ("calibration",)
+# `auto_claimed_fault_type` is optional the same way: an auto file made before it existed has none (the uncatchable count
+# then falls back to the label-only rule and says so).
+OPTIONAL_COLS = ("calibration", "auto_claimed_fault_type")
 SHEET_COLS = KEY_COLS + GROUP_COLS + ("wrongness_level", "calibration") + MANUAL_COLS
 AUTO_COLS = ("auto_confidence", "auto_tool_calls_n", "auto_unseen_n", "auto_non_service") + tuple(
     f"auto_{c}_status" for c in CHECK_IDS) + (
-    "auto_missing_negative_n", "auto_missing_negative_other_n", "auto_missing_gap_n", "auto_m6_candidate")
+    "auto_missing_negative_n", "auto_missing_negative_other_n", "auto_missing_gap_n", "auto_m6_candidate",
+    "auto_claimed_fault_type")
 SECOND_COLS = ("primary_mode_2", "coder_2")
 VERSION_COLS = ("codebook_version", "verifier_config_sha256", "store_schema_version")
 FINAL_COLS = SHEET_COLS + SECOND_COLS + AUTO_COLS + VERSION_COLS
@@ -324,6 +327,9 @@ def auto_values(run: EligibleRun, run_rec: dict, verdict_rec: dict | None) -> di
         row[col] = str(kinds.count(kind)) if verdict_rec is not None else ""
     m6 = m6_candidate(statuses.get("check7"), items)
     row["auto_m6_candidate"] = "" if m6 is None else ("1" if m6 else "0")
+    # the diagnosis's own root_cause.fault_type (run record); hidden while coding like the other auto values
+    claimed = (diag.get("root_cause") or {}).get("fault_type")
+    row["auto_claimed_fault_type"] = "" if claimed is None else str(claimed)
     return row
 
 
@@ -369,7 +375,8 @@ def _read_csv(path, cols: tuple[str, ...]) -> list[dict[str, str]]:
         rows = list(rd)
     for r in rows:
         for c in OPTIONAL_COLS:
-            r.setdefault(c, "")
+            if c in cols:                      # only the columns this file is meant to have
+                r.setdefault(c, "")
     return rows
 
 

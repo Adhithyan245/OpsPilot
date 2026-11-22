@@ -9,7 +9,7 @@ raised after the sign-off (see the note on the open-weights roster below); both 
 attempt-1 diagnoses, the cost definition, the §3 precedence as written, and the §5 thresholds (`c* = 0.5`; a
 precision margin over the judge and over the BARO-agreement filter of at least 5 points, each with the 95%
 interval of the difference excluding 0; a poisoning rise of at most 5 points, paired). **Still open** (not signed
-off): the G1f budget and planned runs, the form of the RQ3 margin, G1c's taxonomy, and every `[TBD: team]`.
+off): the G1f planned runs (the budget is `0`, D8), the form of the RQ3 margin, G1c's taxonomy, and every `[TBD: team]`.
 The cost-based parts (G1d's tie-break, RQ3) are affected by D8 and were decided by [D9](../DECISIONS.md) on 2026-11-17: see below.
 Once signed off, tunable values move to `configs/` with a comment saying where they came from
 (CLAUDE.md §0.3). Per
@@ -105,7 +105,7 @@ to it.
 | **G1c** | Check build order | Always applies. From the failure-mode coding of wrong sweep runs (task 1.8), count the wrong runs per coded failure mode, and map each failure mode to the check that would catch it. Order the checks by descending count. | Build the checks in that order. | The failure-mode taxonomy and the mode → check mapping are not written yet (task 1.8, Sonika): `[TBD: team]`. Sample size of coded wrong runs: `[TBD: team]`. Tie-break between equal counts: `[TBD: team]`. |
 | **G1d** | Main-study models | Always applies. **Top model**: the highest AC@1 on the sweep (a proposal, see the "Best" and "top" note). **Second model**: among the roster models whose AC@1 is within `δ` points of the top model's, the one with the lowest **time per case** on the sweep (D9 (e)), where **time per case = the sum of `latency_s` over all `N` saved repeat-1 agent runs, whatever their status, / `N`** per `model_key`, from the run records; with a missing repeat-1 run it is not computable (definition in §2, G1d note). Cost per case (saved repeat-1 agent spend / `N`) is still reported, for provenance. AC@1 over all `N`, non-submitted runs counted wrong. A tie on the top model's AC@1 goes to the lower time per case (§3, tier 3). | Main-study models are the top model plus the second model. | `δ`: **proposed `δ = 5` AC@1 percentage points** (a model qualifies if its AC@1 ≥ the top model's AC@1 − 5 points, inclusive), `[signed off 2026-11-15 (#22)]` (plan: `[NEEDS]`). Behaviour if no other model is within `δ` (**D13 (c), 2026-11-21, for team sign-off**): the main study uses the **top model alone**; the second model stays a Should-tier item (the default written on the #37 sync sheet before any results; Sonika, Pavani and Rohit agreed, Adhi to confirm on the D13 PR). Only frozen-roster models are eligible (CLAUDE.md §5, task 1.3). |
 | **G1e** | Continue (no change of plan) | **Judge–prototype gap**: LLM-judge accepted precision minus OpsPilot-prototype accepted precision on the sweep, both at OpsPilot's accept coverage `c_ops` (metrics.md §6), with the group-bootstrap CI on the difference (§7). The judge "matches" the prototype if the gap is within the margin. | Continue either way; report the head-to-head as found. The outcome is the same whether or not the judge matches, so this rule changes no decision; it fixes what is measured and reported. **Prototype and reserved cases (D12, 2026-11-20):** the prototype is the single-pass verifier `configs/verifier_pilot.toml` (`max_retries = 0`, hash `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55`), so every router action is final; the main study's OpsPilot arm includes retries. Reserved groups count normally here (D6 extended by D12: G1e measures and tunes nothing, and their verdict records come from automated runs, never inspected by hand). | Margin for "matches": **5 percentage points** `[signed off 2026-11-15 (#22)]` (the judge matches if the absolute gap is at most the margin; `[gate1] g1e_margin_points`). Realised-coverage tolerance for "matched": ±5 coverage points `[signed off 2026-11-15 (#22)]` (`[coverage] match_tolerance`, metrics.md §6). Which judge model: `[TBD: team]`. |
-| **G1f** | Main-study models and repeats | **Projected cost**: measured cost per case in the sweep (the G1d definition: saved repeat-1 agent spend / `N`, agent cost log only; judge cost is not included) × the number of case runs planned for the rest of the study. The condition holds if the projection exceeds the budget. | If it holds: drop to two models and reduce repeats. Order of application against G1d: §3. | Budget: `[TBD: team]` (plan: `[NEEDS]`; Adhi's D6). Planned number of runs and repeats, and so the projection formula: `[TBD: team]`. The reduced number of repeats: `[TBD: team]`. |
+| **G1f** | Main-study models and repeats | **Projected cost**: measured cost per case in the sweep (the G1d definition: saved repeat-1 agent spend / `N`, agent cost log only; judge cost is not included) × the number of case runs planned for the rest of the study. The condition holds if the projection exceeds the budget. | If it holds: drop to two models and reduce repeats. Order of application against G1d: §3. | Budget: `0` USD (D8, 2026-11-15; `gate1.g1f_budget_usd`). Planned number of runs and repeats, and so the projection formula: `[TBD: team]`. The reduced number of repeats: `[TBD: team]`. |
 
 ## 2. Notes on the conditions
 
@@ -304,7 +304,7 @@ point 1).
 | G1c: ~~failure-mode taxonomy, mode → check mapping~~ codebook v1 finalised after calibration, mapping confirmed by Rohit (#62; `failure_modes.md`); second-coder agreement threshold (κ ≥ 0.6, check level) and adjudication (Adhi) in D13, for sign-off. **Still open:** sample size, tie-break | G1c |
 | G1d: `δ = 5` AC@1 points and "cheapest" = saved repeat-1 agent spend / `N` were signed off 2026-11-15 (#22), but at $0 "cheapest" became time per case (D8, then D9 (e)). ~~no-model-within-`δ` behaviour~~ decided by D13 (c), 2026-11-21: the top model alone, second model stays Should (Adhi to confirm). (Closed: spend of entries with no saved record is reported separately and is not in the cost per case; `cost_limit` spend is in the cost log; repeats' spend is reported separately, main analysis `repeat = 1`.) | G1d |
 | G1e: the 5-point margin and ±5 coverage-point tolerance are signed off 2026-11-15 (#22). **Still open:** which judge | G1e |
-| G1f: budget is now `0` (D8); planned runs and repeats, reduced repeats still open (`[TBD: team]`) | G1f |
+| G1f: budget is `0` (D8, `gate1.g1f_budget_usd = 0`); planned runs and repeats, reduced repeats still open (`[TBD: team]`) | G1f |
 | Cost reconciliation: what gap counts as material | §3, Tier 0 |
 | §3 precedence (G1a over G1b when agreement persists; G1d then G1f): signed off 2026-11-15 (#22). **Still open:** Tier 1 cut-offs | §3 |
 | Success thresholds: `c* = 0.5`, the precision margins against the judge and against the BARO-agreement filter (each at least 5 points with the interval excluding 0) and the poisoning rise (at most 5 points, paired, both payload families pooled, decided on the point estimate) are signed off 2026-11-15 (#22); the rise **replaces** the plan's absolute ceiling (D9 (a), 2026-11-17). **Still open:** the **form of the RQ3 margin** (the plan names no formula; the unit is time per accepted diagnosis, D9 (f)), the §0 choice for the other rules, and "highest AC@1" as best/top model (not in the sign-off list) | §5, §2 |
@@ -363,3 +363,33 @@ left out, and shows each rule's outcome **beside the main analysis (all runs as 
   and the draft decision record say so in a banner before section 1.
 - The file's path and SHA-256 are in the report's provenance (`provenance.flagged_runs`, and `input_files.flagged_runs`).
 - The real flag list does not exist yet; it waits for the team's agreement on #49. Tests use synthetic flags only.
+
+## G1c from the coding (`--g1c-summary`)
+
+`python -m opspilot.eval.gate1_report ... --g1c-summary FILE` computes G1c from the Stage 2 summary JSON that
+`scripts/g1c_failure_modes.py` writes (task 1.8, `failure_modes_g1c.py`). The report records the file's path and SHA-256 in
+`provenance.g1c_summary` (and `input_files.g1c_summary`) and recomputes nothing: the check order, its bootstrap stability
+and its alt-mode stability are the summary's own. Without the option G1c stays `not_yet_computable` and names the missing
+summary.
+
+- **Order.** The report shows the order over all six checks and the order among checks 4, 5 and 7 (the actionable ones),
+  as the summary gives them. Ties stay `[TBD: team]`, and so does a tie-break that was not applied.
+- **Validity.** G1c is valid for decisions only if Cohen's kappa between the two coders **at the check level** is at least
+  `failure_modes.agreement_kappa_min` (kappa >= 0.6, D13 (a), PR #67). Otherwise G1c reads `not_valid`, says why (kappa
+  below the threshold, kappa undefined, or the threshold unset) and the order is shown for information only. While D13's
+  config key is not on `dev`, the threshold is unset and G1c reads `not_valid` for that reason.
+- **Residual.** The share of coded runs that are M7 or M8 (no check addresses them) is shown first and in bold, in the
+  report and in the draft decision record.
+- **Main count and the count without the runs no check can catch.** The main count keeps every coded run and decides. The
+  summary (version 2) also holds the same count and orders without the runs no check can catch: RE3 `f1`-`f5` strict-only
+  runs counted toward check 5 (the f-types share one signature), and M3 runs on RE3 Train Ticket counted toward check 3
+  (check 3 always abstains there). The report shows both and says the main count decides (Rohit's note on #67;
+  `failure_modes.md`, limits of each check).
+
+## Non-submitted runs and the judge pass in the report
+
+- Section 2 has a table per model of `invalid_submission` reasons, read from the run records' validation errors: `path too
+  short`, `missing signal`, `extra fields`, `other` (a run is counted under every reason among its errors).
+- `api_error` is split into `context limit` (ContextLimitError, a setup limit; docs/agent/RUNBOOK.md) and `other`, so a high
+  `api_error` share is not read as an unreliable setup without looking at the kind.
+- If the sweep has no judge records, Tier 0/1 has an INFO row saying that G1e cannot be computed. It is not a failure.
