@@ -302,3 +302,12 @@ These are also observed only in `metrics.csv`. They stay in `cases.services` (a 
 | SS | Online Boutique container names (e.g. `adservice`, `frontend`) | 1 |
 
 The last two rows look like containers left over from the other system in the same cluster; they have only `container-memory-*` style metrics.
+
+### Filesystem reads and writes are the same series
+
+In `metrics`, `container-fs-reads-bytes-total` equals `container-fs-writes-bytes-total`, and `container-fs-reads-total`
+equals `container-fs-writes-total`, at every point. That holds for all 360 cases and all 8,427 case–entity series, and
+their baseline rows are identical too. The raw RCAEval `metrics.csv` already has it: in `re2-tt-060` the two columns are equal
+on all 1,441 rows for all 67 entities. So it comes from the source data, not from ingestion. Treat each pair as **one**
+disk signal: a rise in both is not evidence of reads and writes separately, and doesn't count as two signals (found by Sonika
+during failure-mode calibration).
