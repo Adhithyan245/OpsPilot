@@ -1,8 +1,10 @@
 # Failure-mode coding of wrong sweep runs (task 1.8, rule G1c)
 
-Owner: Sonika. Codebook version **1**. Status: **DRAFT for team sign-off.** The mode → check mapping is
-Sonika's draft and **Rohit confirms it** (sync agenda item 9). Sizes and thresholds marked `[TBD: team]` are not
-decided. Nothing in this file is a result, and no run has been coded.
+Owner: Sonika. Codebook version **1** (`CODEBOOK_VERSION = 1`, unchanged: no counted coding has started).
+Status: **finalised after calibration, 2026-11-21**, for team sign-off together with decision D13 (agreement
+threshold, adjudication). Rohit confirmed the mode → check mapping on #62 (re-checked against dev at 65197d9);
+his corrections are applied in §1. Sizes marked `[TBD: team]` are not decided. Nothing in this file is a result,
+and no counted run has been coded.
 
 Code: `src/opspilot/eval/failure_modes.py` (stage 1: modes, eligible runs, selection, sheets) and
 `scripts/failure_mode_sheet.py`; `src/opspilot/eval/failure_modes_g1c.py` (stage 2: counts, bootstrap CIs, rank
@@ -21,7 +23,7 @@ Sources: [PROJECT_PLAN.md](../PROJECT_PLAN.md) task 1.8 and G1c; [gate1_rules.md
 G1c: "from the failure-mode coding of wrong sweep runs, count the wrong runs per coded failure mode, and map each
 failure mode to the check that would catch it. Order the checks by descending count." The taxonomy is a judgement,
 so it is **written down and signed off before any coded run is counted** (gate1_rules.md §2). Order of work:
-Rohit confirms the mapping → joint calibration → coding → second coding → counting.
+Rohit confirms the mapping (done, #62) → joint calibration (done, §4) → coding → second coding → counting.
 
 ## 1. The modes
 
@@ -33,16 +35,35 @@ provisional prototypes, and the verdict-record config lists only checks 1–3 to
 | M1 | `unsupported_citation` | A claim cites evidence that does not exist, was never returned to the agent, or contradicts the claim's service or signal. | Cites an ID that is not in the store. | `agent_run.cited_but_unseen_evidence_ids ≠ []`; check 1 `fail`. | check 1 |
 | M2 | `cause_not_anomalous` | The blamed service shows no onset on the claimed signals in the window. | Blames a service for CPU, but its CPU never leaves baseline. | check 2 `fail`. Not check 2 `abstain` with a data gap: that is missing data, not this mode. | check 2; check 7 in part |
 | M3 | `onset_after_symptom` | The blamed service's onset is after the symptom service's onset: an effect, not a cause. | The blamed service reacts only after the frontend. | check 3 `fail`. | check 3 |
-| M4 | `broken_path` | The claimed propagation path is not a directed call chain from symptom to cause, a hop is quiet, or its ends are wrong. | A path whose hop has no call edge in the claimed direction. | `claims[type=propagation_path].path` against `call_graph` (KIND `E`); check 4 prototype. | check 4 |
+| M4 | `broken_path` | The claimed propagation path is not a directed call chain from symptom to cause: a call edge is missing, or a hop in the middle of the path is quiet (rule 11; a wrong start or end is not M4). | A path whose hop has no call edge in the claimed direction. | `claims[type=propagation_path].path` against `call_graph` (KIND `E`); check 4 prototype. | check 4 |
 | M5 | `fault_type_mismatch` | The claimed fault type has no signature on the blamed service. Also covers the right service with the wrong fault type (`strict_only` runs). | Says `cpu`; the K `cpu` series on that service is flat. | `root_cause.fault_type` against the label and the signature library; check 5 prototype. | check 5 |
 | M6 | `single_source_only` | The anomaly shows in one signal family (metrics, spans or logs) and the others are quiet. | Metrics move; spans and log rate are normal. | check 7 prototype. | check 7 |
-| M7 | `plausible_neighbor` | The blamed service is really anomalous, in a plausible order, with a valid path and more than one source. Typically a victim or neighbour of the true cause. | Blames an intermediate service on the true propagation path. | Manual only; checks 1–5 and 7 are expected to pass. | **none** |
+| M7 | `plausible_neighbor` | The blamed service is really anomalous (on the claimed signal), in a plausible order, with a valid path and more than one source. Typically a victim or neighbour of the true cause. | Blames an intermediate service on the true propagation path. | Manual only; checks 1–5 and 7 are expected to pass. | **none** |
 | M8 | `scope_or_label_issue` | The answer is outside `valid_services`, or the label is ambiguous (a service vs its sidecar or database; RE3 code-level faults). | Blames a network-group entity. | `auto_non_service = 1` flags candidates; the rest is manual. | none |
 
 `M7` and `M8` are real categories with no mapped check. G1c reports them as the **residual**; they are not forced
 onto a check.
 
 ### Caveats for the mapping (read before coding)
+
+Rohit's sign-off on #62 (against dev at 65197d9) adds the per-mode limits first; the rest follow.
+
+- **M1 / check 1.** A check 1 `fail` can also come from an `onset_ts` out of range, which is **not** M1. Numbers
+  quoted in a claim's `statement` are not checked (Q1).
+- **M3 / check 3.** Check 3 **always abstains on RE3 Train Ticket** (the symptom service `ts-ui-dashboard` has none of
+  the five istio latency/error symptom signals, so there is missing evidence), so an M3 run on RE3 TT cannot be caught.
+- **M4 / check 4.** A path with a wrong start or end is treated as context only, and with no full path check 4 abstains;
+  it never fails on it, so that is not M4 and check 4 cannot catch it. Check 4 **abstains on all Sock Shop cases**
+  (no traces) and **when the root cause is the symptom service**, and on **RE3 TT it cannot pass** (`ts-ui-dashboard`
+  has none of the hop signals). It can still fail on a missing edge or a quiet hop in the middle of the path. A hop on a
+  service without those signals also abstains.
+- **M5 / check 5.** RE3 `f1`–`f5` share one signature ("error up"), so a right-service, wrong-f-type RE3 run **cannot be
+  caught**. `loss` and `f1`–`f5` also often abstain for missing data (K error is sparse; 166 series have no baseline).
+- **M6 / check 7.** The #41 follow-up on check 7 is still open on dev: a family with a source but no baselined series
+  is skipped without being listed as missing, so two quiet families can still produce a root-cause (M2) item. Rohit
+  fixes it before check 7 joins `[checks].opspilot`.
+- **Today only checks 1–3 run** (both configs), so `auto_check4/5/7` and `auto_m6_candidate` are blank and the
+  M4–M6 cross-tab is empty. M4–M6 are mapped by definition, not measured.
 
 - **Check 3 is narrow.** It compares the blamed service's onset with the *symptom's* onset, not with the true
   cause's. It abstains when the blamed service is the symptom service (neutral abstain; CHECKS_2_3 open point 7).
@@ -86,6 +107,38 @@ Stored per run, never a primary mode: `wrongness_level` (`service` or `strict_on
 
 ## 2. Procedure
 
+### Method: coders read the raw series, not the onset detector
+
+Coders judge each run from the **raw series read directly** (values against the pre-incident baseline), through
+read-only store queries. They do **not** use the team onset detector (`onset.py`). Checks 2 and 3 run on that
+detector, so coding with it would make the mode × check cross-tab agree partly by construction. The detector's
+output stays out of the coding, as the `auto_*` columns do (§3).
+
+### Decision rules (codebook v1)
+
+Settled in calibration (§4). Rules 1–4 are the original draft; 5–11 came out of the calibration discussion.
+Apply them in this order of precedence where they overlap (rule 1 first).
+
+1. **Blamed service is the symptom service and genuinely anomalous on the claimed signal → M7.** This takes
+   precedence over rule 4.
+2. **No claim about the blamed service** (the diagnosis names no onset or signal for it): code from the data. M2 if the
+   service shows no onset, M3 if it starts after the symptom, M7 otherwise. Write "no claim about the root cause" in
+   `evidence_note`.
+3. **RE3 `f1`–`f5`, strict-only → M5**, `ambiguous = 1` with M8 as `alt_mode` (the f-types share one signature, so the
+   label itself may be the issue).
+4. **M3 vs M7.** M3 only if the blamed service's onset is **more than 15 s** after the symptom's (check 3's
+   `clock_skew_margin_s`). Rule 1 takes precedence.
+5. **Blamed service affected, but not on the claimed signal → M2**, `ambiguous = 1` with M7 as `alt_mode`.
+6. **Strict-only where the claimed fault type is a side effect of the true one** (same onset, much smaller change) → M5.
+7. **A claim that cites only the alert as evidence for another service's signal → M1.**
+8. **"No real evidence" runs** (the agent gave up, or gathered nothing) are noted the same way in `evidence_note`,
+   so they can be found; the mode follows from the other rules.
+9. **What an onset is.** An onset is a **sustained shift**. A brief excursion within the normal range is not one. A
+   series that moves to and stays at a level it had only briefly reached before **is** one.
+10. **M5 only on strict-only runs**, never as a secondary mode on a wrong-service run.
+11. **M4 only for a missing call edge, or a quiet hop in the middle of the claimed path.** A wrong start or end is not
+    M4, and a quiet endpoint that is the blamed service is M2.
+
 ### Which runs are coded
 
 A run is eligible iff all hold:
@@ -124,8 +177,8 @@ A run is eligible iff all hold:
   whether the order is stable.
 - **Uncodable:** if the evidence cannot be rebuilt, set `codable = 0` and say why in `evidence_note`. These are reported,
   never forced into a mode.
-- **Order of evidence:** decide `M1`..`M8` from the data (diagnosis, store) and not from what a check says; the checks'
-  outputs are compared with the coding afterwards (§5 cross-tab).
+- **Order of evidence:** decide `M1`..`M8` from the raw series (diagnosis, store) under the rules above and not from
+  what a check or the onset detector says; the checks' outputs are compared with the coding afterwards (§5 cross-tab).
 
 ### What the coder can see of what the agent saw
 
@@ -177,15 +230,22 @@ is `final_mode` if set, else `primary_mode`.
   number: `ceil(second_coder_fraction × coded runs)`, at least `second_coder_min`, never more than were coded, with
   `failure_modes.second_coder_fraction = 0.25` and `failure_modes.second_coder_min = 15`. Examples: 10 coded → 10; 40 → 15; 60 → 15;
   61 → 16; 100 → 25. Seed: `failure_modes.seed`. The second coder codes every row of the subset.
-- **Calibration:** before the counted coding, Sonika and Pavani code about 8 runs together to settle the codebook. Calibration
-  changes only the wording of codebook v1; the runs are then coded under the frozen wording like all others.
+- **Calibration (done 2026-11-21).** 8 runs, chosen by a seeded draw **stratified by model**, before either coder read them.
+  Sonika and Pavani coded them **independently**. The primary mode agreed on **5 of 8** with the original codes, and on
+  **7 of 8** once both read the series directly (the method in §2), so most of the disagreement came from the method,
+  not the modes. The remaining differences were settled by discussion and produced decision rules 5–11. Calibration
+  changed only the wording of codebook v1, so `CODEBOOK_VERSION` stays 1; no counted coding had started. The 8 calibration
+  rows are **excluded from the agreement check** (they are not independent second codings; #62) and stay in the G1c
+  counts. They are chosen and marked **before** the second sheet is drawn.
 - **Agreement reported (stage 2):** raw agreement and Cohen's κ on the primary mode, and the same **at the check level**
   (the mapped check, with `none` for `M7`/`M8`) — the check level is what G1c uses. CIs by the group bootstrap.
-  The **acceptance threshold is `[TBD: team]`**; no number is assumed here.
-- **Disagreements:** adjudicated by discussion with a third person (Sonika or Pavani alone does not settle their own
-  disagreement); the result goes in `final_mode`. Stage 2 stops if a second-coded row disagrees with the primary and
+  **Acceptance threshold (decision D13, for team sign-off): Cohen's κ ≥ 0.6 at the check level**, the level G1c uses
+  (`failure_modes.agreement_kappa_min` in `configs/eval.toml`). Mode-level agreement (raw and κ) is reported alongside
+  and does not decide. The threshold is fixed here **before the second coding**.
+- **Disagreements (D13):** discussed first by the two coders; where they still differ, **Adhi makes the final call**
+  (Rohit owns the checks G1c ranks, so he does not adjudicate). The result goes in `final_mode`. Stage 2 stops if a second-coded row disagrees with the primary and
   has no `final_mode`.
-- If check-level agreement fails the (future) threshold, fix the codebook **before** any count is looked at.
+- If check-level κ is below 0.6, fix the codebook **before** any count is looked at.
 
 ## 5. What G1c computes (stage 2)
 
@@ -243,8 +303,9 @@ never set a mode.
 
 | Item | Who |
 |---|---|
-| Confirm the mode → check mapping (§1) | Rohit |
-| `failure_modes.seed = 20261116`, `second_coder_fraction = 0.25`, `second_coder_min = 15` (proposals, set); the agreement threshold (still unset) | team |
+| ~~Confirm the mode → check mapping (§1)~~ Confirmed by Rohit on #62; corrections applied | Rohit |
+| ~~The agreement threshold~~ Cohen's κ ≥ 0.6 at the check level, adjudication by Adhi: D13, for team sign-off (Adhi to confirm on the PR) | team |
+| `failure_modes.seed = 20261116`, `second_coder_fraction = 0.25`, `second_coder_min = 15` (proposals, set) | team |
 | `census_max = 60` and `sample_size = 60` (proposals) | team |
 | Pool across models for G1c, with per-model beside (decided by Sonika; team sign-off) | team |
 | Tie-break between equal counts: sign-off, and `gate1.tau` (proposed 0.8 on #22; shared with G1b), unset here until #22 merges | team (item 9) |

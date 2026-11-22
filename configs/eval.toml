@@ -115,6 +115,11 @@ seed = 20261116
 second_coder_fraction = 0.25
 second_coder_min = 15
 
+# Second-coder agreement threshold (docs/eval/failure_modes.md section 4; decision D13 (a), 2026-11-21, for team sign-off):
+# Cohen's kappa at the check level (the level G1c uses). Fixed before the second coding. Mode-level agreement is
+# reported alongside and does not decide.
+agreement_kappa_min = 0.6
+
 [gate1]
 # docs/eval/gate1_rules.md section 1. Signed off 2026-11-15 (#22), except the keys marked open below.
 # The Gate 1 report (python -m opspilot.eval.gate1_report) reads these keys. D8 (2026-11-15): the roster is
