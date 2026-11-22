@@ -1,6 +1,7 @@
 # Failure-mode coding of wrong sweep runs (task 1.8, rule G1c)
 
-Owner: Sonika. Codebook version **1** (`CODEBOOK_VERSION = 1`, unchanged: no counted coding has started).
+Owner: Sonika. Codebook version **1** (`CODEBOOK_VERSION = 1`, unchanged). Calibration changed only wording, and so did the
+five follow-ups added during Sonika's primary coding (§4, "Follow-ups after calibration").
 Status: **finalised after calibration, 2026-11-21**, for team sign-off together with decision D13 (agreement
 threshold, adjudication). Rohit confirmed the mode → check mapping on #62 (re-checked against dev at 65197d9);
 his corrections are applied in §1. Sizes marked `[TBD: team]` are not decided. Nothing in this file is a result,
@@ -128,10 +129,18 @@ Apply them in this order of precedence where they overlap (rule 1 first).
 3. **RE3 `f1`–`f5`, strict-only → M5**, `ambiguous = 1` with M8 as `alt_mode` (the f-types share one signature, so the
    label itself may be the issue).
 4. **M3 vs M7.** M3 only if the blamed service's onset is **more than 15 s** after the symptom's (check 3's
-   `clock_skew_margin_s`). Rule 1 takes precedence.
+   `clock_skew_margin_s`). Rule 1 takes precedence. The blamed onset is the **earliest onset across the symptom
+   signals** (the istio latency and error metrics), as check 3 computes it, not only the onset of the claimed signal
+   (follow-up 2, §4).
 5. **Blamed service affected, but not on the claimed signal → M2**, `ambiguous = 1` with M7 as `alt_mode`.
-6. **Strict-only where the claimed fault type is a side effect of the true one** (same onset, much smaller change) → M5.
-7. **A claim that cites only the alert as evidence for another service's signal → M1.**
+6. **Strict-only where the claimed fault type describes an effect of the true one, and the true type's own signal was
+   available but not checked → M5.** For example, latency can come before the socket signal (follow-up 3, §4). This
+   replaces the first wording ("a side effect of the true one: same onset, much smaller change").
+7. **A claim that cites only the alert as evidence for another service's signal → M1.** Extended (follow-up 1, §4): a
+   claim of a **rise** that cites only a baseline row (`B/...`) or only a call edge (`E/...`) is also M1, like an
+   alert-only citation, because that evidence cannot show a rise. When **every** claim about the blamed service is
+   unsupported in that way, M1 is the primary mode (as in `5deecc`). The data-based mode goes in `alt_mode` if the
+   service was affected, or is listed as a secondary mode if it was not.
 8. **"No real evidence" runs** (the agent gave up, or gathered nothing) are noted the same way in `evidence_note`,
    so they can be found; the mode follows from the other rules.
 9. **What an onset is.** An onset is a **sustained shift**. A brief excursion within the normal range is not one. A
@@ -197,7 +206,7 @@ that the file name equals the run record's `run_id` follows from `src/opspilot/a
 
 | File | What | Committed |
 |---|---|---|
-| `failure_modes/coding_sheet_v1.csv` | The coder's sheet: key, group, wrongness level, manual columns. No auto column. | yes |
+| `failure_modes/coding_sheet_v1.csv` | The coder's sheet: key, group, wrongness level, `calibration`, manual columns. No auto column. | **yes, but only after the second coding is done** (see below) |
 | `data/failure_modes/auto_v1.csv` | The auto columns, kept apart while coding. | no (`data/` is git-ignored) |
 | `failure_modes/second_sheet_v1.csv` | The second coder's sheet: key, group, wrongness level, `primary_mode_2`, `coder_2`. | yes |
 | `failure_modes/coding_v1.csv` | The result: the sheet plus the second coder plus the auto columns, **auto columns filled only for rows whose manual coding is saved**. This is what G1c reads. | yes |
@@ -206,6 +215,17 @@ that the file name equals the run record's `run_id` follows from `src/opspilot/a
 fills the auto cells only for saved rows, so the result file can be rebuilt as coding goes on (`--overwrite`).
 Existing sheets are never overwritten by `sheet` or `second-sheet`.
 
+**The coded sheet is committed only after the second coding.** Until Pavani has coded the second subset, the
+coding sheet stays out of every commit (it is a local file), so the second coding stays blind: her sheet is drawn from it
+but she never sees a mode, and nothing in the repository history shows the first coder's modes before her coding is in.
+The same holds for the auto file (git-ignored, closed until coding is done).
+
+**Regenerating only the auto file.** `failure_mode_sheet.py auto --sweep ... --verdicts DIR [--overwrite]` rebuilds
+`auto_v1.csv` alone, for example once verdict records exist. The sample is seeded, so it draws the same rows as before;
+the script reads the coding sheet for its run keys only and **refuses (writes nothing) if the rows drawn are not exactly the
+sheet's** (different sweep directory, split, seed or config). The coding sheet is never written by this command, and
+an existing auto file is replaced only with `--overwrite`.
+
 **`coding_v1.csv` columns (one row per coded run):**
 
 | Group | Columns |
@@ -213,6 +233,7 @@ Existing sheets are never overwritten by `sheet` or `second-sheet`.
 | Run key | `case_id, model_key, repeat, attempt, run_id` |
 | Group (bootstrap unit) | `dataset, system, root_cause_service, fault_type` (from the dev label) |
 | Wrongness | `wrongness_level` = `service` or `strict_only` |
+| Calibration | `calibration` = `1` for a row coded jointly by both coders (§4); empty or `0` otherwise. Optional on read: a sheet without the column counts every row as not calibration. `failure_mode_sheet.py calibrate --run-id ID [ID ...]` sets it. |
 | Manual | `primary_mode`, `secondary_modes` (`;`-separated, ≤ 2), `ambiguous` (0/1), `alt_mode`, `codable` (0/1), `coder`, `coded_at`, `evidence_note`, `final_mode` |
 | Second coder | `primary_mode_2`, `coder_2` (blank if not second-coded) |
 | Auto (records only) | `auto_confidence`, `auto_tool_calls_n`, `auto_unseen_n`, `auto_non_service`, `auto_check{1,2,3,4,5,7}_status` (blank if no verdict record lists it), `auto_missing_negative_n` (root-cause side), `auto_missing_negative_other_n` (symptom side or no side), `auto_missing_gap_n`, `auto_m6_candidate` (`1`/`0`; blank if no verdict record or no check 7 status) |
@@ -240,9 +261,30 @@ is `final_mode` if set, else `primary_mode`.
   `agent-gpt-oss-20b-20261120T034417Z-48e4d4`, `agent-qwen3-14b-20261120T054226Z-2e9bbb`,
   `agent-qwen3-14b-20261120T055423Z-2a94fb`, `agent-qwen3-14b-20261120T072124Z-95e60f`,
   `agent-qwen3-8b-20261120T104558Z-330a1a` and `agent-qwen3-8b-20261120T091540Z-5deecc`, so they can be checked
-  against `splits/reserved_remeasure.json` from the repo alone (none of their cases is reserved). The 8 calibration
-  rows are **excluded from the agreement check** (they are not independent second codings; #62) and stay in the G1c
-  counts. They are chosen and marked **before** the second sheet is drawn.
+  against `splits/reserved_remeasure.json` from the repo alone (none of their cases is reserved). These runs
+  are marked `calibration = 1` in the sheet. Because both coders saw them together when settling the rules, they are **not independent second
+  codings and are excluded from the agreement check**: `second-sheet` leaves them out of the seeded draw (the subset size
+  rule is applied to the remaining coded rows, and the script prints how many calibration rows it left out), and the agreement
+  (raw and κ, at the mode and the check level) is computed without them. The stage 2 summary reports the number excluded
+  (`n_calibration_excluded`, and how many of those carried a second coding) and `calibration_run_ids_sha256`, the SHA-256 of
+  the sorted calibration run IDs (joined by newlines), so the record shows the set was fixed before the agreement was
+  computed. Calibration rows are chosen and marked **before** the second sheet is drawn; `calibrate` enforces this and refuses,
+  writing nothing, once the second sheet file exists or any row has `primary_mode_2` or `coder_2` set. They stay in the G1c counts of §5 like any
+  other coded row.
+- **Follow-ups after calibration (added 2026-11-21/22).** These five were added **during Sonika's primary coding
+  (2026-11-21/22), after calibration**, and agreed with Pavani **before her second coding**. They change wording
+  only; `CODEBOOK_VERSION` stays 1.
+  1. **Rule 7 extended** (§2): a claim of a rise citing only a baseline row (`B/...`) or only a call edge (`E/...`) is
+     M1; when every claim about the blamed service is unsupported this way, M1 is primary, with the data-based mode in
+     `alt_mode` (service affected) or as a secondary (not affected).
+  2. **Rule 4 wording** (§2): the blamed onset is the earliest onset across the symptom signals (istio latency and error
+     metrics), as check 3 computes it, not only the claimed signal.
+  3. **Rule 6 wording** (§2): the claimed fault type describes an effect of the true one, and the true type's own
+     signal was available but not checked.
+  4. **Cross-tab note (Pavani).** Check 1 only reads cited-but-unseen IDs, so the baseline- or edge-only M1 rows (follow-up
+     1) will show as check 1 **passes** in the mode × check cross-tab (§5). That is expected, not a coding issue.
+  5. **Disclosure.** Both coders used AI assistance under the same written rules. Each code is the coder's own final
+     judgement, and the agreement check measures consistency between the two coders' final judgements.
 - **Agreement reported (stage 2):** raw agreement and Cohen's κ on the primary mode, and the same **at the check level**
   (the mapped check, with `none` for `M7`/`M8`) — the check level is what G1c uses. CIs by the group bootstrap.
   **Acceptance threshold (decision D13, for team sign-off): Cohen's κ ≥ 0.6 at the check level**, the level G1c uses
@@ -264,7 +306,9 @@ From `coding_v1.csv`, rows with `codable = 1` and a saved effective mode:
 4. **Rank stability** of the check order: how often the order survives the bootstrap, and whether it holds with every
    `ambiguous` run switched to `alt_mode`.
 5. **Cross-tab** of mode × `auto_check*_status`. A mode whose mapped check mostly `pass`es on those runs means a weak
-   mapping or a weak prototype; it is reported, not corrected.
+   mapping or a weak prototype; it is reported, not corrected. **Expected exception (Pavani's note, §4 follow-up 4):**
+   check 1 only reads cited-but-unseen IDs, so M1 rows coded under the extended rule 7 (baseline-only or edge-only
+   citations) show as check 1 passes. That is not a coding issue.
 6. **Order:** checks by descending count. Tie-break: the sync agenda (item 9) proposes the mode with more
    wrong-but-confident runs; if still tied it stays `[TBD: team]`. Checks 1–3 are already prototyped, so the actionable order is
    among 4, 5 and 7; the six-way order is reported too.

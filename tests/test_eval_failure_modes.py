@@ -404,3 +404,153 @@ def test_m2_evidence_is_present_or_absent_not_a_count():
     assert fm.m2_evidence_present({"auto_missing_negative_n": "2"}) is True   # same quiet metric twice: still one fact
     assert fm.m2_evidence_present({"auto_missing_negative_n": ""}) is None
     assert fm.m2_evidence_present({}) is None
+
+
+# ---------------------------------------------------------------------------------------------- calibration rows
+
+def chosen_and_recs(n=3):
+    chosen = [fm.EligibleRun(f"c{i}", "m1", 1, 1, f"r{i}", "RE2", "TT", "a", "cpu", fm.WRONG_SERVICE, False)
+              for i in range(1, n + 1)]
+    recs = {r.run_id: {"diagnosis": {"root_cause": {"confidence": 0.8}}, "tool_calls_used": 2,
+                       "cited_but_unseen_evidence_ids": [], "store_schema_version": "1.3.0"} for r in chosen}
+    return chosen, recs
+
+
+def test_mark_calibration_sets_the_column_and_keeps_every_other_cell(tmp_path):
+    sheet, _ = make_sheets(tmp_path, n=4)
+    rows = read(sheet)
+    code(rows, 0, evidence_note="KEEP-ME")
+    save(sheet, rows)
+    assert fm.mark_calibration(sheet, ["r1", "r3"]) == 2
+    after = read(sheet)
+    assert [r["calibration"] for r in after] == ["1", "", "1", ""]
+    assert after[0]["evidence_note"] == "KEEP-ME" and after[0]["primary_mode"] == "broken_path"
+    before = sheet.read_bytes()
+    with pytest.raises(HarnessError, match="1 of the 2") as e:
+        fm.mark_calibration(sheet, ["r2", "nope"])
+    assert "nope" not in str(e.value) and sheet.read_bytes() == before     # nothing written, no ID echoed
+
+
+def test_a_sheet_without_the_calibration_column_still_reads_as_not_calibration(tmp_path):
+    sheet, _ = make_sheets(tmp_path)
+    legacy = tmp_path / "legacy.csv"
+    cols = [c for c in fm.SHEET_COLS if c != "calibration"]
+    with open(legacy, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=cols)
+        w.writeheader()
+        w.writerows({c: r[c] for c in cols} for r in read(sheet))
+    assert fm.count_calibration(legacy) == 0
+    assert fm.mark_calibration(legacy, ["r2"]) == 1
+    assert "calibration" in read(legacy)[0]
+    bad = read(sheet)
+    bad[0]["calibration"] = "yes"
+    save(sheet, bad)
+    with pytest.raises(RecordError, match="calibration must be"):
+        fm.count_calibration(sheet)
+
+
+def test_second_sheet_leaves_calibration_rows_out_of_the_draw_and_the_size_rule(tmp_path):
+    sheet, _ = make_sheets(tmp_path, n=6)
+    rows = read(sheet)
+    for i in range(6):
+        code(rows, i)
+    save(sheet, rows)
+    fm.mark_calibration(sheet, ["r1", "r2", "r3"])
+    c = cfg(second_coder_fraction=0.25, second_coder_min=50, seed=1)
+    picked = fm.second_coder_rows(sheet, c)                              # min 50 is capped at the 3 non-calibration rows
+    assert sorted(r["run_id"] for r in picked) == ["r4", "r5", "r6"]
+    for seed in range(20):                                               # whatever the seed, never a calibration row
+        c2 = cfg(second_coder_fraction=0.25, second_coder_min=2, seed=seed)
+        assert not {r["run_id"] for r in fm.second_coder_rows(sheet, c2)} & {"r1", "r2", "r3"}
+    assert fm.count_calibration(sheet) == 3
+
+
+def test_script_calibrate_and_second_sheet_report_counts_only(tmp_path, capsys):
+    mod = load_script()
+    sheet, _ = make_sheets(tmp_path, n=4)
+    rows = read(sheet)
+    for i in range(4):
+        code(rows, i)
+    save(sheet, rows)
+    assert mod.main(["calibrate", "--sheet", str(sheet), "--run-id", "r1", "r2"]) == 0
+    out = capsys.readouterr().out
+    assert "2 calibration" in out and "r1" not in out
+    assert mod.main(["second-sheet", "--sheet", str(sheet), "--out", str(tmp_path / "s2.csv")]) == 0
+    out = capsys.readouterr().out
+    assert "wrote 2 rows" in out and "2 calibration row(s)" in out
+    assert mod.main(["calibrate", "--sheet", str(sheet), "--run-id", "zzz"]) == 2
+    err = capsys.readouterr().err
+    assert "zzz" not in err and "not in the sheet" in err
+
+
+# ---------------------------------------------------------------------------------------------- auto file alone
+
+def test_write_auto_only_regenerates_the_auto_file_for_the_same_rows_and_never_touches_the_sheet(tmp_path):
+    sheet, auto = make_sheets(tmp_path)
+    chosen, recs = chosen_and_recs()
+    sheet_bytes, auto_bytes = sheet.read_bytes(), auto.read_bytes()
+    with pytest.raises(HarnessError, match="already exists"):            # replacing needs overwrite
+        fm.write_auto_only(chosen, recs, {}, sheet, auto)
+    v = verdict_rec([], {"check1": "pass"})
+    v["diagnosis"] = {"run_id": "r2"}
+    v["versions"] = {"verifier_config_sha256": "abc"}
+    assert fm.write_auto_only(chosen, recs, {"r2": v}, sheet, auto, overwrite=True) == 3
+    assert sheet.read_bytes() == sheet_bytes and auto.read_bytes() != auto_bytes
+    new = read(auto)
+    assert [r["run_id"] for r in new] == ["r1", "r2", "r3"]
+    assert new[1]["auto_check1_status"] == "pass" and new[1]["verifier_config_sha256"] == "abc"
+    assert new[0]["auto_check1_status"] == ""
+
+
+def test_write_auto_only_refuses_a_different_sample_and_writes_nothing(tmp_path):
+    sheet, auto = make_sheets(tmp_path)
+    sheet_bytes, auto_bytes = sheet.read_bytes(), auto.read_bytes()
+    for n in (2, 4):                                                     # one run missing, one run extra
+        chosen, recs = chosen_and_recs(n)
+        with pytest.raises(HarnessError, match="not the sheet's") as e:
+            fm.write_auto_only(chosen, recs, {}, sheet, auto, overwrite=True)
+        assert "c1" not in str(e.value) and "r1" not in str(e.value)
+        assert sheet.read_bytes() == sheet_bytes and auto.read_bytes() == auto_bytes
+    other, recs = chosen_and_recs()
+    other[0] = fm.EligibleRun("c1", "m2", 1, 1, "r1", "RE2", "TT", "a", "cpu", fm.WRONG_SERVICE, False)
+    with pytest.raises(HarnessError):                                    # same count, a different key
+        fm.write_auto_only(other, recs, {}, sheet, auto, overwrite=True)
+    assert auto.read_bytes() == auto_bytes
+
+
+def test_calibrate_after_the_second_sheet_is_drawn_raises_and_writes_nothing(tmp_path):
+    import csv
+    sheet, _ = make_sheets(tmp_path, n=4)
+    before = sheet.read_bytes()
+    second = tmp_path / "second_sheet_v1.csv"
+    second.write_text("run_id\n")                                        # the second sheet file exists
+    with pytest.raises(HarnessError, match="second coder's sheet has already been drawn"):
+        fm.mark_calibration(sheet, ["r1"])
+    assert sheet.read_bytes() == before
+    second.unlink()
+    for col in ("primary_mode_2", "coder_2"):                            # or a row carries a second coding
+        with open(sheet, newline="") as fh:
+            rd = csv.DictReader(fh)
+            names, rs = list(rd.fieldnames) + [col], list(rd)
+        rs[1][col] = "broken_path"
+        with open(sheet, "w", newline="") as fh:
+            w = csv.DictWriter(fh, names)
+            w.writeheader()
+            w.writerows({**r, col: r.get(col, "")} for r in rs)
+        snapshot = sheet.read_bytes()
+        with pytest.raises(HarnessError, match="already been drawn"):
+            fm.mark_calibration(sheet, ["r1"])
+        assert sheet.read_bytes() == snapshot
+
+
+def test_calibrate_before_the_second_sheet_still_works(tmp_path):
+    sheet, _ = make_sheets(tmp_path, n=2)
+    assert fm.mark_calibration(sheet, ["r1"]) == 1
+
+
+def test_calibration_ids_hash_is_stable_and_order_free():
+    from opspilot.eval.failure_modes_g1c import calibration_ids_sha256
+    import hashlib
+    h = calibration_ids_sha256(["b", "a", "c"])
+    assert h == calibration_ids_sha256(["c", "b", "a"]) == hashlib.sha256(b"a\nb\nc").hexdigest()
+    assert h != calibration_ids_sha256(["a", "b"])
