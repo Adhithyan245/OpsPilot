@@ -5,8 +5,8 @@ time it is given (baro_filter_plan.md Q7h). The main BARO arm gives it `cases.al
 task 3.3 uses the shared onset detector (`onset.py`) as BARO's onset source instead. D9 does not say
 how the detector's per-signal onsets become ONE case onset, so this module fixes that rule. It is a
 behaviour rule in code, listed under D5 "Behaviour rules in code" (PROVISIONAL until M2). Revised
-2026-11-22 on PR #60, before task 3.3 ran (Adhi agreed, Pavani no objection; Sonika's confirmation
-pending), from "any cut-off signal -> error" to "earliest clean onset", on Pavani's onset-step count
+2026-11-22 on PR #60, before task 3.3 ran (Adhi agreed, Pavani no objection; confirmed by Sonika on
+#60, 2026-11-22), from "any cut-off signal -> error" to "earliest clean onset", on Pavani's onset-step count
 (80 non-reserved, non-pilot dev cases: 12 of 13 cut-off cases had another clean symptom signal):
 
   signals      [check3] symptom_signals of `cases.symptom_service`, scanned exactly as check 3's
