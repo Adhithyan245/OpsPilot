@@ -112,10 +112,10 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#30](https://github.com/Adhithyan245/OpsPilot/pull/30) | `rohit/pilot-runner` | 1.7 | Merged 2026-11-15 (2026-11-16 UTC) |
 | [#35](https://github.com/Adhithyan245/OpsPilot/pull/35) | `rohit/baro-valid-services-view` | 1.6 / D-7 | Merged 2026-11-15 (UTC) |
 | [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | Merged 2026-11-15 (UTC) |
-| [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | Merged (`9c1c515`). NB3 follow-up: [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) **merged 2026-11-22 (`24b8bdc`)**, approved by Adhi and Sonika at `a2db140`; real-Ollama retry test (D10) passed, result posted on #58 |
+| [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | Merged (`9c1c515`). NB3 follow-up: [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) **merged 2026-11-22 (`24b8bdc`)**, approved by Adhi and Sonika at `a2db140`; real-Ollama retry test (D10) passed on `a2db140`: [Real-Ollama test as run operator (D10)](https://github.com/Adhithyan245/OpsPilot/pull/58#issuecomment-7083445171) |
 | [#57](https://github.com/Adhithyan245/OpsPilot/pull/57) | `rohit/score-applicable-checks` | 0.4 / D9 (c) | Merged (`65197d9`), after Sonika's #61 |
 | [#60](https://github.com/Adhithyan245/OpsPilot/pull/60) | `rohit/baro-onset` | 3.3 prep | Merged (`bd5acc2`), 2026-11-22 |
-| [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | Merged 2026-11-22 (`24b8bdc`); real-Ollama test (D10) passed, result posted on #58 |
+| [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | Merged 2026-11-22 (`24b8bdc`); real-Ollama test (D10) passed: [Real-Ollama test as run operator (D10)](https://github.com/Adhithyan245/OpsPilot/pull/58#issuecomment-7083445171) |
 | [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; approved by Adhi at `b3226e4`; caught up with dev (handoff-only conflict), re-approval requested |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
@@ -544,7 +544,7 @@ to update its table in the same PR.
    **before check 4 joins `[checks].opspilot`** (D9 (c)); it is.
 1. **#41 NB3 (feedback label):** done. [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) merged 2026-11-22
    (`24b8bdc`) after the real-Ollama retry test (D10): gpt-oss on `re2-ss-090`, attempt 1 from the a09b6f sweep,
-   attempt 2 received the "checked, no supporting evidence found:" line, replay exit 0 (result posted on #58).
+   attempt 2 received the "checked, no supporting evidence found:" line, replay exit 0 ([Real-Ollama test as run operator (D10)](https://github.com/Adhithyan245/OpsPilot/pull/58#issuecomment-7083445171); the code diff was unchanged since `a2db140`).
 2. **D5 table:** #30 is merged, so switch D5's pilot row `pr` from `30` to `dev` in a reviewed
    docs PR (docs/ changes need team agreement).
 3. **Pilot run (task 1.7):** once the sweep exists (D3: on Pavani's machine) and the team picks
