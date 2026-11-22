@@ -5,6 +5,37 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D13: Codebook v1 after calibration; second-coder agreement threshold κ ≥ 0.6; adjudication; G1d with no second model
+
+- **Date:** 2026-11-21 (before the second coding and before any sweep result is read)
+- **Proposed by:** Sonika. **Status:** for team sign-off on the PR; Adhi, Rohit and Pavani are asked to review because
+  it is a decision. Part (c) was agreed by Sonika, Pavani and Rohit; **Adhi is to confirm it on this PR.**
+- **Decision:**
+  1. **(a) Agreement threshold.** The second-coder agreement on failure-mode coding (task 1.8, G1c) must reach
+     **Cohen's κ ≥ 0.6 at the check level**, the level G1c uses (`failure_modes.agreement_kappa_min` in
+     `configs/eval.toml`). Mode-level agreement is reported alongside and does not decide. Fixed before the second
+     coding. If it is not met, the codebook is fixed before any count is looked at (`failure_modes.md` section 4).
+  2. **(b) Adjudication.** Disagreements are discussed by the two coders first. Where they still differ, **Adhi makes
+     the final call**, recorded in `final_mode`. Rohit owns the checks G1c ranks, so he does not adjudicate.
+  3. **(c) G1d with no second model.** When no other roster model is within `δ` of the top model (G1d, `δ = 5`
+     AC@1 points), the main study uses the **top model alone**, and the second model stays a Should-tier item. This is
+     the default written on the #37 sync sheet (item 6 and the agenda's item 7) before any results existed.
+  4. **Codebook v1 is finalised after calibration** (`docs/eval/failure_modes.md`): `CODEBOOK_VERSION` stays 1 since
+     no counted coding has started. Coders read the raw series, not the team onset detector (which checks 2 and 3 run
+     on, so using it would make the mode × check cross-tab agree partly by construction). Decision rules 1–11 are
+     numbered in the file; Rohit's mapping sign-off on #62 (against dev at 65197d9) is applied. Calibration: 8 runs
+     from a seeded draw stratified by model, coded independently by Sonika and Pavani; the primary mode agreed on
+     5 of 8 with the original codes and on 7 of 8 once both read the series directly; the rest was settled by
+     discussion (rules 5–11). The 8 rows are excluded from the agreement check.
+- **Where:** `docs/eval/failure_modes.md` (sections 1, 2, 4, 7); `docs/eval/gate1_rules.md` (G1d row, section 4);
+  `configs/eval.toml` `[failure_modes]`.
+- **Not changed:** the second-coder subset size, the seed, and the census/sample rule (proposals, still for sign-off);
+  the G1c tie-break and `[bootstrap]` settings (open).
+- **Numbering:** D12 is on dev and D11 is taken by open PR #55 (Adhi). No open PR or remote branch uses a number above
+  D12 (checked 2026-11-21), so D13 is the next one free.
+
+---
+
 ## D12: D6 extends to G1e: reserved groups count normally; G1e's prototype is the single-pass verifier
 
 - **Date:** 2026-11-20 (decided before the sweep verdicts are run)
@@ -240,6 +271,36 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   until PR #29 moved it to `onset.py` and deleted the stand-in (docs pass, 2026-11-13; updated
   2026-11-14 after #29 merged). It is covered by this decision the same way. Other code-level rules are not listed here; they are documented per check in
   `docs/verifier/`.
+  *Added by the task 3.3 prep PR #60 (`rohit/baro-onset`). **Confirmed** on #60 by Sonika (2026-11-22), with Adhi
+  and Pavani; PROVISIONAL until M2 like every value here:*
+  the **case-onset rule of the `baro_onset` BARO variant** (D9 (d) names `onset.py` as the onset source
+  but not how its per-signal onsets become one case onset). Kind: `behaviour`; a code rule, not a config
+  key, so no row in the `provisional-values` table; `configs/verifier.toml` and its hash are unchanged.
+  Code: `src/opspilot/verifier/baro_onset.py`.
+  - **Signals:** `[check3] symptom_signals` of `cases.symptom_service`, scanned as check 3's symptom side:
+    metric baselines (B) and series (M), the `[onset]` settings and search window.
+  - **Case onset = the earliest clean onset** among those signals. A signal whose onset is cut off at
+    the window start (the cut-off rule above) is **skipped**, as is a signal with no usable baseline or
+    no points; skipped signals stay listed in the variant's onset record.
+  - BARO then splits at that onset (floored to the second) and its 20-minute window is centred on it,
+    in place of `cases.alert_ts`.
+  - **No onset → `no_anomaly`:** every symptom signal has a baseline and points in the window, none is
+    cut off and none shows an onset.
+  - **Otherwise, no clean onset → `error`:** every signal cut off or missing, or quiet signals mixed with
+    cut-off or missing ones (a cut-off signal is anomalous and a missing one unknown, so that mix is not
+    "no anomaly"; Rohit, 2026-11-22). Also `error` with no symptom service or no `alert_ts`.
+  - **No fallback to `alert_ts`** in any of these cases. *Why (Sonika, #60):* `alert_ts` comes from the
+    injection time, so falling back to it would leak the answer's timing into the ablation.
+  - **History.** First version (PR #60, 2026-11-20): any cut-off symptom signal → `error`. **Revised
+    2026-11-22, before task 3.3 ran**, to the earliest clean onset: Adhi agreed and Pavani had no
+    objection on #60; **Sonika confirmed it on #60 (2026-11-22)**. The revision rests on how often an
+    onset is found, not on accuracy, and used **dev cases only, excluding reserved and G1a pilot
+    cases**, no labels: Pavani's run of `scripts/onset_counts.py` (533993f) on her full store, **80 such
+    cases**, found 13 with a cut-off symptom signal under the first rule, 12 of them with another clean
+    symptom signal (#60, 2026-11-21).
+  - **Known limitation (not a rule change):** in RE3 Train Ticket, `ts-ui-dashboard` has no latency,
+    error or span signals (Pavani on #60), so the variant returns `error` there (7 of the 80 cases), as
+    check 3 abstains. No proxy signal is used (agreed on #60 by Rohit, Pavani, Adhi and Sonika).
   *Added 2026-11-20 (Rohit, implementing D9 (c); in force once the team approves the PR that adds
   it, as above):* **the score when no check applies.** D9 (c) makes `score` the passes over the
   applicable checks; it does not say what that is when no check applies (0/0). The verifier sets
