@@ -18,7 +18,13 @@ from opspilot.router import (
     route,
     run_retry_loop,
 )
-from opspilot.verifier.record import CONFIG_PATH, config_hash, validate_verdict_record
+from opspilot.verifier.record import (
+    CONFIG_PATH,
+    SCHEMA_VERSION,
+    applicable_score,
+    config_hash,
+    validate_verdict_record,
+)
 
 FIX = Path(__file__).parent / "fixtures" / "verifier"
 JOIN = FIX / "joinable" / "re2-tt-004"
@@ -137,7 +143,7 @@ def test_missing_router_table_is_refused(tmp_path):
     ([_c("check1", P), _c("check2", P), _c("check3", "abstain", MISSING)], "not_sure"),
     ([_c("check1", P), _c("check2", P), _c("check3", "abstain")], "accept"),  # N/A is neutral
     ([_c("check1", P), _c("check2", P), _c("check3", P)], "accept"),
-    ([_c("check1", "abstain"), _c("check2", "abstain"), _c("check3", "abstain")], "not_sure"),  # score 0
+    ([_c("check1", "abstain"), _c("check2", "abstain"), _c("check3", "abstain")], "not_sure"),  # none applies
     ([_c("check1", "abstain"), _c("check2", "abstain", MISSING), _c("check3", "abstain")], "not_sure"),
 ])
 def test_verdict_rules(cfg, checks, verdict):
@@ -164,6 +170,127 @@ def test_empty_checks_refused(cfg):
 
 
 # ---------------------------------------------------------------- routing and the retry cap
+
+
+# ---------------------------------------------------------------- rule 4a: "no check passed" -> "no check applies"
+# D9 (c) changed rule 4a's wording from "no check passed" (pass_count == 0, router 0.1.0) to "no check
+# applies" (applicable_count == 0). Once rules 1-3 have not matched, no check failed and every abstain
+# is a not-applicable one, so every applicable check passed and the two conditions coincide. The
+# tests below check that the change gives identical verdicts and router actions.
+
+
+def _decide_verdict_v010(checks, cfg):
+    """decide_verdict as it was before D9 (c) (verifier 0.1.0), kept verbatim as the reference."""
+    from opspilot.verifier.record import CheckResult, pass_count
+    results = [c if isinstance(c, CheckResult) else CheckResult.model_validate(c) for c in checks]
+    if not results:
+        raise ValueError("decide_verdict needs at least one check result")
+    if any(c.status == "fail" for c in results):
+        return cfg.on_fail
+    if any(c.status == "abstain" and c.missing_evidence for c in results):
+        return cfg.on_abstain_missing
+    if cfg.on_abstain_not_applicable != "neutral" and any(c.status == "abstain" for c in results):
+        return cfg.on_abstain_not_applicable
+    verdict = cfg.on_all_pass
+    if verdict == "accept" and cfg.accept_requires_pass and pass_count(results) == 0:
+        return "not_sure"
+    return verdict
+
+
+def _action(verdict, attempt, cfg):
+    return "sent_back" if verdict in cfg.send_back and attempt <= cfg.max_retries else "final"
+
+
+# decide_verdict reads only each check's status and whether its missing_evidence is empty, so these
+# five kinds cover every possible check result, and so every check list any test or fixture uses.
+_KINDS = {"pass": ("pass", None), "fail": ("fail", None), "fail+missing": ("fail", ["m"]),
+          "abstain+missing": ("abstain", ["m"]), "abstain_na": ("abstain", None)}
+
+
+def _all_check_lists(max_len=4):
+    import itertools
+    for n in range(1, max_len + 1):
+        for combo in itertools.product(_KINDS, repeat=n):
+            yield [_c(f"check{i + 1}", *_KINDS[k]) for i, k in enumerate(combo)]
+
+
+def _all_router_configs():
+    import itertools
+
+    from opspilot.router.router import VERDICTS, RouterConfig
+    for on_fail, on_miss, on_na, on_all, arp, sb in itertools.product(
+            VERDICTS, VERDICTS, (*VERDICTS, "neutral"), VERDICTS, (True, False),
+            ((), ("reject",), ("not_sure",), ("reject", "not_sure"))):
+        yield RouterConfig(max_retries=2, send_back=sb, on_fail=on_fail, on_abstain_missing=on_miss,
+                           on_abstain_not_applicable=on_na, on_all_pass=on_all, accept_requires_pass=arp)
+
+
+def test_rule_4a_change_is_identical_on_every_check_list_and_router_config():
+    """Exhaustive: every check list of 1-4 checks over every kind of check result, under every value
+    of every [router] verdict key (plus the committed config), at every attempt: same verdict and
+    same router action as the 0.1.0 rule."""
+    from opspilot.verifier.record import CheckResult
+    cfgs = [load_router_config(), *_all_router_configs()]
+    # Validated once up front (both functions accept CheckResults as they are), to keep this fast.
+    lists = [[CheckResult.model_validate(c) for c in checks] for checks in _all_check_lists()]
+    n = 0
+    for cfg in cfgs:
+        for checks in lists:
+            old, new = _decide_verdict_v010(checks, cfg), decide_verdict(checks, cfg)
+            assert new == old, (cfg, checks)
+            for attempt in range(1, cfg.max_attempts + 1):
+                assert route(checks, attempt, cfg).router.action == _action(old, attempt, cfg)
+            n += 1
+    assert n == len(cfgs) * (5 + 25 + 125 + 625)
+
+
+def _fixture_check_lists():
+    """Every check list in a committed fixture (all JSON under tests/fixtures holding checks[])."""
+    root = Path(__file__).parent / "fixtures"
+    out = []
+    for path in sorted(root.rglob("*.json")):
+        d = _read(path)
+        if isinstance(d, dict) and isinstance(d.get("checks"), list) and d["checks"] \
+                and all(isinstance(c, dict) and "status" in c for c in d["checks"]):
+            out.append((path.relative_to(root).as_posix(), d))
+    return out
+
+
+def test_rule_4a_change_is_identical_on_every_fixture(cfg):
+    """Every committed fixture's checks, routed by the committed config: same verdict and router
+    action as the 0.1.0 rule, and (for opspilot records) as stored in the fixture."""
+    found = _fixture_check_lists()
+    names = {n for n, _ in found}
+    assert {"verifier/joinable/re2-tt-004/verdict_record.opspilot.a1.json",
+            "verifier/joinable/re2-tt-004/verdict_record.opspilot.a2.json",
+            "verifier/verdict_record.valid.json"} <= names
+    for name, d in found:
+        checks = d["checks"]
+        try:
+            old = _decide_verdict_v010(checks, cfg)
+        except ValueError:               # the deliberately invalid example (check6): both refuse it
+            with pytest.raises(ValueError):
+                decide_verdict(checks, cfg)
+            continue
+        assert decide_verdict(checks, cfg) == old, name
+        attempt = (d.get("diagnosis") or {}).get("attempt", 1)
+        assert route(checks, attempt, cfg).router.action == _action(old, attempt, cfg), name
+        if d.get("arm") == "opspilot" and name.startswith("verifier/joinable/"):
+            assert (old, _action(old, attempt, cfg)) == (d["verdict"], d["router"]["action"]), name
+
+
+def test_rule_4a_change_is_identical_on_every_check_list_in_this_file(cfg):
+    """The check lists the other router tests use (the parametrized verdict-rule cases), checked
+    directly as well as through the exhaustive enumeration above."""
+    import inspect
+    import sys
+    for name, fn in inspect.getmembers(sys.modules[__name__], inspect.isfunction):
+        for mark in getattr(fn, "pytestmark", []):
+            if mark.name != "parametrize" or "checks" not in mark.args[0]:
+                continue
+            for case in mark.args[1]:
+                checks = case[0] if isinstance(case, tuple) else case
+                assert decide_verdict(checks, cfg) == _decide_verdict_v010(checks, cfg), name
 
 
 def test_reject_is_sent_back_until_the_last_attempt(cfg):
@@ -314,10 +441,15 @@ def test_make_record_from_joinable_runs():
     for made, fixture in [(r1, v1), (r2, v2)]:
         d = made.model_dump()
         assert validate_verdict_record(d) == []
-        # Same as the hand-made record except the router's own feedback text and the store
-        # version (current_versions() reads the store schema version in code).
-        for k in ("case_id", "arm", "diagnosis", "verdict", "score", "checks", "missing_evidence"):
+        # Same as the hand-made record except the router's own feedback text and the store version
+        # (current_versions() reads it in code). Both are v1.2.0: score = passes over the applicable
+        # checks (D9 (c)), and verifier 0.2.0.
+        for k in ("schema_version", "case_id", "arm", "diagnosis", "verdict", "score", "checks",
+                  "missing_evidence"):
             assert d[k] == fixture[k], k
+        assert d["schema_version"] == SCHEMA_VERSION == "1.2.0"
+        assert d["score"] == applicable_score(fixture["checks"])
+        assert d["versions"]["verifier_version"] == fixture["versions"]["verifier_version"]
         assert d["router"]["action"] == fixture["router"]["action"]
         assert d["versions"]["verifier_config_sha256"] == config_hash()
     assert r1.router.feedback.startswith("Verifier verdict on your previous diagnosis: reject.")

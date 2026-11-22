@@ -5,6 +5,9 @@
   "description": "Verdict on one diagnosis attempt from one of Rohit's arms (OpsPilot or the BARO-agreement filter) (task 0.4, owner Rohit). One record per attempt. Consumed by the evaluation harness (Sonika). Holds the verdict, per-check results, missing evidence, what the router did with the attempt, and the versions it was produced with. Separate from Adhi's LLM-judge verdict (judge_verdict.v1.json). See docs/verifier/VERDICT_RECORD.md.",
   "type": "object",
   "additionalProperties": false,
+  "if": {"properties": {"schema_version": {"const": "1.1.0"}}},
+  "then": {"properties": {"score": {"type": "integer"}}},
+  "else": {"properties": {"score": {"maximum": 1}}},
   "required": ["schema_version", "case_id", "arm", "diagnosis", "verdict", "score", "checks",
                "missing_evidence", "router", "versions", "produced_at"],
   "$defs": {
@@ -41,7 +44,10 @@
     }
   },
   "properties": {
-    "schema_version": {"const": "1.1.0"},
+    "schema_version": {
+      "enum": ["1.1.0", "1.2.0"],
+      "description": "1.2.0 (produced now): score = passes over the applicable checks (decision D9 (c)). 1.1.0: score = pass count; still accepted so stored records stay readable."
+    },
     "case_id": {"type": "string", "minLength": 1},
     "arm": {
       "type": "string",
@@ -71,9 +77,9 @@
     },
     "verdict": {"$ref": "#/$defs/verdict"},
     "score": {
-      "type": "integer",
+      "type": "number",
       "minimum": 0,
-      "description": "Number of checks in this record with status 'pass' (0..len(checks)). Set on every record. The harness orders records by verdict (accept > not_sure > reject), then score, then the diagnosis's root_cause.confidence (decision V3, answers Q10)."
+      "description": "v1.2.0: passes over the applicable checks (decision D9 (c)): the number of checks with status 'pass' divided by the number of applicable checks, in 0..1; 0 when no check applies. A check does not apply when it abstains with an empty missing_evidence; every other check applies. v1.1.0: the number of checks with status 'pass' (an integer). Set on every record. The harness orders records by verdict (accept > not_sure > reject), then score, then the diagnosis's root_cause.confidence (decision V3, answers Q10)."
     },
     "checks": {
       "type": "array",

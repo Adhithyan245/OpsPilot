@@ -1,0 +1,298 @@
+"""G1e sweep verdicts (Gate 1 input, owner Rohit). Doc: docs/verifier/SWEEP_VERDICTS.md.
+
+    python -m opspilot.verifier.sweep_verdicts --sweep-dir <dir> --model-key <key> [--model-key <key2> ...]
+        [--include-reserved-for-measurement]
+
+Judges the frontier sweep's STORED attempt-1, repeat-1 agent runs (task 1.4) of every case in the
+sweep's case list with both verifier arms, OpsPilot (checks [checks].opspilot) and the
+BARO-agreement filter, and writes BARO ranker output for every case. The outputs are the Gate 1
+report's `--sweep-verdicts` and `--ranker-dir` inputs (G1e, c_ops). It makes NO model call of any
+kind: no agent, no judge, no retry. The router's action is computed and recorded but never executed,
+and with the pilot config (max_retries = 0) it is always "final".
+
+Choices for Sonika's OK (PR description; docs/verifier/SWEEP_VERDICTS.md):
+  A. Config = configs/verifier_pilot.toml (verifier.toml with [router] max_retries = 0), not
+     verifier.toml: with max_retries = 2 a rejected attempt 1 is `sent_back`, and the report's R3 chain
+     check (adapters._check_chains) refuses a `sent_back` record with no attempt 2.
+  B. Reserved cases (D6) are judged only with --include-reserved-for-measurement; without it the run
+     is refused. They count in the measurement, but no per-case result of a reserved case is printed,
+     put in a summary or named in an error: only counts. Their records are written (R5 needs them).
+  C. Layout (one tree the report reads directly; not the pilot's per-model folders):
+       <verifier dir>/sweep_verdicts/<sweep folder name>-<config sha[:12]>/
+         verdicts/<model_key>/<case>/<run_id>.a1.{opspilot,baro_filter}.json   --sweep-verdicts .../verdicts
+         rankers/ranker_output/<case>.ranker_output.json                       --ranker-dir .../rankers/ranker_output
+         rankers/ranking/<case>.ranking.json                                   BARO's full ranking (not a record)
+         audit/<model_key>/<case>/<loop_id>.jsonl                              one audit log per judged run
+         configs/<sha256>.toml                                                 the archived config
+         summaries/<model_key>.json                                            counts; rows for non-reserved cases only
+
+Order. Each step refuses (exit 2) if its input is missing or wrong:
+  1. `load_reserved_case_ids()` (Sonika, rule V4) runs before anything else. Fails closed.
+  2. The config must be the pilot copy of verifier.toml (`pilot.check_pilot_config`).
+  3. The case list (default splits/dev_sweep60.csv) is read with Sonika's `load_split` (dev only).
+     If any case is reserved and the flag is not given -> refuse, naming only the count.
+  4. The sweep manifest must be an agent sweep listing every requested model key. Each model folder
+     must hold only `<case_id>.json` files of listed cases: a repeat file (`.rN`) or any other JSON is
+     refused (repeat 1, attempt 1 only). A listed case with no file is counted as "no stored run".
+  5. Per model key and case: the reserved list is reloaded and must not have changed; the run is
+     checked (`pilot._check_run`: attempt and repeat must be 1, case, model key, agent_version); a
+     non-submitted run is counted, not judged; BARO ranks each case once for all models; both arms
+     judge it (`pilot.Judge`), and every record must carry the config hash and be "final".
+  6. Nothing is written until every case is done and the config is re-hashed. Every model folder is
+     written once; a ranker file that exists must match (apart from produced_at).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from opspilot.audit.paths import to_portable, verifier_dir
+from opspilot.verifier import pilot as P
+from opspilot.verifier.record import CONFIG_PATH, config_hash, configured_checks
+
+ROOT = P.ROOT
+SWEEP_CASES = ROOT / "splits" / "dev_sweep60.csv"
+CONFIG = P.PILOT_CONFIG                     # choice A
+SUMMARY_FORMAT_VERSION = "1.0.0"
+MARKER = "G1e sweep verdicts: attempt 1, repeat 1, first pass, no retries, no model calls"
+INCLUDE_FLAG = "--include-reserved-for-measurement"
+
+
+class SweepVerdictsError(P.PilotError):
+    """The sweep-verdicts run cannot run as asked; nothing further is done."""
+
+
+@dataclass
+class SweepVerdictsResult:
+    out_dir: Path
+    summaries: dict[str, dict]                       # per model key
+    written: list[Path] = field(default_factory=list)
+
+    @property
+    def verdicts_dir(self) -> Path:
+        return self.out_dir / "verdicts"
+
+    @property
+    def ranker_output_dir(self) -> Path:
+        return self.out_dir / "rankers" / "ranker_output"
+
+
+class _Judge(P.Judge):
+    """pilot.Judge with the two ranker files in separate folders, so --ranker-dir holds records only."""
+
+    def _ranking_path(self, cid):
+        return self.rankers_dir / "ranking" / f"{cid}.ranking.json"
+
+    def _ranker_output_path(self, cid):
+        return self.rankers_dir / "ranker_output" / f"{cid}.ranker_output.json"
+
+
+def _redacted(e: BaseException, cid: str, i: int, n: int) -> SweepVerdictsError:
+    """An error on a reserved case, with the case ID (and so its path) taken out of the message."""
+    msg = str(e).replace(cid, "<reserved case>")
+    return SweepVerdictsError(f"a reserved case (case {i} of {n} in list order) failed: {type(e).__name__}: {msg}")
+
+
+def load_cases(path: Path | str) -> list[str]:
+    from opspilot.eval.io import load_split
+    ids = load_split(path)                          # dev-only, guarded, no duplicates
+    if not ids:
+        raise SweepVerdictsError(f"{path}: the case list is empty; refusing.")
+    return sorted(ids)
+
+
+def check_model_folder(sweep_dir: Path, model_key: str, cases: list[str]) -> None:
+    """Only `<case_id>.json` of listed cases: anything else (a repeat file, a stray case) is refused.
+    Unlisted file names are not printed if they could be reserved cases; only the count is."""
+    folder = Path(sweep_dir) / model_key
+    if not folder.is_dir():
+        raise SweepVerdictsError(f"{folder} does not exist: the sweep has no folder for model key {model_key!r}")
+    allowed = {f"{c}.json" for c in cases}
+    other = sorted(f.name for f in folder.rglob("*.json") if f.parent != folder or f.name not in allowed)
+    if other:
+        reps = sum(1 for n in other if ".r" in n)
+        raise SweepVerdictsError(f"{folder} holds {len(other)} JSON file(s) that are not an attempt-1, repeat-1 run "
+                                 f"of a listed case ({reps} look like repeat files); only repeat 1 and attempt 1 "
+                                 "are judged. Refusing.")
+
+
+def run_sweep_verdicts(*, model_keys: list[str], sweep_dir: Path | str, include_reserved: bool = False,
+                       cases_path: Path | str = SWEEP_CASES, config_path: Path | str = CONFIG,
+                       base_config_path: Path | str = CONFIG_PATH, eval_config_path=None, reserved_path=None,
+                       root: Path | str | None = None, checks: dict[str, P.CheckFn] | None = None,
+                       baro: Callable | None = None, store: P.StoreContext | None = None,
+                       baro_config=None) -> SweepVerdictsResult:
+    """The whole run. `checks`, `baro`, `store` and `baro_config` are injectable for tests only."""
+    from opspilot.audit.config_archive import archive_config
+    from opspilot.audit.records import write_records
+    from opspilot.router.router import load_router_config
+    from opspilot.verifier.baro import load_baro_config
+
+    # 1. Reserved groups first (rule V4). Fails closed.
+    reserved = P.load_reserved(eval_config_path, reserved_path)
+
+    # 2. The config: the pilot copy of verifier.toml (choice A), so every record is final.
+    config_path = Path(config_path)
+    P.check_pilot_config(config_path, base_config_path)
+    sha = config_hash(config_path)
+
+    # 3. The case list; reserved cases only behind the flag (choice B).
+    cases = load_cases(cases_path)
+    n_res = len(set(cases) & reserved)
+    if n_res and not include_reserved:
+        raise SweepVerdictsError(f"{n_res} of the {len(cases)} cases are in the reserved re-measurement groups (D6). "
+                                 f"They are judged only for measurement, with {INCLUDE_FLAG}; refusing.")
+
+    if not model_keys or not all(isinstance(k, str) and k for k in model_keys) or len(set(model_keys)) != len(model_keys):
+        raise SweepVerdictsError(f"model_keys must be a non-empty list of distinct model keys, got {model_keys!r}")
+    sweep_dir = Path(sweep_dir)
+    if not sweep_dir.is_dir():
+        raise SweepVerdictsError(f"sweep directory {sweep_dir} does not exist")
+
+    # 4. The sweep's provenance and layout.
+    manifest = P.load_sweep_manifest(sweep_dir, model_keys)
+    for mk in model_keys:
+        check_model_folder(sweep_dir, mk, cases)
+
+    check_ids = configured_checks(config_path)["opspilot"]
+    registry = P.CHECKS if checks is None else checks
+    if missing := [c for c in check_ids if c not in registry]:
+        raise SweepVerdictsError(f"[checks].opspilot lists {missing}, which the runner has no code for; refusing.")
+    bcfg = baro_config or load_baro_config(config_path)
+    if bcfg.config_sha256 != sha:
+        raise SweepVerdictsError(f"the BARO config hash {bcfg.config_sha256[:12]} differs from the config "
+                                 f"{sha[:12]}; refusing")
+    router_cfg = load_router_config(config_path)
+
+    out = verifier_dir(root) / "sweep_verdicts" / f"{sweep_dir.name}-{sha[:12]}"
+
+    def taken():
+        return [p for mk in model_keys for p in (out / "verdicts" / mk, out / "audit" / mk,
+                                                   out / "summaries" / f"{mk}.json") if p.exists()]
+    if t := taken():
+        raise SweepVerdictsError(f"{t[0]} already exists; each model's outputs are written once.")
+    judge = _Judge(sha=sha, bcfg=bcfg, config_path=config_path, registry=registry, check_ids=check_ids,
+                   ctx=store or P.StoreContext(), baro_fn=baro or P._real_baro, rankers_dir=out / "rankers",
+                   what="sweep-verdicts")
+
+    per_model = {mk: {"rows": [], "not_submitted": [], "no_stored_run": [], "bf": [], "ops": [],
+                      "counts": {"opspilot": Counter(), "baro_filter": Counter()},
+                      "reserved": Counter()} for mk in model_keys}
+
+    # 5. Per model key, per case. Nothing is written until all cases are done.
+    for mk in model_keys:
+        acc = per_model[mk]
+        for i, cid in enumerate(cases, start=1):
+            is_res = cid in reserved
+            try:
+                if P.load_reserved(eval_config_path, reserved_path) != reserved:
+                    raise SweepVerdictsError("the reserved list changed during the run; refusing")
+                p = P.run_path(sweep_dir, mk, cid)
+                if not p.is_file():
+                    (acc["reserved"].update(["no_stored_run"]) if is_res else
+                     acc["no_stored_run"].append({"case_id": cid, "path": to_portable(p)}))
+                    continue
+                with open(p, encoding="utf-8") as fh:
+                    run = P._check_run(json.load(fh), p, cid, mk, manifest["agent_version"])
+                if run.get("status") != "submitted" or not run.get("diagnosis"):
+                    (acc["reserved"].update(["not_submitted"]) if is_res else
+                     acc["not_submitted"].append({"case_id": cid, "run_id": run.get("run_id"),
+                                                  "status": run.get("status")}))
+                    continue
+                bf, results, ops = judge.judge(cid, run)
+            except SweepVerdictsError:
+                raise
+            except Exception as e:
+                if is_res:
+                    raise _redacted(e, cid, i, len(cases)) from None
+                raise
+            acc["bf"].append(bf)
+            acc["ops"].append((run, p, results, ops))
+            acc["counts"]["baro_filter"][bf["verdict"]] += 1
+            acc["counts"]["opspilot"][ops.verdict] += 1
+            if is_res:
+                acc["reserved"]["judged"] += 1
+            else:
+                acc["rows"].append({"case_id": cid, "run_id": run["run_id"], "model_id": run["model_id"],
+                                    "baro_filter_verdict": bf["verdict"], "opspilot_verdict": ops.verdict})
+
+    cases_sha = hashlib.sha256(Path(cases_path).read_bytes()).hexdigest()
+    summaries = {}
+    for mk in model_keys:
+        acc = per_model[mk]
+        n_judged = len(acc["bf"])
+        summaries[mk] = {
+            "format_version": SUMMARY_FORMAT_VERSION, "task": "G1e input (prototype verifier, task 1.6, on the "
+            "task 1.4 sweep)", "marker": MARKER, "model_key": mk,
+            "note": "Verdicts as found. No Gate 1 threshold is computed or applied here (G1e is the Gate 1 report's).",
+            "n_cases": len(cases), "n_judged": n_judged,
+            "n_not_submitted": len(acc["not_submitted"]) + acc["reserved"]["not_submitted"],
+            "n_no_stored_run": len(acc["no_stored_run"]) + acc["reserved"]["no_stored_run"],
+            "verdict_counts": {arm: {v: c[v] for v in ("accept", "reject", "not_sure")}
+                               for arm, c in acc["counts"].items()},
+            "reserved": {"included": include_reserved, "n_cases": n_res, "n_judged": acc["reserved"]["judged"],
+                         "n_not_submitted": acc["reserved"]["not_submitted"],
+                         "n_no_stored_run": acc["reserved"]["no_stored_run"],
+                         "note": "Counted in every count above; no per-case result of a reserved case is listed "
+                                 "here (choice B)."},
+            "cases": {"path": to_portable(Path(cases_path)), "sha256": cases_sha},
+            "config": {"path": to_portable(config_path), "sha256": sha},
+            "checks": {"opspilot": check_ids, "baro_filter": configured_checks(config_path)["baro_filter"]},
+            "sweep": {"dir": to_portable(sweep_dir), "manifest": manifest},
+            "verdicts_dir": to_portable(out / "verdicts" / mk),
+            "ranker_output_dir": to_portable(out / "rankers" / "ranker_output"),
+            "rows": acc["rows"], "not_submitted": acc["not_submitted"], "no_stored_run": acc["no_stored_run"],
+        }
+
+    # 6. Write: the config must not have changed, and no target may exist (ranker files may, if equal).
+    if (now := config_hash(config_path)) != sha:
+        raise SweepVerdictsError(f"{config_path} changed during the run ({sha[:12]} -> {now[:12]}); "
+                                 "refusing to write anything")
+    if t := taken():
+        raise SweepVerdictsError(f"{t[0]} already exists; each model's outputs are written once.")
+    if archive_config(config_path, out) != sha:
+        raise SweepVerdictsError("the archived config hash differs; refusing")
+    written = judge.write_rankers()
+    for mk in model_keys:
+        acc, vdir = per_model[mk], out / "verdicts" / mk
+        written += write_records(acc["bf"], vdir)
+        for run, p, results, rec in acc["ops"]:
+            written += P.write_audit(run, p, results, rec, audit_root=out, records_dir=vdir, config_path=config_path,
+                                     router_cfg=router_cfg, sha=sha, log_path=out / "audit" / mk)
+        written.append(P._write_once(summaries[mk], out / "summaries" / f"{mk}.json"))
+    return SweepVerdictsResult(out_dir=out, summaries=summaries, written=written)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m opspilot.verifier.sweep_verdicts",
+                                 description=__doc__.split("\n\n")[0])
+    ap.add_argument("--model-key", action="append", required=True, dest="model_keys",
+                    help="a sweep model key (required; repeat for each model)")
+    ap.add_argument("--sweep-dir", required=True, help="the frontier sweep's output folder (task 1.4)")
+    ap.add_argument("--cases", default=str(SWEEP_CASES), help="the sweep's case list (CSV with case_id)")
+    ap.add_argument("--config", default=str(CONFIG))
+    ap.add_argument(INCLUDE_FLAG, action="store_true", dest="include_reserved",
+                    help="judge reserved cases too, for measurement only (choice B); refused without it")
+    a = ap.parse_args(argv)
+    from opspilot.eval.errors import HarnessError
+    try:
+        res = run_sweep_verdicts(model_keys=a.model_keys, sweep_dir=a.sweep_dir, include_reserved=a.include_reserved,
+                                 cases_path=a.cases, config_path=a.config)
+    except (P.PilotError, HarnessError, OSError, ValueError) as e:
+        print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    keys = ("n_cases", "n_judged", "n_not_submitted", "n_no_stored_run", "verdict_counts", "reserved")
+    print(json.dumps({"out_dir": to_portable(res.out_dir), "sweep_verdicts": to_portable(res.verdicts_dir),
+                      "ranker_dir": to_portable(res.ranker_output_dir),
+                      "by_model": {mk: {k: s[k] for k in keys} for mk, s in res.summaries.items()}}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

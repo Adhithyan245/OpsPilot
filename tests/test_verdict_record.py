@@ -1,4 +1,4 @@
-"""Verdict-record schema v1.1.0 (task 0.4, owner Rohit): JSON Schema and Pydantic model agree, the
+"""Verdict-record schema v1.2.0 (task 0.4, owner Rohit): JSON Schema and Pydantic model agree, the
 semantic rules reject what they should, and the joinable fixture set is consistent.
 
 All fixtures here are hand-made and illustrative: their check results and verdicts are not expected
@@ -18,14 +18,18 @@ from opspilot.ingest import config as ingest_config
 from opspilot.verifier import VERIFIER_VERSION
 from opspilot.verifier.fixture_hashes import main, regenerate, stale_fixtures
 from opspilot.verifier.record import (
+    ACCEPTED_SCHEMA_VERSIONS,
     CONFIG_PATH,
     SCHEMA_PATH,
     SCHEMA_VERSION,
     VerdictRecord,
     _hash_cached,
+    applicable_count,
+    applicable_score,
     config_hash,
     configured_checks,
     current_versions,
+    is_applicable,
     pass_count,
     schema_errors,
     semantic_errors,
@@ -58,7 +62,9 @@ def valid() -> dict:
 def test_schema_file_is_valid_json_schema():
     from jsonschema import Draft202012Validator
     Draft202012Validator.check_schema(_read(SCHEMA_PATH))
-    assert _read(SCHEMA_PATH)["properties"]["schema_version"]["const"] == SCHEMA_VERSION == "1.1.0"
+    assert SCHEMA_VERSION == "1.2.0"
+    assert _read(SCHEMA_PATH)["properties"]["schema_version"]["enum"] == list(ACCEPTED_SCHEMA_VERSIONS) \
+        == ["1.1.0", "1.2.0"]
 
 
 def test_valid_example_passes_both_layers(valid):
@@ -175,6 +181,86 @@ def test_pass_count_and_union():
               {"status": "abstain", "missing_evidence": ["a", "c"]}, {"status": "pass"}]
     assert pass_count(checks) == 2
     assert union_missing_evidence(checks) == ["b", "a", "c"]
+
+
+# ---------------------------------------------------------------- score over applicable checks (D9 (c))
+
+_NA = {"status": "abstain", "missing_evidence": []}            # does not apply
+_MISS = {"status": "abstain", "missing_evidence": ["x"]}       # could not run: applies
+_PASS, _FAIL = {"status": "pass", "missing_evidence": []}, {"status": "fail", "missing_evidence": []}
+
+
+@pytest.mark.parametrize("checks, n_app, score", [
+    ([_PASS, _PASS, _PASS], 3, 1.0),
+    ([_PASS, _PASS, _NA], 2, 1.0),             # a not-applicable check no longer lowers the score
+    ([_PASS, _NA, _NA], 1, 1.0),
+    ([_PASS, _FAIL, _MISS], 3, 1 / 3),         # fail and could-not-run both count as not passed
+    ([_PASS, _MISS, _NA], 2, 0.5),
+    ([_FAIL, _NA], 1, 0.0),
+    ([_NA, _NA, _NA], 0, 0.0),                 # nothing applies: 0.0 (D5 behaviour rule)
+    ([{"status": "fail", "missing_evidence": ["y"]}], 1, 0.0),
+])
+def test_applicable_score(checks, n_app, score):
+    assert applicable_count(checks) == n_app
+    assert applicable_score(checks) == score
+    assert 0.0 <= applicable_score(checks) <= 1.0
+    assert [is_applicable(c) for c in checks] == [c is not _NA for c in checks]
+
+
+def test_is_applicable_reads_check_results_and_dicts(valid):
+    rec = VerdictRecord.model_validate(valid, context={"config_path": CONFIG_PATH})
+    assert [is_applicable(c) for c in rec.checks] == [is_applicable(c) for c in valid["checks"]]
+
+
+@pytest.fixture
+def valid_v12(valid) -> dict:
+    """The v1.1.0 example as a v1.2.0 record: same checks, score = passes over the applicable checks."""
+    r = copy.deepcopy(valid)
+    r.update(schema_version="1.2.0", score=applicable_score(r["checks"]))
+    return r
+
+
+def test_v12_record_passes_both_layers(valid_v12):
+    assert valid_v12["score"] == 1 / 3          # 1 pass; both abstains name missing evidence, so 3 apply
+    assert validate_verdict_record(valid_v12) == []
+
+
+def test_v12_not_applicable_abstain_leaves_the_denominator(valid_v12):
+    valid_v12["checks"][2].update(status="abstain", missing_evidence=[])
+    valid_v12["missing_evidence"] = union_missing_evidence(valid_v12["checks"])
+    valid_v12["score"] = 0.5
+    assert validate_verdict_record(valid_v12) == []
+    valid_v12["score"] = 1 / 3
+    assert any("passes over the applicable checks" in e for e in validate_verdict_record(valid_v12))
+
+
+def test_v12_nothing_applicable_scores_zero(valid_v12):
+    for c in valid_v12["checks"]:
+        c.update(status="abstain", missing_evidence=[])
+    valid_v12.update(missing_evidence=[], score=0.0)
+    assert validate_verdict_record(valid_v12) == []
+    valid_v12["score"] = 0                       # an integer 0 equals 0.0 too
+    assert validate_verdict_record(valid_v12) == []
+
+
+@pytest.mark.parametrize("bad", [1, 0.5, 2 / 3, -0.0 - 1, 1.5, True, float("nan"), "0.33"])
+def test_v12_wrong_score_rejected(valid_v12, bad):
+    valid_v12["score"] = bad
+    assert validate_verdict_record(valid_v12) != []
+
+
+def test_v12_score_above_one_fails_schema(valid_v12):
+    valid_v12["score"] = 2
+    assert any("maximum" in e or "less than or equal" in e for e in schema_errors(valid_v12))
+
+
+def test_v11_keeps_the_pass_count_rule(valid):
+    assert valid["schema_version"] == "1.1.0" and valid["score"] == pass_count(valid["checks"])
+    assert validate_verdict_record(valid) == []
+    valid["score"] = 1 / 3                       # the v1.2.0 value is wrong for a v1.1.0 record
+    assert validate_verdict_record(valid) != []
+    valid["score"] = 1.0                         # v1.1.0 scores are integers
+    assert validate_verdict_record(valid) != []
 
 
 def test_config_hash_ignores_comments(tmp_path):
