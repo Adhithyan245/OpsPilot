@@ -182,8 +182,9 @@ num_ctx = 40960
 # on 33 of 52 requests. Same 1.2 as qwen3-14b (same tokenizer family).
 guard_chars_per_token = 1.2
 # Reply cap: largest normal qwen3-8b reply on a09b6f was 6,369 tokens, leaving out flagged re2-ss-063 (#49);
-# 8,000 would have stopped re3-tt-005, which submitted. 6,500 is just above; Rohit is rechecking the table at
-# 6,500 before this merges. Its 16,000-token runaway replies (19 max_tokens runs) now end at 6,500.
+# 8,000 would have stopped re3-tt-005, which submitted. 6,500 is just above; Rohit confirmed the table at
+# 6,500 (#65). Its 16,000-token runaway replies (18 max_tokens runs on non-reserved cases, 19 counting
+# re2-ss-063) now end at 6,500.
 max_tokens = 6500
 digest = "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"   # Rohit's Mac, Ollama 0.40.11, roster test on #42 (2026-11-16)
 input_per_mtok = 0.0
