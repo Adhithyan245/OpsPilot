@@ -24,6 +24,7 @@ from ..cost import ArmCost, SpendReport, agent_spend, arm_costs, judge_spend
 from ..errors import CostError, JoinError
 from ..status import agent_status_counts, judge_status_counts, ranker_status_counts
 from .inputs import SweepInputs
+from .nonsubmitted import NonSubmitted, non_submitted_breakdown
 from .validity import BuiltSweep, Validity
 
 
@@ -154,6 +155,7 @@ class SweepMetrics:
     bootstrap: dict                                   # B, seed, interpolation, groups, group sizes, whether CIs were reported
     cost_reason: str | None                           # set if the cost log could not be used
     valid_for_decisions: bool
+    non_submitted: tuple[NonSubmitted, ...] = ()      # why runs did not submit (invalid_submission reasons, api_error kinds)
 
 
 def _bootstrap_summary(res: BootstrapResult) -> dict:
@@ -272,7 +274,8 @@ def compute_sweep_metrics(inputs: SweepInputs, built: BuiltSweep, valid: Mapping
                                      num(boot, rk("ac1")), num(boot, rk("ac3")), num(boot, rk("coverage"))))
     return SweepMetrics(tuple(models), judge_spends, judge_spend_reason, tuple(rankers), config.coverage_target(),
                         config.judge_order(), _bootstrap_summary(boot), cost_reason,
-                        True if validity is None else validity.valid_for_decisions)
+                        True if validity is None else validity.valid_for_decisions,
+                        non_submitted_breakdown(inputs.agent_records, inputs.model_keys))
 
 
 def _gap(res: BootstrapResult, a: MetricKey, b: MetricKey) -> Num:

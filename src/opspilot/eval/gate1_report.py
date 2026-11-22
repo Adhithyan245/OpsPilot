@@ -3,7 +3,7 @@
     python -m opspilot.eval.gate1_report --sweep data/runs/<sweep_id> --out reports/gate1 \\
         [--judge-dir DIR] [--cost-log F] [--judge-cost-log F] [--ranker-dir DIR] [--sweep-verdicts DIR] \\
         [--pilot-verdicts DIR [--pilot-cases splits/pilot_cases.json] --pilot-model KEY] [--remeasure-verdicts DIR --remeasure-cases CSV] \\
-        [--flagged-runs FILE] [--cases splits/dev_sweep60.csv] [--labels labels/dev_labels.csv] [--config configs/eval.toml] [--store data/store]
+        [--flagged-runs FILE] [--g1c-summary FILE] [--cases splits/dev_sweep60.csv] [--labels labels/dev_labels.csv] [--config configs/eval.toml] [--store data/store]
 
 Writes `gate1_report.md`, `gate1_report.json` and `gate1_decision_record.draft.md` into `--out`. Dev data only:
 every path goes through the sealed-data guard and every case must be a dev case. The report states what the
@@ -20,6 +20,7 @@ from pathlib import Path
 from .config import EVAL_CONFIG, EvalConfig
 from .errors import HarnessError, JoinError
 from .gate1.agreement_sets import AgreementSet, compute_agreement_set
+from .gate1.g1c import load_g1c_summary
 from .gate1.inputs import (SweepLayoutError, check_output_dir, load_agreement_set, load_reserved, load_sweep_inputs)
 from .gate1.metrics import compute_sweep_metrics
 from .gate1.render import (dumps_json, provenance, render_decision_record, render_markdown, report_dict)
@@ -39,7 +40,7 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
                judge_dir=None, cost_log=None, judge_cost_log=None, ranker_dir=None, sweep_verdicts=None,
                pilot_verdicts=None, pilot_cases=None, pilot_model=None, remeasure_verdicts=None, remeasure_cases=None,
                store=None, con=None, agent_toml=AGENT_TOML, reserved_file=None, sealed: SealedPaths | None = None,
-               commit: str | None = None, now: str | None = None, config_archive_dir=None, flagged_runs=None) -> int:
+               commit: str | None = None, now: str | None = None, config_archive_dir=None, flagged_runs=None, g1c_summary=None) -> int:
     out_dir = check_output_dir(out, sealed)
     if pilot_verdicts is not None and pilot_model is None:
         raise SweepLayoutError("--pilot-verdicts needs --pilot-model (whose diagnoses the pilot uses is [TBD: team], "
@@ -78,7 +79,7 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
         reserved_ids = load_reserved_case_ids(config, None if reserved_file is None else Path(reserved_file))
         overlap = sorted(pilot_ids & reserved_ids)
         if overlap:
-            raise JoinError(f"pilot: {len(overlap)} pilot case(s) are in a reserved group (e.g. {overlap[:3]}); "
+            raise JoinError(f"pilot: {len(overlap)} pilot case(s) are in a reserved group; "
                             "the pilot must not touch the reserved re-measurement groups (D6). Refusing.")
         pset = load_agreement_set("pilot", pilot_verdicts, sweep_cases=inputs.cases, sealed=sealed,
                                   case_ids=pilot_ids, cases_source=pilot_path)
@@ -89,12 +90,17 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
         remeasure = compute_agreement_set(rset, inputs, pilot_model, valid, config)
         extra_files += list(rset.input_files)
 
+    g1c = None
+    if g1c_summary is not None:
+        # the Stage 2 summary of the failure-mode coding (scripts/g1c_failure_modes.py): counts only, hashed into provenance
+        g1c = load_g1c_summary(g1c_summary, sealed=sealed)
+        extra_files.append(("g1c_summary", Path(g1c_summary)))
     validity = run_validity(inputs, built, config, agent_toml=agent_toml,
                             n_pilot_submitted=None if pilot is None or pilot.agreement is None else pilot.agreement.n_submitted)
     metrics = compute_sweep_metrics(inputs, built, valid, config, validity)
     reserved = load_reserved(config, inputs.cases, reserved_file)
     rules = evaluate_rules(inputs, built, validity, metrics, config, pilot=pilot, remeasure=remeasure,
-                           pilot_model=pilot_model, reserved=reserved)
+                           pilot_model=pilot_model, reserved=reserved, g1c=g1c)
 
     sensitivity = flags = None
     if flagged_runs is not None:
@@ -102,10 +108,11 @@ def run_report(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, 
         flags = load_flag_file(flagged_runs, inputs, sealed=sealed)
         sensitivity = compute_sensitivity(flags, inputs, built, valid, config, validity, metrics, rules, reserved,
                                           pilot_set=pset, remeasure_set=rset, pilot_model=pilot_model,
-                                          config_archive_dir=config_archive_dir)
+                                          config_archive_dir=config_archive_dir, g1c=g1c)
         extra_files.append(("flagged_runs", Path(flagged_runs)))
     prov = provenance(inputs, config, validity, extra_files, commit=commit, config_path=config_path,
-                   store_cases_schema_versions=store_versions, flagged=flags)
+                   store_cases_schema_versions=store_versions, flagged=flags, g1c=g1c,
+                   reserved_ids=reserved.ids)
     generated_at = now or datetime.now(UTC).isoformat()
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "gate1_report.md").write_text(render_markdown(prov, validity, metrics, rules, pilot, remeasure, reserved, inputs, sensitivity),
@@ -137,6 +144,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--remeasure-cases", help="the re-measurement set's case list")
     ap.add_argument("--flagged-runs", help="a committed JSON file of named sets of flagged runs (case_id, model_key): adds a "
                     "sensitivity view with those runs excluded, beside the main analysis (which decides); see gate1/sensitivity.py")
+    ap.add_argument("--g1c-summary", help="the Stage 2 summary JSON written by scripts/g1c_failure_modes.py: G1c is computed from it "
+                    "(its path and SHA-256 go into the provenance). Without it G1c stays not_yet_computable. G1c is valid for "
+                    "decisions only if second-coder agreement meets failure_modes.agreement_kappa_min")
     ap.add_argument("--cases", default=str(DEFAULT_CASES), help="the sweep's case list (default: splits/dev_sweep60.csv)")
     ap.add_argument("--labels", default=str(DEV_LABELS), help="dev labels (default: labels/dev_labels.csv)")
     ap.add_argument("--config", default=str(EVAL_CONFIG), help="default: configs/eval.toml")
@@ -150,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
                           ranker_dir=a.ranker_dir, sweep_verdicts=a.sweep_verdicts, pilot_verdicts=a.pilot_verdicts,
                           pilot_cases=a.pilot_cases, pilot_model=a.pilot_model, remeasure_verdicts=a.remeasure_verdicts,
                           remeasure_cases=a.remeasure_cases, store=a.store, agent_toml=Path(a.agent_toml),
-                          reserved_file=a.reserved_file, flagged_runs=a.flagged_runs)
+                          reserved_file=a.reserved_file, flagged_runs=a.flagged_runs, g1c_summary=a.g1c_summary)
     except HarnessError as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
         return 2

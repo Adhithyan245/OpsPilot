@@ -79,7 +79,7 @@ def test_report_on_a_valid_sweep_writes_three_files_and_computes_what_it_can(env
     # rules that need inputs that were not given say what is missing
     g1a = rule(rep, "G1a")
     assert g1a["status"] == "not_yet_computable" and any("pilot" in m for m in g1a["missing"])
-    assert rule(rep, "G1c")["status"] == "not_yet_computable" and any("coding scheme" in m for m in rule(rep, "G1c")["missing"])
+    assert rule(rep, "G1c")["status"] == "not_yet_computable" and any("--g1c-summary" in m for m in rule(rep, "G1c")["missing"])
     g1f = rule(rep, "G1f")
     assert g1f["status"] == "not_yet_computable"
     assert g1f["thresholds"]["budget_usd"]["note"] == "threshold unset: gate1.g1f_budget_usd"
@@ -308,7 +308,7 @@ def test_reserved_cases_are_included_and_the_report_says_so(env):
     write_config(env.config, reserved={"sha256": sha})
     _, out = env.go(reserved_file=reserved)
     rep = env.report(out)
-    assert rep["reserved"] == {"available": True, "reason": None, "n_ids": 2, "in_sweep": ["c2", "c3"]}
+    assert rep["reserved"] == {"available": True, "reason": None, "n_ids": 2, "n_in_sweep": 2}
     note = next(n for n in rule(rep, "G1e")["notes"] if n.startswith("Reserved cases"))
     assert "2 of the 6 sweep cases are in the reserved groups" in note and "INCLUDED" in note and "D6" in note and "D12" in note
     assert "2 of the 6 sweep cases are in the reserved groups" in (out / "gate1_report.md").read_text()
