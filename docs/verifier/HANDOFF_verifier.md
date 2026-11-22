@@ -111,7 +111,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#57](https://github.com/Adhithyan245/OpsPilot/pull/57) | `rohit/score-applicable-checks` | 0.4 / D9 (c) | **Open**: caught up with dev after Sonika's #61 (2026-11-21); re-approval requested from Sonika and Adhi |
 | [#60](https://github.com/Adhithyan245/OpsPilot/pull/60) | `rohit/baro-onset` | 3.3 prep | **Open** 2026-11-20: reviewers Sonika and Adhi; depends on #48 (merged) |
 | [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | **Open**: real-Ollama test (D10) passed 2026-11-22, result posted on #58; approval asked from Adhi and Sonika |
-| (new) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; review requested from Sonika |
+| [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; review requested from Sonika |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
@@ -406,7 +406,7 @@ Messages to send now:
 
 ## Open issues
 
-- **Replay of a no-diagnosis log (2026-11-22, `rohit/replay-no-diagnosis`, open).** With the default `out_dir`,
+- **Replay of a no-diagnosis log (2026-11-22, PR #70 `rohit/replay-no-diagnosis`, open).** With the default `out_dir`,
   `scripts/replay.py` exited 2 (`FileNotFoundError` on `replays/<id>.report.json`) on a complete log with no verdict
   record, because `write_records([])` creates nothing. Fixed by creating `out_dir` before writing; tests in
   `tests/test_audit_replay.py` (no-diagnosis section). Not merged yet: until it is, such logs need `--out` under an
@@ -519,7 +519,7 @@ to update its table in the same PR.
 
 ## Next step
 
-0. **`rohit/replay-no-diagnosis`:** get Sonika's review and merge. **#58:** real-Ollama test done; needs one approval
+0. **PR #70 (`rohit/replay-no-diagnosis`):** get Sonika's review and merge. **#58:** real-Ollama test done; needs one approval
    (Adhi or Sonika), then a reviewer merges.
 0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** rule confirmed by Sonika (2026-11-22); Pavani approved
    4524f87. Needs one re-approval (Pavani or Sonika) after the docs push, then a reviewer merges. The 3.3 run itself comes after 3.1 (multi-case, so it
