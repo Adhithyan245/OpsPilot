@@ -476,3 +476,39 @@ def test_the_summary_records_the_hash_of_the_calibration_run_ids(tmp_path):
     assert a["calibration_run_ids_sha256"] == calibration_ids_sha256(["run01", "run07"])
     (tmp_path / "plain").mkdir()
     assert run(tmp_path / "plain")["second_coder_agreement"]["calibration_run_ids_sha256"] == calibration_ids_sha256([])
+
+
+# ---------------------------------------------------------------------------------------------- unblinded second-coder rows
+
+def test_unblinded_rows_are_left_out_of_the_agreement_and_reported_with_reasons(tmp_path):
+    """rows() has 5 second-coded runs (1, 4, 7, 9, 10). Marking run 10 (disagrees, adjudicated) and run 7 (disagrees at
+    the check level) as unblinded leaves 1, 4, 9: all three agree at both levels."""
+    rs = rows()
+    for r in rs:
+        if r["run_id"] in ("run07", "run10"):
+            r["unblinded_excluded"] = "first code shown in chat"
+    s = run(tmp_path, rs)
+    a = s["second_coder_agreement"]
+    assert a["n_unblinded_excluded"] == 2 and a["n_unblinded_excluded_with_second_coding"] == 2
+    assert a["unblinded_excluded_reasons"] == {"first code shown in chat": 2}
+    assert a["n_second_coded"] == 3 and a["n_calibration_excluded"] == 0
+    assert a["n_expected_by_rule"] == 12                                  # the set keeps its size: replacements fill in
+    assert a["levels"]["mode"]["raw_agreement"] == 1.0 and a["levels"]["check"]["raw_agreement"] == 1.0
+    assert s["input"]["n_codable"] == 12                                  # still counted by G1c like any coded row
+
+
+def test_an_excluded_row_that_disagrees_needs_no_final_mode_but_a_counted_one_does(tmp_path):
+    rs = rows()
+    bad = next(r for r in rs if r["run_id"] == "run02")
+    bad.update(primary_mode_2=SL, coder_2="pavani")                       # disagrees with broken_path, no final_mode
+    with pytest.raises(RecordError, match="disagree and there is no final_mode"):
+        run(tmp_path, rs)
+    bad["unblinded_excluded"] = "first code shown in chat"
+    a = run(tmp_path / "ok" if (tmp_path / "ok").mkdir() is None else tmp_path, rs)["second_coder_agreement"]
+    assert a["n_unblinded_excluded"] == 1 and a["n_second_coded"] == 5
+
+
+def test_no_unblinded_rows_reports_zero(tmp_path):
+    a = run(tmp_path)["second_coder_agreement"]
+    assert a["n_unblinded_excluded"] == 0 and a["unblinded_excluded_reasons"] == {}
+    assert a["n_second_coded"] == 5

@@ -70,13 +70,16 @@ MANUAL_COLS = ("primary_mode", "secondary_modes", "ambiguous", "alt_mode", "coda
 # column is optional on read (a sheet made before it existed has none: every row counts as not calibration).
 # `auto_claimed_fault_type` is optional the same way: an auto file made before it existed has none (the uncatchable count
 # then falls back to the label-only rule and says so).
-OPTIONAL_COLS = ("calibration", "auto_claimed_fault_type")
+# `unblinded_excluded` (a reason, empty = counted) marks a second-coder row whose first code was revealed to the second
+# coder before second coding; the agreement check leaves it out (docs/eval/failure_modes.md section 4). `replacement_for`
+# (second sheet only) names the run a row was drawn to replace. Both are optional on read: older files have neither.
+OPTIONAL_COLS = ("calibration", "auto_claimed_fault_type", "unblinded_excluded", "replacement_for")
 SHEET_COLS = KEY_COLS + GROUP_COLS + ("wrongness_level", "calibration") + MANUAL_COLS
 AUTO_COLS = ("auto_confidence", "auto_tool_calls_n", "auto_unseen_n", "auto_non_service") + tuple(
     f"auto_{c}_status" for c in CHECK_IDS) + (
     "auto_missing_negative_n", "auto_missing_negative_other_n", "auto_missing_gap_n", "auto_m6_candidate",
     "auto_claimed_fault_type")
-SECOND_COLS = ("primary_mode_2", "coder_2")
+SECOND_COLS = ("primary_mode_2", "coder_2", "unblinded_excluded")
 VERSION_COLS = ("codebook_version", "verifier_config_sha256", "store_schema_version")
 FINAL_COLS = SHEET_COLS + SECOND_COLS + AUTO_COLS + VERSION_COLS
 NEGATIVE_MARK = "(negative finding)"        # metrics.md section 12.5: appears inside the item, not at its end
@@ -556,6 +559,7 @@ def reveal(sheet_path, auto_path, out_path, second_path=None, *, overwrite=False
             if k in second:
                 out["primary_mode_2"] = second[k]["primary_mode_2"].strip()
                 out["coder_2"] = second[k]["coder_2"].strip()
+                out["unblinded_excluded"] = second[k]["unblinded_excluded"].strip()
         out_rows.append(out)
     _write_csv(Path(out_path), FINAL_COLS, out_rows, overwrite=overwrite)
     return {"rows": len(out_rows), "saved": n_saved, "pending": len(out_rows) - n_saved}
@@ -572,10 +576,10 @@ def second_coder_size(n_coded: int, config: EvalConfig) -> int:
     return min(n_coded, max(mn, math.ceil(frac * n_coded)))
 
 
-def second_coder_rows(sheet_path, config: EvalConfig) -> list[dict[str, str]]:
-    """The rows for the second coder: a seeded random subset of the saved, codable rows that are not calibration
-    rows (size by `second_coder_size` over those rows, seed `failure_modes.seed`), with key, group and wrongness
-    only: no mode, no note, no auto column."""
+def _second_coder_order(sheet_path, config: EvalConfig) -> tuple[list[dict[str, str]], int]:
+    """(the saved, codable, non-calibration rows in the seeded second-coder order, the subset size n). The first n are
+    the draw; `replace_second_coder_row` takes later ones in this same order. The rank depends on the seed and the run
+    ID only, so the order of any two rows does not change if other rows are coded or left out."""
     seed = config.require("failure_modes.seed")
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ConfigError(f"{config.source}: failure_modes.seed must be a non-negative integer, got {seed!r}.")
@@ -584,12 +588,23 @@ def second_coder_rows(sheet_path, config: EvalConfig) -> list[dict[str, str]]:
              if validate_manual(r, f"sheet row {i}") and r["codable"] == "1" and not is_calibration(r, f"sheet row {i}")]
     n = second_coder_size(len(saved), config)
     saved.sort(key=lambda r: (_rank(seed, "second", r["run_id"]), r["run_id"]))
-    pick = sorted(saved[:n], key=_key_of)
-    return [{**{c: r[c] for c in KEY_COLS + GROUP_COLS + ("wrongness_level",)},
-             "primary_mode_2": "", "coder_2": ""} for r in pick]
+    return saved, n
 
 
-SECOND_SHEET_COLS = KEY_COLS + GROUP_COLS + ("wrongness_level",) + SECOND_COLS
+def _second_row(r: Mapping[str, str], replacement_for: str = "") -> dict[str, str]:
+    return {**{c: r[c] for c in KEY_COLS + GROUP_COLS + ("wrongness_level",)},
+            "primary_mode_2": "", "coder_2": "", "unblinded_excluded": "", "replacement_for": replacement_for}
+
+
+def second_coder_rows(sheet_path, config: EvalConfig) -> list[dict[str, str]]:
+    """The rows for the second coder: a seeded random subset of the saved, codable rows that are not calibration
+    rows (size by `second_coder_size` over those rows, seed `failure_modes.seed`), with key, group and wrongness
+    only: no mode, no note, no auto column."""
+    saved, n = _second_coder_order(sheet_path, config)
+    return [_second_row(r) for r in sorted(saved[:n], key=_key_of)]
+
+
+SECOND_SHEET_COLS = KEY_COLS + GROUP_COLS + ("wrongness_level",) + SECOND_COLS + ("replacement_for",)
 
 
 def count_calibration(sheet_path) -> int:
@@ -600,3 +615,40 @@ def count_calibration(sheet_path) -> int:
 
 def write_second_sheet(sheet_path, out_path, config: EvalConfig) -> int:
     return _write_csv(out_path, SECOND_SHEET_COLS, second_coder_rows(sheet_path, config))
+
+
+def replace_second_coder_row(sheet_path, second_path, run_id: str, reason: str, config: EvalConfig) -> dict[str, int]:
+    """Replace a second-coder row that is no longer blind (its first code was revealed to the second coder before
+    second coding). Two things, written together or not at all:
+
+    1. the row `run_id` gets `unblinded_excluded = reason`: the agreement check leaves it out (its cells are kept);
+    2. the next run in the seeded second-coder order (the same seed and ranking as the original draw, calibration
+       rows and every run already in the second sheet skipped) is appended, so the number of counted rows stays at
+       the drawn size.
+
+    Refuses, writing nothing, if the reason is empty or contains the run ID, if the run is not in the second sheet, if
+    it is already excluded (its replacement exists; the message says whether that replacement is coded), or if no
+    run is left to draw. Messages and the return value hold counts only, never run IDs."""
+    if not reason.strip():
+        raise HarnessError("replace needs a non-empty --reason.")
+    if run_id in reason:
+        raise HarnessError("the reason must not contain the run ID (stage 2 reports reasons, and reports hold no IDs).")
+    rows = _read_csv(second_path, SECOND_SHEET_COLS)
+    target = next((r for r in rows if r["run_id"] == run_id), None)
+    if target is None:
+        raise HarnessError(f"the run given is not in the second sheet ({len(rows)} rows); nothing written.")
+    if target["unblinded_excluded"].strip():
+        done = any(r["replacement_for"] == run_id and r["primary_mode_2"].strip() for r in rows)
+        raise HarnessError("the run given is already excluded and replaced"
+                           + ("; its replacement has already been coded" if done else "")
+                           + "; nothing written.")
+    saved, _ = _second_coder_order(sheet_path, config)
+    drawn = {r["run_id"] for r in rows}
+    nxt = next((r for r in saved if r["run_id"] not in drawn), None)
+    if nxt is None:
+        raise HarnessError("no run is left in the seeded second-coder order to replace it; nothing written.")
+    target["unblinded_excluded"] = reason.strip()
+    new_rows = rows + [_second_row(nxt, replacement_for=run_id)]
+    _write_csv(second_path, SECOND_SHEET_COLS, new_rows, overwrite=True)
+    return {"rows": len(new_rows), "excluded": sum(1 for r in new_rows if r["unblinded_excluded"].strip()),
+            "counted": sum(1 for r in new_rows if not r["unblinded_excluded"].strip())}

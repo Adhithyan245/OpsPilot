@@ -554,3 +554,137 @@ def test_calibration_ids_hash_is_stable_and_order_free():
     h = calibration_ids_sha256(["b", "a", "c"])
     assert h == calibration_ids_sha256(["c", "b", "a"]) == hashlib.sha256(b"a\nb\nc").hexdigest()
     assert h != calibration_ids_sha256(["a", "b"])
+
+
+# ---------------------------------------------------------------------------------------------- replace (unblinded second-coder row)
+
+def second_sheet_for(tmp_path, n=8, fraction=0.25, minimum=2, seed=1, calibration=()):
+    """Synthetic coded sheet of n rows, its second sheet drawn (size max(minimum, ceil(fraction * n_noncal)))."""
+    sheet, _ = make_sheets(tmp_path, n=n)
+    rows = read(sheet)
+    for i in range(n):
+        code(rows, i)
+    save(sheet, rows)
+    if calibration:
+        fm.mark_calibration(sheet, list(calibration))
+    c = cfg(second_coder_fraction=fraction, second_coder_min=minimum, seed=seed)
+    second = tmp_path / "second.csv"
+    fm.write_second_sheet(sheet, second, c)
+    return sheet, second, c
+
+
+def test_replace_excludes_the_row_and_appends_the_next_seeded_run(tmp_path):
+    sheet, second, c = second_sheet_for(tmp_path, n=8, calibration=("r1",))
+    drawn = read(second)
+    assert len(drawn) == 2                                               # max(2, ceil(0.25 * 7))
+    victim = drawn[0]["run_id"]
+    before = {r["run_id"]: r for r in drawn}
+    st = fm.replace_second_coder_row(sheet, second, victim, "first code shown in chat", c)
+    assert st == {"rows": 3, "excluded": 1, "counted": 2}                # the counted set keeps its size
+    after = read(second)
+    assert [r["run_id"] for r in after[:2]] == [r["run_id"] for r in drawn]
+    ex = {r["run_id"]: r for r in after}[victim]
+    assert ex["unblinded_excluded"] == "first code shown in chat"
+    assert {k: v for k, v in ex.items() if k not in ("unblinded_excluded", "replacement_for")} == \
+        {k: v for k, v in before[victim].items() if k not in ("unblinded_excluded", "replacement_for")}
+    new = after[2]
+    # the same seeded order as the original draw: the next run after the first two, never a calibration row
+    saved, n = fm._second_coder_order(sheet, c)
+    assert [r["run_id"] for r in saved[:3]] == [r["run_id"] for r in sorted(after, key=lambda r: [s["run_id"] for s in saved].index(r["run_id"]))]
+    assert new["run_id"] == saved[2]["run_id"] and new["run_id"] != "r1"
+    assert new["replacement_for"] == victim and new["primary_mode_2"] == "" and new["unblinded_excluded"] == ""
+    assert not any("broken_path" in v for r in after for v in r.values())    # still blind: no first code in the file
+
+
+def test_replace_skips_calibration_rows_and_every_run_already_drawn(tmp_path):
+    sheet, second, c = second_sheet_for(tmp_path, n=6, minimum=2, fraction=0.25, calibration=("r1", "r2"))
+    seen = {r["run_id"] for r in read(second)}
+    for _ in range(2):                                                   # two successive replacements, 2 left to draw
+        victim = next(r["run_id"] for r in read(second) if not r["unblinded_excluded"])
+        fm.replace_second_coder_row(sheet, second, victim, "shown", c)
+    rows = read(second)
+    ids = [r["run_id"] for r in rows]
+    assert len(ids) == len(set(ids)) == 4 and not {"r1", "r2"} & set(ids) and seen <= set(ids)
+    with pytest.raises(HarnessError, match="no run is left"):            # all 4 non-calibration runs are drawn now
+        fm.replace_second_coder_row(sheet, second, next(r["run_id"] for r in rows if not r["unblinded_excluded"]),
+                                    "shown", c)
+
+
+def test_replace_refuses_an_unknown_run_an_already_replaced_run_and_a_bad_reason_and_writes_nothing(tmp_path):
+    sheet, second, c = second_sheet_for(tmp_path, n=8)
+    victim = read(second)[0]["run_id"]
+    other = next(r["run_id"] for r in read(sheet) if r["run_id"] not in {x["run_id"] for x in read(second)})
+    before = second.read_bytes()
+    for rid, why, pat in (("nope", "shown", "not in the second sheet"),
+                          (other, "shown", "not in the second sheet"),   # coded, but not in the second sheet
+                          (victim, "  ", "non-empty"),
+                          (victim, f"shown {victim}", "must not contain")):
+        with pytest.raises(HarnessError, match=pat) as e:
+            fm.replace_second_coder_row(sheet, second, rid, why, c)
+        assert "nope" not in str(e.value) and second.read_bytes() == before
+    fm.replace_second_coder_row(sheet, second, victim, "shown", c)
+    replacement = read(second)[-1]
+    after_first = second.read_bytes()
+    with pytest.raises(HarnessError, match="already excluded and replaced") as e:
+        fm.replace_second_coder_row(sheet, second, victim, "shown again", c)
+    assert "already been coded" not in str(e.value) and second.read_bytes() == after_first
+    rows = read(second)                                                  # now the replacement has been coded
+    rows[-1].update(primary_mode_2="broken_path", coder_2="pavani")
+    with open(second, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(fm.SECOND_SHEET_COLS))
+        w.writeheader()
+        w.writerows(rows)
+    assert replacement["run_id"] == rows[-1]["run_id"]
+    with pytest.raises(HarnessError, match="replacement has already been coded"):
+        fm.replace_second_coder_row(sheet, second, victim, "shown again", c)
+
+
+def test_replace_reads_a_second_sheet_made_before_the_new_columns(tmp_path):
+    sheet, second, c = second_sheet_for(tmp_path, n=8)
+    old_cols = [col for col in fm.SECOND_SHEET_COLS if col not in ("unblinded_excluded", "replacement_for")]
+    rows = read(second)
+    rows[1].update(primary_mode_2="broken_path", coder_2="pavani")
+    with open(second, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=old_cols)
+        w.writeheader()
+        w.writerows({k: r[k] for k in old_cols} for r in rows)
+    fm.replace_second_coder_row(sheet, second, rows[0]["run_id"], "shown", c)
+    after = read(second)
+    assert list(after[0]) == list(fm.SECOND_SHEET_COLS) and after[1]["primary_mode_2"] == "broken_path"
+
+
+def test_reveal_carries_the_exclusion_into_the_coded_file(tmp_path):
+    sheet, second, c = second_sheet_for(tmp_path, n=4, minimum=2)
+    _, auto = make_sheets(tmp_path / "x", n=4) if (tmp_path / "x").mkdir() is None else (None, None)
+    victim = read(second)[0]["run_id"]
+    fm.replace_second_coder_row(sheet, second, victim, "shown in chat", c)
+    rows = read(second)
+    rows[0].update(primary_mode_2="broken_path", coder_2="pavani")
+    with open(second, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(fm.SECOND_SHEET_COLS))
+        w.writeheader()
+        w.writerows(rows)
+    out = tmp_path / "coding_v1.csv"
+    fm.reveal(sheet, auto, out, second)
+    final = {r["run_id"]: r for r in read(out)}
+    assert final[victim]["unblinded_excluded"] == "shown in chat" and final[victim]["primary_mode_2"] == "broken_path"
+    assert all(r["unblinded_excluded"] == "" for k, r in final.items() if k != victim)
+
+
+def test_script_replace_prints_counts_only(tmp_path, capsys):
+    mod = load_script()
+    sheet, second, c = second_sheet_for(tmp_path, n=8)
+    victim = read(second)[0]["run_id"]
+    cfgfile = mod.EvalConfig
+    mod.EvalConfig = type("C", (), {"load": staticmethod(lambda: c)})        # synthetic config; no real seed or file
+    mod.load_reserved_case_ids = lambda _cfg: frozenset()
+    try:
+        assert mod.main(["replace", "--sheet", str(sheet), "--second", str(second), "--run-id", victim,
+                         "--reason", "shown"]) == 0
+        out = capsys.readouterr().out
+        assert "1 row excluded" in out and "3 rows, 2 counted, 1 excluded" in out and victim not in out
+        assert mod.main(["replace", "--sheet", str(sheet), "--second", str(second), "--run-id", victim,
+                         "--reason", "shown"]) == 2
+        assert "already excluded" in capsys.readouterr().err
+    finally:
+        mod.EvalConfig = cfgfile
