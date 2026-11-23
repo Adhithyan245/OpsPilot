@@ -147,6 +147,8 @@ def _validate_second(r: dict, where: str) -> None:
         raise RecordError(f"{where}: coder_2 is the same person as coder; the second coding must be blind and independent.")
     if r["codable"] != "1":
         raise RecordError(f"{where}: a second coding on a row that is not codable.")
+    if r["unblinded_excluded"].strip():
+        return                       # not a blind second coding: left out of the agreement, so no adjudication needed
     if p2 != r["primary_mode"].strip() and not r["final_mode"].strip():
         raise RecordError(f"{where}: the two coders disagree and there is no final_mode (adjudicate first).")
 
@@ -477,10 +479,18 @@ def _agreement(rows: list[dict], settings: BootstrapSettings, config: EvalConfig
     n_cal = sum(1 for r in rows if r["_cal"])
     n_cal_second = sum(1 for r in rows if r["_cal"] and r["primary_mode_2"].strip())
     rows = [r for r in rows if not r["_cal"]]
+    # second-coder rows whose first code was shown to the second coder (replaced by the next seeded run) are no
+    # blind second coding either: left out, with their number and reasons reported
+    unblinded = [r for r in rows if r["unblinded_excluded"].strip()]
+    n_unb_second = sum(1 for r in unblinded if r["primary_mode_2"].strip())
+    reasons = Counter(r["unblinded_excluded"].strip() for r in unblinded)
+    rows = [r for r in rows if not r["unblinded_excluded"].strip()]
     sec = [r for r in rows if r["primary_mode_2"].strip()]
     expected = second_coder_size(n_codable - n_cal, config)
     cal_ids = sorted(r["run_id"] for r in all_rows if r["_cal"])
     out = {"n_calibration_excluded": n_cal, "calibration_run_ids_sha256": calibration_ids_sha256(cal_ids), "n_calibration_excluded_with_second_coding": n_cal_second,
+           "n_unblinded_excluded": len(unblinded), "n_unblinded_excluded_with_second_coding": n_unb_second,
+           "unblinded_excluded_reasons": dict(sorted(reasons.items())),
            "n_second_coded": len(sec), "n_expected_by_rule": expected, "complete": len(sec) >= expected,
            "acceptance_threshold": TBD, "levels": {}}
     if not sec:

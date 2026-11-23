@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Failure-mode coding sheets (task 1.8, rule G1c; codebook: docs/eval/failure_modes.md). Owner: Sonika.
 
-Six steps. Every command prints counts only, never case IDs, and error messages have reserved case IDs removed.
+Seven steps. Every command prints counts only, never case IDs, and error messages have reserved case IDs removed.
 Dev data only: splits/test* and data/sealed/ are refused by the harness guards, and the D6 reserved cases are
 skipped before their records are read.
 
@@ -15,6 +15,10 @@ skipped before their records are read.
   calibrate     marks rows (by run ID) as calibration rows, coded jointly by both coders: calibration = 1 in the sheet.
   second-sheet  the second coder's sheet: a seeded subset of the coded rows, with no mode and no auto column;
                 calibration rows are left out of the draw (their number is printed).
+  replace       replaces a second-coder row that is no longer blind: --run-id ID --reason TEXT marks that row
+                unblinded_excluded (left out of the agreement check) and appends the next run from the same seeded
+                second-coder order (calibration rows and runs already drawn skipped), so the counted set keeps its size.
+                Refuses if the run is not in the second sheet or was already replaced.
   reveal        merges the auto columns into coding_v1.csv for the rows whose manual coding is saved only.
 
     python scripts/failure_mode_sheet.py list  --sweep data/runs/<sweep_id> [--verdicts DIR]
@@ -22,6 +26,7 @@ skipped before their records are read.
     python scripts/failure_mode_sheet.py auto  --sweep data/runs/<sweep_id> --verdicts DIR [--overwrite]
     python scripts/failure_mode_sheet.py calibrate --run-id ID [ID ...]
     python scripts/failure_mode_sheet.py second-sheet
+    python scripts/failure_mode_sheet.py replace --run-id ID --reason TEXT
     python scripts/failure_mode_sheet.py reveal [--second failure_modes/second_sheet_v1.csv] [--overwrite]
 
 The coder works in the sheet only. The auto file is a separate file under data/ (git-ignored); keeping it closed
@@ -100,6 +105,11 @@ def main(argv=None) -> int:
     p = sub.add_parser("second-sheet")
     p.add_argument("--sheet", default=str(DEFAULT_SHEET))
     p.add_argument("--out", default=str(DEFAULT_SECOND))
+    p = sub.add_parser("replace")
+    p.add_argument("--sheet", default=str(DEFAULT_SHEET))
+    p.add_argument("--second", default=str(DEFAULT_SECOND))
+    p.add_argument("--run-id", required=True, help="run ID of the second-coder row that is no longer blind")
+    p.add_argument("--reason", required=True, help="why it is excluded (reported by stage 2; no run IDs in it)")
     p = sub.add_parser("reveal")
     p.add_argument("--sheet", default=str(DEFAULT_SHEET))
     p.add_argument("--auto", default=str(DEFAULT_AUTO))
@@ -138,6 +148,10 @@ def main(argv=None) -> int:
             n_cal = fm.count_calibration(args.sheet)
             print(f"wrote {fm.write_second_sheet(args.sheet, args.out, cfg)} rows to the second coder's sheet "
                   f"({n_cal} calibration row(s) in the sheet, left out of the draw)")
+        elif args.cmd == "replace":
+            st = fm.replace_second_coder_row(args.sheet, args.second, args.run_id, args.reason, cfg)
+            print(f"1 row excluded from the agreement check; 1 replacement appended from the seeded order. "
+                  f"Second sheet: {st['rows']} rows, {st['counted']} counted, {st['excluded']} excluded in all")
         else:
             stats = fm.reveal(args.sheet, args.auto, args.out, args.second, overwrite=args.overwrite)
             print(f"{stats['rows']} rows; auto columns revealed for {stats['saved']}, "

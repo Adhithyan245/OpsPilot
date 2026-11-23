@@ -208,7 +208,7 @@ that the file name equals the run record's `run_id` follows from `src/opspilot/a
 |---|---|---|
 | `failure_modes/coding_sheet_v1.csv` | The coder's sheet: key, group, wrongness level, `calibration`, manual columns. No auto column. | **yes, but only after the second coding is done** (see below) |
 | `data/failure_modes/auto_v1.csv` | The auto columns, kept apart while coding. | no (`data/` is git-ignored) |
-| `failure_modes/second_sheet_v1.csv` | The second coder's sheet: key, group, wrongness level, `primary_mode_2`, `coder_2`. | yes |
+| `failure_modes/second_sheet_v1.csv` | The second coder's sheet: key, group, wrongness level, `primary_mode_2`, `coder_2`, `unblinded_excluded`, `replacement_for`. | yes |
 | `failure_modes/coding_v1.csv` | The result: the sheet plus the second coder plus the auto columns, **auto columns filled only for rows whose manual coding is saved**. This is what G1c reads. | yes |
 
 "Hidden" is a working rule, not a lock: the auto file is a separate file the coder does not open until the row is saved. `reveal`
@@ -235,7 +235,7 @@ an existing auto file is replaced only with `--overwrite`.
 | Wrongness | `wrongness_level` = `service` or `strict_only` |
 | Calibration | `calibration` = `1` for a row coded jointly by both coders (§4); empty or `0` otherwise. Optional on read: a sheet without the column counts every row as not calibration. `failure_mode_sheet.py calibrate --run-id ID [ID ...]` sets it. |
 | Manual | `primary_mode`, `secondary_modes` (`;`-separated, ≤ 2), `ambiguous` (0/1), `alt_mode`, `codable` (0/1), `coder`, `coded_at`, `evidence_note`, `final_mode` |
-| Second coder | `primary_mode_2`, `coder_2` (blank if not second-coded) |
+| Second coder | `primary_mode_2`, `coder_2` (blank if not second-coded), `unblinded_excluded` (a reason, blank = counted; §4) |
 | Auto (records only) | `auto_confidence`, `auto_tool_calls_n`, `auto_unseen_n`, `auto_non_service`, `auto_check{1,2,3,4,5,7}_status` (blank if no verdict record lists it), `auto_missing_negative_n` (root-cause side), `auto_missing_negative_other_n` (symptom side or no side), `auto_missing_gap_n`, `auto_m6_candidate` (`1`/`0`; blank if no verdict record or no check 7 status) |
 | Versions | `codebook_version`, `verifier_config_sha256`, `store_schema_version` |
 
@@ -271,6 +271,20 @@ is `final_mode` if set, else `primary_mode`.
   computed. Calibration rows are chosen and marked **before** the second sheet is drawn; `calibrate` enforces this and refuses,
   writing nothing, once the second sheet file exists or any row has `primary_mode_2` or `coder_2` set. They stay in the G1c counts of §5 like any
   other coded row.
+- **A second-coder row that is no longer blind is excluded and replaced.** If a row's first code was revealed to the
+  second coder before the second coding, the row is not an independent second coding. `failure_mode_sheet.py replace
+  --run-id ID --reason TEXT` (1) sets `unblinded_excluded` to the reason on that row of the second sheet (its cells are
+  kept; the agreement check leaves it out) and (2) appends the next run from the same seeded second-coder order (the
+  same `failure_modes.seed` and ranking as the original draw), skipping calibration rows and runs already in the second
+  sheet, so the counted set stays at the size the rule gave. It refuses, writing nothing, if the run is not in the second
+  sheet, if it was already excluded and replaced (the message says whether the replacement is already coded), if the
+  reason is empty or contains the run ID, or if no run is left to draw. The appended row records the run it replaces
+  in `replacement_for`. The excluded row stays in the G1c counts of §5 like any coded row (the first coding is unaffected).
+  The stage 2 summary reports `n_unblinded_excluded`, `n_unblinded_excluded_with_second_coding` and
+  `unblinded_excluded_reasons` (reason text → count; reasons carry no run IDs), and the excluded rows are left out of
+  raw agreement, κ, `n_second_coded` and the disagreement-needs-`final_mode` check. **This happened once:** run
+  `18365c`'s first code was given to the second coder as a worked example in chat on 2026-11-22, before she coded it, so
+  it is excluded and replaced by the next seeded run.
 - **Follow-ups after calibration (added 2026-11-21/22).** These five were added **during Sonika's primary coding
   (2026-11-21/22), after calibration**. Follow-ups 1 and 4 were agreed with Pavani in the team chat on 2026-11-22, during Sonika's primary
   coding; follow-ups 2, 3 and 5 were agreed with Pavani on the #67 review on 2026-11-22, before her second coding.
