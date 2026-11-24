@@ -53,7 +53,7 @@
   },
   "versions": {
     "verifier_version": "0.2.0",
-    "verifier_config_sha256": "bc5ad63317b30c9077f450bacbbcad2eadef376b454fcc9e3db165295f2ba424",
+    "verifier_config_sha256": "4009916bee6227862084c1e0fb62ab9cbcf4e74c345d89b58779dbd21060324e",
     "store_schema_version": "1.3.0",
     "diagnosis_schema_version": "1.0.0"
   },

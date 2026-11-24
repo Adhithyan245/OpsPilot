@@ -1,8 +1,10 @@
-# Check 4 strengthening: design note (DRAFT, for Rohit's OK; no code yet)
+# Check 4 strengthening: design note and what was built
 
-Branch `rohit/check4-strengthen` (from origin/dev `627b5ab`). Task 2.1 follow-up; rule G1a says
-"strengthen checks 4, 5 and 7 first" if the pilot agrees ≥ 90 %. G1a is **not recorded yet**, so
-nothing here changes `configs/verifier.toml`, the `[checks]` arm, or any code. Written 2026-11-23.
+Branch `rohit/check4-strengthen`. Task 2.1 follow-up; rule G1a says "strengthen checks 4, 5 and 7
+first" if the pilot agrees ≥ 90 %. Design note written 2026-11-23 (sections 1–6); Rohit chose the
+fixes on 2026-11-24 (section 7, what was built). **G1a is not recorded yet**, so the PR stays open and
+unmerged until it is: the new `[check4]` keys change the `configs/verifier.toml` hash that pilot and
+sweep verdict records carry. Check 4 is **not** in the `[checks]` arm.
 
 ## 1. Rules followed for the measurement
 
@@ -54,10 +56,17 @@ for these proposals; when task 2.9 tunes any new value with the #26 harness, tha
   `hop_signals`). Its hop is `no_data`, so **every full path ending at it abstains**: correct 3/3
   abstain; wrong 75 abstain, 3 fail (a middle hop `normal` in re3-tt-030), 0 pass. Check 4 can never
   pass on RE3-TT today. This is Pavani's no-sidecar point, from the symptom side.
-- Options (decision for you): (a) keep abstaining (honest, costs coverage on RE3-TT); (b) don't
-  require an onset on the symptom endpoint (check 3 already judges the symptom), judging only the
-  hops before it. (b) on its own would make RE3-TT behave like RE2-TT, i.e. vacuous, so it only makes
-  sense together with a fix from §5.
+- Options were: (a) keep abstaining; (b) don't require an onset on the symptom endpoint (check 3
+  already judges the symptom), judging only the hops before it.
+- **Decision (Rohit, 2026-11-24): (a), keep abstaining.** Why: (1) every-hop-anomalous is the rule
+  the plan names (task 2.1), and with no latency, error or span signal for ts-ui-dashboard in RE3-TT
+  there is nothing to judge that hop on, so it is missing evidence, as for any other unjudgeable hop;
+  (2) (b) would let a path pass on the root hop and one `entry_call` edge alone, which is the vacuous
+  case this work is meant to remove; (3) it matches the agreed handling of the same gap elsewhere: no
+  proxy signal for ts-ui-dashboard in RE3 (D5, the `baro_onset` rule, agreed on #60 by Rohit, Pavani,
+  Adhi and Sonika), and check 3 abstains there too. Cost: check 4 never passes on RE3-TT cases whose
+  symptom is ts-ui-dashboard; the router sees a missing-evidence abstain (Not sure unless another
+  check rejects). No code change: this is today's behaviour, now documented.
 
 ## 4. The onset detector issue from check 2 (it applies here)
 
@@ -66,8 +75,11 @@ istio series are stored at 1 s; consecutive identical values run for a median of
 9–14) on the four cases inspected. Of the **245 hop onsets** found above, **141 (58 %)** are a run
 of 5 identical values, i.e. one underlying sample; 79 have 2 distinct values. So check 4 is affected
 as much as check 2. The fix belongs in `onset.py` (distinct-value persistence, open for 2.9) and would
-change checks 2, 3, 4, 5 and 7 together, so I propose it as a separate change, not part of check 4.
-It would make fewer services anomalous, which may help the vacuous-path problem a little; not measured.
+change checks 2, 3, 4, 5 and 7 together, so it is **not built here**: the check 5 strengthening branch
+(`rohit/check5-strengthen`, not on dev yet) is adding a `persistence_unit` setting to the shared
+`onset.py`. Check 4 reads persistence only through `hop_onset` → `scan_signals`, so it picks that up
+with no check 4 change once it is on dev. It would make fewer services anomalous, which may help the
+vacuous-path problem a little; not measured.
 
 ## 5. Proposed fixes (stored evidence only) and their measured effect
 
@@ -86,10 +98,13 @@ sensitivity; **no value is chosen here**. Any new value becomes a provisional D5
 
 Notes on each:
 
-- **A** is, on these cases, **the same rule as check 2** (every path is `[root, symptom]`, and check
-  2 compares the root's onset with the symptom's on the same signals and margin). It adds nothing
-  here and only acts on paths of ≥ 3 hops, which no correct path in this sample has. Cheap to add for
-  longer paths; it would not fix the vacuous finding.
+- **A** is, for the **correct** paths here, **the same rule as check 2** (every one is `[root,
+  symptom]`, and check 2 compares the root's onset with the symptom's on the same signals and margin).
+  *Correction, 2026-11-24:* the table above is right, but "A adds nothing here" was wrong. A acts on any
+  path of **2 or more hops** (on `[r, m, s]` it adds r ≤ m and m ≤ s to check 2's r ≤ s), and 106 of the
+  wrong services' shortest paths have 2 or more hops. Run through the built code
+  (`scripts/check4_vacuous.py`, 15 s sensitivity margin): wrong passes 151 → 123, correct passes 12 → 12.
+  The recommendation's "≥ 3-hop" wording was imprecise: 2 hops is where A first differs from check 2.
 - **B1** (your suggestion) removes about half the wrong passes but also 2–5 of 12 correct ones. In 26
   wrong and 2 correct passes the root has no anomalous off-path neighbour, so B1 is itself vacuous there.
 - **B2** separates best (wrong passes 151 → 31 or 8) but costs 5–8 of 12 correct passes. It is
@@ -109,7 +124,7 @@ Notes on each:
   for `entry_call` hops (ts-ui-dashboard has no spans), which is every TT hop here. So on this
   sample it would fall back to service level on the only hop there is.
 
-## 6. Recommendation (for your OK)
+## 6. Recommendation (2026-11-23, superseded by section 7)
 
 1. **C as a guard + B1, behind config flags, both default off** in a PR that stays open until G1a is
    recorded: C keeps check 4 from **passing** when the evidence can't discriminate (pass → abstain,
@@ -128,7 +143,34 @@ Open questions: is a path claim **required** (today: no full path → abstain; w
 can still skip the path and get abstain, not fail); does Sonika agree check 4 changes go to the G1a
 record as "strengthened", given the config-hash change.
 
-## 7. What the PR will say (when coding is OK'd)
+## 7. Decision and what was built (Rohit, 2026-11-24)
 
-Not added to `[checks].opspilot`. Not to be merged until G1a is recorded: any `verifier.toml` change
-alters the config hash that pilot and sweep verdict records carry. Flag to Sonika on the PR.
+Built: **C**, **B1** and **A**, each behind a flag that is **off** in `configs/verifier.toml` (and its
+pilot copy, which must match). **Not B2**: it mirrors BARO's ranking and would distort G1a. RE3-TT:
+option (a), see section 3. Persistence: not here, see section 4.
+
+| Rule | Keys (`[check4]`) | Behaviour when on |
+|---|---|---|
+| A, onset order | `onset_order = false`, `onset_order_min_hops = 2`, `onset_order_margin_s` **unset** | On a full path of ≥ min hops, each service's onset ≤ the next one's (towards the symptom) + margin, else **fail** |
+| B1, root before off-path neighbours | `root_before_neighbours = false`, `neighbour_margin_s` **unset** | Neighbours = services on a call/entry_call edge with the root, minus the path. Root onset > an anomalous neighbour's onset + margin → **fail**. A neighbour whose only onsets are cut off at the window start → missing evidence (**abstain**): it was anomalous before the window opened, so it can't be ordered. Normal or no-data neighbours are ignored. No anomalous neighbour: the rule says so in the reason and doesn't block |
+| C, specificity guard | `specificity_guard = false`, `max_anomalous_share` **unset** | Population = services on a call/entry_call edge; judged = those `normal` or `anomalous`. If a would-be pass has share anomalous > the value, it becomes a **not-applicable abstain with no missing evidence**, so the router treats check 4 as neutral (the verdict comes from the other checks) instead of Accept-supporting. A fail is never softened |
+
+- A and B1 only run on paths whose services all show an onset (otherwise the hop rule already decides).
+- **Unset values** are absent from the config file. Switching a rule on while its value is unset is a
+  config error (fail closed). Each is a D5 row with value `unset` (kind `number`, the PR's number), and
+  `scripts/check_provisional_values.py` now accepts `unset` rows: the key must be absent from the config.
+  They are `[NEEDS]` until task 2.9 tunes them with the #26 harness on dev; frozen at M2.
+- `onset_order_min_hops = 2` is set (a logic choice, not tuned): a 1-hop path is check 2's comparison.
+- C's population is the call graph, not the harness's `valid_services` (used in sections 1–5). Services
+  off the call graph (e.g. databases in TT) have no hop data, so they were `no_data` and outside the share
+  anyway; the measured shares in section 2 don't change materially.
+- `hop_onset` now also returns `cut_off` (the cut-off signals), for B1.
+- **Measurement script:** `scripts/check4_vacuous.py` (guarded: reserved and pilot lists read first and
+  excluded, `guard_cases`, labels only via `load_dev_labels(cases=...)`). With the committed config it
+  reproduces section 2 exactly. With a config that switches a rule on, it shows that rule's effect. At
+  the 15 s sensitivity margin: B1 → correct 10/12, wrong passes 75 (section 5 said 80: 5 more wrong
+  services now abstain on a cut-off neighbour); A → as in section 5's correction.
+
+**PR:** not added to `[checks].opspilot`. Not to be merged until G1a is recorded, because any
+`verifier.toml` change alters the config hash that pilot and sweep verdict records carry. Flagged to
+Sonika on the PR, with the B2/BARO point.

@@ -408,7 +408,9 @@ Newest first. Each entry says who decided, what, why, and what happens next.
     causes are found from stack traces in the service's logs, which points to logs instead. Kept
     open for task 2.9 (Adhi's PR #17 review).
 - **Format for the harness:** the table between the `provisional-values` markers is one row per
-  value, with a fixed header. `value` is the TOML literal in backticks, `kind` is `number` or
+  value, with a fixed header. `value` is the TOML literal in backticks, or the bare word `unset` for a
+  provisional value that is still `[NEEDS]` (its key must then be absent from the config; added by the
+  check 4 strengthening PR, where three new values wait for task 2.9), `kind` is `number` or
   `behaviour` (a string rule such as `"alert_ts - 15 s"` is `behaviour`), and `pr` is `dev` or
   the PR number. `file` + `section` + `key` is unique; `(top)` is a file's top level and
   `(table)` a row whose value is the whole section. The `provisional-scope` table is one row per
@@ -500,6 +502,13 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | dev | The root-cause hop may also use the signals in its anomaly claims |
 | verifier.toml | check4 | no_traces | `"abstain"` | behaviour | dev | Cases without traces (Sock Shop): not applicable |
 | verifier.toml | check4 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable, as check 3 |
+| verifier.toml | check4 | specificity_guard | `false` | behaviour | 76 | Rule C (CHECK4_STRENGTHEN.md): off. When on, a would-be pass is a not-applicable abstain if more than max_anomalous_share of the judged call-graph services (on a call/entry_call edge, normal or anomalous) show an onset |
+| verifier.toml | check4 | max_anomalous_share | unset | number | 76 | Rule C's share, [NEEDS]: tuned at task 2.9 with the #26 harness on dev |
+| verifier.toml | check4 | root_before_neighbours | `false` | behaviour | 76 | Rule B1: off. When on, fail if the root's onset is later than an anomalous off-path call-graph neighbour's by more than neighbour_margin_s; a cut-off neighbour is missing evidence |
+| verifier.toml | check4 | neighbour_margin_s | unset | number | 76 | Rule B1's margin in seconds, [NEEDS]: tuned at task 2.9 |
+| verifier.toml | check4 | onset_order | `false` | behaviour | 76 | Rule A: off. When on, on full paths of at least onset_order_min_hops hops, each onset must be no later than the next service's (towards the symptom) + onset_order_margin_s |
+| verifier.toml | check4 | onset_order_min_hops | `2` | behaviour | 76 | Rule A starts at 2 hops: a 1-hop path is exactly check 2's comparison (logic choice, not tuned) |
+| verifier.toml | check4 | onset_order_margin_s | unset | number | 76 | Rule A's margin in seconds, [NEEDS]: tuned at task 2.9 |
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
 | verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
 | fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | dev | Signatures are read from simple_metrics (K), the same series BARO ranks |

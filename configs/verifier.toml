@@ -142,6 +142,26 @@ no_traces = "abstain"
 # Root cause = symptom service: not applicable (no path to judge; the agent prompt, v0.3.0, says
 # to give no path claim then). Same as check 3. Adhi's PR #16 review, point 1; Rohit, 2026-11-11.
 same_service = "abstain"
+# --- Strengthening after G1a (task 2.1; docs/verifier/CHECK4_STRENGTHEN.md; Rohit, 2026-11-24). Three rules,
+# each OFF, and each new value UNSET: it is [NEEDS] until task 2.9 tunes it on dev with the #26 harness
+# (provisional D5 rows), frozen at M2. A rule switched on with its value unset stops the run (fail closed).
+# C, specificity guard: a would-be pass becomes a not-applicable abstain when more than max_anomalous_share
+# of the judged call-graph services (services on a call/entry_call edge, normal or anomalous) show an
+# onset, because then "every hop anomalous" can't tell a right path from a wrong one.
+specificity_guard = false
+# max_anomalous_share = <unset, [NEEDS]: task 2.9>     # a share in [0, 1]
+# B1, root before its off-path neighbours: fail if the root's onset is later than the onset of any
+# anomalous call-graph neighbour of the root that is not on the claimed path, by more than
+# neighbour_margin_s. A neighbour whose onset is cut off at the window start is missing evidence.
+root_before_neighbours = false
+# neighbour_margin_s = <unset, [NEEDS]: task 2.9>      # seconds, >= 0
+# A, onset order along the path: on full paths of at least onset_order_min_hops hops, each service's
+# onset must be no later than the next service's (towards the symptom) + onset_order_margin_s, else
+# fail. min hops = 2: a 1-hop path [root, symptom] is exactly check 2's comparison, so A starts where
+# it adds something (Rohit, 2026-11-24; a logic choice, not tuned).
+onset_order = false
+onset_order_min_hops = 2
+# onset_order_margin_s = <unset, [NEEDS]: task 2.9>    # seconds, >= 0
 
 # BARO-agreement filter (task 1.6) and the single-source BARO ranking it reads.
 # Plan: docs/verifier/baro_filter_plan.md. Code: src/opspilot/verifier/baro.py, baro_filter.py.
