@@ -18,9 +18,11 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   Rohit's setup check on #37 (read-only; no verdict read): gpt-oss-20b 77 submitted, 8 api_error, 2
   invalid_submission; qwen3-14b 70 submitted, 15 api_error, 1 no_submission, 1 max_tokens; qwen3-8b 83 submitted,
   3 no_submission, 1 max_tokens. All 261 records carry judge 0.2.0, `num_predict` 5000/4500/6500, a seed and a
-  temperature, and the roster digests; the Ollama log has no truncation. SHA-256 (as posted on #37): `judge/`
-  `60b23540…82eb1`, Ollama log `935b13f2…d87f`, `judge-run.log` `a7b9a164…c7db71` (**Rohit to add the full
-  hashes on this PR**).
+  temperature, and the roster digests; the Ollama log has no truncation. SHA-256: `judge/` digest
+  `60b235405009adcbecaee18665cae0ad775f338814c4b6e51ca56121acf82eb1` (run from inside the sweep folder, so paths
+  read `judge/…`), judge bundle zip `b471d3834bd22f01378013e4d4c84f5bbbf79ef7338f596083cd35f0894f581d` (261 judge
+  records plus `judge/cost_log.jsonl`; both verified by Sonika and Pavani on 2026-11-24). Ollama log
+  `935b13f2…d87f` and `judge-run.log` `a7b9a164…c7db71` as posted on #37 (**Rohit to add these two in full**).
 - **Decision:**
   1. **Judge models (G1e, "which judge model" was `[TBD: team]`).** All three roster models run as judges, as task
      1.5 says. **G1e's head-to-head uses the top sweep model as the judge**, chosen by the same rule as the G1a
