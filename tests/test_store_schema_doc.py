@@ -5,7 +5,7 @@ from opspilot.ingest.schema import render_markdown
 
 
 def test_committed_store_schema_doc_matches_the_generator():
-    committed = (config.DOCS_DIR / "STORE_SCHEMA.md").read_text()
+    committed = (config.DOCS_DIR / "STORE_SCHEMA.md").read_text(encoding="utf-8")
     assert committed == render_markdown(), (
         "STORE_SCHEMA.md differs from schema.render_markdown(): edit src/opspilot/ingest/schema.py, "
         "then run `python -m opspilot.ingest schema`")
