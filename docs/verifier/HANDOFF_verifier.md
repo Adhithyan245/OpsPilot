@@ -130,8 +130,8 @@ with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. 
 merged 2026-11-22 (`d9a941b`) and **#65** (per-model reply cap, agent 0.8.0, judge 0.2.0) merged 2026-11-22
 (`45e1baf`).
 
-Others' open PRs I reviewed: Adhi's **[#72](https://github.com/Adhithyan245/OpsPilot/pull/72)** (Ollama's HTTP
-error body kept in `error`; agent 0.8.1, judge 0.2.1). **Approved by Rohit at `ad66ff6`, 2026-11-24 UTC**, with the
+Others' PRs I reviewed: Adhi's **[#72](https://github.com/Adhithyan245/OpsPilot/pull/72)** (Ollama's HTTP
+error body kept in `error`; agent 0.8.1, judge 0.2.1). **Approved by Rohit at `ad66ff6`, merged 2026-11-24 UTC (`d019334`)**, with the
 real-Ollama check (details in the [Gate 1 inputs log](#gate-1-inputs-log-2026-11-21-to-2026-11-24-utc)). Sonika's
 **#46** (report skeleton) is still open.
 
@@ -307,7 +307,7 @@ committed (D3). The verifier runs below make no model calls.
     rerun), recording all 23 as setup-caused, plus a G1e sensitivity view without the 8 gpt-oss 500s. Pavani and
     Rohit agreed. Items 4 (all three models as judges, gpt-oss-20b as the G1e judge) and 5 (G1f "not triggered"
     under D8) agreed by Pavani, Sonika and Rohit. Adhi writes these into docs/DECISIONS.md; Rohit reviews.
-- **#72 review (Adhi's, 2026-11-24 UTC), approved at `ad66ff6`.** Empty store: 1337 passed, 57 skipped. Real Ollama on
+- **#72 review (Adhi's, 2026-11-24 UTC), approved at `ad66ff6`; merged as `d019334`.** Empty store: 1337 passed, 57 skipped. Real Ollama on
   `re2-tt-004` (not reserved, not pilot), qwen3-14b, base `42cc73c` vs the PR at the same seed: agent and judge
   records identical apart from version (and cache counts for the judge). A forced 500 (runner killed mid-reply) records
   Ollama's body in `error`, with no home path, username or key-like string. Two non-blocking notes on the PR.
@@ -371,7 +371,7 @@ Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
-Last full run (2026-11-23, `rohit/docs-batch` from `origin/dev` `627b5ab`, docs only): empty store → 1338 passed, 57 skipped, 0 failed; `check_provisional_values.py` OK (71 rows); `fixture_hashes --check` 0 stale (`bc5ad633…`).
+Last full run (2026-11-24, `rohit/docs-batch` rebased on `origin/dev` `d019334` (#72), docs only): empty store → 1341 passed, 57 skipped, 0 failed; `check_provisional_values.py` OK (71 rows); `fixture_hashes --check` 0 stale (`bc5ad633…`).
 
 Earlier (2026-11-22, `rohit/baro-onset` after merging `origin/dev` `3fd98ba` (#69); docs-only D5/handoff edits): empty store → 1275 passed, 57 skipped, 0 failed; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale.
 
@@ -618,7 +618,7 @@ to update its table in the same PR.
    with the SHA-256 hashes in the [Gate 1 inputs log](#gate-1-inputs-log-2026-11-21-to-2026-11-24-utc), on OneDrive
    as for the others. The pilot and G1e bundles are already sent (OneDrive, with hashes).
 3. **Review Adhi's DECISIONS.md entry** for the 23 judge setup failures and #37 items 4 and 5, when he opens it.
-4. **#72:** approved; Adhi merges. If the team reruns any judge 500s, the PR's note on mixing judge 0.2.0 and 0.2.1
+4. **#72:** merged (`d019334`; agent 0.8.1, judge 0.2.1). If the team reruns any judge 500s, the PR's note on mixing judge 0.2.0 and 0.2.1
    applies.
 5. **Gate 1 meeting:** take the vacuous-path finding, Q7, the check-definition questions and the check 2 M2 note
    (Open issues). After Gate 1, add checks 4, 5, 7 to `[checks].opspilot` in the G1c order; whoever commits the G1a
