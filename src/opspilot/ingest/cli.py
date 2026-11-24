@@ -82,7 +82,7 @@ def cmd_schema(a):
     from .schema import render_markdown
     config.DOCS_DIR.mkdir(parents=True, exist_ok=True)
     p = config.DOCS_DIR / "STORE_SCHEMA.md"
-    p.write_text(render_markdown())
+    p.write_text(render_markdown(), encoding="utf-8")
     print(f"wrote {p}")
 
 
