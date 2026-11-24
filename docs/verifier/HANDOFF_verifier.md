@@ -417,6 +417,22 @@ Messages to send now:
 
 ## Open issues
 
+- **Check 2 passes on M2-coded runs (2026-11-23, read-only diagnosis, no code change).** Sonika's G1c cross-tab
+  lists 13 runs from sweep a09b6f where both coders coded M2 but check 2 passed. Replayed check 2 on each one: the
+  results match the stored verdicts. None of the 13 is in a reserved case, but **9 are on G1a pilot cases**
+  (G1a is not recorded yet), so no threshold may be taken from them. The causes overlap:
+  (c) brief or small excursions, 10 runs (in 4 of them the run of 5 is one underlying sample, because the series are
+  1 s points that change in steps of about 15 s);
+  (e) the robust-z bound falls inside the baseline's own p05–p95, or there's a zero baseline with
+  `constant_min_abs_delta = 0`, 6 runs;
+  (a) the claim asserts no anomaly or a "fluctuation", 2–3 runs;
+  (f) most claimed signals were quiet, 3 runs;
+  (b) wrong direction, 1 run; (d) a late onset, 1 run.
+  In 4 runs (c85ba9, 89515e, 36349b, 2e9bbb) the detector found a sustained shift on the symptom service, so the M2
+  coding is worth a second look under rules 1 and 9.
+  Candidate fixes: count persistence in samples or seconds; also require the point to be outside the baseline
+  band; a direction or polarity field on anomaly claims (Adhi's schema). All values are `[NEEDS]`, to be tuned on
+  dev without the reserved and pilot cases. Pavani: confirm the ingest resampling.
 - **Replay of a no-diagnosis log (2026-11-22, PR #70 `rohit/replay-no-diagnosis`, open).** With the default `out_dir`,
   `scripts/replay.py` exited 2 (`FileNotFoundError` on `replays/<id>.report.json`) on a complete log with no verdict
   record, because `write_records([])` creates nothing. Fixed by creating `out_dir` before writing; tests in
