@@ -1,6 +1,6 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-24 (check 5 strengthening, `rohit/check5-strengthen` from `origin/dev` `d019334`, PR **held
+**Last updated:** 2026-11-24 (check 5 strengthening, PR #78, `rohit/check5-strengthen` from `origin/dev` `d019334`, PR **held
 open until G1a is recorded**: shared-detector `persistence_unit` (default "points"; checks 2, 3, 4, 5, 7 each
 "[NEEDS]"), check 5's fault_signature claim rule (`verify_claims = true`), docs stating that check 5 shares BARO's
 input (K equals M point for point), f1–f5 and zero-baseline decisions, the guarded `scripts/check5_measure.py`;
@@ -540,7 +540,7 @@ to update its table in the same PR.
 
 ## Next step
 
-0. **Check 5 strengthening (`rohit/check5-strengthen`):** built; PR open and **held, not merged, until G1a is
+0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open and **held, not merged, until G1a is
    recorded** (it changes `verifier.toml` and `verifier_pilot.toml`, so the config hash). Check 5 is not in
    `[checks]`. Needs one reviewer's approval, then waits for G1a. At task 2.9: choose `persistence_unit` for
    checks 2, 3, 4, 5, 7 together (all "[NEEDS]" now, meaning "points"), and decide whether `baro_onset`

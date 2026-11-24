@@ -398,7 +398,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   never accepts it (rule 4a gives `not_sure`), and 0.0 ranks it last in its tier. Kind:
   `behaviour`, PROVISIONAL until M2 like every value here. It is a code rule, not a config key,
   so it has no row in the `provisional-values` table and does not change the config hash.
-  *Added by the check 5 strengthening PR (`rohit/check5-strengthen`, task 2.2; Rohit, 2026-11-24; in force once
+  *Added by the check 5 strengthening PR #78 (`rohit/check5-strengthen`, task 2.2; Rohit, 2026-11-24; in force once
   the team approves that PR, as above). Design and measurements: `docs/verifier/CHECK5_STRENGTHEN.md` (dev cases
   only, reserved and pilot cases excluded):*
   - **`persistence_unit`** (`[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`): what "consecutive" counts
@@ -506,11 +506,11 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | onset | search_end_after_alert_s | `600` | number | dev | Where the onset search ends, seconds after alert_ts |
 | verifier.toml | check2 | signals | `"claimed"` | behaviour | dev | Check 2 scans only the signals named in anomaly claims about the root cause |
 | verifier.toml | check2 | signal_type | `"metric"` | behaviour | dev | Metric baselines and series only, never simple_metrics (BARO's input) |
-| verifier.toml | check2 | persistence_unit | `"[NEEDS]"` | behaviour | 0 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check2 | persistence_unit | `"[NEEDS]"` | behaviour | 78 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
 | verifier.toml | check3 | symptom_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | Symptom onset = earliest onset over these metrics of the symptom service |
 | verifier.toml | check3 | clock_skew_margin_s | `15` | number | dev | Pass if the root-cause onset is no later than the symptom onset plus this |
 | verifier.toml | check3 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable (abstain, no missing evidence) |
-| verifier.toml | check3 | persistence_unit | `"[NEEDS]"` | behaviour | 0 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (both sides of check 3) |
+| verifier.toml | check3 | persistence_unit | `"[NEEDS]"` | behaviour | 78 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (both sides of check 3) |
 | verifier.toml | check4 | edge_types | `["call", "entry_call"]` | behaviour | dev | Edge types that count for a hop; shared_host never counts |
 | verifier.toml | check4 | direction | `"dst_to_src"` | behaviour | dev | Path runs root cause to symptom, so hop (a, b) needs an edge from b to a |
 | verifier.toml | check4 | require_endpoints | `true` | behaviour | dev | The path must start at the root cause and end at the symptom service |
@@ -518,11 +518,11 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | dev | The root-cause hop may also use the signals in its anomaly claims |
 | verifier.toml | check4 | no_traces | `"abstain"` | behaviour | dev | Cases without traces (Sock Shop): not applicable |
 | verifier.toml | check4 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable, as check 3 |
-| verifier.toml | check4 | persistence_unit | `"[NEEDS]"` | behaviour | 0 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check4 | persistence_unit | `"[NEEDS]"` | behaviour | 78 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
 | verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
-| verifier.toml | check5 | persistence_unit | `"[NEEDS]"` | behaviour | 0 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |
-| verifier.toml | check5 | verify_claims | `true` | behaviour | 0 | A fault_signature claim naming a signal fails check 5 when that M signal has a baseline and points on the claimed service and no onset; unjudgeable claims are missing evidence only |
+| verifier.toml | check5 | persistence_unit | `"[NEEDS]"` | behaviour | 78 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |
+| verifier.toml | check5 | verify_claims | `true` | behaviour | 78 | A fault_signature claim naming a signal fails check 5 when that M signal has a baseline and points on the claimed service and no onset; unjudgeable claims are missing evidence only |
 | fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | dev | Signatures are read from simple_metrics (K), the same series BARO ranks |
 | fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | dev | cpu fault: CPU usage up on the root cause |
 | fault_signatures.toml | signatures.mem | metrics | `[{ signal = "mem", direction = "up" }]` | behaviour | dev | mem fault: memory up on the root cause |
@@ -542,7 +542,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check7 | min_families | `2` | number | dev | Families that must support the root cause for a pass |
 | verifier.toml | check7 | one_supporting | `"abstain"` | behaviour | dev | Only one family supports: abstain, not fail |
 | verifier.toml | check7 | none_supporting | `"fail"` | behaviour | dev | Enough families exist but none supports: fail |
-| verifier.toml | check7 | persistence_unit | `"[NEEDS]"` | behaviour | 0 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check7 | persistence_unit | `"[NEEDS]"` | behaviour | 78 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
 <!-- provisional-values:end -->
 
 ---
