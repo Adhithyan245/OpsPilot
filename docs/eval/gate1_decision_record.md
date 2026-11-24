@@ -30,7 +30,7 @@ below are the report's).
 | Agent cost log | `…/cost_log.jsonl` | `d28588aacafafd3fff301f137ed62bbf0be46f097cd6d752b6c0ee383b2201c1` |
 | Case list | `splits/dev_sweep60.csv` | `d7e53ca8e6b143ace693e8f9dcc452c19657474dc1e0a45a88aed3f5548a7bce` |
 | Dev labels | `labels/dev_labels.csv` | `adaeb1836a978e668a7bd1b91b35e509e0591150af9015a4dfdc888b7a10f660` |
-| Judge pass (task 1.5) | `<sweep>/judge` (judges: gpt-oss-20b, qwen3-14b, qwen3-8b) | 261 judge run records and the judge cost log, hashed per file in `provenance.input_files` (262 `judge/` files). Bundle as posted on #37: zip SHA-256 `b471d383…581d`, `judge/` digest `60b23540…82eb1` (**shortened here; Rohit to add the full hashes**) |
+| Judge pass (task 1.5) | `<sweep>/judge` (judges: gpt-oss-20b, qwen3-14b, qwen3-8b) | 261 judge run records and the judge cost log, hashed per file in `provenance.input_files` (262 `judge/` files). Bundle as posted on #37: zip SHA-256 `b471d3834bd22f01378013e4d4c84f5bbbf79ef7338f596083cd35f0894f581d`, `judge/` digest `60b235405009adcbecaee18665cae0ad775f338814c4b6e51ca56121acf82eb1` (verified locally on 2026-11-24: zip OK, 262 files, digest matches with both sort orders) |
 | Sweep verdicts (G1e prototype, `configs/verifier_pilot.toml`) | 150 verdict files in the report's `verdicts/` group | per file, in `provenance.input_files`; verifier config `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55` (D12) |
 | Pilot case list (G1a) | pilot cases, 32 cases | `807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce` |
 | Pilot verdicts (G1a) | 34 pilot verdict files (17 diagnoses × OpsPilot and BARO filter) | per file, in `provenance.input_files` |
@@ -182,9 +182,9 @@ Decision: to be recorded by the team.
 - The report gives **applies: continue either way; the head-to-head is reported as found.** G1e has no branch.
 - **The G1e judge is gpt-oss-20b** (#37 item 4), judging gpt-oss-20b's diagnoses. At OpsPilot's coverage, the judge's
   matched precision is 33.3% (realised coverage 30.0%) and the prototype's is 41.7% (95% CI 12.5% to 71.4%). The
-  report's gap is judge minus prototype: **−8.3 points, 95% CI [−52.4, +8.5]**. The point estimate is outside the
-  5-point margin, but the interval spans zero. **The prototype does not beat the judge with any confidence, and the
-  data cannot separate them.** The report's `matches` flag is false for this pair.
+  report's gap is judge minus prototype: **−8.3 points, 95% CI [−52.4, +8.5]**. In other words, **the prototype's
+  matched precision is 41.7% against the judge's 33.3%: the prototype is numerically ahead by 8.3 points, but the CI
+  spans zero, so the data cannot separate them.** The point gap is outside the 5-point margin. The report's `matches` flag is false for this pair.
 - The qwen3 rows (qwen3-14b and qwen3-8b judging, and the qwen3 models as the diagnosed model) rest on very few
   accepted cases (several intervals are undefined or very wide in the report). They are reported alongside only and
   decide nothing.
@@ -241,9 +241,6 @@ consistency correction 2) and are inputs to Stage 2, not Gate 1 outcomes.
 3. **M7 is invisible to the prototype: 26 of 60 coded runs, 43.3% (CI 31.9% to 57.7%).** No check addresses it, and
    strengthening checks 4, 5 and 7 cannot reduce it. On those 26 runs check 1 passes 15, fails 10 and abstains on 1;
    check 2 passes 16, fails 2 and abstains on 8; check 3 abstains on 23.
-4. **G1e's head-to-head is consistent with the checks being too permissive.** At matched coverage the prototype's
-   accepted precision (41.7%) is close to the judge's (33.3%), and both accept mostly wrong diagnoses. The intervals
-   are wide, so this is consistent with the picture, not proof of it.
 
 ## 6. Deviations from the plan and the signed-off rules
 
