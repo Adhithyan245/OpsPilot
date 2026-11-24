@@ -1,125 +1,181 @@
 # Gate 1 decision record — DRAFT
 
-> **DRAFT. Not a decision record yet.** This is a skeleton written before the Gate 1 report has been run on the
-> rerun. Nothing below is an outcome unless it is cited to a recorded decision. `[FROM REPORT: …]` marks a number the
-> report will supply; `[PENDING: …]` marks something the team still has to decide or supply. Remove this banner only
-> when every marker is resolved and the team has signed off. Do not point `configs/eval.toml [pilot] g1a_result` at
-> this file while it is a draft (`gate1_rules.md`, "Gate 1 decision record and `[pilot] g1a_result`").
+> **DRAFT. Not a decision record yet.** The figures below come from the Gate 1 report
+> (`data/reports/gate1-20261123/`, not committed) and say what **the rules give**. The decisions are the team's.
+> `[PENDING: …]` marks what the report cannot supply: G1e (no judge pass yet) and G1f (to be recorded as "not
+> triggered" under D8 once item 5 is written up as a decision). Remove this banner only when every marker is
+> resolved and the team has signed off. Do not point `configs/eval.toml [pilot] g1a_result` at this file while it is
+> a draft (`gate1_rules.md`, "Gate 1 decision record and `[pilot] g1a_result`").
 
-- Date of the Gate 1 meeting: [PENDING]
-- Attendees: [PENDING] (Adhi, Pavani, Rohit, Sonika)
-- Rules and precedence: [`gate1_rules.md`](gate1_rules.md), signed off 2026-11-15 (#22); §3 precedence order below.
-- Report commit: [FROM REPORT: git commit]
-- Billing reconciliation: not applicable at a $0 budget (D8) [PENDING: Adhi to confirm and say so].
+- Date of the Gate 1 meeting and attendees (Adhi, Pavani, Rohit, Sonika): to be filled in at sign-off; not yet held.
+- Rules and precedence: [`gate1_rules.md`](gate1_rules.md), signed off 2026-11-15 (#22); §2 below follows the rules'
+  §3 precedence order.
+- Report commit: `04a8edfa0b966506de6ff4ce73024a57bf848ed3` (tool `python -m opspilot.eval.gate1_report`, schema
+  `gate1_report.v1`).
+- Billing reconciliation: not applicable at a $0 budget (D8). The report marks it PLACEHOLDER (Adhi to fill); Adhi to
+  confirm "not applicable".
 
 ## 0. Inputs
 
-All paths and hashes come from the report's `provenance` and `input_files`. Hashes are placeholders until the report
-is run on the final inputs.
+All hashes are the report's `provenance.input_files` (SHA-256). The report records hashes per file; it records no
+single folder hash for the sweep, so none is given here (D11's folder hash is not repeated; the per-file hashes
+below are the report's).
 
 | Input | Path | SHA-256 |
 |---|---|---|
-| Sweep (rerun, D11) | `data/runs/sweep-20261120T015320Z-a09b6f` | folder hash in D11: `8b24f1817ff032dea987e4e861ee2371adcb09af9bec11686db191d71555880c` (2026-11-20) [FROM REPORT: confirm] |
-| Case list | `splits/dev_sweep60.csv` | [FROM REPORT] |
-| Dev labels | `labels/dev_labels.csv` | [FROM REPORT] |
-| Judge pass | `<sweep>/judge` | [FROM REPORT] |
-| Agent cost log | `<sweep>/cost_log.jsonl` | [FROM REPORT] |
-| Judge cost log | `<sweep>/judge/cost_log.jsonl` | [FROM REPORT] |
-| Sweep verdicts (G1e prototype, `configs/verifier_pilot.toml`) | [FROM REPORT] | [FROM REPORT]; verifier config hash `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55` (D12) |
-| Pilot verdicts (G1a) and pilot case list | [FROM REPORT] | [FROM REPORT] |
-| Re-measurement verdicts and cases (G1a "persists") | [PENDING: protocol, #37 item 5] | [PENDING] |
-| Flagged runs | `docs/eval/flags/a09b6f_flags.json` | [FROM REPORT] (the file's own hash at writing time: `853132183e283cde2a0aab6c9c88eb3afc149eec548f52ff8c090d5b0ccd71a9`; recompute if it changes) |
-| G1c summary (`scripts/g1c_failure_modes.py`) | [PENDING: after second coding and adjudication] | [PENDING] |
-| `configs/eval.toml` | `configs/eval.toml` | [FROM REPORT] |
-| Agent config / roster | `configs/agent.toml` | [FROM REPORT] |
-| Set aside, not used (D11) | `sweep-20261117T013013Z-7812a7` | not an input; folder hash in D11 |
+| Sweep (rerun, D11): manifest | `data/runs/sweep-20261120T015320Z-a09b6f/manifest.json` | `7aaeecfdbe4408a6981ad928403ff2d06b653af1b48d409a25e7092c9219a7d5` |
+| Sweep summary | `…/summary.json` | `3c0800fa12a7e651bdec0d486ce97dfcc3ddb6b4576a7dba2f5ba65c86ca1a37` |
+| Sweep run records | `…/<model>/<case>.json` (162 sweep files hashed in all, including the three above) | per file, in `provenance.input_files` of `gate1_report.json` |
+| Agent cost log | `…/cost_log.jsonl` | `d28588aacafafd3fff301f137ed62bbf0be46f097cd6d752b6c0ee383b2201c1` |
+| Case list | `splits/dev_sweep60.csv` | `d7e53ca8e6b143ace693e8f9dcc452c19657474dc1e0a45a88aed3f5548a7bce` |
+| Dev labels | `labels/dev_labels.csv` | `adaeb1836a978e668a7bd1b91b35e509e0591150af9015a4dfdc888b7a10f660` |
+| Judge pass | `<sweep>/judge` | none: no judge records found (judges `[]`) |
+| Sweep verdicts (G1e prototype, `configs/verifier_pilot.toml`) | 150 verdict files in the report's `verdicts/` group | per file, in `provenance.input_files`; verifier config `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55` (D12) |
+| Pilot case list (G1a) | pilot cases, 32 cases | `807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce` |
+| Pilot verdicts (G1a) | 34 pilot verdict files (17 diagnoses × OpsPilot and BARO filter) | per file, in `provenance.input_files` |
+| Re-measurement verdicts and cases (G1a "persists") | not yet produced | open: protocol to follow after Stage 2 (see G1a) |
+| Reserved-case files (D6) | 52 files | group hash `1217b69afa51d12200b8a209201be5fb2ccbf58a8bb6660eeca6328dfade41b7`; reserved list `286bd554f821e571ecabc9ff47a94ba89c85844ff6d7da12bbe8b19ca7fa8ddb` |
+| Flagged runs | `docs/eval/flags/a09b6f_flags.json` | `853132183e283cde2a0aab6c9c88eb3afc149eec548f52ff8c090d5b0ccd71a9` |
+| G1c summary (`scripts/g1c_failure_modes.py`) | `failure_modes/g1c_summary_v1.json` (not committed) | `193707e172cd7dba417f084b60ab1cdb449c4ecdd7800f73a597f376eadd7c6e` (codebook 1, summary version 2) |
+| Calibration rows excluded from agreement (8) | sorted run IDs | `e14a596e34e95959b20b0e2b07800525eea50b9b772514ae98c52c057a41f754` |
+| `configs/eval.toml` | `configs/eval.toml` | `386dae09a1618cfc65c42bfbbab60dec899eba5c025d74abe0076f4156a1d9be` |
+| Agent config / roster | `configs/agent.toml` | recorded in the sweep manifest (agent 0.7.1, models `gpt-oss:20b`, `qwen3:14b`, `qwen3:8b`); no separate hash in the report |
+| Set aside, not used (D11) | `sweep-20261117T013013Z-7812a7` | not an input |
 
 ## 1. Validity
 
-[FROM REPORT: Tier 0 and Tier 1 checks, `valid_for_decisions`: yes or no, with each failed check named.]
+Result: **valid for decisions** (Tier 0/1 holds). Every check passes or is informational:
 
-- Sweep completeness: every case has a saved repeat-1 run for every model (`missing = 0`) [FROM REPORT].
-- Cost validity: `unpriced_calls = 0` for every model [FROM REPORT]; every roster model prices at $0 (D8).
-- Run statuses of the rerun, as recorded in D11: 180 runs, 87 submitted, 45 invalid_submission, 27 api_error,
-  19 max_tokens, 2 no_submission [FROM REPORT: confirm].
+- Sweep completeness: PASS. Every one of the 60 cases has a repeat-1 record for each of the 3 models (`missing = 0`).
+- Cost validity: PASS. No unpriced call (`unpriced_calls = 0`); each run's `cost_usd` equals the sum of its cost-log
+  lines; every roster model prices at $0 (D8).
+- Gate 1 sign-off: PASS (2026-11-15).
+- Run statuses of the rerun (agent 0.7.1): 180 runs: 87 submitted, 45 invalid_submission, 27 api_error, 19 max_tokens,
+  2 no_submission. This matches D11.
+- Non-submitted share (INFO, no cut-off set, so not judged): gpt-oss-20b 28/60 submitted (non-submitted 0.533);
+  qwen3-14b 38/60 (0.367); qwen3-8b 21/60 (0.650).
+- Usable pilot diagnoses (INFO, no minimum set): 17 submitted attempt-1 diagnoses in the pilot.
+- Judge pass present: INFO, none found; G1e cannot be computed.
+- Billing reconciliation: PLACEHOLDER in the report (see header).
 - Validity is computed on all runs and is the same for the main analysis and both sensitivity views (the flagged runs
   are excluded from measurement, not missing).
 - The main analysis counts every run as recorded; the sweep is valid under D9 (e) (D11).
 
 ## 2. Rules, in the §3 precedence order
 
-Order: G1a, G1b, G1d, G1f, G1c, G1e (G1d before G1f; G1c and G1e change no lead or model). Each line says what the
-rules give; the team's decision goes under it.
+Order: G1a, G1b, G1d, G1f, G1c, G1e. Each entry says what the rules give; the team's decision goes under it.
+
+Per-model results the rules draw on (60 cases each; a case that did not submit counts as wrong; 95% cluster-bootstrap
+CIs, B = 10000, seed 20261112, 41 groups):
+
+| Model | Submitted | AC@1 | AC@3 | Time per case (s) |
+|---|---|---|---|---|
+| gpt-oss-20b | 28 | 0.133 [0.048, 0.233] | 0.150 [0.062, 0.254] | 184.5 [168.6, 200.1] |
+| qwen3-14b | 38 | 0.017 [0.000, 0.053] | 0.083 [0.018, 0.161] | 175.6 [130.3, 229.9] |
+| qwen3-8b | 21 | 0.033 [0.000, 0.088] | 0.033 [0.000, 0.088] | 271.2 [219.4, 324.6] |
 
 ### G1a — BARO-agreement pilot
 
-- Rests on: D4/D6 (reserved groups), D9 (b) (pilot model is the top sweep model or a model of its family),
-  #37 items 4 and 5 (the "persists" definition and the disjoint re-measurement protocol) [PENDING: item 5 is still
-  open in `gate1_rules.md` §4; cite once recorded].
-- Pilot model: [PENDING: named by the team; one report takes one `--pilot-model`].
-- Agreement rate on the pilot: [FROM REPORT]; threshold 90%.
-- Persists after strengthening: [PENDING: needs the re-measurement set].
-- Outcome: [FROM REPORT]
+- Rests on: D4/D6 (reserved groups), D9 (b) (pilot model is the top sweep model or a model of its family), and
+  Adhi's Gate 1 list on issue #37. (#37 items 4 and 5 are items of that list, not of `gate1_rules.md`; neither is a
+  G1a input: item 4 concerns the judges, item 5 G1f.)
+- Pilot model: `gpt-oss-20b`, the top sweep model. Pilot cases: 32; submitted attempt-1 diagnoses: 17; not submitted: 15.
+- Agreement on the pilot: **70.6% (12 of 17)**; threshold 90%. Both accept: 1; both do not accept: 11; OpsPilot
+  accepts and the filter does not: 5; filter accepts and OpsPilot does not: 0.
+- Report note (a separate proposal, P2): the upper bound of the 95% interval of OpsPilot minus the filter is 66.7
+  points against ε = 5, so not below ε. Point difference 27.8 points.
+- Persists after strengthening: **open.** The report gives `not_applicable` because G1a does not hold. The disjoint
+  re-measurement protocol for the "persists" part is a separate open item, to be written after Stage 2.
+- Outcome: **the rule does not hold.** Agreement is below the threshold, so G1b decides the lead.
 
-Decision: [PENDING]
+Decision: to be recorded by the team.
 
 ### G1b — wrong-but-confident rate of the best model
 
-- Rests on: D9 (e) (the "best model" is the G1d top model; AC@1 ties go to the lower time per case); the 10% threshold,
-  τ = 0.8 and the definition signed off 2026-11-15 (#22).
-- Best model: [FROM REPORT]. Wrong-but-confident rate, share of submitted diagnoses: [FROM REPORT] (95% CI [FROM REPORT]).
-- Outcome: [FROM REPORT]. If G1a holds and persists, G1b does not change the lead and its rate is only recorded.
+- Rests on: D9 (e) (the "best model" is the G1d top model); the 10% threshold, τ = 0.8 and the definition signed off
+  2026-11-15 (#22).
+- Best model: `gpt-oss-20b`. Wrong-but-confident, share of submitted diagnoses: **68% (19 of 28; 95% CI 51.6% to
+  84.9%)**. Over all 60 cases: 31.7% [21.2%, 42.6%] (alongside, not the rule's rate). The other two models, alongside:
+  qwen3-14b 73.7% (28 of 38), qwen3-8b 76.2% (16 of 21).
+- Outcome: **the rule changes nothing**: the rate is far above the 10% threshold. Because G1a does not hold and G1b
+  makes no change, the lead stays the core question.
 
-Decision: [PENDING]
+Decision: to be recorded by the team.
 
 ### G1d — main-study models
 
-- Rests on: D8 (open-weights roster, $0), D9 (e) (time per case instead of cost), D13 (c) (no second model within
-  δ: the top model alone, second model stays Should; Adhi to confirm), D12 and D6 (reserved groups count normally),
-  D11 (rerun).
-- Top model by AC@1: [FROM REPORT]. Models within δ = 5 points: [FROM REPORT]. Time per case: [FROM REPORT].
-- Outcome: [FROM REPORT]
+- Rests on: D8 (open-weights roster, $0), D9 (e) (time per case instead of cost), D13 (c) (no second model within δ:
+  the top model alone, the second model stays Should), D12 and D6 (reserved groups count normally), D11 (rerun).
+- Top model by AC@1: `gpt-oss-20b` (0.133). The next model is qwen3-8b at 0.033, so no model is within δ = 5 points
+  (`within_delta = []`). The report compares point estimates; whether rules use point estimates or CI bounds (§0 of
+  `gate1_rules.md`) is still open.
+- Time per case (the tie-break, not needed here): 184.5 s, 175.6 s, 271.2 s for gpt-oss-20b, qwen3-14b, qwen3-8b.
+- Outcome: **applies: the main study uses `gpt-oss-20b` alone** (D13 (c)); no second model.
 
-Decision: [PENDING]
+Decision: to be recorded by the team (Adhi to confirm D13 (c)).
 
 ### G1f — projected cost against budget
 
-- Rests on: D8 (budget = 0); G1f's planned runs and repeats are still `[TBD: team]` in `gate1_rules.md` §4.
-- Outcome: [FROM REPORT]
-
-Decision: [PENDING]
+- Rests on: D8 (budget = 0, $0 per case measured for every model) and Adhi's Gate 1 list on issue #37, item 5: "G1f
+  is not triggered under D8 ($0 budget, $0 per case)". Sonika and Pavani have agreed it; Rohit's agreement and the
+  decision write-up are pending.
+- The report gives `not_yet_computable`, because `gate1.g1f_planned_case_runs` is unset in `configs/eval.toml`. At a
+  $0 budget and $0 cost per case the projection cannot exceed the budget.
+- [PENDING: record G1f as "not triggered" under D8 once item 5 is written up as a decision.]
 
 ### G1c — check build order
 
 - Rests on: D13 (codebook v1, κ ≥ 0.6 at the check level, adjudication by Adhi, `final_mode`), D6 (failure-mode coding
   skips the reserved groups), `failure_modes.md`.
-- Coded runs and sample rule: [FROM REPORT]. Second-coder agreement (κ, check level): [FROM REPORT].
-- [PENDING: `final_mode` for the two disagreements, set by Adhi per D13 (b); G1c is not computed until they are
-  filled.]
-- Order of checks by failure-mode count: [FROM REPORT]; among checks 4, 5, 7: [FROM REPORT]. Bootstrap stability and
-  alt-mode stability: [FROM REPORT].
-- Residual (M7/M8, no check addresses these): [FROM REPORT: count of coded runs, share].
-- Tie-break for equal counts: [PENDING: still `[TBD: team]`].
+- Coded runs: 60 codable runs in 30 groups, 38 cases, three models.
+  Summary hash and calibration hash are in section 0.
+- **Failure-mode process.**
+  - Calibration: 8 runs coded jointly. Primary agreement was 5 of 8 on the first pass, then 7 of 8 after discussion.
+    These 8 are left out of the agreement figure.
+  - Second coder: 15 runs second-coded of the 15 expected. One row (`18365c`) was unblinded: its first code was shown
+    to the second coder as a worked example on 2026-11-22 before she coded it, so it is excluded from the agreement
+    check and replaced by the next seeded run. Its first coding stays in the counts.
+  - The two disagreements were settled by adjudication (D13 (b)): `4b250f` final M2; `c85ba9` final M2 under rule A.
+  - Rule A's consistency correction moved four runs to M1 (`4740d5`, `a2a590`, `8d69ec`, `bcd558`). The independent
+    codes are left untouched; the adjudication log is `failure_modes/adjudication_v1.csv` (not committed).
+- **Second-coder agreement at the check level: κ = 0.79, 95% CI [0.41, 1.0].** The point estimate clears the 0.6
+  threshold; the CI's lower end (0.41) is below 0.6. Whether rules use point estimates or CI bounds (§0 of
+  `gate1_rules.md`) is still open, so this record does not claim the agreement requirement is met beyond the point
+  estimate.
+- Order by failure-mode count (all checks): check 2 (19), check 1 (15), check 5 (7), check 3 (1), checks 4 and 7 (0,
+  equal; the rules' tie-break for equal counts remains TBD).
+- Among checks 4, 5, 7: **check 5 first** (7), then checks 4 and 7 (0 each). This is stable: the same ranking in 99.7%
+  of bootstrap resamples and when the 17 ambiguous runs are switched to their alternative mode.
+- The full order is less stable: the same ranks in 42.4% of resamples, because checks 2 (19) and 1 (15) are close. Without the 1 run no check can catch (an RE3 strict-only run counted toward
+  check 5), check 5 has 6 and the order is unchanged.
+- **Residual (M7/M8, which no check addresses): 18 of 60 coded runs, 30% (95% CI 18.5% to 44.7%).** The order says
+  nothing about them.
+- Outcome: **applies.** Among checks 4, 5, 7, build check 5 first.
 
-Decision: [PENDING]
+Decision: to be recorded by the team.
 
 ### G1e — head-to-head with the LLM judge
 
 - Rests on: D12 (reserved groups count normally; the prototype is the single-pass verifier,
-  `configs/verifier_pilot.toml`, `max_retries = 0`; the head-to-head says so and is not a result about the retry loop).
-- Which judge: [PENDING: still open in `gate1_rules.md` §4].
-- Failed judge runs: 23. [PENDING: the team's decision on the 23 failed judge runs (rerun, count as recorded, or
-  exclude); until it is made, G1e is reported with them as recorded and says so.]
+  `configs/verifier_pilot.toml`, `max_retries = 0`; the head-to-head says so and is not a result about the retry
+  loop) and Adhi's Gate 1 list on issue #37, item 4: all three models as judges, the top sweep model (gpt-oss-20b) as
+  the G1e judge, the other two reported alongside. Sonika and Pavani have agreed it; Rohit's agreement and the
+  decision write-up are pending.
 - Margin and coverage tolerance (5 points, ±5 coverage points): signed off 2026-11-15 (#22).
-- Outcome: [FROM REPORT]. G1e has no branch; the result is reported as found.
-
-Decision: [PENDING]
+- The report gives `not_yet_computable`: no judge records exist.
+- [PENDING: the judge pass (task 1.5) and the report re-run with it.]
+- [PENDING: the team's decision on the 23 failed judge runs (rerun, count as recorded, or exclude). Until it is made,
+  G1e is reported with them as recorded and says so.]
+- G1e has no branch; the result is reported as found once computable.
 
 ## 3. Lead research question
 
-The rules give: [FROM REPORT: lead and whether provisional]. Reason: [FROM REPORT].
+The rules give: **no change** (the core question stays the lead: at matched coverage, does a deterministic verifier
+accept fewer wrong or unsupported diagnoses than an LLM judge and a BARO-agreement filter). Reason: G1a does not hold
+(70.6%, 12 of 17, below 90%), so G1b decides, and the best model's wrong-but-confident rate (68%) is not below 10%.
+The lead is provisional on G1a's "persists" part (open, after Stage 2).
 
-Decision: [PENDING]
+Decision: to be recorded by the team.
 
 ## 4. Sensitivity: flagged runs excluded (D11)
 
@@ -127,15 +183,32 @@ Flags are from D11 ("Flags on the rerun"), agreed before anyone saw accuracy. Fi
 `docs/eval/flags/a09b6f_flags.json`. The main analysis decides; the views change nothing in it. qwen3-14b `re2-tt-046`
 is in neither view (D11: a status mislabel, counted as recorded).
 
-| View | Runs left out | N per model | Any rule, lead question or G1d model differs from the main analysis? |
+| View | Runs left out | N (gpt-oss-20b / qwen3-14b / qwen3-8b) | AC@1 (gpt-oss-20b / qwen3-14b / qwen3-8b) |
 |---|---|---|---|
-| Main analysis | none | [FROM REPORT] | — |
-| (a) `clear_flag_only` | qwen3-8b on `re2-ss-063` | [FROM REPORT] | [FROM REPORT] |
-| (b) `all_flagged` | that run, plus qwen3-14b on `re2-ss-040`, `re2-ss-059`, `re2-ss-084`, `re3-ss-021` and qwen3-8b on `re2-tt-059`, `re2-tt-060` | [FROM REPORT] | [FROM REPORT] |
+| Main analysis | none | 60 / 60 / 60 | 0.133 / 0.017 / 0.033 |
+| `clear_flag_only` | qwen3-8b on `re2-ss-063` | 60 / 60 / 59 | 0.133 / 0.017 / 0.034 |
+| `all_flagged` | that run, plus qwen3-14b on `re2-ss-040`, `re2-ss-059`, `re2-ss-084`, `re3-ss-021` and qwen3-8b on `re2-tt-059`, `re2-tt-060` | 60 / 56 / 57 | 0.133 / 0.018 / 0.035 |
 
-[FROM REPORT: per-rule comparison. If anything differs, say so here in a banner, as D11 requires.]
+**In both sets, every rule's outcome is the same as in the main analysis** (Tier 0/1, G1a, G1b, G1d, G1f, G1c, G1e),
+as are the lead question and the G1d model. The flagged runs change no Gate 1 outcome. AC@1 moves only in the third
+decimal (qwen3-14b 0.017 → 0.018, qwen3-8b 0.033 → 0.035 in `all_flagged`; gpt-oss-20b unaffected). The G1c order
+and its among-4/5/7 order are identical in both sets. No banner is needed under D11, because nothing differs.
 
-## 5. Deviations from the plan and the signed-off rules
+## 5. Findings for Stage 2
+
+These come from the G1c coding set (checks vs coded failure modes) and are inputs to Stage 2, not Gate 1 outcomes.
+
+1. **Checks 1 and 2 are the ones that most often miss the failure they are mapped to.**
+   - On the 19 runs coded M2, check 2 fails only 3 and passes 13 (3 abstain).
+   - On the 15 runs coded M1, check 1 fails 9, passes 1 and abstains 5. The rule-7 kinds of M1 are not caught by
+     check 1's cited-but-unseen test.
+   - A likely cause for check 2 is an over-sensitive onset detector. This is a hypothesis; Rohit is to confirm it.
+2. **Checks 4 and 7 address none of the observed failures** (0 coded runs each). That is why the rules give check 5
+   first among 4/5/7.
+3. **M7 (30% of coded runs, 18 with M8) is invisible to the prototype.** No check addresses it, and strengthening
+   checks 4, 5 and 7 cannot reduce it.
+
+## 6. Deviations from the plan and the signed-off rules
 
 - **D8, open-weights roster.** The budget is $0 and Stage 1 ran three local Ollama models (`gpt-oss-20b`, `qwen3-14b`,
   `qwen3-8b`) instead of a frontier sweep; "frontier model" in the rules means a model of this roster
@@ -146,30 +219,46 @@ is in neither view (D11: a status mislabel, counted as recorded).
 - **D12, G1e single pass.** G1e's prototype is the single-pass verifier (`max_retries = 0`), not the main study's OpsPilot
   arm with retries.
 - **D9 (e), (f), time instead of cost.** G1d's tie-break and RQ3 use time per case and per accepted diagnosis, valid only
-  because all roster models ran on Rohit's Mac, one at a time, under the same load. [PENDING: confirm no run broke that
-  condition.]
-- **Second-coder replacement (`18365c`).** Run `18365c`'s first code was given to the second coder as a worked example
-  on 2026-11-22 before she coded it, so it is excluded from the agreement check and replaced by the next seeded run
-  (`failure_modes.md`). Its first coding stays in the G1c counts.
-- [PENDING: D13's items for sign-off, and the #37 items 4 and 5 once recorded.]
+  because all roster models ran on Rohit's Mac, one at a time, under the same load. Rohit to confirm no run broke that
+  condition.
+- **Second-coder replacement (`18365c`).** See G1c. Its first coding stays in the G1c counts.
+- **Adhi's Gate 1 list on issue #37.** Items 4 (judges) and 5 (G1f not triggered under D8) are agreed by Sonika and
+  Pavani; Rohit's agreement and the decision write-up are pending. D13's items still need team sign-off.
 
-## 6. Limitations
+## 7. Limitations
 
-- **Low accuracy.** [FROM REPORT: AC@1 per model.] The models are small open-weights models; the study measures a
-  verifier on weak agents, not frontier ones.
-- **Invalid submissions come mostly from the `path: []` retry message.** Of the 45 invalid_submission runs,
-  [FROM REPORT: count] fail on `path: []` for non-path claims, and the retry message does not tell the model to drop the
-  path (`docs/verifier/HANDOFF_verifier.md`). These are a property of the prompt and retry text as frozen for the rerun,
-  not only of the models.
+- **Low accuracy.** AC@1 is 0.133 (gpt-oss-20b), 0.017 (qwen3-14b) and 0.033 (qwen3-8b). The models are small
+  open-weights models; the study measures a verifier on weak agents, not frontier ones.
+- **Invalid submissions.** Of the 45 invalid_submission runs, the report counts 20 with a "path too short" error among
+  their reasons (gpt-oss-20b 9, qwen3-14b 7, qwen3-8b 4; reasons overlap, so this is not an exact split). The report
+  does not separate non-path claims, so the `path: []` retry-message effect
+  (`docs/verifier/HANDOFF_verifier.md`) is not quantified here. These are a property of the prompt and retry text as
+  frozen for the rerun, not only of the models.
+- **Context limits.** All 27 api_error runs are context-limit errors (qwen3-14b 15, qwen3-8b 12): a setup limit
+  (`docs/agent/RUNBOOK.md`), not a model mistake.
 - **RE3 Train Ticket.** Check 3 always abstains there (the symptom service `ts-ui-dashboard` has no latency metric;
   `failure_modes.md`, `DECISIONS.md`), so M3 coverage on those cases is missing, not zero.
-- **The M7 share no check addresses.** M7 (plausible neighbour) and M8 have no mapped check; checks 1–5 and 7 are expected
-  to pass on them. Residual share: [FROM REPORT]. Strengthening checks 4, 5 and 7 cannot reduce it.
+- **The M7/M8 share no check addresses:** 18 of 60 coded runs, 30% (CI 18.5% to 44.7%).
+- **Agreement.** κ = 0.79 has a wide CI [0.41, 1.0] (15 second-coded runs).
 - Seven flagged runs with unresolved or setup-caused stops (section 4); the six borderline ones cannot be measured now.
-- One repeat per case and model; [FROM REPORT: bootstrap CIs, which are wide at N = 60].
+- One repeat per case and model; bootstrap CIs are wide at N = 60 (41 groups).
+- Several verdict-arm intervals are undefined in many resamples (the report says so); precision at matched coverage is
+  not reported here.
 - The reserved groups (D6) count in G1b, G1d and G1e (D12) but not in building checks or failure-mode coding.
 - Dev set only; the test set is sealed and not used.
 
-## 7. Thresholds used
+## 8. Thresholds used
 
-[FROM REPORT: `configs/eval.toml` values, listed with their sign-off date (2026-11-15, #22) or D9.]
+From `configs/eval.toml` (hash in section 0), signed off 2026-11-15 (#22) unless noted:
+
+- G1a agreement threshold 0.9; ε = 5 points (P2 proposal only).
+- G1b rate threshold 0.1; τ = 0.8.
+- G1d δ = 5 AC@1 points.
+- G1e margin 5 points.
+- G1f budget $0 (D8); planned case runs unset.
+- Failure modes: κ minimum 0.6; sample size 60; census max 60; second-coder fraction 0.25, minimum 15; seed 20261116.
+- Coverage target 0.5 and match tolerance 0.05 appear in the config; the config is the source, and the plan's
+  `(e.g. 50%)` remains only an example. Stage 3 uses them, not Gate 1.
+- Bootstrap: B = 10000, seed 20261112; chance seed 20261113; pilot seed 20261115; reserved seed 20261114.
+- Success margins (poisoning rise 5 points; precision margin vs filter and vs judge 5 points) are in the config but
+  apply to Stage 3, not Gate 1.
