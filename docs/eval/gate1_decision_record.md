@@ -1,16 +1,17 @@
 # Gate 1 decision record — DRAFT
 
 > **DRAFT. Not a decision record yet.** The figures below come from the Gate 1 report
-> (`data/reports/gate1-20261123/`, not committed) and say what **the rules give**. The decisions are the team's.
-> `[PENDING: …]` marks what the report cannot supply: G1e (no judge pass yet) and G1f (to be recorded as "not
-> triggered" under D8 once item 5 is written up as a decision). Remove this banner only when every marker is
+> (`data/reports/gate1-20261124b/`, not committed; it replaces the earlier `gate1-20261123` figures) and say what
+> **the rules give**. The decisions are the team's. `[PENDING: …]` marks what is not yet available: the write-up of
+> #37 items 4 and 5 and of the judge-abstain decision as a decision on `dev` (G1f "not triggered under D8"), and the
+> G1e sensitivity without the 8 failed gpt-oss judge cases. Remove this banner only when every marker is
 > resolved and the team has signed off. Do not point `configs/eval.toml [pilot] g1a_result` at this file while it is
 > a draft (`gate1_rules.md`, "Gate 1 decision record and `[pilot] g1a_result`").
 
 - Date of the Gate 1 meeting and attendees (Adhi, Pavani, Rohit, Sonika): to be filled in at sign-off; not yet held.
 - Rules and precedence: [`gate1_rules.md`](gate1_rules.md), signed off 2026-11-15 (#22); §2 below follows the rules'
   §3 precedence order.
-- Report commit: `04a8edfa0b966506de6ff4ce73024a57bf848ed3` (tool `python -m opspilot.eval.gate1_report`, schema
+- Report commit: `efd3df2a50d82f3ac263256ddd3b93c822bef3a6` (tool `python -m opspilot.eval.gate1_report`, schema
   `gate1_report.v1`).
 - Billing reconciliation: not applicable at a $0 budget (D8). The report marks it PLACEHOLDER (Adhi to fill); Adhi to
   confirm "not applicable".
@@ -29,14 +30,14 @@ below are the report's).
 | Agent cost log | `…/cost_log.jsonl` | `d28588aacafafd3fff301f137ed62bbf0be46f097cd6d752b6c0ee383b2201c1` |
 | Case list | `splits/dev_sweep60.csv` | `d7e53ca8e6b143ace693e8f9dcc452c19657474dc1e0a45a88aed3f5548a7bce` |
 | Dev labels | `labels/dev_labels.csv` | `adaeb1836a978e668a7bd1b91b35e509e0591150af9015a4dfdc888b7a10f660` |
-| Judge pass | `<sweep>/judge` | none: no judge records found (judges `[]`) |
+| Judge pass (task 1.5) | `<sweep>/judge` (judges: gpt-oss-20b, qwen3-14b, qwen3-8b) | 261 judge run records and the judge cost log, hashed per file in `provenance.input_files` (262 `judge/` files). Bundle as posted on #37: zip SHA-256 `b471d383…581d`, `judge/` digest `60b23540…82eb1` (**shortened here; Rohit to add the full hashes**) |
 | Sweep verdicts (G1e prototype, `configs/verifier_pilot.toml`) | 150 verdict files in the report's `verdicts/` group | per file, in `provenance.input_files`; verifier config `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55` (D12) |
 | Pilot case list (G1a) | pilot cases, 32 cases | `807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce` |
 | Pilot verdicts (G1a) | 34 pilot verdict files (17 diagnoses × OpsPilot and BARO filter) | per file, in `provenance.input_files` |
 | Re-measurement verdicts and cases (G1a "persists") | not yet produced | open: protocol to follow after Stage 2 (see G1a) |
 | Reserved-case files (D6) | 52 files | group hash `1217b69afa51d12200b8a209201be5fb2ccbf58a8bb6660eeca6328dfade41b7`; reserved list `286bd554f821e571ecabc9ff47a94ba89c85844ff6d7da12bbe8b19ca7fa8ddb` |
 | Flagged runs | `docs/eval/flags/a09b6f_flags.json` | `853132183e283cde2a0aab6c9c88eb3afc149eec548f52ff8c090d5b0ccd71a9` |
-| G1c summary (`scripts/g1c_failure_modes.py`) | `failure_modes/g1c_summary_v1.json` (not committed) | `193707e172cd7dba417f084b60ab1cdb449c4ecdd7800f73a597f376eadd7c6e` (codebook 1, summary version 2) |
+| G1c summary (`scripts/g1c_failure_modes.py`) | `failure_modes/g1c_summary_v1.json` (not committed) | `7148b441e116cd8549442fa3a062a29a9113d6e23b667ebb2683bb45386dac34` (codebook 1, summary version 2; coded CSV `99fd1325fa714ea1ecd976fb8c46bfbe03881df3b0bacd1dfb07264f408822bb`) |
 | Calibration rows excluded from agreement (8) | sorted run IDs | `e14a596e34e95959b20b0e2b07800525eea50b9b772514ae98c52c057a41f754` |
 | `configs/eval.toml` | `configs/eval.toml` | `386dae09a1618cfc65c42bfbbab60dec899eba5c025d74abe0076f4156a1d9be` |
 | Agent config / roster | `configs/agent.toml` | recorded in the sweep manifest (agent 0.7.1, models `gpt-oss:20b`, `qwen3:14b`, `qwen3:8b`); no separate hash in the report |
@@ -55,7 +56,7 @@ Result: **valid for decisions** (Tier 0/1 holds). Every check passes or is infor
 - Non-submitted share (INFO, no cut-off set, so not judged): gpt-oss-20b 28/60 submitted (non-submitted 0.533);
   qwen3-14b 38/60 (0.367); qwen3-8b 21/60 (0.650).
 - Usable pilot diagnoses (INFO, no minimum set): 17 submitted attempt-1 diagnoses in the pilot.
-- Judge pass present: INFO, none found; G1e cannot be computed.
+- Judge pass present: the report reads judge records for all three judge models; G1e is computed (section 2, G1e).
 - Billing reconciliation: PLACEHOLDER in the report (see header).
 - Validity is computed on all runs and is the same for the main analysis and both sensitivity views (the flagged runs
   are excluded from measurement, not missing).
@@ -117,11 +118,12 @@ Decision: to be recorded by the team (Adhi to confirm D13 (c)).
 ### G1f — projected cost against budget
 
 - Rests on: D8 (budget = 0, $0 per case measured for every model) and Adhi's Gate 1 list on issue #37, item 5: "G1f
-  is not triggered under D8 ($0 budget, $0 per case)". Sonika and Pavani have agreed it; Rohit's agreement and the
-  decision write-up are pending.
+  is not triggered under D8 ($0 budget, $0 per case)". Sonika and Pavani have agreed it; Rohit's agreement is on #37.
 - The report gives `not_yet_computable`, because `gate1.g1f_planned_case_runs` is unset in `configs/eval.toml`. At a
   $0 budget and $0 cost per case the projection cannot exceed the budget.
-- [PENDING: record G1f as "not triggered" under D8 once item 5 is written up as a decision.]
+- [PENDING: decision write-up. `docs/DECISIONS.md` on `dev` has no entry for #37 items 4 and 5 or for the judge-abstain
+  decision yet. Record G1f as "not triggered under D8" once it is merged. A draft entry exists on the unmerged branch
+  `adhi/d14-judge-g1f`; its numbers are not cited here until it is on `dev`.]
 
 ### G1c — check build order
 
@@ -136,19 +138,35 @@ Decision: to be recorded by the team (Adhi to confirm D13 (c)).
     to the second coder as a worked example on 2026-11-22 before she coded it, so it is excluded from the agreement
     check and replaced by the next seeded run. Its first coding stays in the counts.
   - The two disagreements were settled by adjudication (D13 (b)): `4b250f` final M2; `c85ba9` final M2 under rule A.
-  - Rule A's consistency correction moved four runs to M1 (`4740d5`, `a2a590`, `8d69ec`, `bcd558`). The independent
-    codes are left untouched; the adjudication log is `failure_modes/adjudication_v1.csv` (not committed).
-- **Second-coder agreement at the check level: κ = 0.79, 95% CI [0.41, 1.0].** The point estimate clears the 0.6
-  threshold; the CI's lower end (0.41) is below 0.6. Whether rules use point estimates or CI bounds (§0 of
-  `gate1_rules.md`) is still open, so this record does not claim the agreement requirement is met beyond the point
-  estimate.
-- Order by failure-mode count (all checks): check 2 (19), check 1 (15), check 5 (7), check 3 (1), checks 4 and 7 (0,
-  equal; the rules' tie-break for equal counts remains TBD).
-- Among checks 4, 5, 7: **check 5 first** (7), then checks 4 and 7 (0 each). This is stable: the same ranking in 99.7%
-  of bootstrap resamples and when the 17 ambiguous runs are switched to their alternative mode.
-- The full order is less stable: the same ranks in 42.4% of resamples, because checks 2 (19) and 1 (15) are close. Without the 1 run no check can catch (an RE3 strict-only run counted toward
-  check 5), check 5 has 6 and the order is unchanged.
-- **Residual (M7/M8, which no check addresses): 18 of 60 coded runs, 30% (95% CI 18.5% to 44.7%).** The order says
+  - **Consistency correction 1 (rule A)** moved four runs to M1 (`4740d5`, `a2a590`, `8d69ec`, `bcd558`).
+  - **Consistency correction 2 (rule 9, 2026-11-24).** Rohit's diagnosis of check 2 showed that the coding's onset
+    reading (it flagged only rises above 1.2× the baseline p95) missed sustained drops and small sustained shifts. An
+    operational form of rule 9 was agreed by Sonika, Pavani and Rohit and posted on #37 **before it was applied**. It
+    is deliberately independent of check 2's robust-z rule. As posted:
+    > A **sustained shift** is a stretch of consecutive points **outside the baseline's [min, max]**, on one side
+    > (either direction), within **the injection to +10 min**, that **either** contains **at least 4 distinct values**,
+    > **or** stays outside the range **continuously for at least 60 s**; on a **claimed signal of the blamed service**
+    > (any of its signals if no claim names one, rule 2).
+
+    It was applied mechanically to the 19 runs whose effective code was M2: 9 changed, 10 stayed M2. `4b250f` moved
+    to M3; `2e9bbb`, `f5dca8`, `51b07b`, `6389e5`, `330a1a`, `146e4d`, `89515e` and `36349b` moved to M7. Two of the
+    nine are calibration rows, changed with Pavani's agreement. Pavani's independent implementation of the criterion
+    confirmed the list. Changes go in `final_mode` and the adjudication log (`failure_modes/adjudication_v1.csv`, not
+    committed); the independent codes and κ are untouched.
+  - **Sensitivity of correction 2:** `36349b` and `6389e5` move only on 3 to 5 s CPU dips. With a 15 s minimum they
+    would stay M2, and the residual would be 40% instead of 43%. The G1c conclusions below are the same either way.
+- **Second-coder agreement at the check level: κ = 0.79, 95% CI [0.41, 1.0]** (unchanged by the corrections). The
+  point estimate clears the 0.6 threshold; the CI's lower end (0.41) is below 0.6. Whether rules use point estimates
+  or CI bounds (§0 of `gate1_rules.md`) is still open, so this record does not claim the agreement requirement is met
+  beyond the point estimate.
+- Order by failure-mode count (all checks): check 1 (15), check 2 (10), check 5 (7), check 3 (2), checks 4 and 7 (0,
+  equal; the rules' tie-break for equal counts remains TBD). Check 4 sits at 0 with check 7.
+- Among checks 4, 5, 7: **check 5 first** (7), then checks 4 and 7 (0 each). This is stable: the same ranking in
+  99.7% of bootstrap resamples and when the 17 ambiguous runs are switched to their alternative mode.
+- **The full order is not robust.** The same ranks appear in only 54.1% of resamples, and the order changes when the
+  17 ambiguous runs are switched to their alternative mode. **Only the 4/5/7 order is decision-grade.** Without the 1
+  run no check can catch (an RE3 strict-only run counted toward check 5), check 5 has 6 and the order is unchanged.
+- **Residual (M7/M8, which no check addresses): 26 of 60 coded runs, 43.3% (95% CI 31.9% to 57.7%).** The order says
   nothing about them.
 - Outcome: **applies.** Among checks 4, 5, 7, build check 5 first.
 
@@ -158,15 +176,24 @@ Decision: to be recorded by the team.
 
 - Rests on: D12 (reserved groups count normally; the prototype is the single-pass verifier,
   `configs/verifier_pilot.toml`, `max_retries = 0`; the head-to-head says so and is not a result about the retry
-  loop) and Adhi's Gate 1 list on issue #37, item 4: all three models as judges, the top sweep model (gpt-oss-20b) as
-  the G1e judge, the other two reported alongside. Sonika and Pavani have agreed it; Rohit's agreement and the
-  decision write-up are pending.
+  loop) and Adhi's Gate 1 list on issue #37, item 4: all three models as judges, the top sweep model as the G1e judge,
+  the other two reported alongside. Sonika and Pavani have agreed it; Rohit's agreement is on #37.
 - Margin and coverage tolerance (5 points, ±5 coverage points): signed off 2026-11-15 (#22).
-- The report gives `not_yet_computable`: no judge records exist.
-- [PENDING: the judge pass (task 1.5) and the report re-run with it.]
-- [PENDING: the team's decision on the 23 failed judge runs (rerun, count as recorded, or exclude). Until it is made,
-  G1e is reported with them as recorded and says so.]
-- G1e has no branch; the result is reported as found once computable.
+- The report gives **applies: continue either way; the head-to-head is reported as found.** G1e has no branch.
+- **The G1e judge is gpt-oss-20b** (#37 item 4), judging gpt-oss-20b's diagnoses. At OpsPilot's coverage, the judge's
+  matched precision is 33.3% (realised coverage 30.0%) and the prototype's is 41.7% (95% CI 12.5% to 71.4%). The
+  report's gap is judge minus prototype: **−8.3 points, 95% CI [−52.4, +8.5]**. The point estimate is outside the
+  5-point margin, but the interval spans zero. **The prototype does not beat the judge with any confidence, and the
+  data cannot separate them.** The report's `matches` flag is false for this pair.
+- The qwen3 rows (qwen3-14b and qwen3-8b judging, and the qwen3 models as the diagnosed model) rest on very few
+  accepted cases (several intervals are undefined or very wide in the report). They are reported alongside only and
+  decide nothing.
+- **Failed judge runs.** 23 judge runs ended on setup failures: 8 gpt-oss-20b (HTTP 500) and 15 qwen3-14b (guard
+  stops). Under metrics.md §3 rule 6 a judge run that did not submit makes the judge arm abstain on that case (not
+  accepted, no score, counted in N). That was agreed on #37, and none is rerun. They are recorded here as
+  **setup-caused**, not as judge errors.
+- [PENDING: G1e sensitivity without the 8 failed gpt-oss judge cases]
+- [PENDING: decision write-up of #37 item 4 and the judge-abstain decision on `dev` (see G1f).]
 
 ## 3. Lead research question
 
@@ -196,17 +223,27 @@ and its among-4/5/7 order are identical in both sets. No banner is needed under 
 
 ## 5. Findings for Stage 2
 
-These come from the G1c coding set (checks vs coded failure modes) and are inputs to Stage 2, not Gate 1 outcomes.
+These come from the G1c coding set (checks vs coded failure modes, `failure_modes/g1c_summary_v1.json`, after
+consistency correction 2) and are inputs to Stage 2, not Gate 1 outcomes.
 
-1. **Checks 1 and 2 are the ones that most often miss the failure they are mapped to.**
-   - On the 19 runs coded M2, check 2 fails only 3 and passes 13 (3 abstain).
-   - On the 15 runs coded M1, check 1 fails 9, passes 1 and abstains 5. The rule-7 kinds of M1 are not caught by
+1. **Checks 1 and 2 often miss the failure they are mapped to.**
+   - On the 10 runs coded M2, check 2 fails 3, passes 7 and abstains on none.
+   - On the 15 runs coded M1, check 1 fails 9, passes 1 and abstains on 5. The rule-7 kinds of M1 are not caught by
      check 1's cited-but-unseen test.
-   - A likely cause for check 2 is an over-sensitive onset detector. This is a hypothesis; Rohit is to confirm it.
+   - On the 2 runs coded M3, check 3 fails none (1 pass, 1 abstain).
+   - Rohit's diagnosis of check 2 (#37 and chat; diagnosis only, nothing tuned): it counts "5 in a row" on 1-second
+     points, while the istio values change only every few seconds, and its robust-z bound can fall inside the
+     baseline's own spread. His proposed fixes are persistence counted in real samples, a point outside the baseline
+     band, and a direction field on claims. **They wait until G1a is recorded**, because 9 of the 13 runs he read
+     were pilot cases.
 2. **Checks 4 and 7 address none of the observed failures** (0 coded runs each). That is why the rules give check 5
-   first among 4/5/7.
-3. **M7 (30% of coded runs, 18 with M8) is invisible to the prototype.** No check addresses it, and strengthening
-   checks 4, 5 and 7 cannot reduce it.
+   first among 4/5/7. For the 7 M5 runs the cross-tab has no automatic status for check 5 (`(none)`).
+3. **M7 is invisible to the prototype: 26 of 60 coded runs, 43.3% (CI 31.9% to 57.7%).** No check addresses it, and
+   strengthening checks 4, 5 and 7 cannot reduce it. On those 26 runs check 1 passes 15, fails 10 and abstains on 1;
+   check 2 passes 16, fails 2 and abstains on 8; check 3 abstains on 23.
+4. **G1e's head-to-head is consistent with the checks being too permissive.** At matched coverage the prototype's
+   accepted precision (41.7%) is close to the judge's (33.3%), and both accept mostly wrong diagnoses. The intervals
+   are wide, so this is consistent with the picture, not proof of it.
 
 ## 6. Deviations from the plan and the signed-off rules
 
@@ -222,8 +259,12 @@ These come from the G1c coding set (checks vs coded failure modes) and are input
   because all roster models ran on Rohit's Mac, one at a time, under the same load. Rohit to confirm no run broke that
   condition.
 - **Second-coder replacement (`18365c`).** See G1c. Its first coding stays in the G1c counts.
+- **Failure-mode consistency correction 2.** Nine of the 19 effective-M2 runs were recoded by an operational form of
+  rule 9 agreed and posted on #37 before it was applied (see G1c). Independent codes and κ are untouched.
+- **Failed judge runs count as abstains.** The 23 failed judge runs (8 gpt-oss-20b HTTP 500s, 15 qwen3-14b guard
+  stops) are judge abstains under metrics.md §3 rule 6, as agreed on #37, and are setup-caused.
 - **Adhi's Gate 1 list on issue #37.** Items 4 (judges) and 5 (G1f not triggered under D8) are agreed by Sonika and
-  Pavani; Rohit's agreement and the decision write-up are pending. D13's items still need team sign-off.
+  Pavani, with Rohit on #37; the decision write-up is pending on `dev`. D13's items still need team sign-off.
 
 ## 7. Limitations
 
@@ -238,7 +279,10 @@ These come from the G1c coding set (checks vs coded failure modes) and are input
   (`docs/agent/RUNBOOK.md`), not a model mistake.
 - **RE3 Train Ticket.** Check 3 always abstains there (the symptom service `ts-ui-dashboard` has no latency metric;
   `failure_modes.md`, `DECISIONS.md`), so M3 coverage on those cases is missing, not zero.
-- **The M7/M8 share no check addresses:** 18 of 60 coded runs, 30% (CI 18.5% to 44.7%).
+- **The M7/M8 share no check addresses:** 26 of 60 coded runs, 43.3% (CI 31.9% to 57.7%); 40% under the 15 s sensitivity.
+- **The full G1c order is not robust** (54.1% of resamples; it changes under the alternative modes). Only the
+  4/5/7 order is decision-grade.
+- **G1e rests on few accepted cases.** The head-to-head gap CI [−52.4, +8.5] spans zero; the qwen3 rows are very thin.
 - **Agreement.** κ = 0.79 has a wide CI [0.41, 1.0] (15 second-coded runs).
 - Seven flagged runs with unresolved or setup-caused stops (section 4); the six borderline ones cannot be measured now.
 - One repeat per case and model; bootstrap CIs are wide at N = 60 (41 groups).
