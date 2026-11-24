@@ -5,6 +5,48 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D14: Judge models for G1e; G1f not triggered under D8; judge setup failures count as abstains
+
+- **Date:** 2026-11-24
+- **Proposed by:** Adhi (#37, items 4 and 5 of the Gate 1 list on 2026-11-22; the judge setup failures on
+  2026-11-23, after Rohit's post-judge check). **Agreed on #37:** items 4 and 5 by Sonika, Pavani and Rohit;
+  the judge setup failures by Pavani and Rohit. **Sonika is asked to confirm point 3 on this PR.** Recorded by Adhi.
+- **The judge pass (task 1.5):** on `sweep-20261120T015320Z-a09b6f`, judge 0.2.0, run from dev `42cc73c` (`45e1baf`
+  plus #71, which changed only failure-mode files in `eval/`), Ollama 0.40.11, on Rohit's Mac. Every submitted
+  attempt-1 diagnosis (87) × the three roster models = 261 judge runs, reserved cases included (D12). Statuses, from
+  Rohit's setup check on #37 (read-only; no verdict read): gpt-oss-20b 77 submitted, 8 api_error, 2
+  invalid_submission; qwen3-14b 70 submitted, 15 api_error, 1 no_submission, 1 max_tokens; qwen3-8b 83 submitted,
+  3 no_submission, 1 max_tokens. All 261 records carry judge 0.2.0, `num_predict` 5000/4500/6500, a seed and a
+  temperature, and the roster digests; the Ollama log has no truncation. SHA-256 (as posted on #37): `judge/`
+  `60b23540…82eb1`, Ollama log `935b13f2…d87f`, `judge-run.log` `a7b9a164…c7db71` (**Rohit to add the full
+  hashes on this PR**).
+- **Decision:**
+  1. **Judge models (G1e, "which judge model" was `[TBD: team]`).** All three roster models run as judges, as task
+     1.5 says. **G1e's head-to-head uses the top sweep model as the judge**, chosen by the same rule as the G1a
+     pilot model (D9 (b)): gpt-oss-20b, as named in Sonika's Gate 1 report (#37). The other two judges are reported
+     alongside and decide nothing.
+  2. **G1f is not triggered (D8).** G1f holds if the projected cost (measured cost per case × the planned case runs)
+     exceeds the budget. The budget is $0 and every roster model costs $0 per case, so the projection is $0 for any
+     number of planned runs and never exceeds it. The planned number of runs is still needed for the main-study run
+     plan, as a time question for RQ3 (D9 (f)), not for G1f.
+  3. **Judge setup failures count as abstains; no rerun.** 23 judge runs ended on setup failures: the 8 gpt-oss-20b
+     api_errors (Ollama HTTP 500s after generation finished; cause unknown, because judge 0.2.0 did not keep the
+     response body; #72 keeps it from agent 0.8.1 / judge 0.2.1 on) and the 15 qwen3-14b api_errors (guard stops,
+     none a misfire; 2 would have fit with the full 4,500 reserve, by under 900 tokens, and stopped only on the
+     1.2 characters-per-token margin). Under metrics.md §3 rule 6, written before any result, a judge run that did
+     not submit makes the judge arm **abstain** on that case: not accepted, no score, counted in N. That rule is
+     followed: **none of the 23 is rerun**, and each is recorded as setup-caused in the Gate 1 decision record.
+     The Gate 1 report adds a **G1e sensitivity view without the 8 cases whose gpt-oss-20b judge run failed**;
+     if it changes G1e's reading, the decision record says so.
+- **Why:** points 1 and 2 fill a `[TBD: team]` with the rule the team already uses (D9 (b)) and with arithmetic on
+  D8. Point 3 follows the pre-registered metrics rule rather than rerunning only the failed runs, the same reasoning
+  as the D11 flags: a rerun chosen after the fact would mix versions (judge 0.2.1 from #72) and select runs by their
+  outcome.
+- **What changes:** nothing in the Gate 1 rules or thresholds. The Gate 1 report and decision record (Sonika) use
+  gpt-oss-20b as the G1e judge, state G1f as not triggered (D8), and include the sensitivity view in point 3.
+
+---
+
 ## D13: Codebook v1 after calibration; second-coder agreement threshold κ ≥ 0.6; adjudication; G1d with no second model
 
 - **Date:** 2026-11-21 (before the second coding and before any sweep result is read)
