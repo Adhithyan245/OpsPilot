@@ -107,6 +107,13 @@ verified attempt the replay:
 The report is written **beside** that directory as `<replay folder>.report.json` (e.g.
 `replays/<replay_id>.report.json`), never inside it (Sonika's PR #12 point 2).
 
+**No diagnosis, no records.** A complete log whose attempt 1 produced no diagnosis (`loop_end`
+reason `no_diagnosis`, e.g. an `invalid_submission` run) has no verdict record to rebuild. The
+replay still checks the saved run record, creates the (empty) replay folder and `replays/`, and
+writes the report: exit `0` if everything matches. Before this fix it failed with exit `2`
+(`FileNotFoundError` on the report), because nothing created `replays/` when the default
+`out_dir` was used (found in the real-Ollama test of PR #58, 2026-11-22).
+
 Exit codes (`scripts/replay.py`; also `ReplayReport.exit_code` and `exit_code` in the report):
 
 | Code | Meaning |

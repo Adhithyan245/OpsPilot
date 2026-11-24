@@ -383,6 +383,68 @@ def test_script_exit_code_3_for_an_incomplete_log(tmp_path, store):
     assert out["matches"] is True and out["complete"] is False and out["exit_code"] == 3
 
 
+# ---------------------------------------------------------------- no diagnosis: zero verdict records
+
+
+def _no_diagnosis_loop(root: Path):
+    """A complete loop whose attempt 1 produced no diagnosis (like a real invalid_submission run):
+    loop_start, attempt, loop_end(no_diagnosis), and no verdict record at all."""
+    failed = dict(_run("a1"), status="invalid_submission", diagnosis=None)
+    audit = AuditLog(CASE, root=root)
+    assert run_retry_loop(CASE, FakeAgent([failed]), lambda run: [], audit=audit) == []
+    events = read_audit(audit.path)
+    assert [e["event"] for e in events] == ["loop_start", "attempt", "loop_end"]
+    assert events[-1]["reason"] == "no_diagnosis" and events[-1]["n_records"] == 0
+    return audit
+
+
+def test_replay_no_diagnosis_log_default_out_dir(tmp_path, store):
+    # The default out_dir is <root>/replays/<replay_id>; nothing has created replays/ yet. With no
+    # verdict records to write, the report used to fail with FileNotFoundError (exit 2).
+    audit = _no_diagnosis_loop(tmp_path)
+    assert not (tmp_path / "replays").exists() and not (tmp_path / "records").exists()
+    report = replay_audit(audit.path, store=store, replay_id="nodiag")
+    assert report.complete and report.matches and report.exit_code == 0
+    assert [(a.attempt, a.diffs, a.key) for a in report.attempts] == [(1, [], None)]  # run record checked
+    out = tmp_path / "replays" / "nodiag"
+    assert out.is_dir() and list(out.iterdir()) == []  # an empty replay folder: no records
+    saved = json.loads((tmp_path / "replays" / "nodiag.report.json").read_text())
+    assert saved["exit_code"] == 0 and saved["complete"] is True and saved["out_dir"] == str(out)
+    assert report.evidence["status"] == "skipped"
+
+
+def test_replay_no_diagnosis_log_still_catches_a_changed_run_record(tmp_path, store):
+    audit = _no_diagnosis_loop(tmp_path)
+    run_id = read_audit(audit.path)[1]["run_record"]["run_id"]
+    saved = tmp_path / "runs" / CASE / f"{run_id}.json"
+    saved.write_text(json.dumps(dict(json.loads(saved.read_text()), status="submitted")))
+    report = replay_audit(audit.path, store=store)
+    assert not report.matches and report.exit_code == 1
+    assert any("saved run record differs" in d for d in report.attempts[0].diffs)
+
+
+def test_script_exit_0_for_a_no_diagnosis_log(tmp_path, store):
+    audit = _no_diagnosis_loop(tmp_path)
+    r = _script("--audit", str(audit.path), env_store=store)  # root from the log, default out_dir
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["matches"] is True and out["complete"] is True and out["exit_code"] == 0
+    assert Path(out["report"]).is_file() and Path(out["out_dir"]).is_dir()
+
+
+def test_replay_no_diagnosis_on_attempt_2_default_out_dir(tmp_path, store):
+    # Attempt 1 rejected and sent back, attempt 2 no diagnosis: one record, default out_dir.
+    failed = dict(_run("a2"), status="turn_limit", diagnosis=None)
+    audit = AuditLog(CASE, root=tmp_path)
+    recs = run_retry_loop(CASE, FakeAgent([_run("a1"), failed]),
+                          lambda run: [_c("check1", F), _c("check2", P), _c("check3", "abstain", MISSING)],
+                          audit=audit)
+    assert len(recs) == 1 and read_audit(audit.path)[-1]["reason"] == "no_diagnosis"
+    report = replay_audit(audit.path, store=store)
+    assert report.complete and report.matches and report.exit_code == 0
+    assert [a.attempt for a in report.attempts] == [1, 2] and report.attempts[1].key is None
+
+
 # ---------------------------------------------------------------- R5: the sweep owns attempt 1
 
 

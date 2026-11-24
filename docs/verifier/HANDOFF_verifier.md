@@ -1,8 +1,13 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-22 (`rohit/feedback-negative-findings`, #58: retry feedback lists negative
+**Last updated:** 2026-11-22 (PR #70, `rohit/replay-no-diagnosis` from `origin/dev` `bd5acc2`: `scripts/replay.py` now exits 0 on a
+complete audit log whose attempt 1 produced no diagnosis (it used to exit 2 with `FileNotFoundError` on the report);
+found in the real-Ollama test of PR #58. Approved by Adhi at `b3226e4`; `origin/dev` `24b8bdc` merged in after #58,
+#55 and #68, handoff-only conflict; re-approval requested).
+Before that: 2026-11-22 (`rohit/feedback-negative-findings`, #58: retry feedback lists negative
 findings on their own line, Sonika's #41 NB3; verdicts and routing unchanged; approved by Adhi and Sonika
-at `a2db140`; `origin/dev` `bd5acc2` merged in, after #60, #67 and #69, docs-only conflicts).
+at `a2db140`; `origin/dev` `bd5acc2` merged in, after #60, #67 and #69, docs-only conflicts; real-Ollama test (D10)
+passed and posted on #58; **merged 2026-11-22 as `24b8bdc`**).
 Before that: 2026-11-22 (PR #60, `rohit/baro-onset`: the revised `baro_onset` case-onset rule (earliest
 clean symptom onset, cut-off signals skipped) is **confirmed by Sonika** on #60, with Adhi and Pavani; D5 marked
 confirmed; `origin/dev` `3fd98ba` (#69) merged in. Earlier the same day: the rule revised, `RANKER_VERSION`
@@ -107,9 +112,11 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#30](https://github.com/Adhithyan245/OpsPilot/pull/30) | `rohit/pilot-runner` | 1.7 | Merged 2026-11-15 (2026-11-16 UTC) |
 | [#35](https://github.com/Adhithyan245/OpsPilot/pull/35) | `rohit/baro-valid-services-view` | 1.6 / D-7 | Merged 2026-11-15 (UTC) |
 | [#36](https://github.com/Adhithyan245/OpsPilot/pull/36) | `rohit/docs-pass` | docs | Merged 2026-11-15 (UTC) |
-| [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | Merged (`9c1c515`). NB3 follow-up: [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) (open; approved by Adhi and Sonika at `a2db140`; caught up with dev again 2026-11-22, docs-only conflicts, re-approval requested; real-Ollama retry test (D10) still to run) |
+| [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | Merged (`9c1c515`). NB3 follow-up: [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) **merged 2026-11-22 (`24b8bdc`)**, approved by Adhi and Sonika at `a2db140`; real-Ollama retry test (D10) passed, result posted on #58 |
 | [#57](https://github.com/Adhithyan245/OpsPilot/pull/57) | `rohit/score-applicable-checks` | 0.4 / D9 (c) | Merged (`65197d9`), after Sonika's #61 |
 | [#60](https://github.com/Adhithyan245/OpsPilot/pull/60) | `rohit/baro-onset` | 3.3 prep | Merged (`bd5acc2`), 2026-11-22 |
+| [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | Merged 2026-11-22 (`24b8bdc`); real-Ollama test (D10) passed, result posted on #58 |
+| [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; approved by Adhi at `b3226e4`; caught up with dev (handoff-only conflict), re-approval requested |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
@@ -346,11 +353,16 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 Messages to send now:
 
-- **To Sonika (NB3, #58):** "NB3 from #41 is up: negative findings get their own feedback line,
+- **To Sonika (`rohit/replay-no-diagnosis`):** "Small 2.4 fix: `scripts/replay.py` exited 2 on a complete audit
+  log whose attempt 1 produced no diagnosis (loop_end `no_diagnosis`), because nothing created `replays/` before
+  the report was written. It now creates the (empty) replay folder and writes the report: exit 0. Four new tests;
+  the real #58 log (gpt-oss, `invalid_submission`) replays with exit 0. No change to records, exit codes or the
+  report format."
+- **To Sonika (NB3, #58; #58 merged 2026-11-22):** "NB3 from #41 is up: negative findings get their own feedback line,
   'checked, no supporting evidence found:', and 'could not run; missing evidence:' keeps only real
   gaps. Split on the same '(negative finding)' marker your coding reads (tested equal to
   failure_modes.NEGATIVE_MARK). Verdicts and routing unchanged on re2-tt-004 (empty and local store)."
-- **To Adhi (FYI, #58):** "The retry feedback text gains one line type: '- checkN checked, no
+- **To Adhi (FYI, #58; #58 merged 2026-11-22):** "The retry feedback text gains one line type: '- checkN checked, no
   supporting evidence found: ...' for negative findings. No change needed in run_agent."
 - **To Pavani or Sonika (PR #60, posted there 2026-11-22):** a quick re-approval after the docs-only push
   (D5 marked confirmed with Sonika's reason; handoff A/B/C line removed). The push dismissed Pavani's approval.
@@ -405,6 +417,12 @@ Messages to send now:
 
 ## Open issues
 
+- **Replay of a no-diagnosis log (2026-11-22, PR #70 `rohit/replay-no-diagnosis`, open).** With the default `out_dir`,
+  `scripts/replay.py` exited 2 (`FileNotFoundError` on `replays/<id>.report.json`) on a complete log with no verdict
+  record, because `write_records([])` creates nothing. Fixed by creating `out_dir` before writing; tests in
+  `tests/test_audit_replay.py` (no-diagnosis section). Not merged yet: until it is, such logs need `--out` under an
+  existing folder. Found in the PR #58 real-Ollama test: fresh gpt-oss attempt 1 on `re2-ss-090` ended
+  `invalid_submission` (claims missing `signal`), so the rerun used the a09b6f sweep run as attempt 1.
 - **`baro_onset` case-onset rule (task 3.3 prep, PR #60).** D9 (d) names `onset.py` but not how per-signal
   onsets become one case onset. **Rule since 2026-11-22:** the earliest clean onset among `[check3]
   symptom_signals` of the symptom service; a cut-off or missing signal is skipped; `no_anomaly` only when every
@@ -464,7 +482,7 @@ Messages to send now:
   so the record union holds it once; check 7 writes one item for all quiet families. Check 7's text
   differs from check 2's, so the same quiet metric signal can count once from each (if check 7 is
   ever in `[checks].opspilot`); Sonika treats the column as present/absent. **Retry-feedback label
-  (Sonika's #41 NB3): fixed in [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) (open).** An abstain's items
+  (Sonika's #41 NB3): fixed in [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) (merged 2026-11-22, `24b8bdc`).** An abstain's items
   with `(negative finding)` now go on their own line, "checked, no supporting evidence found:",
   and "could not run; missing evidence:" lists only real gaps. On re2-tt-004 `wrong_service` (local
   store) check 3's quiet root cause moves to the new line; verdicts and router actions are unchanged.
@@ -512,6 +530,7 @@ to update its table in the same PR.
 
 ## Next step
 
+0. **PR #70 (`rohit/replay-no-diagnosis`):** get Sonika's review and merge. **#58:** merged 2026-11-22 (`24b8bdc`).
 0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** rule confirmed by Sonika (2026-11-22); Pavani approved
    4524f87. Needs one re-approval (Pavani or Sonika) after the docs push, then a reviewer merges. The 3.3 run itself comes after 3.1 (multi-case, so it
    must call `load_reserved_case_ids()` first).
@@ -523,10 +542,9 @@ to update its table in the same PR.
    `<out>/configs/` (#63 review; command in SWEEP_VERDICTS.md, "Feeding the Gate 1 report").
 0. **D9 (c), [#57](https://github.com/Adhithyan245/OpsPilot/pull/57):** merged (`65197d9`), with Sonika's harness change #61. It had to be on dev
    **before check 4 joins `[checks].opspilot`** (D9 (c)); it is.
-1. **#41 NB3 (feedback label):** [#58](https://github.com/Adhithyan245/OpsPilot/pull/58), approved by Adhi and Sonika at `a2db140`;
-   caught up with dev again (docs-only conflicts, no code change), quick re-approval requested. Before it
-   merges: the real-Ollama retry test by the run operator (D10). It changes the retry-feedback text the
-   agent reads in the main study's retry loop (verdicts and routing unchanged).
+1. **#41 NB3 (feedback label):** done. [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) merged 2026-11-22
+   (`24b8bdc`) after the real-Ollama retry test (D10): gpt-oss on `re2-ss-090`, attempt 1 from the a09b6f sweep,
+   attempt 2 received the "checked, no supporting evidence found:" line, replay exit 0 (result posted on #58).
 2. **D5 table:** #30 is merged, so switch D5's pilot row `pr` from `30` to `dev` in a reviewed
    docs PR (docs/ changes need team agreement).
 3. **Pilot run (task 1.7):** once the sweep exists (D3: on Pavani's machine) and the team picks

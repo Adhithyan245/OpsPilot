@@ -39,6 +39,12 @@ class ToolCall:
     input: Any
 
 
+class OllamaHTTPError(RuntimeError):
+    """Ollama answered /api/chat with an HTTP error. The message keeps the status, the request's latency and
+    the start of the response body, where Ollama puts its own error text, so the run record's `error` says
+    why (#37: 8 judge runs ended on HTTP 500s whose cause was lost). The run still ends as api_error."""
+
+
 class ContextLimitError(RuntimeError):
     """A local model's context window was cut or filled (Ollama). The run ends as api_error with this
     name in `error`, so it is a setup failure to fix before the sweep, not a model mistake. When it is
@@ -356,6 +362,7 @@ class OllamaSession:
         self.guard_reply_reserve_min = int(o.get("guard_reply_reserve_min", 2048))
         self.think = o.get("think")   # None = key absent = the model's default
         self.timeout_s = float(timeout_s or o.get("timeout_s", 900))
+        self.error_body_max_chars = int(o.get("error_body_max_chars", 2000))
         self.messages: list[dict] = [{"role": "system", "content": system}]
         self._calls: dict[str, str] = {}   # our id -> tool name
         self._n = 0
@@ -403,6 +410,17 @@ class OllamaSession:
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
         latency = time.perf_counter() - t0
+        status = getattr(r, "status_code", 200)
+        if isinstance(status, int) and status >= 400:
+            # raise_for_status() would drop the body, and with it Ollama's reason ({"error": "..."}).
+            try:
+                text = r.text or ""
+            except Exception:  # noqa: BLE001  the body itself could not be read; say so
+                text = "<response body unreadable>"
+            cut = len(text) > self.error_body_max_chars
+            raise OllamaHTTPError(f"Ollama HTTP {status} on /api/chat after {latency:.1f} s; response body"
+                                  f"{' (first ' + str(self.error_body_max_chars) + ' chars)' if cut else ''}: "
+                                  f"{text[:self.error_body_max_chars]!r}")
         r.raise_for_status()
         data = r.json()
 
