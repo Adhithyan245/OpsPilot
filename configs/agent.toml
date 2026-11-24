@@ -244,6 +244,10 @@ num_ctx = 16384
 think = false
 # Seconds to wait for one local response. CPU-only inference is slow. Adhi's proposal.
 timeout_s = 900
+# On an HTTP error from /api/chat, keep at most this many characters of Ollama's response body in the run
+# record's `error` (Ollama puts its reason there). Only bounds the record's size; it changes no run. Adhi's
+# proposal after #37 (8 judge runs ended on HTTP 500s with no reason recorded).
+error_body_max_chars = 2000
 # Pre-send context guard (models.OllamaSession._check_fits): before each request, estimate the prompt
 # as last prompt + last reply + NEW characters / guard_chars_per_token, and stop if that plus a reply
 # reserve reaches num_ctx, so Ollama never cuts it (#49, #47).
@@ -293,7 +297,7 @@ max_submit_attempts = 3
 # of the sweep's non-burst runs before the rerun. Same for every model.
 max_tool_calls_per_turn = 5
 # Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
-agent_version = "0.8.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
+agent_version = "0.8.1"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
                           # retries told to cite only evidence re-fetched in that attempt; path order
                           # and exact signal names spelled out (PR #15/#16 reviews)
                           # 0.3.1: an unknown-service rejection lists the closest and all valid names
@@ -318,6 +322,7 @@ agent_version = "0.8.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hi
                           # 0.7.1: per-model guard_chars_per_token (gpt-oss 1.8, qwen 1.2) from Rohit's #52 batch
                           # 0.8.0: per-model reply cap (gpt-oss 5000, qwen3-14b 4500, qwen3-8b 6500, #49) and the
                           #        guard reserves exactly that cap; for the judge passes and the main study
+                          # 0.8.1: an Ollama HTTP error keeps its response body in `error` (#37); no change to any run
 
 [tools]
 # Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.
@@ -351,7 +356,8 @@ max_hops_max = 10
 max_tool_calls = 15
 max_turns = 20
 max_tokens = 8000
-judge_version = "0.2.0"   # 0.2.0: judge replies capped at min([judge] max_tokens, the model's max_tokens) (#49)
+judge_version = "0.2.1"   # 0.2.0: judge replies capped at min([judge] max_tokens, the model's max_tokens) (#49)
+                          # 0.2.1: an Ollama HTTP error keeps its response body in `error` (#37); nothing else changes
 
 [fault_types]
 # Fault types the agent may name. Observed in labels/dev_labels.csv (fault_type column) and

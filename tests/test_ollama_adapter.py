@@ -590,3 +590,60 @@ def test_run_record_states_the_reply_cap(tmp_path):
     factory = lambda sp, system, tools, max_tokens: OllamaSession(sp, system, tools, max_tokens, client=h)
     rec = run_agent(CID, backend=FakeBackend(), spec=spec, cost_log=CostLog(tmp_path / "c"), session_factory=factory)
     assert rec["ollama"]["num_predict"] == 5000 == h.requests[0]["json"]["options"]["num_predict"]
+
+
+# ---------------------------------------------------------------- HTTP errors keep Ollama's reason (#37)
+
+class _ErrResp:
+    def __init__(self, status, text):
+        self.status_code, self.text = status, text
+
+    def raise_for_status(self):
+        raise AssertionError("the adapter must report the body before raise_for_status drops it")
+
+    def json(self):
+        raise ValueError("not JSON")
+
+
+class _ErrHTTP(FakeHTTP):
+    def __init__(self, resp):
+        super().__init__([])
+        self.resp = resp
+
+    def post(self, url, json):
+        if url.endswith("/api/show"):
+            return FakeResp({"parameters": ""})
+        self.requests.append({"url": url, "json": json})
+        return self.resp
+
+
+def _err_session(resp):
+    from opspilot.agent.models import OllamaSession as S
+    return S(SPEC, "sys", TOOL_SPECS + [SUBMIT_DIAGNOSIS_SPEC], 1000, client=_ErrHTTP(resp), base_url="http://x:11434")
+
+
+def test_http_500_keeps_ollamas_error_body():
+    from opspilot.agent.models import OllamaHTTPError
+    s = _err_session(_ErrResp(500, '{"error":"failed to parse tool call"}'))
+    with pytest.raises(OllamaHTTPError) as ei:
+        s.send("hi")
+    msg = str(ei.value)
+    assert msg.startswith("Ollama HTTP 500 on /api/chat after ") and "failed to parse tool call" in msg
+
+
+def test_http_error_body_is_capped():
+    from opspilot.agent.models import OllamaHTTPError
+    s = _err_session(_ErrResp(502, "x" * 5000))
+    s.error_body_max_chars = 100
+    with pytest.raises(OllamaHTTPError) as ei:
+        s.send("hi")
+    msg = str(ei.value)
+    assert "(first 100 chars)" in msg and "x" * 100 in msg and "x" * 101 not in msg
+
+
+def test_http_error_ends_the_run_as_api_error_with_the_body(tmp_path):
+    resp = _ErrResp(500, '{"error":"model runner has unexpectedly stopped"}')
+    rec = run_agent(CID, backend=FakeBackend(), spec=SPEC, cost_log=CostLog(tmp_path / "c"),
+                    session_factory=lambda spec, system, tools, max_tokens: _err_session(resp))
+    assert rec["status"] == "api_error"
+    assert rec["error"].startswith("OllamaHTTPError: Ollama HTTP 500") and "unexpectedly stopped" in rec["error"]
