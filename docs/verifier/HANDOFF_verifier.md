@@ -54,6 +54,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 1.6 | BARO-agreement filter (single case) | **On dev** (#11). Provisional `[baro]`. [baro_filter_plan.md](baro_filter_plan.md) |
 | 1.6 / D-7 | BARO wrapper reads the store's `valid_services` view | **On dev** (#35, `RANKER_VERSION` 0.5.0). The pair is complete: Sonika's harness (#34) and Adhi's agent (#28) read the same view |
 | 2.1 (prototype) | Check 4: directed propagation path | **On dev** (#16; #29 moved it to the shared `onset.py` and deleted the stand-in `check4_onset_standin.py`) |
+| 2.1 (strengthen, G1a) | Check 4 vacuous-path fix: design note only | **Branch `rohit/check4-strengthen`, not pushed** (2026-11-23). [CHECK4_STRENGTHEN.md](CHECK4_STRENGTHEN.md): on the 15 allowed (non-reserved, non-pilot) traced dev cases in the store, the correct root passes 12/15 and 151 of 207 path-reachable wrong services pass too; RE3-TT always abstains (ts-ui-dashboard has entry_call edges but no istio metrics). Fixes proposed with measured effect; **waiting for Rohit's OK before any code**. No config change |
 | 2.2 (prototype) | Check 5 and the DRAFT fault signature library | **On dev** (#17). [CHECK5.md](CHECK5.md) |
 | 2.2 (prototype) | Check 7: second source | **On dev** (#18) |
 | 1.6 / 2.2 | Checks 2 and 7 list quiet signals/families as `(negative finding)` items in `missing_evidence` (for #39's coding) | **Open, PR #41** (`rohit/negative-findings`). Adhi approved; Sonika's changes (B1, NB1, NB2) pushed 2026-11-15, re-review requested. Verdicts, router actions and retry feedback unchanged on `re2-tt-004` vs dev |
@@ -554,6 +555,13 @@ to update its table in the same PR.
    `g1a_result_sha256` in `configs/eval.toml` (Sonika's file) in a reviewed PR; until then the
    tuning harness (#26, merged) refuses every pilot case.
 4. **#39:** confirm Sonika's mode → check mapping for G1c.
+4a. **Check 4 strengthening** (`rohit/check4-strengthen`): Rohit to pick fixes from
+   [CHECK4_STRENGTHEN.md](CHECK4_STRENGTHEN.md) §6 and the RE3-TT symptom-hop option (§3). Then code behind
+   default-off flags; the PR stays open (not merged) until G1a is recorded, because a `verifier.toml` change
+   alters the config hash; flag to Sonika. Message for Sonika: "Check 4 strengthening design is in
+   docs/verifier/CHECK4_STRENGTHEN.md on rohit/check4-strengthen. It will change verifier.toml, so the PR
+   stays unmerged until G1a is recorded. One option (B2, root-first ranking) may raise BARO agreement;
+   your view on that and on how the G1a record counts a strengthened check 4?"
 5. At the Gate 1 meeting, take the vacuous-path finding, Q7 and the check-definition questions.
    After Gate 1, add checks 4, 5, 7 to `[checks].opspilot` in the G1c order.
 
