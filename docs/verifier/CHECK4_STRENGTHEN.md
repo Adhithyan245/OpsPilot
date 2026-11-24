@@ -157,7 +157,7 @@ option (a), see section 3. Persistence: not here, see section 4.
 
 - A and B1 only run on paths whose services all show an onset (otherwise the hop rule already decides).
 - **Unset values** are absent from the config file. Switching a rule on while its value is unset is a
-  config error (fail closed). Each is a D5 row with value `unset` (kind `number`, the PR's number), and
+  config error (fail closed). Each is a D5 row with value `unset` (kind `number`, PR #77), and
   `scripts/check_provisional_values.py` now accepts `unset` rows: the key must be absent from the config.
   They are `[NEEDS]` until task 2.9 tunes them with the #26 harness on dev; frozen at M2.
 - `onset_order_min_hops = 2` is set (a logic choice, not tuned): a 1-hop path is check 2's comparison.
