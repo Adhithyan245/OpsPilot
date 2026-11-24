@@ -530,6 +530,13 @@ to update its table in the same PR.
 
 ## Next step
 
+0. **Check 7 strengthening (task 2.2, `rohit/check7-strengthen`, 2026-11-23): design note only, waiting for Rohit's OK.**
+   [CHECK7_STRENGTHEN.md](CHECK7_STRENGTHEN.md) measures check 7 on the 22 dev cases left after excluding
+   reserved and pilot cases (claim-free diagnoses, every valid service). The correct root cause passes 11/22, and a
+   random wrong valid service passes 10.9% of the time. Nearly every pass is istio latency plus span latency
+   (not independent). Proposed: the #41 follow-up as wording only (no status change) and a specificity condition
+   (onset rank or magnitude rank; new provisional D5 rows). Nothing coded, nothing in `[checks]`. The PR will stay
+   open until G1a is recorded (config hash), and Sonika is to be told then. Nobody is blocked on this.
 0. **PR #70 (`rohit/replay-no-diagnosis`):** get Sonika's review and merge. **#58:** merged 2026-11-22 (`24b8bdc`).
 0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** rule confirmed by Sonika (2026-11-22); Pavani approved
    4524f87. Needs one re-approval (Pavani or Sonika) after the docs push, then a reviewer merges. The 3.3 run itself comes after 3.1 (multi-case, so it
