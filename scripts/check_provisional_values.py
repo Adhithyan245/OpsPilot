@@ -14,6 +14,11 @@ The check runs both ways:
      a section the scope table doesn't name (e.g. a brand-new [check8]) is an error, so a new
      section can't slip past.
 
+An UNSET value ([NEEDS], not decided yet, e.g. check 7's specificity keys until task 2.9) is a row whose value
+cell is the bare word `unset` (no backticks). Such a row passes only while its key is ABSENT from the config (the
+repo's convention for an unset key: commented out), and fails as soon as the key is given a value without the
+row being updated, so D5 lists the open values and can't drift from the configs.
+
 Sources: with no --ref, every row is checked against this checkout's configs/. A row whose key isn't
 in them is reported as absent (its PR isn't merged here); that is an error only for pr "dev".
 --ref PR=GITREF checks the rows of that PR against `git show GITREF:configs/...` instead, and
@@ -43,6 +48,7 @@ SCOPE_HEADER = ["file", "section", "key", "scope", "why"]
 KINDS = ("number", "behaviour")
 SCOPES = ("covered", "excluded")
 TOP = "(top)"      # keys at the top level of a file
+UNSET = "unset"    # value cell for a key that is open ([NEEDS]) and must be absent from the config
 TABLE = "(table)"  # a row whose value is the whole section
 
 
@@ -103,12 +109,17 @@ def parse_values(text: str) -> list[Row]:
         if f not in CONFIG_FILES or kind not in KINDS or not what or not re.fullmatch(r"dev|\d+", pr):
             raise TableError(f"bad provisional-values row: {r}")
         m = re.fullmatch(r"`(.*)`", val)
-        if not m:
-            raise TableError(f"value must be a TOML literal in backticks: {r}")
-        try:
-            value = tomllib.loads("v = " + m.group(1))["v"]
-        except tomllib.TOMLDecodeError as e:
-            raise TableError(f"value is not a TOML literal: {r} ({e})") from e
+        if val == UNSET:
+            if key == TABLE:
+                raise TableError(f"a (table) row can't be unset: {r}")
+            value = _UNSET_VALUE
+        elif not m:
+            raise TableError(f"value must be a TOML literal in backticks, or the bare word {UNSET}: {r}")
+        else:
+            try:
+                value = tomllib.loads("v = " + m.group(1))["v"]
+            except tomllib.TOMLDecodeError as e:
+                raise TableError(f"value is not a TOML literal: {r} ({e})") from e
         if (f, sec, key) in seen:
             raise TableError(f"duplicate row {(f, sec, key)}")
         seen.add((f, sec, key))
@@ -176,6 +187,7 @@ def _lookup(conf: dict, sec: str, key: str):
 
 
 _MISSING = object()
+_UNSET_VALUE = object()   # a row's value when its cell says `unset`
 
 
 def check(doc_text: str, sources: dict[str, dict[str, dict | None]], default: str = "tree") -> Result:
@@ -191,6 +203,11 @@ def check(doc_text: str, sources: dict[str, dict[str, dict | None]], default: st
         conf = sources[name].get(r.file)
         got = _MISSING if conf is None else _lookup(conf, r.section, r.key)
         where = f"{r.file} [{r.section}] {r.key} (pr {r.pr}, checked on {name})"
+        if r.value is _UNSET_VALUE:
+            if got is not _MISSING:
+                res.errors.append(f"mismatch: {where}: D5 says unset, config has {got!r} (update the row when the "
+                                  "value is decided)")
+            continue
         if got is _MISSING:
             (res.errors if r.pr == "dev" or name != default else res.absent).append(f"absent: {where}")
         elif got != r.value:

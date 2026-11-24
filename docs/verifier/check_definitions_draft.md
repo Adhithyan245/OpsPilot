@@ -214,6 +214,19 @@ at 04:49:05; logs quiet). As for check 4, latency rises on many services during 
 second source confirms the wrong root cause's latency too. Recorded with the vacuous-path finding
 for task 3.4 (see "Check 4 as built"; Adhi's PR #18 point 5); not tuned.
 
+**Strengthened (2026-11-24, `rohit/check7-strengthen`; design and measurements in
+[CHECK7_STRENGTHEN.md](CHECK7_STRENGTHEN.md)):**
+- **Specificity:** a would-be pass must also be specific to the root cause among the case's valid
+  services, by onset rank and/or metrics magnitude rank, each at most a fraction of the number of
+  valid services.
+- **All four new `[check7]` keys are unset (`[NEEDS]`):** they're provisional D5 rows tuned at 2.9.
+  Until they're set, check 7 cannot pass (fail closed).
+- **#41 follow-up:** a family with a source but no baselined series is listed as missing on every
+  status.
+- **Persistence unchanged:** it stays in the shared detector, for 2.9.
+
+Check 7 is still not in `[checks]`.
+
 ## Not covered here
 
 - **Check 6** (recent change) is out of scope this term (PP §2). RCAEval has no change events.

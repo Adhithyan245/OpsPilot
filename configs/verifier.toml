@@ -313,3 +313,16 @@ min_families = 2
 one_supporting = "abstain"
 # Families exist (at least min_families), but none supports: "fail". Rohit, 2026-11-11.
 none_supporting = "fail"
+# Specificity (task 2.2 strengthening; docs/verifier/CHECK7_STRENGTHEN.md; Rohit, 2026-11-24). A would-be
+# pass must also be specific to the root cause among the case's valid services: its onset rank (when its
+# min_families-th family confirms) and/or its metrics magnitude rank (largest anomalous share after
+# alert_ts) must be at most ceil(fraction * number of valid services), so the rule scales from Online
+# Boutique (11) to Train Ticket (68).
+# UNSET ([NEEDS]): no starting values (Rohit, 2026-11-24). Provisional D5 rows, tuned on dev at task 2.9
+# with the #26 harness, frozen at M2. While a key the rule needs is unset, check 7 cannot pass: a
+# would-be pass raises (fail closed). Commented out = unset, so the parsed config and its hash are
+# unchanged until the values are set. Allowed values:
+# specificity_rule = "either" | "both" | "onset" | "magnitude"     (behaviour)
+# specificity_onset_fraction = 0 < f <= 1                            (number)
+# specificity_magnitude_fraction = 0 < f <= 1                        (number)
+# not_specific = "abstain" | "fail"                                  (behaviour)

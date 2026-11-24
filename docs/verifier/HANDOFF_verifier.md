@@ -530,13 +530,22 @@ to update its table in the same PR.
 
 ## Next step
 
-0. **Check 7 strengthening (task 2.2, `rohit/check7-strengthen`, 2026-11-23): design note only, waiting for Rohit's OK.**
-   [CHECK7_STRENGTHEN.md](CHECK7_STRENGTHEN.md) measures check 7 on the 22 dev cases left after excluding
-   reserved and pilot cases (claim-free diagnoses, every valid service). The correct root cause passes 11/22, and a
-   random wrong valid service passes 10.9% of the time. Nearly every pass is istio latency plus span latency
-   (not independent). Proposed: the #41 follow-up as wording only (no status change) and a specificity condition
-   (onset rank or magnitude rank; new provisional D5 rows). Nothing coded, nothing in `[checks]`. The PR will stay
-   open until G1a is recorded (config hash), and Sonika is to be told then. Nobody is blocked on this.
+0. **Check 7 strengthening (task 2.2, `rohit/check7-strengthen`, 2026-11-24): built; the PR into dev stays OPEN
+   until G1a is recorded.** Design, measurements and decisions are in [CHECK7_STRENGTHEN.md](CHECK7_STRENGTHEN.md)
+   (§8 has what was built).
+   - **What changed:** the #41 follow-up (b), wording only, and a specificity condition. A would-be pass must be
+     specific to the root cause by onset rank and/or metrics magnitude rank, each as a fraction of the case's valid
+     services.
+   - **New keys:** the four new `[check7]` keys are **unset** (commented out). They're D5 rows with the value
+     `unset`, and `scripts/check_provisional_values.py` now supports that.
+   - **Check 7 cannot pass until the keys are set at 2.9:** a would-be pass raises `Check7ConfigError`.
+   - **Config hash unchanged** (`bc5ad633…`). Check 7 is not in `[checks]`.
+   - **How to run:** `python scripts/check7_separation.py [--json out.json]` (reserved and pilot guards built in,
+     counts only).
+   - **Sonika:** flagged on the PR. The not-specific item counts as a gap, and `m6_candidate` would read that
+     outcome as single-source, so her classifier needs a look before 2.9.
+   - **Open team question (Q6):** whether istio latency and span latency count as one source.
+   - **Nobody is blocked on this.**
 0. **PR #70 (`rohit/replay-no-diagnosis`):** get Sonika's review and merge. **#58:** merged 2026-11-22 (`24b8bdc`).
 0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** rule confirmed by Sonika (2026-11-22); Pavani approved
    4524f87. Needs one re-approval (Pavani or Sonika) after the docs push, then a reviewer merges. The 3.3 run itself comes after 3.1 (multi-case, so it

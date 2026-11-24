@@ -151,3 +151,25 @@ def test_cli_exit_codes(tmp_path, capsys):
     bad = tmp_path / "D.md"
     bad.write_text("no tables here")
     assert cpv.main(["--decisions", str(bad)]) == 2
+
+
+UNSET_DOC = DOC.replace("| verifier.toml | router | send_back |",
+                        "| verifier.toml | router | open_key | unset | number | 42 | not decided yet |\n"
+                        "| verifier.toml | router | send_back |")
+
+
+def test_unset_row_passes_while_the_key_is_absent():
+    res = cpv.check(UNSET_DOC, {"tree": _src(DEV)})
+    assert res.ok, res.errors
+    assert not any("open_key" in a for a in res.absent)
+
+
+def test_unset_row_fails_once_the_key_has_a_value():
+    res = cpv.check(UNSET_DOC, {"tree": _src(DEV.replace("max_retries = 2", "max_retries = 2\nopen_key = 0.5"))})
+    assert any("open_key" in e and "D5 says unset" in e for e in res.errors)
+
+
+def test_unset_table_row_is_refused():
+    doc = DOC.replace("`{ A = \"ts\" }`", "unset")
+    with pytest.raises(cpv.TableError, match="unset"):
+        cpv.check(doc, {"tree": _src(DEV)})
