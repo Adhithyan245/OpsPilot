@@ -297,7 +297,7 @@ max_submit_attempts = 3
 # of the sweep's non-burst runs before the rerun. Same for every model.
 max_tool_calls_per_turn = 5
 # Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
-agent_version = "0.8.1"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
+agent_version = "0.9.0"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
                           # retries told to cite only evidence re-fetched in that attempt; path order
                           # and exact signal names spelled out (PR #15/#16 reviews)
                           # 0.3.1: an unknown-service rejection lists the closest and all valid names
@@ -323,6 +323,7 @@ agent_version = "0.8.1"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hi
                           # 0.8.0: per-model reply cap (gpt-oss 5000, qwen3-14b 4500, qwen3-8b 6500, #49) and the
                           #        guard reserves exactly that cap; for the judge passes and the main study
                           # 0.8.1: an Ollama HTTP error keeps its response body in `error` (#37); no change to any run
+                          # 0.9.0: interface 1.2.0: a `hint` on empty search_logs / get_trace_path results (#75)
 
 [tools]
 # Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.
@@ -356,8 +357,9 @@ max_hops_max = 10
 max_tool_calls = 15
 max_turns = 20
 max_tokens = 8000
-judge_version = "0.2.1"   # 0.2.0: judge replies capped at min([judge] max_tokens, the model's max_tokens) (#49)
+judge_version = "0.3.0"   # 0.2.0: judge replies capped at min([judge] max_tokens, the model's max_tokens) (#49)
                           # 0.2.1: an Ollama HTTP error keeps its response body in `error` (#37); nothing else changes
+                          # 0.3.0: interface 1.2.0: the same empty-result hints as the agent (#75; fairness rule 7.7)
 
 [fault_types]
 # Fault types the agent may name. Observed in labels/dev_labels.csv (fault_type column) and

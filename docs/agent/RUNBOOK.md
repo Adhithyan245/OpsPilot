@@ -167,6 +167,12 @@ Other limits from #49, the same for every model: a tool result over `[tools] max
 (24,000) is refused with "narrow the query"; at most `[agent] max_tool_calls_per_turn` (5) tool calls
 run per turn; a reply cut off by the output cap ends the run as `max_tokens`, even with tool calls in it.
 
+**Hints on empty results** (interface 1.2.0, agent 0.9.0, judge 0.3.0; Pavani's #75): an empty `query_metrics`
+result has a `hint` with the closest metric names (since Gate 0), an empty `search_logs` result a hint with the
+service's log line counts by level, and an empty `get_trace_path` result (without `trace_id`) a hint saying same
+service, no edges or no path, with edge counts. Hints hold names and counts only, never evidence IDs or values, so
+they can't be cited; a result with data never gets one.
+
 **HTTP errors from Ollama** (agent 0.8.1, judge 0.2.1): the run ends as `api_error` with
 `OllamaHTTPError: Ollama HTTP <status> on /api/chat after <s> s; response body: '...'` in `error`. The body is
 Ollama's own reason (`{"error": "..."}`), cut to `[ollama] error_body_max_chars` (2,000). Before 0.8.1 the body was

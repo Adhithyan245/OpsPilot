@@ -28,8 +28,18 @@ from typing import Any, Protocol
 
 from opspilot.agent.config import TOOL_LIMITS
 
-INTERFACE_VERSION = "1.1.0"   # 1.1.0: compact query_metrics text for the model (#52); arguments unchanged
+INTERFACE_VERSION = "1.2.0"   # 1.1.0: compact query_metrics text for the model (#52); arguments unchanged
+                              # 1.2.0: a `hint` on empty search_logs and get_trace_path results (#75); results
+                              #        with data unchanged
 
+
+
+def _no_log_lines(res: dict) -> bool:
+    """True if a search_logs result has no line at all: no templates, or no records and no match count
+    (a `limit` of 0 returns no records but still counts the matches)."""
+    if "templates" in res:
+        return not res["templates"]
+    return not res.get("records") and not res.get("total_matches")
 
 class Backend(Protocol):
     """What the dispatcher needs from the backend. EvidenceTools satisfies this."""
@@ -212,15 +222,24 @@ class CaseTools:
                 res["hint"] = self._metric_hint(a["service"], a["metric"])
             return res
         if name == "search_logs":
-            return b.search_logs(cid, query=a.get("query"), service=a.get("service"),
-                                 level=a.get("level"), start=a.get("start"), end=a.get("end"),
-                                 limit=a.get("limit", 50),
-                                 group_by_template=a.get("group_by_template", False))
+            res = b.search_logs(cid, query=a.get("query"), service=a.get("service"),
+                                level=a.get("level"), start=a.get("start"), end=a.get("end"),
+                                limit=a.get("limit", 50),
+                                group_by_template=a.get("group_by_template", False))
+            # Pavani's #75: 93% of a09b6f's searches were empty, often on a `level` that a quarter of
+            # all log lines don't have. Names and counts only; a result with lines is not touched.
+            if _no_log_lines(res) and hasattr(b, "search_logs_hint"):
+                res["hint"] = b.search_logs_hint(cid, a.get("service"))
+            return res
         if name == "get_trace_path":
-            return b.get_trace_path(cid, source=a.get("source"), target=a.get("target"),
-                                    trace_id=a.get("trace_id"),
-                                    include_shared_host=a.get("include_shared_host", True),
-                                    max_hops=a.get("max_hops", 6))
+            res = b.get_trace_path(cid, source=a.get("source"), target=a.get("target"),
+                                   trace_id=a.get("trace_id"),
+                                   include_shared_host=a.get("include_shared_host", True),
+                                   max_hops=a.get("max_hops", 6))
+            # Pavani's #75: same-service paths and services with no edges. Not for a trace_id lookup.
+            if not a.get("trace_id") and not res.get("paths") and not res.get("edges")                     and hasattr(b, "trace_path_hint"):
+                res["hint"] = b.trace_path_hint(cid, a.get("source"), a.get("target"), a.get("max_hops", 6))
+            return res
         if name == "get_recent_changes":
             return b.get_recent_changes(cid, start=a.get("start"), end=a.get("end"),
                                         service=a.get("service"))

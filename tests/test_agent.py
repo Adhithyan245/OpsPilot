@@ -924,7 +924,7 @@ def test_size_cap_measures_the_compact_text_the_model_sees():
     """Rohit on #52: the 24k cap must check the rendered text, or %cpu%/%latency% stay refused."""
     from opspilot.tools.backend import evidence_ids
     from opspilot.tools.interface import INTERFACE_VERSION
-    assert INTERFACE_VERSION == "1.1.0"          # the result format the model reads (#52)
+    assert INTERFACE_VERSION == "1.2.0"          # the result format the model reads (#52; 1.2.0: #75 hints)
     b = BigMetricsBackend()
     plain = json.dumps(b.query_metrics(CID, "cartservice"), default=str, ensure_ascii=False)
     assert len(plain) > config.TOOL_LIMITS["max_result_chars"]          # refused under interface 1.0.0
@@ -939,3 +939,69 @@ def test_size_cap_measures_the_compact_text_the_model_sees():
 def test_prompt_explains_compact_times():
     from opspilot.agent import prompts
     assert '"date_utc"' in prompts.AGENT_SYSTEM and "2024-01-23T04:37:16Z" in prompts.AGENT_SYSTEM
+
+
+# ---------------------------------------------------------------- empty-result hints (#75, interface 1.2.0)
+
+class _HintBackend(FakeBackend):
+    """search_logs / get_trace_path return what each test sets; the hint methods say they were called."""
+    def __init__(self, logs, trace):
+        super().__init__()
+        self._logs, self._trace, self.hint_calls = logs, trace, []
+
+    def search_logs(self, case_id, **kw):
+        return dict(self._logs)
+
+    def get_trace_path(self, case_id, **kw):
+        return dict(self._trace)
+
+    def search_logs_hint(self, case_id, service=None):
+        self.hint_calls.append(("logs", service))
+        return f"LOGHINT {service}"
+
+    def trace_path_hint(self, case_id, source=None, target=None, max_hops=None):
+        self.hint_calls.append(("trace", source, target, max_hops))
+        return f"TRACEHINT {source}->{target}"
+
+
+def _call(b, name, args):
+    import json as _json
+    text, err = CaseTools(b, CID).call(name, args)
+    assert not err
+    return _json.loads(text)
+
+
+def test_empty_log_search_gets_a_hint():
+    b = _HintBackend({"records": [], "total_matches": 0}, {"edges": []})
+    out = _call(b, "search_logs", {"service": "cartservice", "level": "ERROR"})
+    assert out["hint"] == "LOGHINT cartservice" and b.hint_calls == [("logs", "cartservice")]
+    b = _HintBackend({"templates": []}, {"edges": []})
+    assert _call(b, "search_logs", {"group_by_template": True})["hint"] == "LOGHINT None"
+
+
+def test_log_search_with_lines_or_a_count_gets_no_hint():
+    rec = {"evidence_id": f"{CID}/L/1", "service": "cartservice", "message": "x"}
+    for logs in ({"records": [rec], "total_matches": 1}, {"records": [], "total_matches": 7},
+                 {"templates": [{"template": "x", "n": 3, "evidence_id": f"{CID}/L/1"}]}):
+        b = _HintBackend(logs, {"edges": []})
+        assert "hint" not in _call(b, "search_logs", {"service": "cartservice"})
+        assert b.hint_calls == []
+
+
+def test_empty_trace_path_gets_a_hint_but_not_for_trace_id_or_data():
+    b = _HintBackend({"records": []}, {"paths": [], "edges": []})
+    out = _call(b, "get_trace_path", {"source": "a", "target": "a"})
+    assert out["hint"] == "TRACEHINT a->a" and b.hint_calls == [("trace", "a", "a", 6)]
+    b = _HintBackend({"records": []}, {"spans": []})
+    assert "hint" not in _call(b, "get_trace_path", {"trace_id": "t1"}) and b.hint_calls == []
+    edge = {"evidence_id": f"{CID}/E/1", "src": "a", "dst": "b"}
+    b = _HintBackend({"records": []}, {"edges": [edge]})
+    assert "hint" not in _call(b, "get_trace_path", {"source": "a"}) and b.hint_calls == []
+
+
+def test_a_backend_without_hint_methods_still_works():
+    class Plain(FakeBackend):
+        def search_logs(self, case_id, **kw):
+            return {"records": [], "total_matches": 0}
+    out = _call(Plain(), "search_logs", {"service": "cartservice"})
+    assert "hint" not in out
