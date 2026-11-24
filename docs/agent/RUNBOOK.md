@@ -167,6 +167,11 @@ Other limits from #49, the same for every model: a tool result over `[tools] max
 (24,000) is refused with "narrow the query"; at most `[agent] max_tool_calls_per_turn` (5) tool calls
 run per turn; a reply cut off by the output cap ends the run as `max_tokens`, even with tool calls in it.
 
+**HTTP errors from Ollama** (agent 0.8.1, judge 0.2.1): the run ends as `api_error` with
+`OllamaHTTPError: Ollama HTTP <status> on /api/chat after <s> s; response body: '...'` in `error`. The body is
+Ollama's own reason (`{"error": "..."}`), cut to `[ollama] error_body_max_chars` (2,000). Before 0.8.1 the body was
+dropped, so the 8 HTTP 500s in the a09b6f judge pass (#37) have no recorded reason.
+
 **Server log check:** the estimate can be slightly off, so keep Ollama's server log for every sweep
 and scan it afterwards. Ollama 0.40.11 logs a cut as "truncating input messages which exceed context
 length" (not "truncating input prompt", older versions). Any run with such a line is a setup failure.
