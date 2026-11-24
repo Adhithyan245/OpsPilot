@@ -1,0 +1,16 @@
+{
+  "sets": {
+    "clear_flag_only": [
+      {"case_id": "re2-ss-063", "model_key": "qwen3-8b"}
+    ],
+    "all_flagged": [
+      {"case_id": "re2-ss-063", "model_key": "qwen3-8b"},
+      {"case_id": "re2-ss-040", "model_key": "qwen3-14b"},
+      {"case_id": "re2-ss-059", "model_key": "qwen3-14b"},
+      {"case_id": "re2-ss-084", "model_key": "qwen3-14b"},
+      {"case_id": "re3-ss-021", "model_key": "qwen3-14b"},
+      {"case_id": "re2-tt-059", "model_key": "qwen3-8b"},
+      {"case_id": "re2-tt-060", "model_key": "qwen3-8b"}
+    ]
+  }
+}
