@@ -521,6 +521,10 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check7 | min_families | `2` | number | dev | Families that must support the root cause for a pass |
 | verifier.toml | check7 | one_supporting | `"abstain"` | behaviour | dev | Only one family supports: abstain, not fail |
 | verifier.toml | check7 | none_supporting | `"fail"` | behaviour | dev | Enough families exist but none supports: fail |
+| verifier.toml | check7 | specificity_rule | unset | behaviour | 76 | How onset and magnitude specificity combine for a pass ("either", "both", "onset", "magnitude"); [NEEDS], tuned at 2.9 |
+| verifier.toml | check7 | specificity_onset_fraction | unset | number | 76 | Onset rank must be at most ceil(fraction x valid services); [NEEDS], tuned at 2.9 |
+| verifier.toml | check7 | specificity_magnitude_fraction | unset | number | 76 | Metrics magnitude rank must be at most ceil(fraction x valid services); [NEEDS], tuned at 2.9 |
+| verifier.toml | check7 | not_specific | unset | behaviour | 76 | A would-be pass that is not specific: "abstain" or "fail"; [NEEDS], decided at 2.9 |
 <!-- provisional-values:end -->
 
 ---
