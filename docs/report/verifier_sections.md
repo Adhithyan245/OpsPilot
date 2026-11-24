@@ -1,7 +1,8 @@
 # Report text: verifier, router, audit and BARO filter (Rohit)
 
 Owner: Rohit. Task 5.3 (each owner writes their own section). Status: **draft for review; no results.**
-Last updated 2026-11-23 (setup-failure flags settled from D11; RE3 Train Ticket limitation added to check 3).
+Last updated 2026-11-24 (setup-failure flags settled from D11; RE3 Train Ticket limitation added to check 3; the G1e
+and pilot runs described; version markers settled from #57 and #60).
 
 This file holds Rohit's parts of the final report. It follows the numbering of Sonika's skeleton on
 [PR #46](https://github.com/Adhithyan245/OpsPilot/pull/46) (`docs/report/`), which is not on `dev` yet. Once #46
@@ -218,13 +219,14 @@ Other rules of the loop:
 - When the root cause is the symptom service, check 3 does not apply. So such a diagnosis scores at most 2 of 3
   and always ranks below a 3-pass accept (a known bias Sonika recorded; [CHECKS_2_3.md](../verifier/CHECKS_2_3.md),
   open point 7). D9(c) removes this bias: the score counts passes over the applicable checks only
-  ([#57](https://github.com/Adhithyan245/OpsPilot/pull/57), open at the time of writing).
+  ([#57](https://github.com/Adhithyan245/OpsPilot/pull/57), merged as `65197d9`).
 
 ## 3.6 Verdict record
 
 Each attempt in each of Rohit's arms gets one verdict record, not only the final attempt. This lets the harness
-compute first-pass metrics. The schema is `schemas/verdict_record.v1.json`, **version 1.1.0** on `dev` at the time of writing
-([VERDICT_RECORD.md](../verifier/VERDICT_RECORD.md)). [PENDING: verdict-record schema 1.2.0 from #57; Rohit]
+compute first-pass metrics. The schema is `schemas/verdict_record.v1.json`, **version 1.2.0** on `dev` since
+[#57](https://github.com/Adhithyan245/OpsPilot/pull/57) ([VERDICT_RECORD.md](../verifier/VERDICT_RECORD.md)). Records
+at 1.1.0 still validate, so stored records stay readable.
 
 A record holds:
 
@@ -238,11 +240,11 @@ A record holds:
 - the versions it was made with: verifier version, store schema version, diagnosis schema version, and the
   **SHA-256 of the verifier config**.
 
-**Score.** Today `score` is the number of passing checks (decision V3). The harness orders records by verdict,
-then score, then the agent's confidence, to draw the risk–coverage curve. D9(c) changes the score to count passes
-over the **applicable** checks only, before check 4 joins the arm. That change is
-[#57](https://github.com/Adhithyan245/OpsPilot/pull/57) (verdict record 1.2.0).
-[PENDING: #57 merged, applicable-checks score; Rohit]
+**Score.** Since verdict record 1.2.0 (verifier 0.2.0, [#57](https://github.com/Adhithyan245/OpsPilot/pull/57),
+D9(c)), `score` is the passes over the **applicable** checks: a number from 0 to 1, and 0 when no check applies. A
+check does not apply when it abstains and names no missing evidence. In 1.1.0 it was the number of passing checks
+(decision V3). The harness orders records by verdict, then score, then the agent's confidence, to draw the
+risk–coverage curve. The change landed before check 4 joins the arm, as D9(c) requires.
 
 **Config hash.** The hash is taken over the parsed config, so comment edits do not change it and any value change
 does. The validator refuses a record whose hash does not match the config it is checked against. Adding checks 4,
@@ -315,8 +317,10 @@ configs.
 
 ## 5.1a Stage 1 sweep: setup findings
 
-*All of this is about run setup, not about how good the diagnoses were. No labels were read, no diagnosis was
-judged for correctness, and the verifier was not run on any sweep. All runs used local Ollama 0.40.11 on Rohit's
+*All of this is about run setup, not about how good the diagnoses were. No labels were read and no diagnosis was
+judged for correctness. The verifier ran on the rerun `a09b6f` only, for Gate 1 inputs: the G1e sweep verdicts
+(checks 1–3 and the BARO filter, single-pass config `configs/verifier_pilot.toml`, hash `0e7d95f3…`, D12) and the
+G1a pilot (section 5.3a). Rohit read no labels for either. All runs used local Ollama 0.40.11 on Rohit's
 Mac (D8), at $0. Run folders and logs stay on that machine and are not committed.*
 
 The Stage 1 sweep runs the 60 cases of `splits/dev_sweep60.csv` with the three roster models, one repeat each:
@@ -460,7 +464,9 @@ sweep's attempt-1 diagnoses.
 - G1a counts only submitted attempt-1 diagnoses; non-submitted runs are reported apart.
 - The pilot model is the top sweep model or one of its family (D9(b)).
 
-At the time of writing the runner has not judged a real pilot case.
+The runner judged the real pilot once, on gpt-oss-20b's attempt-1 runs from sweep `a09b6f`: 17 pilot cases judged
+(submitted diagnoses) and 15 not submitted, with no case missing a stored run. The agreement rate is in Sonika's
+Gate 1 report and the G1a decision record, not repeated here.
 [RESULT: G1a agreement rate on the pilot, with the count of pilot cases not in the rate; Table 5.4; Rohit pilot (task 1.7), Sonika Gate 1 report]
 
 ---
@@ -495,8 +501,9 @@ One known limit: `f1` to `f5` share one signature. Hiding one of them leaves the
 
 The BARO filter needs the `baro` extra: `pip install -e ".[dev,baro]"` (RCAEval 1.12.0 and scikit-learn). CI
 installs `.[dev]` only, so tests that call RCAEval skip there. Every verifier, BARO and replay command takes exactly
-one case. Multi-case runs go only through the pilot runner and the tuning harness, which call
-`load_reserved_case_ids()` first.
+one case. Multi-case runs go only through the pilot runner, the G1e sweep-verdicts runner and the tuning harness, which call
+`load_reserved_case_ids()` first. Only the sweep-verdicts runner may include reserved cases, behind an explicit
+flag, for measurement only (D12).
 
 ### 12.3 Versions to record (verifier side)
 
@@ -504,11 +511,11 @@ At the time of writing (not frozen):
 
 | Item | Where | Value now |
 |---|---|---|
-| Verdict-record schema | `schemas/verdict_record.v1.json` | 1.1.0 on dev [PENDING: #57, 1.2.0; Rohit] |
-| Verifier version | `opspilot.verifier.VERIFIER_VERSION` | 0.1.0 on dev [PENDING: #57, 0.2.0; Rohit] |
+| Verdict-record schema | `schemas/verdict_record.v1.json` | 1.2.0 on dev (#57) |
+| Verifier version | `opspilot.verifier.VERIFIER_VERSION` | 0.2.0 on dev (#57) |
 | Verifier config hash | `versions.verifier_config_sha256` in every record | changes with any value change |
 | Signature library hash | `configs/verifier.toml [check5] library_sha256` | pinned; part of the config hash |
-| BARO ranker version | `opspilot.verifier.baro.RANKER_VERSION` | 0.5.0 on dev [PENDING: BARO-onset PR, 0.6.0; Rohit] |
+| BARO ranker version | `opspilot.verifier.baro.RANKER_VERSION` | 0.6.1 on dev (#60; adds the `baro_onset` variant, main ranking unchanged) |
 | BARO source | `pyproject.toml` extra `baro` | RCAEval 1.12.0 |
 
 [RESULT: the full list of versions and hashes used in the held-out run; Table 12.1; Rohit and Adhi, Stage 3 run record]

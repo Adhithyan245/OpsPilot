@@ -273,16 +273,17 @@ committed (D3). The verifier runs below make no model calls.
   `splits/pilot_cases.json` (pin `807e27c5…`), model `gpt-oss-20b`, sweep `a09b6f` (agent 0.7.1), single-pass config
   `configs/verifier_pilot.toml` (`0e7d95f3…`). `load_reserved_case_ids()` ran first (`reserved_checked = true`).
   17 cases judged (submitted attempt-1 diagnoses), 15 not submitted, 0 with no stored run. Output:
-  `data/verifier/pilot/807e27c50b75-0e7d95f3458f/` (`gpt-oss-20b/summary.json`, `verdicts/`, shared `rankers/`). The
-  agreement figure is in the summary and is not repeated here: G1a is applied by the Gate 1 decision record. Not yet
-  shown as handed to Sonika on GitHub (#37 item 7 still lists the pilot as to do).
+  `data/verifier/pilot/807e27c50b75-0e7d95f3458f/` (`gpt-oss-20b/summary.json`, `verdicts/`, shared `rankers/`). **This
+  is the G1a pilot:** Sonika recorded G1a from it. The agreement figure is in her Gate 1 report and not repeated
+  here. Bundle sent to Sonika on OneDrive with hashes.
 - **G1e sweep-verdicts run, 2026-11-22 (after #69 merged).** The command under "How to run it", with
   `--include-reserved-for-measurement` (D12), into a fresh folder
   `data/verifier/sweep_verdicts/sweep-20261120T015320Z-a09b6f-0e7d95f3458f/`. Config `verifier_pilot.toml`
   (`0e7d95f3…`, archived in `<out>/configs/`). **`n_cases_ranked` = 60 of 60** for every model. Judged / not
   submitted / no stored run: gpt-oss-20b 28 / 32 / 0, qwen3-14b 38 / 22 / 0, qwen3-8b 21 / 39 / 0 (87 judged in all,
   matching the sweep's 87 submitted). Reserved cases are included as D12 allows (7 cases; counts only). The first
-  run's output stays as `…-incomplete-50rankers`, unused.
+  run's output stays as `…-incomplete-50rankers`, unused. Bundle (verdicts, ranker output, archived config) sent to
+  Sonika on OneDrive with hashes.
 - **Reply-cap numbers for #65 (2026-11-22).** From a09b6f's per-request `eval_count`, non-reserved runs only: caps
   gpt-oss-20b 5,000, qwen3-14b 4,500, qwen3-8b 6,500 confirmed (no submitted run changes outcome; table on
   [#65](https://github.com/Adhithyan245/OpsPilot/pull/65#issuecomment-7082817617)). These include pilot cases
@@ -406,7 +407,9 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
   check 3 abstains and baro_onset errors, as agreed on #60). D5's verifier_pilot.toml max_retries row now reads pr
   dev (#30 merged). The handoff logs the pilot run, the G1e run (60 of 60 ranked), the judge pass and its setup
   check, and the #72 review. No code or config change."
-- **Sonika (Gate 1 inputs):** the G1e bundle, the judge folder and the pilot verdicts are ready (Next step 2).
+- **Sonika (Gate 1 inputs):** the pilot and G1e bundles are sent (OneDrive). Message for the last one: "The judge
+  bundle for a09b6f is on OneDrive: judge/ (261 records), the Ollama log and judge-run.log, with SHA-256 hashes
+  (judge/ 60b23540…82eb1, Ollama log 935b13f2…d87f, judge-run.log a7b9a164…c7db71). Setup check is on #37."
 - **Sonika:** can read real `baro_filter` verdict records and ranker output, and run her harness
   reader on the joinable fixtures. Every check's `CheckResult` code is on dev.
   Since #35, BARO's `ranked` list and her harness's `valid_services_by_case()` read the same view
@@ -611,11 +614,9 @@ to update its table in the same PR.
 ## Next step
 
 1. **This PR (`rohit/docs-batch`, docs only):** Sonika's review, then merge.
-2. **Hand Sonika the Gate 1 inputs**, if not already sent off GitHub: the G1e bundle (`<out>/verdicts` for
-   `--sweep-verdicts`, `<out>/rankers/ranker_output` for `--ranker-dir`, and `<out>/configs/0e7d95f3….toml`;
-   confirming `n_cases_ranked` = 60, as she asked on #69), the judge folder with its hashes, and the pilot verdicts
-   (`data/verifier/pilot/807e27c50b75-0e7d95f3458f/gpt-oss-20b/verdicts/`). The report command must set
-   `OPSPILOT_VERIFIER_DIR=<out>` (SWEEP_VERDICTS.md, "Feeding the Gate 1 report").
+2. **Send Sonika the judge bundle** (still to do): the a09b6f `judge/` folder, the Ollama log and `judge-run.log`,
+   with the SHA-256 hashes in the [Gate 1 inputs log](#gate-1-inputs-log-2026-11-21-to-2026-11-24-utc), on OneDrive
+   as for the others. The pilot and G1e bundles are already sent (OneDrive, with hashes).
 3. **Review Adhi's DECISIONS.md entry** for the 23 judge setup failures and #37 items 4 and 5, when he opens it.
 4. **#72:** approved; Adhi merges. If the team reruns any judge 500s, the PR's note on mixing judge 0.2.0 and 0.2.1
    applies.
@@ -628,27 +629,28 @@ to update its table in the same PR.
 7. **#39:** confirm Sonika's mode → check mapping for G1c, if still needed.
 
 Done since the last update: #58, #60, #64, #69 and #70 merged; D11 recorded (#55); D5's pilot `max_retries` row
-now `pr dev` (this PR); the pilot run, the G1e run and the judge pass are done.
+now `pr dev` (this PR); the pilot run (the G1a pilot, recorded by Sonika), the G1e run and the judge pass are done;
+the pilot and G1e bundles are sent.
 
 ## Report section draft (task 5.3, 2026-11-20)
 
 - **Status:** Rohit's report text is on dev in
   [docs/report/verifier_sections.md](../report/verifier_sections.md) (#59, `cca42be`). `rohit/docs-batch` settles
   the setup-failure flags marker from D11 and the D11 marker (#55 merged), and adds the RE3 Train Ticket limitation
-  to check 3. Docs only, no code or config.
+  to check 3, the G1e and pilot runs, and the #57/#60 versions. Docs only, no code or config.
 - **What's in it:** sections 3.4–3.9 (checks, router, verdict record, audit and replay, BARO filter and
   multi-source BARO, frozen config), 5.1a (Stage 1 setup findings: sweep `7812a7` set aside (#49), the five
   context-guard bugs, the compact format (#52), the rerun `a09b6f`), 5.3a (pilot runner), 7.4 (hidden-fault
   test), and 12.1/12.3/12.5 (setup, versions, replay). It follows Sonika's skeleton numbering on PR #46,
   which is not on dev yet; once #46 merges, each part moves into her section file and this file goes.
 - **How to check it:** `python scripts/list_report_placeholders.py` (on #46's branch) lists its markers:
-  7 `[RESULT]`, 11 `[PENDING]`, 0 malformed. No accuracy figure is claimed.
+  8 `[RESULT]` and 5 `[PENDING]` markers as of 2026-11-24 (counted with grep; the lister is on #46). No accuracy figure is claimed.
 - **Who's unblocked:** Sonika, once Rohit opens the PR. Message: "My report text (sections 3.4–3.9, 5.1a,
   5.3a, 7.4 and the verifier parts of 12) is on #<PR>, numbered to fit your skeleton on #46. Results are
   [RESULT] markers in your format, open items [PENDING]. Could you check that the mapping table at the top
   matches where you want each part?"
 - **Open:** this branch edits the end of this handoff, and PR #56 edits the same file elsewhere, so whichever
   merges second may need a small docs-only merge.
-- **Next step:** move each part into Sonika's section files once #46 merges. Still stale in the text: 5.1a's
-  opening note ("the verifier was not run on any sweep") and 5.3a ("has not judged a real pilot case") predate the
-  pilot and G1e runs; the #57 version markers can be settled now that #57 is merged.
+- **Next step:** move each part into Sonika's section files once #46 merges. 5.1a's opening note now describes the G1e
+  and pilot runs, 5.3a gives the pilot counts (17 judged, 15 not submitted; no agreement figure), and the version
+  markers are settled (verdict record 1.2.0 and verifier 0.2.0 from #57, `RANKER_VERSION` 0.6.1 from #60).
