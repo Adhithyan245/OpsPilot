@@ -254,6 +254,10 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
         rebuilt.append(rec)
         with_record.append(res)
 
+    # Create the replay folder (and replays/ above it) even when there is nothing to write: a complete
+    # log whose attempt 1 produced no diagnosis (loop_end reason no_diagnosis) has no verdict records,
+    # and its report still has to land beside the (empty) folder.
+    out_dir.mkdir(parents=True, exist_ok=True)
     for res, path in zip(with_record, write_records(rebuilt, out_dir), strict=True):
         res.replay_path = str(path)
     report = ReplayReport(
