@@ -35,7 +35,18 @@ from datetime import UTC
 from pathlib import Path
 
 from .check3 import Check3Config, load_check3_config
-from .onset import Scan, SignalData, Window, describe, load_case_times, load_signal, scan_signals, search_window
+from .onset import (
+    DEFAULT_PERSISTENCE_UNIT,
+    Scan,
+    SignalData,
+    Window,
+    describe,
+    load_case_times,
+    load_signal,
+    scan_signals,
+    search_window,
+    with_unit,
+)
 from .record import CONFIG_PATH
 
 VARIANT = "baro_onset"
@@ -72,9 +83,13 @@ def case_onset_from_scan(scan: Scan, signals: list[str], window: Window) -> dict
 
 
 def case_onset(symptom_service: str, data: dict[str, SignalData], window: Window, cfg: Check3Config) -> dict:
-    """Check 3's symptom-side scan (same call as check3.check3), then the rule."""
+    """Check 3's symptom-side scan (as check3.check3, but always with the detector's default persistence unit),
+    then the rule."""
     sigs = list(cfg.symptom_signals)
-    scan = scan_signals(symptom_service, {s: data.get(s, SignalData(None)) for s in sigs}, window, cfg.check2.onset)
+    scan = scan_signals(symptom_service, {s: data.get(s, SignalData(None)) for s in sigs}, window,
+                        # The D5-confirmed rule uses the [onset] settings; it has no persistence_unit of its own
+                        # and stays on the detector default until the team decides otherwise (task 2.9).
+                        with_unit(cfg.check2.onset, DEFAULT_PERSISTENCE_UNIT))
     return case_onset_from_scan(scan, sigs, window)
 
 
