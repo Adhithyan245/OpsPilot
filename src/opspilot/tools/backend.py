@@ -385,6 +385,14 @@ class EvidenceTools:
         if source and target and source == target:
             return (f"source and target are the same service ({source!r}). Give a different "
                     "target, or omit target to list the edges touching the source.")
+        kinds = self._q(f"SELECT edge_type, count(*) AS n FROM {self._t('call_graph', case_id)} "
+                        "WHERE case_id = ? GROUP BY 1", [case_id])
+        n_call = int(kinds.loc[kinds.edge_type.isin(["call", "entry_call"]), "n"].sum())
+        if n_call == 0:
+            # e.g. Sock Shop: RCAEval has no traces, so only shared-host edges (pod placement) exist.
+            n_host = int(kinds.loc[kinds.edge_type == "shared_host", "n"].sum())
+            return (f"This case has no trace data, so there are no call edges (only {n_host} shared-host "
+                    "edges from pod placement). A call path can't be traced here; use metrics and logs.")
         if source and n_edges(source) == 0:
             return f"{source!r} has no edges in this case's call graph. Check the service name."
         if target and n_edges(target) == 0:

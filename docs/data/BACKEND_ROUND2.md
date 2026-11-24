@@ -34,7 +34,7 @@ max_hops)` return a one-line hint for an **empty** result, for the interface to 
 
 - search_logs: log line counts by level for the service asked about, in the whole case, with a note when lines
   have no level ("search them with `query` instead"), or "no log lines at all for this service".
-- get_trace_path: "source and target are the same service", "has no edges in this case's call graph", or "no
+- get_trace_path: "source and target are the same service", "this case has no trace data" (e.g. Sock Shop), "has no edges in this case's call graph", or "no
   path within N hops", with each service's edge count.
 
 Conditions (Adhi and Rohit): names and counts only, from this case's store, about the service asked; **no

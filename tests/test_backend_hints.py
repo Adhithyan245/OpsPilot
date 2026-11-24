@@ -90,3 +90,17 @@ def test_results_with_data_are_unchanged_by_hint_calls(tools):
             tools.trace_path_hint(c, svc, services[-1], max_hops=3)
         after = [result_digest(getattr(tools, name)(c, **kw)) for name, kw in calls]
         assert before == after
+
+
+@needs_store
+def test_a_case_without_trace_data_says_so(tools):
+    # Sock Shop has no traces in RCAEval (only shared-host edges): the hint names that, not the service.
+    ss = [c for c in _cases() if "-ss-" in c]
+    assert ss, "expected a Sock Shop dev case in the sample"
+    c = ss[0]
+    svc = tools.get_alert(c)["case"]["services"][0]
+    for a, b in [(svc, "no-such-service"), ("no-such-service", None), (svc, None)]:
+        hint = tools.trace_path_hint(c, a, b)
+        assert "no trace data" in hint and "Check the service name" not in hint
+        _clean(hint)
+    assert "same service" in tools.trace_path_hint(c, svc, svc)    # a self-path is still named as such
