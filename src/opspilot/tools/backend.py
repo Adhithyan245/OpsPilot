@@ -351,6 +351,51 @@ class EvidenceTools:
             res = {"edges": recs}
         return self._log("get_trace_path", args, res, t0)
 
+    # ------------------------------------------------------------------ hints for empty results
+    # For the interface to attach as `hint` when a search_logs or get_trace_path call returns
+    # nothing (query_metrics already has ToolInterface._metric_hint). Both read this case's store
+    # only and hold names and counts only: no evidence IDs, no data values, no times, onsets or
+    # anomaly information, so a hint can't be cited as evidence (Rohit's condition on the
+    # backend-hints proposal; check 1's seen set is unchanged). They are not tool calls: they are
+    # not logged, and they change no result that has data.
+
+    def search_logs_hint(self, case_id: str, service: str | None = None) -> str:
+        """Log line counts by level, for the whole case, for the service asked about (or every
+        service when none was given)."""
+        sql, p = f"FROM {self._t('logs', case_id)} WHERE case_id = ?", [case_id]
+        if service:
+            sql += " AND service = ?"; p.append(service)
+        df = self._q(f"SELECT level, count(*) AS n {sql} GROUP BY 1 ORDER BY n DESC, level NULLS LAST", p)
+        who = repr(service) if service else "any service"
+        if df.empty:
+            return (f"No log lines at all for {who} in this case, so no level, query or window "
+                    "will match.")
+        counts = ", ".join(f"{'no level' if pd.isna(lv) else lv} {int(n)}" for lv, n in zip(df["level"], df["n"]))
+        note = (" Lines with no level never match a `level` filter; search them with `query` instead."
+                if df["level"].isna().any() else "")
+        return (f"No log lines matched. Log lines for {who} in the whole case, by level: {counts}."
+                f"{note} `query` is a case-insensitive regex.")
+
+    def trace_path_hint(self, case_id: str, source: str | None = None,
+                        target: str | None = None, max_hops: int | None = None) -> str:
+        """Why a get_trace_path call (without trace_id) found nothing, by edge counts only."""
+        def n_edges(svc: str) -> int:
+            return int(self._q(f"SELECT count(*) AS n FROM {self._t('call_graph', case_id)} "
+                               "WHERE case_id = ? AND (src = ? OR dst = ?)", [case_id, svc, svc])["n"][0])
+        if source and target and source == target:
+            return (f"source and target are the same service ({source!r}). Give a different "
+                    "target, or omit target to list the edges touching the source.")
+        if source and n_edges(source) == 0:
+            return f"{source!r} has no edges in this case's call graph. Check the service name."
+        if target and n_edges(target) == 0:
+            return f"{target!r} has no edges in this case's call graph. Check the service name."
+        if source and target:
+            hops = f" within {max_hops} hops" if max_hops else ""
+            return (f"No path between {source!r} and {target!r}{hops}. {source!r} has "
+                    f"{n_edges(source)} edges and {target!r} has {n_edges(target)}; call "
+                    "get_trace_path with only `source` to list a service's edges.")
+        return "No edges matched."
+
     # ------------------------------------------------------------------ tool 4
     def get_recent_changes(self, case_id: str, start=None, end=None,
                            service: str | None = None) -> dict:
