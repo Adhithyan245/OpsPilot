@@ -1,7 +1,7 @@
 # Report text: verifier, router, audit and BARO filter (Rohit)
 
 Owner: Rohit. Task 5.3 (each owner writes their own section). Status: **draft for review; no results.**
-Last updated 2026-11-20.
+Last updated 2026-11-23 (setup-failure flags settled from D11; RE3 Train Ticket limitation added to check 3).
 
 This file holds Rohit's parts of the final report. It follows the numbering of Sonika's skeleton on
 [PR #46](https://github.com/Adhithyan245/OpsPilot/pull/46) (`docs/report/`), which is not on `dev` yet. Once #46
@@ -114,6 +114,16 @@ clock-skew margin. The symptom's onset is found from its latency and error metri
 
 What it cannot see: the symptom signal names come from one Train Ticket case. Online Boutique and Sock Shop
 names were not inspected. Sock Shop has no istio metrics, so check 3 will abstain there.
+
+**RE3 Train Ticket has no symptom signals.** In RE3 Train Ticket the symptom service, `ts-ui-dashboard`, has no
+latency or error metrics (only 14 container metrics), no spans, and no log lines with a level or error field
+(Pavani's check of the 7 non-reserved RE3 Train Ticket dev cases). So the symptom's onset cannot be found, and check 3
+abstains with missing evidence on these cases (unless the root cause is the symptom service, where it does not
+apply). The `baro_onset` variant for task 3.3 splits at the same symptom onset, so it returns `error` on these cases.
+This is a documented limitation, with no proxy signal in its place (agreed on
+[#60](https://github.com/Adhithyan245/OpsPilot/pull/60) by Rohit, Pavani and Adhi). Neighbouring services cannot be
+confirmed as on the path without spans, and container metrics have the same generic-signal problem as checks 4
+and 7 (section 3.4, "What the checks could not separate on one case").
 
 ### Check 4: directed, every-hop-anomalous path
 
@@ -341,8 +351,7 @@ The sweep also sent no seed and no temperature, so every run used the server's d
 
 The team agreed on #49 not to use `7812a7` for any metric. The whole sweep is rerun, every case and every model,
 so no run is picked by its outcome. The sweep folder and logs are kept, with their hashes, as evidence. D11
-records this ([PR #55](https://github.com/Adhithyan245/OpsPilot/pull/55), open at the time of writing).
-[PENDING: D11 merged into docs/DECISIONS.md; Adhi and Sonika]
+records this ([PR #55](https://github.com/Adhithyan245/OpsPilot/pull/55), merged as `d9a941b`).
 
 ### The context-guard bugs, in order
 
@@ -420,8 +429,20 @@ Rohit's read-only setup check (posted on #49):
   empty `path` on claims that need no path, and the retry message did not tell the model to drop the field; and
   15 of qwen3-8b's 18 non-reserved max_tokens runs ran away on turn 2.
 
-Which of these runs count as setup failures is a team decision
-[PENDING: setup-failure flags for sweep a09b6f (re2-tt-046, re2-ss-063, six borderline guard stops); Sonika and Adhi, D11].
+The team decided the flags on #49 before anyone had seen accuracy (Sonika's proposal, agreed by Adhi, Pavani and
+Rohit), and D11 records them:
+
+1. qwen3-14b `re2-tt-046` is recorded as an api_error that would otherwise have been max_tokens. A 16,000-token
+   runaway reply does not submit with any window, so it is a non-submitted run either way. It is not rerun or
+   excluded.
+2. qwen3-8b `re2-ss-063` is flagged as setup-caused, because the guard stopped it at 16% of its window. It is not
+   rerun: the same code and seed reproduce the stop, and a fixed guard would mix agent versions in one sweep.
+3. The six borderline stops (qwen3-14b `re2-ss-040`, `re2-ss-059`, `re2-ss-084`, `re3-ss-021`; qwen3-8b
+   `re2-tt-059`, `re2-tt-060`) are recorded as unresolved, because their real token counts were not recorded.
+
+The main analysis counts every run as recorded (they are saved runs, so the sweep is valid under D9 (e)). The Gate 1
+report adds two sensitivity views: (a) without `re2-ss-063`, and (b) without all 7 flagged stops. If either view
+changes a Gate 1 outcome, the decision record says so.
 Still open for Adhi: the reply reserve does not cover a full 16,000-token reply on qwen3-14b.
 
 [RESULT: run status counts and coverage ceiling per model on sweep a09b6f, after the setup-failure decision; Table 5.1; Adhi runs (task 1.4), Sonika metrics (task 1.8)]

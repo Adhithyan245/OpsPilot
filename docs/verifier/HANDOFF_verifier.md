@@ -1,6 +1,10 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-22 (PR #70, `rohit/replay-no-diagnosis` from `origin/dev` `bd5acc2`: `scripts/replay.py` now exits 0 on a
+**Last updated:** 2026-11-23 (`rohit/docs-batch`, docs only: D11 recorded on dev (#55); the pilot run, the G1e
+sweep-verdicts run (#64, #69), the judge pass and its setup check, and the #72 review added to the log; #58's D10
+test linked; the check 2 M2 note added; D5's pilot `max_retries` row `pr` 30 → dev; "Next step" rewritten; report
+text: setup-failure flags settled from D11 and the RE3 Train Ticket limitation added).
+Before that: 2026-11-22 (PR #70, `rohit/replay-no-diagnosis` from `origin/dev` `bd5acc2`: `scripts/replay.py` now exits 0 on a
 complete audit log whose attempt 1 produced no diagnosis (it used to exit 2 with `FileNotFoundError` on the report);
 found in the real-Ollama test of PR #58. Approved by Adhi at `b3226e4`; `origin/dev` `24b8bdc` merged in after #58,
 #55 and #68, handoff-only conflict; re-approval requested).
@@ -48,7 +52,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | Task | What | State |
 |---|---|---|
 | 0.4 | Verdict-record schema v1.1.0 | **On dev** (#2, #3; config-hash rule #5, #8). [VERDICT_RECORD.md](VERDICT_RECORD.md) |
-| 0.4 / D9 (c) | Verdict record v1.2.0: `score` = passes over the applicable checks; router rule 4a "no check applies" | **Open, [#57](https://github.com/Adhithyan245/OpsPilot/pull/57)** (`rohit/score-applicable-checks`). Verdicts, router actions and feedback unchanged (exhaustive test); config hash unchanged (`bc5ad633…`). Sonika's harness side merged (#61); xfail removed, joinable fixtures 1.2.0; waiting for re-approval |
+| 0.4 / D9 (c) | Verdict record v1.2.0: `score` = passes over the applicable checks; router rule 4a "no check applies" | **On dev** ([#57](https://github.com/Adhithyan245/OpsPilot/pull/57), `65197d9`, with Sonika's #61). Verifier 0.2.0. Verdicts, router actions and feedback unchanged (exhaustive test); config hash unchanged (`bc5ad633…`) |
 | 1.6 | Check 1: evidence exists | **On dev** (#13). Provisional `[check1]` |
 | 1.6 | Checks 2 and 3, shared onset detector `onset.py` | **On dev** (#15). Provisional `[onset]`, `[check2]`, `[check3]`. [CHECKS_2_3.md](CHECKS_2_3.md) |
 | 1.6 | BARO-agreement filter (single case) | **On dev** (#11). Provisional `[baro]`. [baro_filter_plan.md](baro_filter_plan.md) |
@@ -56,16 +60,16 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 2.1 (prototype) | Check 4: directed propagation path | **On dev** (#16; #29 moved it to the shared `onset.py` and deleted the stand-in `check4_onset_standin.py`) |
 | 2.2 (prototype) | Check 5 and the DRAFT fault signature library | **On dev** (#17). [CHECK5.md](CHECK5.md) |
 | 2.2 (prototype) | Check 7: second source | **On dev** (#18) |
-| 1.6 / 2.2 | Checks 2 and 7 list quiet signals/families as `(negative finding)` items in `missing_evidence` (for #39's coding) | **Open, PR #41** (`rohit/negative-findings`). Adhi approved; Sonika's changes (B1, NB1, NB2) pushed 2026-11-15, re-review requested. Verdicts, router actions and retry feedback unchanged on `re2-tt-004` vs dev |
+| 1.6 / 2.2 | Checks 2 and 7 list quiet signals/families as `(negative finding)` items in `missing_evidence` (for #39's coding) | **On dev** (#41, `9c1c515`). The feedback label (NB3) followed in #58 (`24b8bdc`) |
 | 2.3 | Verdict router and retry loop | **On dev** (#10). Provisional `[router]`. [ROUTER.md](ROUTER.md) |
-| 2.4 | Audit log, config archive, replay | **On dev** (#12). [AUDIT_REPLAY.md](AUDIT_REPLAY.md). `baro_filter` records are not replayed yet |
+| 2.4 | Audit log, config archive, replay | **On dev** (#12; #70, `627b5ab`: a complete log with no diagnosis replays with exit 0). [AUDIT_REPLAY.md](AUDIT_REPLAY.md). `baro_filter` records are not replayed yet |
 | — | D5 provisional-values table and its checker | **On dev** (#19). `python scripts/check_provisional_values.py` |
 | — | Follow-ups (fixture `store_schema_version`, replay docstring, eval.toml text) | **On dev** (#27) |
-| 1.7 | BARO-agreement pilot runner | **On dev** (#30, merged 2026-11-15). Tested on fixtures, the real pilot list and pin, and the real `re2-tt-004` checks and BARO. Has not judged a real pilot case (needs the sweep). [PILOT.md](PILOT.md) |
-| 1.6 / G1e | Sweep-verdicts runner: both arms + BARO on all 60 sweep cases, 3 models, attempt 1 only, no model calls | **On dev** (#64), choices A and B settled by D12; C (one-tree layout) agreed by Sonika on #49. First real run (2026-11-22, `bb3272a`): verdict records pass the report's checks, but only 50 of 60 cases got ranker output (the 10 with no submitted diagnosis from any model, none reserved). **Fix in an open PR** (`rohit/sweep-verdicts-rank-all`): BARO ranks every listed case, and a run that leaves one unranked writes nothing. The incomplete output is kept, renamed `…-incomplete-50rankers`; rerun after the merge. Shares `pilot.Judge` / `pilot.write_audit` with the pilot. [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md) |
+| 1.7 | BARO-agreement pilot runner | **On dev** (#30, merged 2026-11-15). **Run once** on the 32 pilot cases, gpt-oss-20b, sweep `a09b6f` (2026-11-21 UTC; see [Gate 1 inputs log](#gate-1-inputs-log-2026-11-21-to-2026-11-24-utc)). [PILOT.md](PILOT.md) |
+| 1.6 / G1e | Sweep-verdicts runner: both arms + BARO on all 60 sweep cases, 3 models, attempt 1 only, no model calls | **On dev** (#64 `bb3272a`; fix #69 `3fd98ba`: BARO ranks every listed case, and a run that leaves one unranked writes nothing). Choices A and B settled by D12; C (one-tree layout) agreed by Sonika. **Run done** on `a09b6f` after #69: 60 of 60 cases ranked (see [Gate 1 inputs log](#gate-1-inputs-log-2026-11-21-to-2026-11-24-utc)); the first, 50-case output is kept as `…-incomplete-50rankers` and not used. Shares `pilot.Judge` / `pilot.write_audit` with the pilot. [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md) |
 | 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **On dev** (#26, merged 2026-11-15, `aa3cd5c`). [TUNING.md](TUNING.md) |
 | 4.2 (prototype) | Hidden-fault test | **On dev** (#25). [HIDDEN_FAULT.md](HIDDEN_FAULT.md). The real test is Stage 4, after M2 |
-| 3.3 (prep) | BARO-onset ablation: the `baro_onset` ranker variant | **Open PR #60** (`rohit/baro-onset`, builds on D9 (d), #48 merged). BARO splits at the **earliest clean onset** of check 3's symptom signals (shared `onset.py`; cut-off signals skipped) instead of `alert_ts`; `RANKER_VERSION` 0.6.1; main arm unchanged apart from the version string. Rule in D5 (revised 2026-11-22 before 3.3 ran; Sonika's confirmation pending). On `re2-tt-004` the variant ranks: split at `istio-latency-95`'s onset 04:49:42 (`istio-latency-99` cut off, skipped). The 3.3 run itself waits for 3.1; its verdict side (router `variant`) is not built |
+| 3.3 (prep) | BARO-onset ablation: the `baro_onset` ranker variant | **On dev** (#60, `bd5acc2`, 2026-11-22; builds on D9 (d)). BARO splits at the **earliest clean onset** of check 3's symptom signals (shared `onset.py`; cut-off signals skipped) instead of `alert_ts`; `RANKER_VERSION` 0.6.1; main arm unchanged apart from the version string. Rule in D5 (revised 2026-11-22 before 3.3 ran; confirmed by Sonika on #60). RE3 Train Ticket: no symptom signals, so the variant returns `error` (documented limitation). On `re2-tt-004` the variant ranks: split at `istio-latency-95`'s onset 04:49:42 (`istio-latency-99` cut off, skipped). The 3.3 run itself waits for 3.1; its verdict side (router `variant`) is not built |
 | 3.4 | Path-check sanity (random wrong services) | Not started. The vacuous-path finding below feeds it |
 | — | Multi-source BARO arm | Inputs written up ([mmbaro_inputs.md](mmbaro_inputs.md)); wrapper not built |
 
@@ -86,7 +90,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 
 ## Pull requests
 
-| PR | Branch | Task | State (2026-11-15) |
+| PR | Branch | Task | State (2026-11-23) |
 |---|---|---|---|
 | [#1](https://github.com/Adhithyan245/OpsPilot/pull/1) | `rohit/setup` | interface map, fixtures | Merged 2026-11-09 (no GitHub review; Adhi approved outside GitHub) |
 | [#2](https://github.com/Adhithyan245/OpsPilot/pull/2) | `rohit/verdict-schema` | 0.4 | Merged 2026-11-09 |
@@ -115,15 +119,21 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#41](https://github.com/Adhithyan245/OpsPilot/pull/41) | `rohit/negative-findings` | 1.6 / 2.2 | Merged (`9c1c515`). NB3 follow-up: [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) **merged 2026-11-22 (`24b8bdc`)**, approved by Adhi and Sonika at `a2db140`; real-Ollama retry test (D10) passed on `a2db140`: [Real-Ollama test as run operator (D10)](https://github.com/Adhithyan245/OpsPilot/pull/58#issuecomment-7083445171) |
 | [#57](https://github.com/Adhithyan245/OpsPilot/pull/57) | `rohit/score-applicable-checks` | 0.4 / D9 (c) | Merged (`65197d9`), after Sonika's #61 |
 | [#60](https://github.com/Adhithyan245/OpsPilot/pull/60) | `rohit/baro-onset` | 3.3 prep | Merged (`bd5acc2`), 2026-11-22 |
+| [#64](https://github.com/Adhithyan245/OpsPilot/pull/64) | `rohit/g1e-sweep-verdicts` | 1.6 / G1e | Merged 2026-11-22 (`bb3272a`); approved by Pavani and Adhi |
+| [#69](https://github.com/Adhithyan245/OpsPilot/pull/69) | `rohit/sweep-verdicts-rank-all` | 1.6 / G1e | Merged 2026-11-22 (`3fd98ba`); approved by Pavani, Sonika and Adhi at `f46df01` |
 | [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | Merged 2026-11-22 (`24b8bdc`); real-Ollama test (D10) passed: [Real-Ollama test as run operator (D10)](https://github.com/Adhithyan245/OpsPilot/pull/58#issuecomment-7083445171) |
-| [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; approved by Adhi at `b3226e4`; caught up with dev (handoff-only conflict), re-approval requested |
+| [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | Merged 2026-11-24 UTC (`627b5ab`); Adhi re-approved at `e4de00f` (code identical to `b3226e4`) |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
-with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
-that the verifier waits on: **#22** (Gate 1 sign-off, still a
-draft; approved by the other three), **#24** (Gate 1 report tool; changes requested by Adhi and
-Rohit) and **#39** (failure-mode codebook, task 1.8; asks Rohit to confirm the mode → check
-mapping).
+with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. **#22** (Gate 1 sign-off),
+**#24** (Gate 1 report tool) and **#39** (failure-mode codebook) all merged 2026-11-16. Adhi's **#55** (D11)
+merged 2026-11-22 (`d9a941b`) and **#65** (per-model reply cap, agent 0.8.0, judge 0.2.0) merged 2026-11-22
+(`45e1baf`).
+
+Others' open PRs I reviewed: Adhi's **[#72](https://github.com/Adhithyan245/OpsPilot/pull/72)** (Ollama's HTTP
+error body kept in `error`; agent 0.8.1, judge 0.2.1). **Approved by Rohit at `ad66ff6`, 2026-11-24 UTC**, with the
+real-Ollama check (details in the [Gate 1 inputs log](#gate-1-inputs-log-2026-11-21-to-2026-11-24-utc)). Sonika's
+**#46** (report skeleton) is still open.
 
 ## Gate 0 result (task 0.6, `re2-tt-004`)
 
@@ -212,8 +222,8 @@ from `data/runs/` (the paths in the listing count toward the digest, so run it f
   14 invalid_submission, 109 api_error, 3 max_tokens; 18.2 h. The diagnosis is on
   [#49](https://github.com/Adhithyan245/OpsPilot/issues/49): most api_errors were setup failures, not
   model behaviour. **Set aside:** it isn't used for metrics (agreed on #49). The fixes went into #47 and
-  the sweep was rerun as `a09b6f` below. The set-aside isn't in docs/DECISIONS.md yet: on #49, Adhi asked
-  Sonika to record it. Hashes (the values recorded for D11):
+  the sweep was rerun as `a09b6f` below. The set-aside is recorded as **D11** in docs/DECISIONS.md
+  (#55, merged 2026-11-22, `d9a941b`), with the a09b6f outcome and the flags below. Hashes (the values recorded for D11):
   - folder (183 files): `104df42caf0817c31f47086a1cb6006ae162197fdf69b6d18d833cf17e2f6de0`
   - `ollama-sweep-20261116.log`: `b9b4fff31ed414c834fb018c79fa40ac92dc1105bf75f196174e3c9d9a6ca41d`
   - `sweep-run.log`: `b1cfc76f72de6a8171ce085cabe8b9b253291c9f061cc73e7c54229a096b9161`
@@ -245,11 +255,61 @@ from `data/runs/` (the paths in the listing count toward the digest, so run it f
   - invalid_submission, max_tokens and no_submission look like model behaviour. Two things to watch:
     13 runs put `path: []` on non-path claims, and the retry message doesn't tell the model to drop the
     field; and 15 of qwen3-8b's 18 non-reserved max_tokens runs ran away on turn 2.
-  - Setup-affected, for the team decision: `re2-tt-046` (14b) and 1–7 possible early guard stops.
+  - Setup-affected, **decided in D11** (Sonika's proposal on #49, agreed by Adhi, Pavani and Rohit, before anyone
+    saw accuracy): `re2-tt-046` (14b) recorded as "api_error that would otherwise have been max_tokens";
+    `re2-ss-063` (8b) flagged setup-caused, not rerun; the 6 borderline stops recorded as unresolved. The main
+    analysis counts every run; the Gate 1 report adds sensitivity views (a) without `re2-ss-063` and (b) without all 7.
   - Hashes (2026-11-20, same command):
     - folder (183 files): `8b24f1817ff032dea987e4e861ee2371adcb09af9bec11686db191d71555880c`
     - `ollama-rerun-20261119.log`: `191e171bb7d87d599c1549f179eedea83c808e2204c1ab031a7162a35b4e8443`
     - `sweep-rerun.log`: `11972ee27c8767d0263f9c7989028f9b1d66556a3cc2a03eb43994acdd651cc7`
+
+## Gate 1 inputs log (2026-11-21 to 2026-11-24 UTC)
+
+Short entries, newest last. All on Rohit's Mac, local Ollama 0.40.11, $0, no labels read. Outputs are local and not
+committed (D3). The verifier runs below make no model calls.
+
+- **Pilot run (task 1.7), 2026-11-21 UTC.** `python -m opspilot.verifier.pilot` on the 32 cases of
+  `splits/pilot_cases.json` (pin `807e27c5…`), model `gpt-oss-20b`, sweep `a09b6f` (agent 0.7.1), single-pass config
+  `configs/verifier_pilot.toml` (`0e7d95f3…`). `load_reserved_case_ids()` ran first (`reserved_checked = true`).
+  17 cases judged (submitted attempt-1 diagnoses), 15 not submitted, 0 with no stored run. Output:
+  `data/verifier/pilot/807e27c50b75-0e7d95f3458f/` (`gpt-oss-20b/summary.json`, `verdicts/`, shared `rankers/`). The
+  agreement figure is in the summary and is not repeated here: G1a is applied by the Gate 1 decision record. Not yet
+  shown as handed to Sonika on GitHub (#37 item 7 still lists the pilot as to do).
+- **G1e sweep-verdicts run, 2026-11-22 (after #69 merged).** The command under "How to run it", with
+  `--include-reserved-for-measurement` (D12), into a fresh folder
+  `data/verifier/sweep_verdicts/sweep-20261120T015320Z-a09b6f-0e7d95f3458f/`. Config `verifier_pilot.toml`
+  (`0e7d95f3…`, archived in `<out>/configs/`). **`n_cases_ranked` = 60 of 60** for every model. Judged / not
+  submitted / no stored run: gpt-oss-20b 28 / 32 / 0, qwen3-14b 38 / 22 / 0, qwen3-8b 21 / 39 / 0 (87 judged in all,
+  matching the sweep's 87 submitted). Reserved cases are included as D12 allows (7 cases; counts only). The first
+  run's output stays as `…-incomplete-50rankers`, unused.
+- **Reply-cap numbers for #65 (2026-11-22).** From a09b6f's per-request `eval_count`, non-reserved runs only: caps
+  gpt-oss-20b 5,000, qwen3-14b 4,500, qwen3-8b 6,500 confirmed (no submitted run changes outcome; table on
+  [#65](https://github.com/Adhithyan245/OpsPilot/pull/65#issuecomment-7082817617)). These include pilot cases
+  (no labels), flagged for Sonika's D6 view. #65 merged as `45e1baf` (agent 0.8.0, judge 0.2.0).
+- **Judge pass (task 1.5), 2026-11-23 UTC, dev `45e1baf`.** Smoke test first on the #65 test sweep: 9 calls
+  (3 diagnoses × 3 judges), all submitted, judge 0.2.0, `num_predict` 5000/4500/6500, seed and temperature recorded,
+  no truncation (67 requests, all HTTP 200). Then the full pass on a09b6f: 87 diagnoses × 3 judges = 261 calls, on one
+  commit throughout ([#37](https://github.com/Adhithyan245/OpsPilot/issues/37#issuecomment-7090127624)).
+- **Post-judge setup check, 2026-11-23** (read-only, no verdicts read, reserved cases counted only;
+  [#37](https://github.com/Adhithyan245/OpsPilot/issues/37#issuecomment-7104212870)):
+  - Status per judge (submitted / api_error / other): gpt-oss 77 / 8 / 2 invalid; qwen3-14b 70 / 15 / 1
+    no_submission + 1 max_tokens; qwen3-8b 83 / 0 / 3 no_submission + 1 max_tokens.
+  - Setup fields identical on all 261 records; digests match `agent.toml`. No truncation (0 "truncating input
+    messages"; all 1,777 slot releases `truncated = 0`).
+  - **23 setup failures:** gpt-oss's 8 api_errors are Ollama HTTP 500s after generation finished (cause unknown, the
+    body was not kept: hence #72); qwen3-14b's 15 are early guard stops, none a misfire (2 stopped only on the 1.2
+    margin).
+  - Latency (mean/median/max s): gpt-oss 86.4/81.2/333.6, qwen3-14b 64.6/53.2/312.8, qwen3-8b 37.2/26.7/268.7.
+  - SHA-256: `judge/` `60b23540…82eb1`, Ollama log `935b13f2…d87f`, `judge-run.log` `a7b9a164…c7db71`.
+  - **Team call (#37):** Adhi proposed following metrics.md §3 rule 6 (a judge that did not submit abstains; no
+    rerun), recording all 23 as setup-caused, plus a G1e sensitivity view without the 8 gpt-oss 500s. Pavani and
+    Rohit agreed. Items 4 (all three models as judges, gpt-oss-20b as the G1e judge) and 5 (G1f "not triggered"
+    under D8) agreed by Pavani, Sonika and Rohit. Adhi writes these into docs/DECISIONS.md; Rohit reviews.
+- **#72 review (Adhi's, 2026-11-24 UTC), approved at `ad66ff6`.** Empty store: 1337 passed, 57 skipped. Real Ollama on
+  `re2-tt-004` (not reserved, not pilot), qwen3-14b, base `42cc73c` vs the PR at the same seed: agent and judge
+  records identical apart from version (and cache counts for the judge). A forced 500 (runner killed mid-reply) records
+  Ollama's body in `error`, with no home path, username or key-like string. Two non-blocking notes on the PR.
 
 ## How to run it
 
@@ -310,7 +370,9 @@ Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
-Last full run (2026-11-22, `rohit/baro-onset` after merging `origin/dev` `3fd98ba` (#69); docs-only D5/handoff edits): empty store → 1275 passed, 57 skipped, 0 failed; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale.
+Last full run (2026-11-23, `rohit/docs-batch` from `origin/dev` `627b5ab`, docs only): empty store → 1338 passed, 57 skipped, 0 failed; `check_provisional_values.py` OK (71 rows); `fixture_hashes --check` 0 stale (`bc5ad633…`).
+
+Earlier (2026-11-22, `rohit/baro-onset` after merging `origin/dev` `3fd98ba` (#69); docs-only D5/handoff edits): empty store → 1275 passed, 57 skipped, 0 failed; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale.
 
 Earlier (2026-11-22, `rohit/baro-onset` after merging `origin/dev` `bb3272a`, revised case-onset rule): empty store → 1272 passed, 57 skipped, 0 failed; `fixture_hashes --check` 0 stale (`bc5ad633…`); `check_provisional_values.py` OK. With the local store, `tests/test_baro_onset.py` and `tests/test_onset_counts.py`: 36 passed (real `re2-tt-004` included).
 
@@ -339,10 +401,12 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 ## Who's unblocked
 
-- **Sonika and Pavani (review):** message: "PR `rohit/sweep-verdicts-rank-all` fixes the sweep-verdicts runner
-  (#64): it now runs BARO on every case in the sweep list, not only on cases some model submitted for. The first real
-  run wrote ranker output for 50 of 60 cases, so --ranker-dir would be refused. After it merges I keep that output
-  as …-incomplete-50rankers, rerun into a fresh folder, and hand you the report inputs."
+- **Sonika (review of `rohit/docs-batch`):** message: "Docs-only batch PR: the report's setup-failure flags marker
+  is settled from D11 (as agreed on #49), and the RE3 TT limitation is added to check 3 (no symptom signals, so
+  check 3 abstains and baro_onset errors, as agreed on #60). D5's verifier_pilot.toml max_retries row now reads pr
+  dev (#30 merged). The handoff logs the pilot run, the G1e run (60 of 60 ranked), the judge pass and its setup
+  check, and the #72 review. No code or config change."
+- **Sonika (Gate 1 inputs):** the G1e bundle, the judge folder and the pilot verdicts are ready (Next step 2).
 - **Sonika:** can read real `baro_filter` verdict records and ranker output, and run her harness
   reader on the joinable fixtures. Every check's `CheckResult` code is on dev.
   Since #35, BARO's `ranked` list and her harness's `valid_services_by_case()` read the same view
@@ -433,11 +497,10 @@ Messages to send now:
   Candidate fixes: count persistence in samples or seconds; also require the point to be outside the baseline
   band; a direction or polarity field on anomaly claims (Adhi's schema). All values are `[NEEDS]`, to be tuned on
   dev without the reserved and pilot cases. Pavani: confirm the ingest resampling.
-- **Replay of a no-diagnosis log (2026-11-22, PR #70 `rohit/replay-no-diagnosis`, open).** With the default `out_dir`,
+- **Replay of a no-diagnosis log (2026-11-22, PR #70, merged 2026-11-24 UTC as `627b5ab`).** With the default `out_dir`,
   `scripts/replay.py` exited 2 (`FileNotFoundError` on `replays/<id>.report.json`) on a complete log with no verdict
   record, because `write_records([])` creates nothing. Fixed by creating `out_dir` before writing; tests in
-  `tests/test_audit_replay.py` (no-diagnosis section). Not merged yet: until it is, such logs need `--out` under an
-  existing folder. Found in the PR #58 real-Ollama test: fresh gpt-oss attempt 1 on `re2-ss-090` ended
+  `tests/test_audit_replay.py` (no-diagnosis section). Found in the PR #58 real-Ollama test: fresh gpt-oss attempt 1 on `re2-ss-090` ended
   `invalid_submission` (claims missing `signal`), so the rerun used the a09b6f sweep run as attempt 1.
 - **`baro_onset` case-onset rule (task 3.3 prep, PR #60).** D9 (d) names `onset.py` but not how per-signal
   onsets become one case onset. **Rule since 2026-11-22:** the earliest clean onset among `[check3]
@@ -461,9 +524,9 @@ Messages to send now:
   mentions `variant = "baro_onset"` for check 2. D9 (d) settles the onset source; whether 3.3 also
   needs a verdict-record side (check 2 or `baro_filter` built from the variant) is open. The PR
   builds the ranker side only, and `baro_filter_record` refuses a variant ranking.
-- **G1e sweep verdicts: ranker coverage.** #64's runner ranked only cases with a submitted diagnosis (as the pilot
-  does), so the first real run has ranker output for 50 of 60 cases. Fixed on `rohit/sweep-verdicts-rank-all`
-  (open). Choices A and B of #64 are settled by D12 (reserved groups count in G1e; the single-pass config
+- **G1e sweep verdicts: ranker coverage (fixed).** #64's runner ranked only cases with a submitted diagnosis (as the
+  pilot does), so the first real run had ranker output for 50 of 60 cases. Fixed in #69 (`3fd98ba`); the rerun
+  ranked 60 of 60. Choices A and B of #64 are settled by D12 (reserved groups count in G1e; the single-pass config
   `verifier_pilot.toml`, hash `0e7d95f3…`), and Sonika agreed C (the one-tree layout) on #49 (her #60 comment, 2026-11-22). The `--include-reserved-for-measurement` flag is a deliberate exception
   to the verifier's V4 guard, for measurement only, under D12.
 
@@ -473,9 +536,10 @@ Messages to send now:
   fixtures are bumped to 1.2.0 (verifier 0.2.0). #57 waits for re-approval; it must be on dev before
   check 4 joins `[checks].opspilot`.
 - **Ollama context guard (Adhi's).** The double count is fixed (agent 0.4.3), and the guard is now a
-  pre-send check (#47, #53, agent 0.7.1). Still open from `a09b6f`: the reply reserve doesn't cover
-  `max_tokens` on qwen3-14b (one context-shifted reply), and 1–7 guard stops may have fired early. Both
-  are for the team's setup-failure decision. See
+  pre-send check (#47, #53, agent 0.7.1). From `a09b6f`: the reply reserve is now the per-model output cap
+  (#65, agent 0.8.0), so a reply can no longer overflow the window; the a09b6f flags are decided in D11.
+- **Judge-pass setup failures (23).** Agreed on #37 to follow metrics.md §3 rule 6 (judge abstains, no rerun), with
+  a G1e sensitivity view without the 8 gpt-oss 500s. Not in docs/DECISIONS.md yet (Adhi to write it up). See
   [Stage 1 sweep log](#stage-1-sweep-log-2026-11-16-to-2026-11-20).
 
 - **Vacuous-path finding (task 3.4).** On `re2-tt-004`, checks 4 and 7 both **pass the hand-made
@@ -546,38 +610,32 @@ to update its table in the same PR.
 
 ## Next step
 
-0. **PR #70 (`rohit/replay-no-diagnosis`):** get Sonika's review and merge. **#58:** merged 2026-11-22 (`24b8bdc`).
-0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** rule confirmed by Sonika (2026-11-22); Pavani approved
-   4524f87. Needs one re-approval (Pavani or Sonika) after the docs push, then a reviewer merges. The 3.3 run itself comes after 3.1 (multi-case, so it
-   must call `load_reserved_case_ids()` first).
-- **First, G1e sweep verdicts:** get `rohit/sweep-verdicts-rank-all` approved and merged. Then rename
-   `data/verifier/sweep_verdicts/sweep-20261120T015320Z-a09b6f-0e7d95f3458f` to `…-incomplete-50rankers` (keep it),
-   run the command under "How to run it" into a fresh folder, run the Gate 1 report, and hand Sonika
-   `<out>/verdicts` (`--sweep-verdicts`) and `<out>/rankers/ranker_output` (`--ranker-dir`).
-   The report command must set `OPSPILOT_VERIFIER_DIR=<out>` so it finds the archived config in
-   `<out>/configs/` (#63 review; command in SWEEP_VERDICTS.md, "Feeding the Gate 1 report").
-0. **D9 (c), [#57](https://github.com/Adhithyan245/OpsPilot/pull/57):** merged (`65197d9`), with Sonika's harness change #61. It had to be on dev
-   **before check 4 joins `[checks].opspilot`** (D9 (c)); it is.
-1. **#41 NB3 (feedback label):** done. [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) merged 2026-11-22
-   (`24b8bdc`) after the real-Ollama retry test (D10): gpt-oss on `re2-ss-090`, attempt 1 from the a09b6f sweep,
-   attempt 2 received the "checked, no supporting evidence found:" line, replay exit 0 ([Real-Ollama test as run operator (D10)](https://github.com/Adhithyan245/OpsPilot/pull/58#issuecomment-7083445171); the code diff was unchanged since `a2db140`).
-2. **D5 table:** #30 is merged, so switch D5's pilot row `pr` from `30` to `dev` in a reviewed
-   docs PR (docs/ changes need team agreement).
-3. **Pilot run (task 1.7):** once the sweep exists (D3: on Pavani's machine) and the team picks
-   the pilot model (`[TBD: team]`), run `python -m opspilot.verifier.pilot` on the 32 cases of
-   `splits/pilot_cases.json`. Hand Sonika `<out>/<model_key>/verdicts/` for the Gate 1 report.
-   At Gate 1, whoever commits the G1a decision record sets `[pilot] g1a_result` and
-   `g1a_result_sha256` in `configs/eval.toml` (Sonika's file) in a reviewed PR; until then the
-   tuning harness (#26, merged) refuses every pilot case.
-4. **#39:** confirm Sonika's mode → check mapping for G1c.
-5. At the Gate 1 meeting, take the vacuous-path finding, Q7 and the check-definition questions.
-   After Gate 1, add checks 4, 5, 7 to `[checks].opspilot` in the G1c order.
+1. **This PR (`rohit/docs-batch`, docs only):** Sonika's review, then merge.
+2. **Hand Sonika the Gate 1 inputs**, if not already sent off GitHub: the G1e bundle (`<out>/verdicts` for
+   `--sweep-verdicts`, `<out>/rankers/ranker_output` for `--ranker-dir`, and `<out>/configs/0e7d95f3….toml`;
+   confirming `n_cases_ranked` = 60, as she asked on #69), the judge folder with its hashes, and the pilot verdicts
+   (`data/verifier/pilot/807e27c50b75-0e7d95f3458f/gpt-oss-20b/verdicts/`). The report command must set
+   `OPSPILOT_VERIFIER_DIR=<out>` (SWEEP_VERDICTS.md, "Feeding the Gate 1 report").
+3. **Review Adhi's DECISIONS.md entry** for the 23 judge setup failures and #37 items 4 and 5, when he opens it.
+4. **#72:** approved; Adhi merges. If the team reruns any judge 500s, the PR's note on mixing judge 0.2.0 and 0.2.1
+   applies.
+5. **Gate 1 meeting:** take the vacuous-path finding, Q7, the check-definition questions and the check 2 M2 note
+   (Open issues). After Gate 1, add checks 4, 5, 7 to `[checks].opspilot` in the G1c order; whoever commits the G1a
+   decision record sets `[pilot] g1a_result` and `g1a_result_sha256` in `configs/eval.toml` (Sonika's file), which
+   unlocks the pilot cases for the tuning harness.
+6. **Task 3.3:** the run itself waits for 3.1 (multi-case, so `load_reserved_case_ids()` first); its verdict side
+   (router `variant`) is still open (Open issues, "3.3 wording").
+7. **#39:** confirm Sonika's mode → check mapping for G1c, if still needed.
+
+Done since the last update: #58, #60, #64, #69 and #70 merged; D11 recorded (#55); D5's pilot `max_retries` row
+now `pr dev` (this PR); the pilot run, the G1e run and the judge pass are done.
 
 ## Report section draft (task 5.3, 2026-11-20)
 
-- **Status:** draft of Rohit's report text in
-  [docs/report/verifier_sections.md](../report/verifier_sections.md), on branch `rohit/report-verifier`
-  (pushed, **no PR yet**: Rohit reads it first). Docs only, no code or config.
+- **Status:** Rohit's report text is on dev in
+  [docs/report/verifier_sections.md](../report/verifier_sections.md) (#59, `cca42be`). `rohit/docs-batch` settles
+  the setup-failure flags marker from D11 and the D11 marker (#55 merged), and adds the RE3 Train Ticket limitation
+  to check 3. Docs only, no code or config.
 - **What's in it:** sections 3.4–3.9 (checks, router, verdict record, audit and replay, BARO filter and
   multi-source BARO, frozen config), 5.1a (Stage 1 setup findings: sweep `7812a7` set aside (#49), the five
   context-guard bugs, the compact format (#52), the rerun `a09b6f`), 5.3a (pilot runner), 7.4 (hidden-fault
@@ -591,4 +649,6 @@ to update its table in the same PR.
   matches where you want each part?"
 - **Open:** this branch edits the end of this handoff, and PR #56 edits the same file elsewhere, so whichever
   merges second may need a small docs-only merge.
-- **Next step:** Rohit reviews the draft, then opens a PR into dev (full `pytest -q` first).
+- **Next step:** move each part into Sonika's section files once #46 merges. Still stale in the text: 5.1a's
+  opening note ("the verifier was not run on any sweep") and 5.3a ("has not judged a real pilot case") predate the
+  pilot and G1e runs; the #57 version markers can be settled now that #57 is merged.
