@@ -205,9 +205,14 @@ Ollama logged `truncated = 0` on every request (38 of 38). Correctness against d
 
 Short entries, newest last; details are on the linked PRs and issue. Everything ran on Rohit's Mac on
 local Ollama 0.40.11, at $0. No labels were read and no diagnosis was judged for correctness. Run folders
-and logs are local and not committed (D3). The hashes below are SHA-256. A folder digest is computed
-from `data/runs/` (the paths in the listing count toward the digest, so run it from there):
-`find <sweep-folder> -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256`.
+and logs are local and not committed (D3). The hashes below are SHA-256. A folder digest is
+`find <folder> -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256`. The paths in the listing count
+toward the digest, so each digest only reproduces from the working directory it was taken in:
+
+| Digest | Run from | `<folder>` |
+|---|---|---|
+| 7812a7 sweep folder `104df42c…` | `data/runs/` | `sweep-20261117T013013Z-7812a7` |
+| a09b6f judge folder `60b23540…82eb1` | `data/runs/sweep-20261120T015320Z-a09b6f/` | `judge` (paths read `judge/…`; 262 files, checked 2026-11-24) |
 
 - **Guard tests (2026-11-16, dev `6ae89a3`, agent 0.4.3, `re2-tt-004`).** gpt-oss-20b at `num_ctx` 8192
   stopped as `api_error` (ContextLimitError, cut detected). qwen3-8b at 32768 submitted with no false stop
@@ -302,7 +307,8 @@ committed (D3). The verifier runs below make no model calls.
     body was not kept: hence #72); qwen3-14b's 15 are early guard stops, none a misfire (2 stopped only on the 1.2
     margin).
   - Latency (mean/median/max s): gpt-oss 86.4/81.2/333.6, qwen3-14b 64.6/53.2/312.8, qwen3-8b 37.2/26.7/268.7.
-  - SHA-256: `judge/` `60b23540…82eb1`, Ollama log `935b13f2…d87f`, `judge-run.log` `a7b9a164…c7db71`.
+  - SHA-256: `judge/` `60b23540…82eb1` (folder digest run from inside `data/runs/sweep-20261120T015320Z-a09b6f/`,
+    over `judge`; see the table in the Stage 1 sweep log), Ollama log `935b13f2…d87f`, `judge-run.log` `a7b9a164…c7db71`.
   - **Team call (#37):** Adhi proposed following metrics.md §3 rule 6 (a judge that did not submit abstains; no
     rerun), recording all 23 as setup-caused, plus a G1e sensitivity view without the 8 gpt-oss 500s. Pavani and
     Rohit agreed. Items 4 (all three models as judges, gpt-oss-20b as the G1e judge) and 5 (G1f "not triggered"
@@ -409,7 +415,7 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
   check, and the #72 review. No code or config change."
 - **Sonika (Gate 1 inputs):** the pilot and G1e bundles are sent (OneDrive). Message for the last one: "The judge
   bundle for a09b6f is on OneDrive: judge/ (261 records), the Ollama log and judge-run.log, with SHA-256 hashes
-  (judge/ 60b23540…82eb1, Ollama log 935b13f2…d87f, judge-run.log a7b9a164…c7db71). Setup check is on #37."
+  (judge/ 60b23540…82eb1, taken from inside the sweep folder so the paths read judge/…; Ollama log 935b13f2…d87f, judge-run.log a7b9a164…c7db71). Setup check is on #37."
 - **Sonika:** can read real `baro_filter` verdict records and ranker output, and run her harness
   reader on the joinable fixtures. Every check's `CheckResult` code is on dev.
   Since #35, BARO's `ranked` list and her harness's `valid_services_by_case()` read the same view
