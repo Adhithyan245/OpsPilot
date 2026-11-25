@@ -48,7 +48,7 @@ def ocfg():
 
 @pytest.fixture(scope="module")
 def scfg(cfg):
-    """TEST VALUES ONLY (logic tests), not a proposal: the committed specificity keys are "[NEEDS]" (off).
+    """TEST VALUES ONLY (logic tests), not a proposal: the committed specificity keys are unset (off).
     Fractions of 1.0 make every ranked service specific, so outcome tests see the pre-specificity result."""
     return dataclasses.replace(cfg, specificity_rule="either", specificity_onset_fraction=1.0,
                                specificity_magnitude_fraction=1.0, not_specific="abstain")
@@ -100,7 +100,7 @@ def test_committed_config(cfg):
     assert cfg.span_signals == ("span_latency_us", "span_error_rate") and cfg.log_signals == ("log_rate",)
     assert all("latency" in s or "error" in s for s in cfg.metric_signals) and cfg.root_cause_claimed_signals
     assert (cfg.specificity_rule, cfg.specificity_onset_fraction, cfg.specificity_magnitude_fraction,
-            cfg.not_specific) == (None, None, None, None)       # all "[NEEDS]": specificity off
+            cfg.not_specific) == (None, None, None, None)       # all unset (absent): specificity off
 
 
 @pytest.mark.parametrize("old, new, fragment", [
@@ -138,8 +138,8 @@ def test_two_families_pass(scfg, ocfg):
 
 
 def test_unset_specificity_is_off_and_passes_as_before(cfg, ocfg):
-    # committed config: every specificity key is "[NEEDS]" = OFF, check 7's behaviour before specificity
-    # (D5; same convention as persistence_unit). Peers are not read and the reason has no specificity part.
+    # committed config: every specificity key is unset (absent) = OFF = check 7's behaviour before specificity
+    # (D5; same convention as #77 and #78). Peers are not read and the reason has no specificity part.
     assert not cfg.specificity_on and cfg.needed_specificity_keys() == []
     def boom():
         raise AssertionError("peers called")
@@ -317,7 +317,7 @@ def _load(name):
 
 @needs_case
 def test_correct_fixture_passes_with_specificity_off(cfg):
-    # committed config: specificity "[NEEDS]" = off, so the pass is the one recorded before specificity
+    # committed config: specificity unset = off, so the pass is the one recorded before specificity
     r = run_check7(CASE, _load("correct"), cfg=cfg)
     assert r.status == "pass" and "metrics:" in r.reason and "spans:" in r.reason and "specific" not in r.reason
 
@@ -456,12 +456,11 @@ def test_profile_confirmation_and_magnitude(cfg, ocfg):
 
 
 def _with(tmp_path, **values):
-    """The committed config with some [check7] specificity keys set (TEST VALUES ONLY)."""
+    """The committed config with some [check7] specificity keys set (TEST VALUES ONLY; unset = absent)."""
     text = CONFIG_PATH.read_text(encoding="utf-8")
-    for k, v in values.items():
-        old = f'{k} = "[NEEDS]"'
-        assert text.count(old) == 1, k
-        text = text.replace(old, f"{k} = {v}")
+    anchor = 'none_supporting = "fail"'
+    assert text.count(anchor) == 1
+    text = text.replace(anchor, anchor + "".join(f"\n{k} = {v}" for k, v in values.items()))
     p = tmp_path / "v.toml"
     p.write_text(text, encoding="utf-8")
     return p
@@ -493,16 +492,8 @@ def test_half_set_specificity_is_refused(tmp_path):
     with pytest.raises(Check7ConfigError, match="off"):
         load_check7_config(_with(tmp_path, specificity_onset_fraction="0.5"))
     c = load_check7_config(_with(tmp_path, specificity_rule='"onset"', specificity_onset_fraction="0.5",
-                                 not_specific='"fail"'))     # magnitude fraction may stay "[NEEDS]"
+                                 not_specific='"fail"'))     # magnitude fraction may stay unset
     assert c.specificity_magnitude_fraction is None
-
-
-def test_missing_specificity_key_is_refused(tmp_path):
-    text = CONFIG_PATH.read_text(encoding="utf-8").replace('not_specific = "[NEEDS]"\n', "")
-    p = tmp_path / "v.toml"
-    p.write_text(text, encoding="utf-8")
-    with pytest.raises(Check7ConfigError, match="must have exactly"):
-        load_check7_config(p)
 
 
 def test_unknown_check7_key_is_refused(tmp_path):

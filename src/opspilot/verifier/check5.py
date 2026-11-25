@@ -59,7 +59,7 @@ from .onset import (
 )
 from .record import CONFIG_PATH, PROJECT_ROOT, CheckResult, config_hash
 
-_KEYS = ("library", "library_sha256", "baseline_signal_type", "no_signature", "persistence_unit", "verify_claims")
+_KEYS = ("library", "library_sha256", "baseline_signal_type", "no_signature", "verify_claims")  # + optional persistence_unit
 # Prefix of a refuted-claim reason (the hidden-fault test, task 4.2, tells claim fails from signature ones).
 REFUTED = "fault_signature claim refuted"
 _ENTRY_KEYS = ("metrics", "reason", "source")
@@ -151,8 +151,8 @@ def parse_library(data: dict, path: Path | str) -> dict[str, Signature]:
 
 def parse_check5_config(data: dict, path: Path | str = CONFIG_PATH, root: Path = PROJECT_ROOT) -> Check5Config:
     section = data.get("check5")
-    if not isinstance(section, dict) or set(section) != set(_KEYS):
-        raise Check5ConfigError(f"{path}: [check5] must have exactly {list(_KEYS)}")
+    if not isinstance(section, dict) or set(section) - {"persistence_unit"} != set(_KEYS):
+        raise Check5ConfigError(f"{path}: [check5] must have exactly {list(_KEYS)} (and may have persistence_unit)")
     if section["no_signature"] != "abstain":
         raise Check5ConfigError(f"{path}: [check5].no_signature: only 'abstain' is implemented")
     if not (isinstance(section["baseline_signal_type"], str) and section["baseline_signal_type"]):
@@ -160,7 +160,7 @@ def parse_check5_config(data: dict, path: Path | str = CONFIG_PATH, root: Path =
     if not isinstance(section["verify_claims"], bool):
         raise Check5ConfigError(f"{path}: [check5].verify_claims must be true or false")
     try:
-        unit = parse_persistence_unit(section["persistence_unit"], "[check5].persistence_unit")
+        unit = parse_persistence_unit(section, "[check5].persistence_unit")
     except OnsetConfigError as e:
         raise Check5ConfigError(f"{path}: {e}") from e
     lib = Path(section["library"])

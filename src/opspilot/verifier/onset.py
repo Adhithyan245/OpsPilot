@@ -27,9 +27,9 @@ Persistence unit (task 2.2, check 5 design note docs/verifier/CHECK5_STRENGTHEN.
 "consecutive" counts. "points" (the detector default, and the behaviour since #15): every stored point.
 "distinct_samples": consecutive points with the same value are first collapsed into one sample, so a
 value that is stored at 1 s points but held for several seconds counts once. Each check chooses its
-own unit with `persistence_unit` in its own section; every one is "[NEEDS]" (not chosen) until task 2.9,
-and "[NEEDS]" means the detector default "points" (Rohit, 2026-11-24; D5 rows). The unit is not an
-[onset] key: OnsetConfig carries it, set per check with with_unit().
+own unit with an optional `persistence_unit` in its own section. Unset (the key absent, as for every check
+until task 2.9; D5 rows say `unset`) means the detector default "points", i.e. current behaviour
+(Rohit, 2026-11-24). The unit is not an [onset] key: OnsetConfig carries it, set per check with with_unit().
 
 Only trusted/derived store fields
 are read (M ts/entity/metric/value, B statistics), so no untrusted text can count as proof.
@@ -48,10 +48,11 @@ from .record import CONFIG_PATH
 ONSET_KEYS = ("mad_scale", "robust_z_k", "band_margin", "constant_min_abs_delta",
               "persistence_points", "onset_search_start", "search_end_after_alert_s")
 # What "consecutive" counts (module docstring). DEFAULT_PERSISTENCE_UNIT is the detector's behaviour
-# since #15; a check whose persistence_unit is UNSET ("[NEEDS]", not chosen yet) uses it.
+# since #15; a check whose persistence_unit is unset (key absent, [NEEDS] until task 2.9) uses it.
 PERSISTENCE_UNITS = ("points", "distinct_samples")
 DEFAULT_PERSISTENCE_UNIT = "points"
-UNSET = "[NEEDS]"
+# The optional per-check key. Absent = unset = DEFAULT_PERSISTENCE_UNIT (current behaviour).
+PERSISTENCE_KEY = "persistence_unit"
 # "alert_ts - 15 s", "alert_ts + 0 s": the only form accepted (fail closed).
 _START = re.compile(r"^alert_ts ([+-]) ([0-9]+(?:\.[0-9]+)?) s$")
 
@@ -119,13 +120,14 @@ def parse_onset_config(section: object, path: Path | str = CONFIG_PATH) -> Onset
     return OnsetConfig(**{k: section[k] for k in ONSET_KEYS})
 
 
-def parse_persistence_unit(value: object, where: str) -> str:
-    """A check's persistence_unit setting -> the unit the detector uses. UNSET ("[NEEDS]") -> the default
-    ("points"); anything else must be one of PERSISTENCE_UNITS (fail closed). `where` names the key."""
-    if value == UNSET:
+def parse_persistence_unit(section: dict, where: str) -> str:
+    """A check's section -> the unit the detector uses. Key absent (unset) -> the default "points", current
+    behaviour; a value present must be one of PERSISTENCE_UNITS (fail closed). `where` names the key."""
+    if PERSISTENCE_KEY not in section:
         return DEFAULT_PERSISTENCE_UNIT
+    value = section[PERSISTENCE_KEY]
     if value not in PERSISTENCE_UNITS:
-        raise OnsetConfigError(f"{where} must be {UNSET!r} or one of {list(PERSISTENCE_UNITS)}, got {value!r}")
+        raise OnsetConfigError(f"{where} must be one of {list(PERSISTENCE_UNITS)} or absent (unset), got {value!r}")
     return value
 
 

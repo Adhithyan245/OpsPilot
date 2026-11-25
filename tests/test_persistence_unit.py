@@ -2,8 +2,8 @@
 docs/verifier/CHECK5_STRENGTHEN.md section 4). Tiny HAND-WRITTEN series, not stand-ins for RCAEval data
 (CLAUDE.md rule 0.4); no store is read.
 
-Every check's setting is "[NEEDS]" (not chosen) in the committed configs, which means the detector
-default "points", so nothing changes until task 2.9 chooses a unit."""
+Every check's setting is unset in the committed configs (the key is absent; D5 value `unset`), which means
+the detector default "points", i.e. current behaviour, so nothing changes until task 2.9 chooses a unit."""
 from __future__ import annotations
 
 import dataclasses
@@ -29,7 +29,6 @@ from opspilot.verifier.check7 import Check7ConfigError, load_check7_config
 from opspilot.verifier.onset import (
     DEFAULT_PERSISTENCE_UNIT,
     PERSISTENCE_UNITS,
-    UNSET,
     OnsetConfigError,
     SignalData,
     collapse_repeats,
@@ -57,12 +56,12 @@ def test_default_is_points_and_unit_is_not_an_onset_key():
 
 
 def test_parse_persistence_unit():
-    assert parse_persistence_unit(UNSET, "x") == "points"
-    assert parse_persistence_unit("points", "x") == "points"
-    assert parse_persistence_unit("distinct_samples", "x") == "distinct_samples"
-    for bad in ("samples", "", None, 5, "[needs]"):
+    assert parse_persistence_unit({}, "x") == "points"                       # absent = unset = current behaviour
+    assert parse_persistence_unit({"persistence_unit": "points"}, "x") == "points"
+    assert parse_persistence_unit({"persistence_unit": "distinct_samples"}, "x") == "distinct_samples"
+    for bad in ("samples", "", None, 5, "[NEEDS]", "unset"):                 # no in-file placeholder for "unset"
         with pytest.raises(OnsetConfigError, match="x must be"):
-            parse_persistence_unit(bad, "x")
+            parse_persistence_unit({"persistence_unit": bad}, "x")
     with pytest.raises(OnsetConfigError):
         with_unit(CFG, "seconds")
 
@@ -105,7 +104,7 @@ def test_points_unit_is_unchanged_from_before():
 @pytest.mark.parametrize("path", [CONFIG_PATH, PILOT])
 def test_committed_settings_are_unset(path):
     data = tomllib.loads(path.read_text())
-    assert {s: data[s]["persistence_unit"] for s in SECTIONS} == {s: UNSET for s in SECTIONS}
+    assert not [s for s in SECTIONS if "persistence_unit" in data[s]]   # unset = key absent
 
 
 def test_unset_resolves_to_points_in_every_check():
@@ -117,14 +116,16 @@ def test_unset_resolves_to_points_in_every_check():
 
 
 def _section_edit(text: str, section: str, value: str) -> str:
-    """Replace persistence_unit inside [section] only."""
+    """Set persistence_unit inside [section] only (it is absent there: unset)."""
     out, cur = [], None
     for line in text.splitlines(True):
         s = line.strip()
         if s.startswith("[") and s.endswith("]"):
             cur = s[1:-1]
-        if cur == section and line.startswith("persistence_unit ="):
-            line = f"persistence_unit = {value}\n"
+            out.append(line)
+            if cur == section:
+                out.append(f"persistence_unit = {value}\n")
+            continue
         out.append(line)
     return "".join(out)
 
@@ -165,15 +166,11 @@ def test_check2_reason_names_the_unit():
 
 
 def test_check7_applies_its_own_unit():
-    from tests.test_check7 import ALL, _diag, _peers, _series
+    from tests.test_check7 import ALL, _diag, _series
     from tests.test_check7 import WIN as W7
 
-    # TEST VALUES ONLY for the specificity keys (#76; unset in the committed config, where a would-be pass
-    # raises): fractions of 1.0 make every ranked service specific, so this sees the unit's effect alone.
-    cfg = dataclasses.replace(load_check7_config(), specificity_rule="either", specificity_onset_fraction=1.0,
-                              specificity_magnitude_fraction=1.0, not_specific="abstain")
-    ocfg = CFG
+    cfg, ocfg = load_check7_config(), CFG     # specificity unset = off (#76), so no peers are needed
     series = [_series("metrics", True), _series("spans", True)]   # held anomalous values
-    assert C7.check7(_diag(), series, ALL, W7, ocfg, cfg, _peers()).status == "pass"
+    assert C7.check7(_diag(), series, ALL, W7, ocfg, cfg).status == "pass"
     r = C7.check7(_diag(), series, ALL, W7, ocfg, dataclasses.replace(cfg, persistence_unit="distinct_samples"))
     assert r.status == "fail"

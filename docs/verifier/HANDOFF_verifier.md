@@ -2,9 +2,12 @@
 
 **Last updated:** 2026-11-24 (check 5 strengthening, PR #78, `rohit/check5-strengthen` from `origin/dev` `d019334`, PR **held
 open until G1a is recorded**: shared-detector `persistence_unit` (default "points"; checks 2, 3, 4, 5, 7 each
-"[NEEDS]"), check 5's fault_signature claim rule (`verify_claims = true`), docs stating that check 5 shares BARO's
+unset, i.e. absent = "points"), check 5's fault_signature claim rule (`verify_claims = true`), docs stating that check 5 shares BARO's
 input (K equals M point for point), f1–f5 and zero-baseline decisions, the guarded `scripts/check5_measure.py`;
-D5 rows added; design note [CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md)).
+D5 rows added; design note [CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md)). Follow-up the same day: `persistence_unit`
+now uses the same "unset" convention as #76 and #77 (key absent from the config; D5 value `unset`; unset = off /
+current behaviour, stated in D5's format note), #77's `unset` support in `scripts/check_provisional_values.py` taken
+verbatim, and the ruff findings in `baro_onset.py` and `tests/test_check5_measure.py` fixed.
 Before that: 2026-11-22 (PR #70, `rohit/replay-no-diagnosis` from `origin/dev` `bd5acc2`: `scripts/replay.py` now exits 0 on a
 complete audit log whose attempt 1 produced no diagnosis (it used to exit 2 with `FileNotFoundError` on the report);
 found in the real-Ollama test of PR #58. Approved by Adhi at `b3226e4`; `origin/dev` `24b8bdc` merged in after #58,
@@ -343,7 +346,7 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 | Verdict record v1.1.0 (`schemas/verdict_record.v1.json`, `opspilot.verifier.record`) | On dev. One record per attempt; `checks[]` lists every check configured for the arm (rule 9); `score` = pass count (V3); `versions.verifier_config_sha256` must match the config (rule 10). [VERDICT_RECORD.md](VERDICT_RECORD.md). **v1.2.0 in an open PR:** `score` = passes over the applicable checks (D9 (c)), a number in 0..1, 0.0 when none applies; 1.1.0 records still validate | Sonika |
 | `configs/verifier.toml` | On dev. Sections `[checks]`, `[check1]`(+3 field tables), `[onset]`, `[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`, `[router]`, `[baro]`, `[baro.valid_services]`, `[service_aliases]`. Dev hash `bc5ad633…` since #35 (the Gate 0 run above used `04cbeb00…`). Every value PROVISIONAL (D5). `[checks].opspilot` is still `check1`–`check3` (checks 4, 5, 7 join after Gate 1) | Sonika (via the hash) |
 | `configs/fault_signatures.toml` | On dev. DRAFT library, every entry `source = "hypothesis"`, hash pinned in `[check5]` | — |
-| Detector `persistence_unit` (`onset.py`: `with_unit`, `parse_persistence_unit`) and the `persistence_unit` key in `[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`; `[check5] verify_claims` | `rohit/check5-strengthen` (PR held until G1a). All units `"[NEEDS]"` = `"points"`, so no verdict changes | Sonika (config hash) |
+| Detector `persistence_unit` (`onset.py`: `with_unit`, `parse_persistence_unit`) and the `persistence_unit` key in `[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`; `[check5] verify_claims` | `rohit/check5-strengthen` (PR held until G1a). All units unset (key absent) = `"points"`, so no verdict changes; D5 records them as `unset`, the same rule as #76 and #77 | Sonika (config hash) |
 | BARO ranker output (format is Sonika's `ranker_output.v1.json`) | On dev, `opspilot.verifier.baro.to_ranker_output`. `RANKER_VERSION` 0.5.0 on dev (#35: valid services from the store's view); 0.6.1 on `rohit/baro-onset` (#60) adds `variant = "baro_onset"` records (run_id `baro-baro_onset-<case>-<hash12>`, `onset_ts` set when status ok, `no_anomaly` when no symptom onset). The main record's content is unchanged | Sonika |
 | Router API `opspilot.router` | On dev. `run_retry_loop(case_id, diagnose, verify)`, one case. [ROUTER.md](ROUTER.md) | Adhi (feedback), Sonika (records) |
 | Audit/replay layout `data/verifier/{runs,records,audit,configs,replays}/` | On dev. The harness reads `records/` or one replay folder, never both. [AUDIT_REPLAY.md](AUDIT_REPLAY.md) | Sonika |
@@ -544,11 +547,11 @@ to update its table in the same PR.
 0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open and **held, not merged, until G1a is
    recorded** (it changes `verifier.toml` and `verifier_pilot.toml`, so the config hash). Check 5 is not in
    `[checks]`. Needs one reviewer's approval, then waits for G1a. At task 2.9: choose `persistence_unit` for
-   checks 2, 3, 4, 5, 7 together (all "[NEEDS]" now, meaning "points"), and decide whether `baro_onset`
+   checks 2, 3, 4, 5, 7 together (all unset now, i.e. absent from the config, meaning "points"), and decide whether `baro_onset`
    follows. Team still to confirm the two D5 open choices as proposed (zero baselines → abstain; f1–f5 kept).
    Run the measurements: `python scripts/check5_measure.py --runs data/runs` (dev only; reserved and pilot
    cases excluded by its guards). Message for Sonika (posted on the PR):
-   "This PR changes verifier.toml (new [check2]–[check7] persistence_unit keys, all "[NEEDS]" = no behaviour
+   "This PR changes verifier.toml (new [check2]–[check7] persistence_unit option, unset everywhere = no behaviour
    change, and [check5] verify_claims), so the config hash changes and it stays open until the G1a record is
    in. Check 5 isn't in any arm. Design and measurements: docs/verifier/CHECK5_STRENGTHEN.md (dev only,
    reserved and pilot cases excluded)."
@@ -558,12 +561,11 @@ to update its table in the same PR.
    - **What changed:** the #41 follow-up (b), wording only, and a specificity condition. A would-be pass must be
      specific to the root cause by onset rank and/or metrics magnitude rank, each as a fraction of the case's valid
      services.
-   - **New keys:** the four new `[check7]` keys are `"[NEEDS]"` (same convention as #78's `persistence_unit`).
-     **Unset = off = current check 7 behaviour**; 2.9 turns specificity on with real values. They're D5 rows.
-     The config hash changes on top of #78 (`e59cdb84…`); fixtures were regenerated.
-   - **Based on #78** (`rohit/check5-strengthen` merged in; the PR targets it, so it merges after #78). It reuses
-     #78's `[check7] persistence_unit` ("[NEEDS]" = "points") in check 7, its peer profiles and the script; no
-     persistence key of its own. Check 7 is not in `[checks]`.
+   - **New keys:** the four new `[check7]` keys are **unset** (absent; D5 value `unset`), the same convention as
+     #77 and #78. **Unset = specificity off = current check 7 behaviour**; 2.9 turns it on with real values.
+   - **Based on #78** (`rohit/check5-strengthen` merged in, up to `c01c1ee`; the PR targets it, so it merges after
+     #78). It reuses `[check7] persistence_unit` (unset = "points") in check 7, its peer profiles and the script,
+     with no persistence key of its own. The config hash equals #78's (`7f13703c…`). Check 7 is not in `[checks]`.
    - **How to run:** `python scripts/check7_separation.py [--json out.json]` (reserved and pilot guards built in,
      counts only).
    - **Sonika:** flagged on the PR. The not-specific item counts as a gap, and `m6_candidate` would read that

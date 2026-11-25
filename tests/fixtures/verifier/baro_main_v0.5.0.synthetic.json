@@ -93,7 +93,7 @@
     "missing_evidence": [],
     "versions": {
       "ranker_version": "0.5.0",
-      "verifier_config_sha256": "1ae005160aa1a75c34f1654a3b99e51994d6123e83c923b34b99a09ff306bb04",
+      "verifier_config_sha256": "7f13703c70b9a715f4aa31c2514c40529e6b586a8e704443ea63db0552d2f551",
       "store_schema_version": "1.3.0"
     },
     "produced_at": "2026-11-20T13:14:13.905668+00:00"
@@ -101,7 +101,7 @@
   "ranker_output": {
     "schema_version": "1.0.0",
     "case_id": "re2-tt-004",
-    "run_id": "baro-main-re2-tt-004-1ae005160aa1",
+    "run_id": "baro-main-re2-tt-004-7f13703c70b9",
     "ranker": "baro",
     "variant": null,
     "implementation": {
@@ -127,7 +127,7 @@
     "status": "ok",
     "versions": {
       "ranker_version": "0.5.0",
-      "config_sha256": "1ae005160aa1a75c34f1654a3b99e51994d6123e83c923b34b99a09ff306bb04",
+      "config_sha256": "7f13703c70b9a715f4aa31c2514c40529e6b586a8e704443ea63db0552d2f551",
       "store_schema_version": "1.3.0"
     },
     "produced_at": "2026-11-20T13:14:13.905668+00:00"

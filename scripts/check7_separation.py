@@ -10,7 +10,7 @@ the case (opspilot.verifier.check7.valid_services), it judges check 7's families
      wrong services of a case, then over cases; no seed) reach min_families supporting families;
   2. specificity: for those would-be passes, the onset and magnitude ranks as a fraction of the case's valid
      services (correct ones listed, wrong ones as quartiles). Descriptive only: the [check7] specificity
-     fractions are "[NEEDS]" (specificity off) and are tuned at task 2.9 with the harness, not here;
+     fractions are unset (specificity off) and are tuned at task 2.9 with the harness, not here;
   3. the #41 follow-up: outcomes that list a family with a source but no baselined series;
   4. the [onset] persistence shape of supporting runs (metrics: distinct values and seconds covered by the 5
      points; spans: seconds covered). The fix belongs to the shared detector (task 2.9, with check 2).
@@ -179,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
     from opspilot.verifier.onset import load_onset_config, with_unit
 
     cfg = load_check7_config()
-    # [check7] persistence_unit (#78; "[NEEDS]" resolves to the detector default "points"), as check7() uses it
+    # [check7] persistence_unit (#78; unset resolves to the detector default "points"), as check7() uses it
     ocfg = with_unit(load_onset_config(), cfg.persistence_unit)
     con = connect()
     try:

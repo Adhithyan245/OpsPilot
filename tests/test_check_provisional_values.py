@@ -23,6 +23,7 @@ DOC = """
 | verifier.toml | router | max_retries | `2` | number | dev | retries |
 | verifier.toml | router | send_back | `["reject"]` | behaviour | dev | what goes back |
 | verifier.toml | checkx | rule | `"abstain"` | behaviour | 42 | a rule on an open PR |
+| verifier.toml | checkx | threshold | unset | number | 42 | a [NEEDS] value, tuned later |
 | verifier.toml | checkx.map | (table) | `{ A = "ts" }` | behaviour | 42 | a whole-section row |
 | fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | 42 | cpu |
 <!-- provisional-values:end -->
@@ -76,6 +77,17 @@ def test_ok_with_the_pr_branch_given():
     res = cpv.check(DOC, {"tree": _src(DEV), "42": _src(PR42, LIB)})
     assert res.ok, res.errors
     assert res.absent == []
+
+
+def test_unset_row_needs_the_key_absent():
+    assert cpv.check(DOC, {"tree": _src(DEV), "42": _src(PR42, LIB)}).ok          # absent: fine
+    res = cpv.check(DOC, {"tree": _src(DEV), "42": _src(PR42.replace('pin = "abc"\n', 'pin = "abc"\nthreshold = 0.5\n'), LIB)})
+    assert any("mismatch" in e and "threshold" in e and "unset" in e for e in res.errors)
+
+
+def test_unset_row_absent_is_not_reported_as_absent():
+    res = cpv.check(DOC, {"tree": _src(DEV)})
+    assert not any("threshold" in a for a in res.absent)
 
 
 def test_value_mismatch_fails():
@@ -151,25 +163,3 @@ def test_cli_exit_codes(tmp_path, capsys):
     bad = tmp_path / "D.md"
     bad.write_text("no tables here")
     assert cpv.main(["--decisions", str(bad)]) == 2
-
-
-UNSET_DOC = DOC.replace("| verifier.toml | router | send_back |",
-                        "| verifier.toml | router | open_key | unset | number | 42 | not decided yet |\n"
-                        "| verifier.toml | router | send_back |")
-
-
-def test_unset_row_passes_while_the_key_is_absent():
-    res = cpv.check(UNSET_DOC, {"tree": _src(DEV)})
-    assert res.ok, res.errors
-    assert not any("open_key" in a for a in res.absent)
-
-
-def test_unset_row_fails_once_the_key_has_a_value():
-    res = cpv.check(UNSET_DOC, {"tree": _src(DEV.replace("max_retries = 2", "max_retries = 2\nopen_key = 0.5"))})
-    assert any("open_key" in e and "D5 says unset" in e for e in res.errors)
-
-
-def test_unset_table_row_is_refused():
-    doc = DOC.replace("`{ A = \"ts\" }`", "unset")
-    with pytest.raises(cpv.TableError, match="unset"):
-        cpv.check(doc, {"tree": _src(DEV)})

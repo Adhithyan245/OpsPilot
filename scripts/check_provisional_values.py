@@ -14,15 +14,14 @@ The check runs both ways:
      a section the scope table doesn't name (e.g. a brand-new [check8]) is an error, so a new
      section can't slip past.
 
-An UNSET value ([NEEDS], not decided yet, e.g. check 7's specificity keys until task 2.9) is a row whose value
-cell is the bare word `unset` (no backticks). Such a row passes only while its key is ABSENT from the config (the
-repo's convention for an unset key: commented out), and fails as soon as the key is given a value without the
-row being updated, so D5 lists the open values and can't drift from the configs.
-
 Sources: with no --ref, every row is checked against this checkout's configs/. A row whose key isn't
 in them is reported as absent (its PR isn't merged here); that is an error only for pr "dev".
 --ref PR=GITREF checks the rows of that PR against `git show GITREF:configs/...` instead, and
-walks those files for completeness too. Read-only. Exit 0 when everything matches, 1 otherwise,
+walks those files for completeness too.
+
+A value cell `unset` (the bare word, no backticks) records a provisional value that is still [NEEDS]
+(e.g. a new threshold to be tuned at task 2.9): the key must be ABSENT from the config it is checked
+against, and setting it there without changing the row is an error. Read-only. Exit 0 when everything matches, 1 otherwise,
 2 when the tables can't be read.
 """
 from __future__ import annotations
@@ -48,8 +47,18 @@ SCOPE_HEADER = ["file", "section", "key", "scope", "why"]
 KINDS = ("number", "behaviour")
 SCOPES = ("covered", "excluded")
 TOP = "(top)"      # keys at the top level of a file
-UNSET = "unset"    # value cell for a key that is open ([NEEDS]) and must be absent from the config
 TABLE = "(table)"  # a row whose value is the whole section
+
+
+UNSET_CELL = "unset"
+
+
+class _Unset:
+    def __repr__(self) -> str:
+        return "unset"
+
+
+UNSET = _Unset()   # a row's value when D5 records it as unset ([NEEDS]); the key must be absent
 
 
 class TableError(ValueError):
@@ -109,12 +118,10 @@ def parse_values(text: str) -> list[Row]:
         if f not in CONFIG_FILES or kind not in KINDS or not what or not re.fullmatch(r"dev|\d+", pr):
             raise TableError(f"bad provisional-values row: {r}")
         m = re.fullmatch(r"`(.*)`", val)
-        if val == UNSET:
-            if key == TABLE:
-                raise TableError(f"a (table) row can't be unset: {r}")
-            value = _UNSET_VALUE
+        if val == UNSET_CELL:
+            value = UNSET
         elif not m:
-            raise TableError(f"value must be a TOML literal in backticks, or the bare word {UNSET}: {r}")
+            raise TableError(f"value must be a TOML literal in backticks: {r}")
         else:
             try:
                 value = tomllib.loads("v = " + m.group(1))["v"]
@@ -187,7 +194,6 @@ def _lookup(conf: dict, sec: str, key: str):
 
 
 _MISSING = object()
-_UNSET_VALUE = object()   # a row's value when its cell says `unset`
 
 
 def check(doc_text: str, sources: dict[str, dict[str, dict | None]], default: str = "tree") -> Result:
@@ -203,12 +209,10 @@ def check(doc_text: str, sources: dict[str, dict[str, dict | None]], default: st
         conf = sources[name].get(r.file)
         got = _MISSING if conf is None else _lookup(conf, r.section, r.key)
         where = f"{r.file} [{r.section}] {r.key} (pr {r.pr}, checked on {name})"
-        if r.value is _UNSET_VALUE:
+        if r.value is UNSET:
             if got is not _MISSING:
-                res.errors.append(f"mismatch: {where}: D5 says unset, config has {got!r} (update the row when the "
-                                  "value is decided)")
-            continue
-        if got is _MISSING:
+                res.errors.append(f"mismatch: {where}: D5 says unset ([NEEDS]), config has {got!r}")
+        elif got is _MISSING:
             (res.errors if r.pr == "dev" or name != default else res.absent).append(f"absent: {where}")
         elif got != r.value:
             res.errors.append(f"mismatch: {where}: D5 says {r.value!r}, config has {got!r}")

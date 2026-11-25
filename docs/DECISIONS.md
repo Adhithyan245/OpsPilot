@@ -403,8 +403,9 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   only, reserved and pilot cases excluded):*
   - **`persistence_unit`** (`[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`): what "consecutive" counts
     in the shared detector, `"points"` or `"distinct_samples"` (consecutive equal values collapsed first). Every
-    row is `"[NEEDS]"`: the choice is **not made** (condition 1 is kept: this records an open choice, it doesn't
-    set one). Until it is made, `"[NEEDS]"` means the detector default `"points"`, the behaviour since #15, so no
+    row is `unset`: the choice is **not made** (condition 1 is kept: this records an open choice, it doesn't
+    set one), and the key is absent from the config. **Unset means off / current behaviour**, the same rule as
+    the unset keys of #76 and #77: here the detector default `"points"`, the behaviour since #15, so no
     verdict changes. Chosen at task 2.9 for all five checks together. The `baro_onset` case-onset rule (above)
     has no setting of its own and stays on `"points"` until the team decides otherwise.
   - **`[check5] verify_claims = true`**: the narrow fault_signature claim rule (design note section 5 (d)). A
@@ -424,7 +425,11 @@ Newest first. Each entry says who decided, what, why, and what happens next.
     causes are found from stack traces in the service's logs, which points to logs instead. Kept
     open for task 2.9 (Adhi's PR #17 review).
 - **Format for the harness:** the table between the `provisional-values` markers is one row per
-  value, with a fixed header. `value` is the TOML literal in backticks, `kind` is `number` or
+  value, with a fixed header. `value` is the TOML literal in backticks, or the bare word `unset` for a
+  provisional value that is still `[NEEDS]` (its key must then be absent from the config). **Unset always
+  means off / current behaviour:** an unset key never changes a verdict; a rule that needs an unset value
+  stays off (switching it on with the value unset is a config error). Used by the strengthening PRs #78
+  (`persistence_unit`), #77 (check 4) and #76 (check 7); `kind` is `number` or
   `behaviour` (a string rule such as `"alert_ts - 15 s"` is `behaviour`), and `pr` is `dev` or
   the PR number. `file` + `section` + `key` is unique; `(top)` is a file's top level and
   `(table)` a row whose value is the whole section. The `provisional-scope` table is one row per
@@ -506,11 +511,11 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | onset | search_end_after_alert_s | `600` | number | dev | Where the onset search ends, seconds after alert_ts |
 | verifier.toml | check2 | signals | `"claimed"` | behaviour | dev | Check 2 scans only the signals named in anomaly claims about the root cause |
 | verifier.toml | check2 | signal_type | `"metric"` | behaviour | dev | Metric baselines and series only, never simple_metrics (BARO's input) |
-| verifier.toml | check2 | persistence_unit | `"[NEEDS]"` | behaviour | 78 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check2 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
 | verifier.toml | check3 | symptom_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | Symptom onset = earliest onset over these metrics of the symptom service |
 | verifier.toml | check3 | clock_skew_margin_s | `15` | number | dev | Pass if the root-cause onset is no later than the symptom onset plus this |
 | verifier.toml | check3 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable (abstain, no missing evidence) |
-| verifier.toml | check3 | persistence_unit | `"[NEEDS]"` | behaviour | 78 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (both sides of check 3) |
+| verifier.toml | check3 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (both sides of check 3) |
 | verifier.toml | check4 | edge_types | `["call", "entry_call"]` | behaviour | dev | Edge types that count for a hop; shared_host never counts |
 | verifier.toml | check4 | direction | `"dst_to_src"` | behaviour | dev | Path runs root cause to symptom, so hop (a, b) needs an edge from b to a |
 | verifier.toml | check4 | require_endpoints | `true` | behaviour | dev | The path must start at the root cause and end at the symptom service |
@@ -518,10 +523,10 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | dev | The root-cause hop may also use the signals in its anomaly claims |
 | verifier.toml | check4 | no_traces | `"abstain"` | behaviour | dev | Cases without traces (Sock Shop): not applicable |
 | verifier.toml | check4 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable, as check 3 |
-| verifier.toml | check4 | persistence_unit | `"[NEEDS]"` | behaviour | 78 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check4 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
 | verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
-| verifier.toml | check5 | persistence_unit | `"[NEEDS]"` | behaviour | 78 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |
+| verifier.toml | check5 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |
 | verifier.toml | check5 | verify_claims | `true` | behaviour | 78 | A fault_signature claim naming a signal fails check 5 when that M signal has a baseline and points on the claimed service and no onset; unjudgeable claims are missing evidence only |
 | fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | dev | Signatures are read from simple_metrics (K), the same series BARO ranks |
 | fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | dev | cpu fault: CPU usage up on the root cause |
@@ -542,11 +547,11 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check7 | min_families | `2` | number | dev | Families that must support the root cause for a pass |
 | verifier.toml | check7 | one_supporting | `"abstain"` | behaviour | dev | Only one family supports: abstain, not fail |
 | verifier.toml | check7 | none_supporting | `"fail"` | behaviour | dev | Enough families exist but none supports: fail |
-| verifier.toml | check7 | persistence_unit | `"[NEEDS]"` | behaviour | 78 | Persistence unit of the shared detector for this check; `"[NEEDS]"` = not chosen, so the detector default `"points"` applies (no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
-| verifier.toml | check7 | specificity_rule | unset | behaviour | 76 | How onset and magnitude specificity combine for a pass ("either", "both", "onset", "magnitude"); [NEEDS], tuned at 2.9 |
-| verifier.toml | check7 | specificity_onset_fraction | unset | number | 76 | Onset rank must be at most ceil(fraction x valid services); [NEEDS], tuned at 2.9 |
-| verifier.toml | check7 | specificity_magnitude_fraction | unset | number | 76 | Metrics magnitude rank must be at most ceil(fraction x valid services); [NEEDS], tuned at 2.9 |
-| verifier.toml | check7 | not_specific | unset | behaviour | 76 | A would-be pass that is not specific: "abstain" or "fail"; [NEEDS], decided at 2.9 |
+| verifier.toml | check7 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check7 | specificity_rule | unset | behaviour | 76 | How onset and magnitude specificity combine for a pass ("either", "both", "onset", "magnitude"). Unset ([NEEDS], key absent) = specificity OFF = current check 7 behaviour. Turned on with real values at task 2.9 |
+| verifier.toml | check7 | specificity_onset_fraction | unset | number | 76 | Onset rank must be at most ceil(fraction x valid services). Unset ([NEEDS]) = not used: specificity off, current behaviour. Tuned at task 2.9 |
+| verifier.toml | check7 | specificity_magnitude_fraction | unset | number | 76 | Metrics magnitude rank must be at most ceil(fraction x valid services). Unset ([NEEDS]) = not used: specificity off, current behaviour. Tuned at task 2.9 |
+| verifier.toml | check7 | not_specific | unset | behaviour | 76 | A would-be pass that is not specific: "abstain" or "fail". Unset ([NEEDS]) = not used: specificity off, current behaviour. Decided at task 2.9 |
 <!-- provisional-values:end -->
 
 ---

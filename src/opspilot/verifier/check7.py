@@ -116,7 +116,7 @@ class Check7Config:
     one_supporting: str
     none_supporting: str
     config_sha256: str
-    # [check7].persistence_unit, resolved ("[NEEDS]" -> the detector default "points"); applied in check7()
+    # [check7].persistence_unit, resolved (absent = unset -> the detector default "points"); applied in check7()
     persistence_unit: str = "points"
     # Specificity: None = unset ([NEEDS], key absent). specificity_rule unset = the condition is OFF, i.e. check
     # 7's behaviour before it was added (same convention as #78's persistence_unit and #77's check 4).
@@ -182,7 +182,7 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         errs.append("none_supporting must be 'abstain' or 'fail'")
     unit = "points"
     try:
-        unit = parse_persistence_unit(c["persistence_unit"], "persistence_unit")
+        unit = parse_persistence_unit(c, "persistence_unit")
     except OnsetConfigError as e:
         errs.append(str(e))
     spec = {k: c.get(k) for k in SPECIFICITY_KEYS}
