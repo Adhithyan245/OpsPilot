@@ -133,7 +133,9 @@ merged 2026-11-22 (`d9a941b`) and **#65** (per-model reply cap, agent 0.8.0, jud
 Others' PRs I reviewed: Adhi's **[#72](https://github.com/Adhithyan245/OpsPilot/pull/72)** (Ollama's HTTP
 error body kept in `error`; agent 0.8.1, judge 0.2.1). **Approved by Rohit at `ad66ff6`, merged 2026-11-24 UTC (`d019334`)**, with the
 real-Ollama check (details in the [Gate 1 inputs log](#gate-1-inputs-log-2026-11-21-to-2026-11-24-utc)). Sonika's
-**#46** (report skeleton) is still open.
+**#46** (report skeleton) is still open. Pavani's **[#75](https://github.com/Adhithyan245/OpsPilot/pull/75)** (hints on empty
+`search_logs` / `get_trace_path` results; interface 1.2.0, agent 0.9.0, judge 0.3.0): **approved by Rohit at `bf14c29`
+(2026-11-25 UTC)**, not merged yet; details in the Gate 1 inputs log.
 
 ## Gate 0 result (task 0.6, `re2-tt-004`)
 
@@ -317,6 +319,15 @@ committed (D3). The verifier runs below make no model calls.
   `re2-tt-004` (not reserved, not pilot), qwen3-14b, base `42cc73c` vs the PR at the same seed: agent and judge
   records identical apart from version (and cache counts for the judge). A forced 500 (runner killed mid-reply) records
   Ollama's body in `error`, with no home path, username or key-like string. Two non-blocking notes on the PR.
+- **#75 review (Pavani's, with Adhi's wiring), approved at `bf14c29` on 2026-11-25 UTC.** Suite: 1346 passed, 64 skipped
+  on dev `3745430` + #75. The 8 store-dependent hint tests pass against the real store. Real Ollama 0.40.11, gpt-oss-20b, 6 dev cases
+  (neither reserved nor pilot, checked with `load_reserved_case_ids` / `load_pilot_case_ids`): re2-ob-010, re3-ob-026,
+  re2-ss-029, re2-ss-041, re2-tt-004, re3-tt-005; dev vs dev+#75 at the same seed. Hints are names and counts only (57 seen,
+  no IDs, times or values). All 79 data-returning calls are byte-identical on replay. Check 1's seen set is unchanged in all 6
+  runs. The Ollama log has `truncated = 0` on all 242 requests. Behaviour, on 5 clean pairs: empty search_logs 19/21 → 19/24,
+  turns 91 → 102. The hints don't measurably help gpt-oss-20b yet. re2-ob-010's before run had a cold-cache first reply
+  and is not a clean pair. Four non-blocking notes on the PR (search_logs counts cover the whole case and ignore query and
+  window; WARN/ERROR counts can't be cited; unknown-service wording; interface.py spacing).
 
 ## How to run it
 
