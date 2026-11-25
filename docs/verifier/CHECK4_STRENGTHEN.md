@@ -78,7 +78,7 @@ as much as check 2. The fix belongs in `onset.py` (distinct-value persistence, o
 change checks 2, 3, 4, 5 and 7 together, so it is **not built here**. It comes from PR #78
 (`rohit/check5-strengthen`), which adds `persistence_unit` to the shared `onset.py` and a
 `[check4] persistence_unit` key; this branch **merges #78 and reuses that key** (no check 4 setting of
-its own). It is `"[NEEDS]"`, which means the detector default `"points"` (behaviour since #15), until
+its own). It is unset (key absent, D5 value `unset`), which means the detector default `"points"` (behaviour since #15), until
 task 2.9 chooses it for checks 2, 3, 4, 5 and 7 together. `run_check4` and `scripts/check4_vacuous.py`
 both apply it through `onset.with_unit`.
 
@@ -87,7 +87,7 @@ off, only `[check4] persistence_unit` changed; an informational run, not a choic
 
 | `persistence_unit` | correct root | wrong services with a path that pass (in cases where the correct root passes) |
 |---|---|---|
-| `"[NEEDS]"` → points | pass 12, abstain 3 | 151 / 207 |
+| unset (absent) → points | pass 12, abstain 3 | 151 / 207 |
 | `"distinct_samples"` | pass 11, **fail 1**, abstain 3 | 115 / 181 |
 
 So distinct samples remove some vacuous passes, but on `re2-tt-077` the correct root **fails**:

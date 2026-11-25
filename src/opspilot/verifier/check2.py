@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .onset import (
+    PERSISTENCE_KEY,
     OnsetConfig,
     OnsetConfigError,
     SignalData,
@@ -59,7 +60,7 @@ from .onset import (
 )
 from .record import CONFIG_PATH, CheckResult
 
-_KEYS = ("signals", "signal_type", "persistence_unit")
+_KEYS = ("signals", "signal_type")  # plus the optional persistence_unit (onset.PERSISTENCE_KEY)
 # Marks a quiet signal (data present, no onset) in missing_evidence; Sonika's failure-mode coding
 # (docs/eval/metrics.md section 12.5) looks for "(negative finding)". Same text as check 3.
 _NEGATIVE = "data present, no onset (negative finding)"
@@ -81,8 +82,8 @@ def parse_check2_config(data: dict, path: Path | str = CONFIG_PATH) -> Check2Con
     if not isinstance(section, dict):
         raise Check2ConfigError(f"{path}: missing [check2] table")
     errs = []
-    if set(section) != set(_KEYS):
-        errs.append(f"[check2] must have exactly {list(_KEYS)}, got {sorted(section)}")
+    if set(section) - {PERSISTENCE_KEY} != set(_KEYS):
+        errs.append(f"[check2] must have exactly {list(_KEYS)} (and may have {PERSISTENCE_KEY}), got {sorted(section)}")
     elif section["signals"] != "claimed":
         errs.append(f"[check2].signals: only 'claimed' is implemented, got {section['signals']!r}")
     elif section["signal_type"] != "metric":
@@ -90,7 +91,7 @@ def parse_check2_config(data: dict, path: Path | str = CONFIG_PATH) -> Check2Con
     if errs:
         raise Check2ConfigError(f"{path}: " + "; ".join(errs))
     try:
-        unit = parse_persistence_unit(section["persistence_unit"], "[check2].persistence_unit")
+        unit = parse_persistence_unit(section, "[check2].persistence_unit")
     except OnsetConfigError as e:
         raise Check2ConfigError(f"{path}: {e}") from e
     return Check2Config(section["signals"], section["signal_type"],

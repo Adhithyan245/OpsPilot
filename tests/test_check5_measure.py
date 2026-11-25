@@ -30,7 +30,9 @@ def test_check_refuses_reserved_or_pilot_in_the_list():
 
 
 def test_check_refuses_non_dev_cases():
-    with pytest.raises(Exception):
+    from opspilot.eval.errors import SealedAccessError
+
+    with pytest.raises(SealedAccessError):
         CM.check_run_list(["zz-made-up-case"], reserved=set(), pilot=set())
 
 

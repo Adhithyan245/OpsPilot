@@ -75,7 +75,7 @@ class Check4Config:
     no_traces: str
     same_service: str
     config_sha256: str
-    # [check4].persistence_unit, resolved ("[NEEDS]" -> the detector default "points"); applied in run_check4
+    # [check4].persistence_unit, resolved (absent = unset -> the detector default "points"); applied in run_check4
     persistence_unit: str = "points"
     # Strengthening rules (all off by default; values None = unset, [NEEDS] until task 2.9).
     specificity_guard: bool = False
@@ -93,9 +93,10 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
     if not isinstance(c, dict):
         raise Check4ConfigError(f"{path}: missing [check4] table")
     keys = {"edge_types", "direction", "require_endpoints", "hop_signals", "root_cause_claimed_signals", "no_traces",
-            "same_service", "specificity_guard", "root_before_neighbours", "onset_order", "onset_order_min_hops",
-            "persistence_unit"}
-    optional = set(_RULE_VALUES.values())      # unset ([NEEDS]) until task 2.9: absent from the file
+            "same_service", "specificity_guard", "root_before_neighbours", "onset_order", "onset_order_min_hops"}
+    # Optional keys, absent = unset ([NEEDS]): the three rule values (task 2.9) and #78's persistence_unit
+    # (absent = the detector default "points").
+    optional = set(_RULE_VALUES.values()) | {"persistence_unit"}
     if not keys <= set(c) or not set(c) <= keys | optional:
         raise Check4ConfigError(f"{path}: [check4] must have {sorted(keys)} and may have {sorted(optional)}, "
                                 f"got {sorted(c)}")
@@ -120,7 +121,7 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
     from .onset import OnsetConfigError, parse_persistence_unit
     unit = "points"
     try:
-        unit = parse_persistence_unit(c["persistence_unit"], "persistence_unit")
+        unit = parse_persistence_unit(c, "persistence_unit")
     except OnsetConfigError as e:
         errs.append(str(e))
     for flag, value_key in _RULE_VALUES.items():

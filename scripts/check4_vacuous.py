@@ -9,7 +9,7 @@ harness reads it). Each diagnosis has one full `propagation_path` claim along th
 from the claimed root to the symptom service (call/entry_call edges, the path most favourable to the diagnosis;
 ties broken by name), and is judged with check 4's pure core and `hop_onset`, exactly as `run_check4` does,
 under the `[check4]` and `[onset]` of `--config`, with `[check4] persistence_unit` (shared setting from
-PR #78; "[NEEDS]" = the detector default "points") applied as `run_check4` applies it. Run it with a config that switches rules A, B1 or C on to see
+PR #78; absent = unset = the detector default "points") applied as `run_check4` applies it. Run it with a config that switches rules A, B1 or C on to see
 their effect; the committed config has them off. Results: docs/verifier/CHECK4_STRENGTHEN.md.
 
 This is a description of check 4 on dev, not a tuning run: values are tuned at task 2.9 with the #26 harness.

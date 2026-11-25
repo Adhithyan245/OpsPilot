@@ -43,7 +43,7 @@ onset) is added to `missing_evidence` but doesn't change the status by itself. C
 `signal` are not judged. The hidden-fault test (task 4.2) expects a refuted-claim fail to be unchanged
 when the fault type is removed.
 
-**Persistence unit:** `[check5] persistence_unit = "[NEEDS]"` (not chosen; means the detector default
+**Persistence unit:** `[check5] persistence_unit` is unset (key absent; not chosen; means the detector default
 `"points"`, the behaviour since #15). `"distinct_samples"` would collapse consecutive equal values
 first. Chosen at task 2.9 with checks 2, 3, 4 and 7 (provisional D5 rows).
 
