@@ -22,7 +22,8 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   `60b235405009adcbecaee18665cae0ad775f338814c4b6e51ca56121acf82eb1` (run from inside the sweep folder, so paths
   read `judge/…`), judge bundle zip `b471d3834bd22f01378013e4d4c84f5bbbf79ef7338f596083cd35f0894f581d` (261 judge
   records plus `judge/cost_log.jsonl`; both verified by Sonika and Pavani on 2026-11-24). Ollama log
-  `935b13f2…d87f` and `judge-run.log` `a7b9a164…c7db71` as posted on #37 (**Rohit to add these two in full**).
+  `935b13f21afb871c1f459ad12499d30b0d6476c11ca5d1040ef77862d206d87f` (final, after Ollama stopped) and
+  `judge-run.log` `a7b9a1648472c23476861dcb8f3faa69fb09e52ec9285ef27ef3ce0753c7db71` (Rohit, 2026-11-25).
 - **Decision:**
   1. **Judge models (G1e, "which judge model" was `[TBD: team]`).** All three roster models run as judges, as task
      1.5 says. **G1e's head-to-head uses the top sweep model as the judge**, chosen by the same rule as the G1a
