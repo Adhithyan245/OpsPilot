@@ -39,9 +39,10 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   5. **Checks 4 and 7** (Must tier) are built and reported, but not strengthened: Rohit's dev measurements show they
      cannot separate right from wrong diagnoses on this data (CHECK4_STRENGTHEN.md, CHECK7_STRENGTHEN.md; #76, #77).
      Two configurations are fixed now and frozen at M2, before any held-out run:
-     - **Main OpsPilot arm:** `[checks].opspilot` = checks 1, 2, 3 and 5. The results report this arm.
-     - **Secondary variant:** the full system (checks 1 to 5 and 7, with 4 and 7 untuned and their guards off), run on
-       the same diagnoses. It makes no model calls and is reported as exploratory, next to the negative findings.
+     - **Main OpsPilot arm:** checks 1, 2, 3 and 5. The results report this arm. On dev today
+       `[checks].opspilot` is still checks 1, 2 and 3; Rohit adds check 5 when it lands in Stage 2, before M2.
+     - **Secondary variant:** the full system (checks 1 to 5 and 7, with 4 and 7 untuned and their guards off; the
+       guard flags are on #76 and #77, held until G1a is recorded), run on the same diagnoses. It makes no model calls and is reported as exploratory, next to the negative findings.
   6. **Gate 1 is signed off in writing**, by each member's approval of #81 (the Gate 1 decision record), instead of
      in a meeting. This is a deviation from the plan's shared duty to attend the Gate 1 meeting, and the report's
      deviations section says so. The record also states the team decisions made at sign-off, including that point
