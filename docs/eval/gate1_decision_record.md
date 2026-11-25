@@ -1,13 +1,10 @@
-# Gate 1 decision record — DRAFT
+# Gate 1 decision record
 
-> **DRAFT. Not a decision record yet.** The figures below come from the Gate 1 report
-> (`data/reports/gate1-20261124b/`, not committed; it replaces the earlier `gate1-20261123` figures) and say what
-> **the rules give**. The decisions are the team's. `[PENDING: …]` marks what is not yet available: the
-> G1e sensitivity without the 8 failed gpt-oss judge cases. Remove this banner only when every marker is
-> resolved and all four team members have approved. Do not point `configs/eval.toml [pilot] g1a_result` at this file while it is
-> a draft (`gate1_rules.md`, "Gate 1 decision record and `[pilot] g1a_result`").
+> **Status: final.** Gate 1 is signed off by each team member's approval of PR #81 (a written sign-off, with no meeting: a deviation; see D14 and section 6a).
+> The figures below come from the Gate 1 report (`data/reports/gate1-20261124b/`, not committed; it replaces the earlier
+> `gate1-20261123` figures).
 
-- Gate 1 sign-off: in writing on #81, not in a meeting (section 6a; agreed on #81, pending everyone's approval). Date and approvals to be filled in at sign-off.
+- Gate 1 sign-off: in writing, by each team member's approval of PR #81; no meeting was held (deviation, section 6 and 6a; D14).
 - Rules and precedence: [`gate1_rules.md`](gate1_rules.md), signed off 2026-11-15 (#22); §2 below follows the rules'
   §3 precedence order.
 - Report commit: `efd3df2a50d82f3ac263256ddd3b93c822bef3a6` (tool `python -m opspilot.eval.gate1_report`, schema
@@ -33,7 +30,7 @@ below are the report's).
 | Sweep verdicts (G1e prototype, `configs/verifier_pilot.toml`) | 150 verdict files in the report's `verdicts/` group | per file, in `provenance.input_files`; verifier config `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55` (D12) |
 | Pilot case list (G1a) | pilot cases, 32 cases | `807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce` |
 | Pilot verdicts (G1a) | 34 pilot verdict files (17 diagnoses × OpsPilot and BARO filter) | per file, in `provenance.input_files` |
-| Re-measurement verdicts and cases (G1a "persists") | not yet produced | open: protocol to follow after Stage 2 (see G1a) |
+| Re-measurement verdicts and cases (G1a "persists") | not produced | not measured; a limitation (section 7; see G1a) |
 | Reserved-case files (D6) | 52 files | group hash `1217b69afa51d12200b8a209201be5fb2ccbf58a8bb6660eeca6328dfade41b7`; reserved list `286bd554f821e571ecabc9ff47a94ba89c85844ff6d7da12bbe8b19ca7fa8ddb` |
 | Flagged runs | `docs/eval/flags/a09b6f_flags.json` | `853132183e283cde2a0aab6c9c88eb3afc149eec548f52ff8c090d5b0ccd71a9` |
 | G1c summary (`scripts/g1c_failure_modes.py`) | `failure_modes/g1c_summary_v1.json` (not committed) | `7148b441e116cd8549442fa3a062a29a9113d6e23b667ebb2683bb45386dac34` (codebook 1, summary version 2; coded CSV `99fd1325fa714ea1ecd976fb8c46bfbe03881df3b0bacd1dfb07264f408822bb`) |
@@ -107,8 +104,7 @@ Decision: to be recorded by the team.
 - Rests on: D8 (open-weights roster, $0), D9 (e) (time per case instead of cost), D13 (c) (no second model within δ:
   the top model alone, the second model stays Should), D12 and D6 (reserved groups count normally), D11 (rerun).
 - Top model by AC@1: `gpt-oss-20b` (0.133). The next model is qwen3-8b at 0.033, so no model is within δ = 5 points
-  (`within_delta = []`). The report compares point estimates; whether rules use point estimates or CI bounds (§0 of
-  `gate1_rules.md`) is still open.
+  (`within_delta = []`). The report compares point estimates; the point-estimate reading applies (section 6a), with the CI's lower bound (0.41) reported beside it.
 - Time per case (the tie-break, not needed here): 184.5 s, 175.6 s, 271.2 s for gpt-oss-20b, qwen3-14b, qwen3-8b.
 - Outcome: **applies: the main study uses `gpt-oss-20b` alone** (D13 (c)); no second model.
 
@@ -155,9 +151,7 @@ Decision: to be recorded by the team (Adhi to confirm D13 (c)).
   - **Sensitivity of correction 2:** `36349b` and `6389e5` move only on 3 to 5 s CPU dips. With a 15 s minimum they
     would stay M2, and the residual would be 40% instead of 43%. The G1c conclusions below are the same either way.
 - **Second-coder agreement at the check level: κ = 0.79, 95% CI [0.41, 1.0]** (unchanged by the corrections). The
-  point estimate clears the 0.6 threshold; the CI's lower end (0.41) is below 0.6. Whether rules use point estimates
-  or CI bounds (§0 of `gate1_rules.md`) is still open, so this record does not claim the agreement requirement is met
-  beyond the point estimate.
+  point estimate clears the 0.6 threshold; the CI's lower end (0.41) is below 0.6. The point-estimate reading applies (section 6a), with the CI's lower bound of 0.41 reported beside it.
 - Order by failure-mode count (all checks): check 1 (15), check 2 (10), check 5 (7), check 3 (2), checks 4 and 7 (0,
   equal; the rules' tie-break for equal counts remains TBD). Check 4 sits at 0 with check 7.
 - Among checks 4, 5, 7: **check 5 first** (7), then checks 4 and 7 (0 each). This is stable: the same ranking in
@@ -191,14 +185,14 @@ Decision: to be recorded by the team.
   stops). Under metrics.md §3 rule 6 a judge run that did not submit makes the judge arm abstain on that case (not
   accepted, no score, counted in N). That is D14 point 3 (agreed on #37 by all four), and none is rerun. They are
   recorded here as **setup-caused**, not as judge errors. D14 also asks for the sensitivity view below.
-- [PENDING: G1e sensitivity without the 8 failed gpt-oss judge cases]
+- **Sensitivity view (D14).** Of the 23 judge failures, 8 were gpt-oss HTTP 500s, and only 2 of those were on gpt-oss's own diagnoses (the G1e headline). 2 of the 8 are on reserved cases, so the case list is kept locally and not committed. Excluding the 2 headline cases: gap −12.1 points (judge minus prototype), 95% CI [−61.4, +4.2], judge precision 33.3% at realised coverage 0.31, so the prototype is numerically ahead by 12.1 points, but the interval still spans zero. Excluding all 8 gives the same. G1e's outcome is "same" in every set, so the judge failures do not change G1e; D11's flag sets also leave G1e unchanged (−8.3).
 
 ## 3. Lead research question
 
 The rules give: **no change** (the core question stays the lead: at matched coverage, does a deterministic verifier
 accept fewer wrong or unsupported diagnoses than an LLM judge and a BARO-agreement filter). Reason: G1a does not hold
 (70.6%, 12 of 17, below 90%), so G1b decides, and the best model's wrong-but-confident rate (68%) is not below 10%.
-The lead is provisional on G1a's "persists" part (open, after Stage 2).
+G1a's "persists" part is not measured and is a limitation (section 7); the lead is provisional on it.
 
 Decision: to be recorded by the team.
 
@@ -258,18 +252,20 @@ consistency correction 2) and are inputs to Stage 2, not Gate 1 outcomes.
   rule 9 agreed and posted on #37 before it was applied (see G1c). Independent codes and κ are untouched.
 - **Failed judge runs count as abstains.** The 23 failed judge runs (8 gpt-oss-20b HTTP 500s, 15 qwen3-14b guard
   stops) are judge abstains under metrics.md §3 rule 6, as recorded in D14 point 3, and are setup-caused.
+- **Scope change: checks 4 and 7.** They are Must tier in the plan, but run only in the secondary variant, not the main arm, on the evidence in section 6a.
+- **Point estimates decide.** κ 0.79 is used rather than its CI's lower bound 0.41. This choice was made after the results were seen (section 6a).
 - **Adhi's Gate 1 list on issue #37.** Items 4 (judges) and 5 (G1f not triggered under D8) and the judge-abstain
   decision are recorded in D14 (2026-11-24, agreed on #37 by all four). D13's items still need team sign-off.
 
 ## 6a. Team decisions at sign-off
 
-Agreed on #81, pending everyone's approval.
+Agreed on #81.
 
 - **Point estimates decide; CIs are reported prominently.** This is a choice made **after the results were seen**,
   and it is stated as such here. Where a CI spans zero or the rule's margin, the record says so next to the point
   reading.
-- **Checks 4 and 7 are reported as negative findings.** They are not reworked and are not in the main-study arm.
-- **G1a "persists" moves to the limitations** (section 7) instead of staying an open gate item.
+- **Both arms.** Main-study arm: checks 1, 2, 3 and 5. Secondary variant: the full system (checks 1–5 and 7, with 4 and 7 untuned and their guards off) on the same diagnoses: no model calls, reported as exploratory, fixed now and frozen at M2 before any held-out run (proposed by Pavani and Rohit, agreed on #81). Checks 4 and 7 are reported as negative findings, not reworked.
+- **Exploratory evidence for those negative findings** (from #76 and #77, merged with their guards off, so no verdict change; a dev sample of 15–22 cases measured after Gate 1, untuned, not pre-registered): check 4 passes 73% of wrong services with a path to the symptom (correct paths are one hop, and most services are anomalous); check 7's two sources are mostly istio and span latency from the same requests, so not independent.
 - **Gate 1 is signed off in writing on #81 instead of in a meeting.** This is a deviation from the plan's shared
   meeting duty (all four attend the Gate 1 meeting).
 
@@ -297,7 +293,7 @@ Agreed on #81, pending everyone's approval.
   not reported here.
 - The reserved groups (D6) count in G1b, G1d and G1e (D12) but not in building checks or failure-mode coding.
 - **G1a "persists" is a limitation, not an open gate item.** The disjoint re-measurement was not produced (team
-  decision at sign-off, below: agreed on #81, pending everyone's approval). The lead is provisional on it.
+  decision at sign-off, above: agreed on #81). The lead is provisional on it.
 - Dev set only; the test set is sealed and not used.
 
 ## 8. Thresholds used
