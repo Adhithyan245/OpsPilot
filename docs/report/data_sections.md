@@ -169,8 +169,10 @@ The backend was optimised twice:
   #75 tried short hints for empty search_logs and get_trace_path results, with names and counts only, so they can't
   be cited. Rohit's before-and-after run on real Ollama (gpt-oss-20b, 5 clean pairs of non-reserved, non-pilot dev
   cases, same seed; review on #75) showed no clear benefit: empty search_logs went from 19 of 21 to 19 of 24, and
-  runs got a little longer (91 → 102 turns). So #75 was not merged, and the main study uses the tools as they were
-  at Gate 1 (interface 1.1.0), the same tools the Stage 1 measurements used.
+  runs got a little longer (91 → 102 turns). There was also a reason not to ship the log hint at all: per-service
+  WARN and ERROR counts would give the model a weak anomaly signal it cannot cite (Rohit's review on #75). So #75
+  was not merged, and the main study uses the tools as they were at Gate 1 (interface 1.1.0), the same tools the
+  Stage 1 measurements used.
 
 ---
 
