@@ -3,9 +3,9 @@
 Owner: Pavani. Task 5.3 (each owner writes their own section). Status: **draft for review; no results.**
 Last updated 2026-11-25 (Sonika's review notes on #80 applied).
 
-This file holds Pavani's parts of the final report. It follows the numbering of Sonika's skeleton on
-[PR #46](https://github.com/Adhithyan245/OpsPilot/pull/46) (`docs/report/`), which is not on `dev` yet. Once #46
-merges, each part below moves into the section file named in its heading, and this file is deleted.
+This file holds Pavani's parts of the final report. It follows the numbering of Sonika's skeleton,
+[PR #46](https://github.com/Adhithyan245/OpsPilot/pull/46) (`docs/report/`), which is on `dev` (`1e281b9`). Each
+part below moves into the section file named in its heading, and then this file is deleted.
 
 | Part here | Goes into | Skeleton item |
 |---|---|---|
@@ -159,16 +159,18 @@ The backend was optimised twice:
   as `[time, value, evidence ID]` with values to 6 significant digits. Only the text the model reads changes; the
   stored result and evidence IDs don't. It is 3.48× smaller in characters, with 0 evidence-ID and 0 timestamp
   differences over 1,181 results on the 144 dev cases. It was needed so qwen3-14b's 32k window could fit the results.
-- **Round 2: empty results (PR #75, after Gate 1; numbers in docs/data/BACKEND_ROUND2.md, which lands with #75).** On
+- **Round 2: empty results (after Gate 1; tried in PR #75, not merged; numbers in docs/data/BACKEND_ROUND2.md).** On
   sweep a09b6f's tool-call logs, the 159 non-reserved runs (pilot cases included), the backend took 30 s in total over
   2,249 calls, so speed is no longer a factor. But many calls came back empty:
-  - search_logs: 93%, mostly a level filter on lines that have no level;
+  - search_logs: 93%, mostly a level filter on lines that have no level (25.7% of the store's log lines have none);
   - get_trace_path: 36%, mostly a path from a service to itself;
   - query_metrics: 27%, even with the existing metric-name hint.
 
-  #75 adds short hints for empty search_logs and get_trace_path results, with names and counts only, so they can't be
-  cited.
-  [RESULT: change in empty and repeated tool calls with the #75 hints, before and after, on non-reserved, non-pilot dev cases (a different population from the 159 runs above); Table 3.2; Rohit and Pavani, after Gate 1]
+  #75 tried short hints for empty search_logs and get_trace_path results, with names and counts only, so they can't
+  be cited. Rohit's before-and-after run on real Ollama (gpt-oss-20b, 5 clean pairs of non-reserved, non-pilot dev
+  cases, same seed; review on #75) showed no clear benefit: empty search_logs went from 19 of 21 to 19 of 24, and
+  runs got a little longer (91 → 102 turns). So #75 was not merged, and the main study uses the tools as they were
+  at Gate 1 (interface 1.1.0), the same tools the Stage 1 measurements used.
 
 ---
 
