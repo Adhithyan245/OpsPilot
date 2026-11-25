@@ -2,7 +2,7 @@
 
 **Project:** OpsPilot, a deterministic, agent-agnostic verifier for LLM root-cause diagnoses in microservice incidents.
 **Companion documents:** Revised Proposal (the what and why) and Team Work Split (who does what).
-**Assumptions:** 6 weeks, about 240 person-hours in total. Placeholders to fill in before we start: `[NEEDS: start date]`, ~~`[NEEDS: deadline]`~~ (work done by 2026-12-08, presentation 2026-12-09, submission by 2026-12-10; D15), `[NEEDS: API budget]`.
+**Assumptions:** 6 weeks, about 240 person-hours in total. Placeholders to fill in before we start: `[NEEDS: start date]`, ~~`[NEEDS: deadline]`~~ (work done by 2026-12-08, presentation 2026-12-09, submission by 2026-12-10; D15), ~~`[NEEDS: API budget]`~~ ($0, D8).
 
 ---
 
@@ -191,7 +191,7 @@ Any slip in ingestion moves everything. Ingestion is the single biggest schedule
 | Stage 1 sweep | ~60 cases × 5–6 models × (agent + judge) | Price per case varies by more than 10× between models; log actual cost per run |
 | Main study | ~360 cases × 2 models (first pass shared across arms) plus retries | Plus a repeated subset for nondeterminism |
 | Robustness | Poisoned subset × 2 models | Should tier |
-| Total API budget | `[NEEDS]` | Gate 1 rule G1f enforces it |
+| Total API budget | $0 (D8, 2026-11-15) | Gate 1 rule G1f enforces it (not triggered, D14) |
 | Compute | Laptop or lab machine; DuckDB + Parquet | RE2 raw data is several GB |
 | Data | RCAEval (public), OpenRCA 2.0 (public on Hugging Face) | No approvals needed |
 
@@ -263,7 +263,7 @@ The benchmark results this term show whether the method works. Only the shadow p
 ## 11. Open items before we start
 
 - [ ] Start date and hours per person. (Deadline decided in D15: work done by 2026-12-08, presentation 2026-12-09.)
-- [ ] API budget.
+- [x] API budget: $0 (D8, 2026-11-15).
 - [ ] Success thresholds (section 1).
 - [ ] Model roster frozen (Stage 1).
 - [ ] Weekly sync time.
