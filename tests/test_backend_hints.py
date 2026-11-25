@@ -96,7 +96,8 @@ def test_results_with_data_are_unchanged_by_hint_calls(tools):
 def test_a_case_without_trace_data_says_so(tools):
     # Sock Shop has no traces in RCAEval (only shared-host edges): the hint names that, not the service.
     ss = [c for c in _cases() if "-ss-" in c]
-    assert ss, "expected a Sock Shop dev case in the sample"
+    if not ss:
+        pytest.skip("no Sock Shop dev case in this store")
     c = ss[0]
     svc = tools.get_alert(c)["case"]["services"][0]
     for a, b in [(svc, "no-such-service"), ("no-such-service", None), (svc, None)]:
@@ -104,3 +105,22 @@ def test_a_case_without_trace_data_says_so(tools):
         assert "no trace data" in hint and "Check the service name" not in hint
         _clean(hint)
     assert "same service" in tools.trace_path_hint(c, svc, svc)    # a self-path is still named as such
+
+
+@needs_store
+def test_a_valid_service_with_no_edges_is_not_called_a_bad_name(tools):
+    # Adhi's review on #75: a valid answer without call edges in a traced case gets its own wording.
+    for c in _cases():
+        if "-ss-" in c:
+            continue
+        edged = {r[0] for r in tools._q(f"SELECT src FROM {tools._t('call_graph', c)} WHERE case_id = ? UNION "
+                                         f"SELECT dst FROM {tools._t('call_graph', c)} WHERE case_id = ?", [c, c]).itertuples(index=False)}
+        valid = [r[0] for r in tools._q(f"SELECT service FROM valid_services WHERE case_id = ?",
+                                        [c]).itertuples(index=False)]
+        lonely = [v for v in valid if v not in edged]
+        if lonely:
+            hint = tools.trace_path_hint(c, lonely[0], None)
+            assert "is a valid service in this case but has no call edges" in hint
+            _clean(hint)
+            return
+    pytest.skip("no valid service without call edges in the sampled traced cases")

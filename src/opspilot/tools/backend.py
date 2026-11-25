@@ -393,10 +393,16 @@ class EvidenceTools:
             n_host = int(kinds.loc[kinds.edge_type == "shared_host", "n"].sum())
             return (f"This case has no trace data, so there are no call edges (only {n_host} shared-host "
                     "edges from pod placement). A call path can't be traced here; use metrics and logs.")
+        def no_edges(svc: str) -> str:
+            valid = self._q(f"SELECT 1 FROM valid_services WHERE case_id = ? "
+                            "AND service = ? LIMIT 1", [case_id, svc])
+            if len(valid):    # e.g. ts-ui-dashboard in RE3 Train Ticket: a valid answer with no spans of its own
+                return f"{svc!r} is a valid service in this case but has no call edges."
+            return f"{svc!r} has no edges in this case's call graph. Check the service name."
         if source and n_edges(source) == 0:
-            return f"{source!r} has no edges in this case's call graph. Check the service name."
+            return no_edges(source)
         if target and n_edges(target) == 0:
-            return f"{target!r} has no edges in this case's call graph. Check the service name."
+            return no_edges(target)
         if source and target:
             hops = f" within {max_hops} hops" if max_hops else ""
             return (f"No path between {source!r} and {target!r}{hops}. {source!r} has "
