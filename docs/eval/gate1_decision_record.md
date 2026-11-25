@@ -2,13 +2,12 @@
 
 > **DRAFT. Not a decision record yet.** The figures below come from the Gate 1 report
 > (`data/reports/gate1-20261124b/`, not committed; it replaces the earlier `gate1-20261123` figures) and say what
-> **the rules give**. The decisions are the team's. `[PENDING: …]` marks what is not yet available: the write-up of
-> #37 items 4 and 5 and of the judge-abstain decision as a decision on `dev` (G1f "not triggered under D8"), and the
+> **the rules give**. The decisions are the team's. `[PENDING: …]` marks what is not yet available: the
 > G1e sensitivity without the 8 failed gpt-oss judge cases. Remove this banner only when every marker is
-> resolved and the team has signed off. Do not point `configs/eval.toml [pilot] g1a_result` at this file while it is
+> resolved and all four team members have approved. Do not point `configs/eval.toml [pilot] g1a_result` at this file while it is
 > a draft (`gate1_rules.md`, "Gate 1 decision record and `[pilot] g1a_result`").
 
-- Date of the Gate 1 meeting and attendees (Adhi, Pavani, Rohit, Sonika): to be filled in at sign-off; not yet held.
+- Gate 1 sign-off: in writing on #81, not in a meeting (section 6a; agreed on #81, pending everyone's approval). Date and approvals to be filled in at sign-off.
 - Rules and precedence: [`gate1_rules.md`](gate1_rules.md), signed off 2026-11-15 (#22); §2 below follows the rules'
   §3 precedence order.
 - Report commit: `efd3df2a50d82f3ac263256ddd3b93c822bef3a6` (tool `python -m opspilot.eval.gate1_report`, schema
@@ -85,8 +84,8 @@ CIs, B = 10000, seed 20261112, 41 groups):
   accepts and the filter does not: 5; filter accepts and OpsPilot does not: 0.
 - Report note (a separate proposal, P2): the upper bound of the 95% interval of OpsPilot minus the filter is 66.7
   points against ε = 5, so not below ε. Point difference 27.8 points.
-- Persists after strengthening: **open.** The report gives `not_applicable` because G1a does not hold. The disjoint
-  re-measurement protocol for the "persists" part is a separate open item, to be written after Stage 2.
+- Persists after strengthening: **not measured.** The report gives `not_applicable` because G1a does not hold. The
+  "persists" part is moved to the limitations (section 7; team decision at sign-off, section 6a).
 - Outcome: **the rule does not hold.** Agreement is below the threshold, so G1b decides the lead.
 
 Decision: to be recorded by the team.
@@ -117,13 +116,13 @@ Decision: to be recorded by the team (Adhi to confirm D13 (c)).
 
 ### G1f — projected cost against budget
 
-- Rests on: D8 (budget = 0, $0 per case measured for every model) and Adhi's Gate 1 list on issue #37, item 5: "G1f
-  is not triggered under D8 ($0 budget, $0 per case)". Sonika and Pavani have agreed it; Rohit's agreement is on #37.
+- Rests on: D8 (budget = 0, $0 per case measured for every model) and D14 point 2 (2026-11-24, agreed on #37 by all
+  four): **G1f is not triggered under D8**, because the budget is $0 and every roster model costs $0 per case, so the
+  projection is $0 for any number of planned runs and never exceeds the budget.
 - The report gives `not_yet_computable`, because `gate1.g1f_planned_case_runs` is unset in `configs/eval.toml`. At a
   $0 budget and $0 cost per case the projection cannot exceed the budget.
-- [PENDING: decision write-up. `docs/DECISIONS.md` on `dev` has no entry for #37 items 4 and 5 or for the judge-abstain
-  decision yet. Record G1f as "not triggered under D8" once it is merged. A draft entry exists on the unmerged branch
-  `adhi/d14-judge-g1f`; its numbers are not cited here until it is on `dev`.]
+- Outcome: **not triggered** (D14 point 2). The planned number of runs is still needed for the main-study run plan,
+  as a time question for RQ3 (D9 (f)), not for G1f.
 
 ### G1c — check build order
 
@@ -132,12 +131,12 @@ Decision: to be recorded by the team (Adhi to confirm D13 (c)).
 - Coded runs: 60 codable runs in 30 groups, 38 cases, three models.
   Summary hash and calibration hash are in section 0.
 - **Failure-mode process.**
-  - Calibration: 8 runs coded jointly. Primary agreement was 5 of 8 on the first pass, then 7 of 8 after discussion.
-    These 8 are left out of the agreement figure.
+  - Calibration: 8 runs, chosen by a seeded draw stratified by model, coded independently by both coders. The primary mode agreed on 5 of 8 with the original codes and on 7 of 8 once both read the series directly, so most of the disagreement came from the method, not the modes. The remaining differences were settled by discussion and produced decision rules 5–11. These 8 are left out of the agreement figure.
   - Second coder: 15 runs second-coded of the 15 expected. One row (`18365c`) was unblinded: its first code was shown
     to the second coder as a worked example on 2026-11-22 before she coded it, so it is excluded from the agreement
     check and replaced by the next seeded run. Its first coding stays in the counts.
-  - The two disagreements were settled by adjudication (D13 (b)): `4b250f` final M2; `c85ba9` final M2 under rule A.
+  - The two disagreements (4b250f, c85ba9) were settled by discussion between the two coders, so Adhi did not need to adjudicate (D13 (b)).
+  - AI assistance (codebook follow-up 5): both coders used AI assistance under the same written rules. Each code is the coder’s own final judgement, and the agreement check measures consistency between the two coders’ final judgements.
   - **Consistency correction 1 (rule A)** moved four runs to M1 (`4740d5`, `a2a590`, `8d69ec`, `bcd558`).
   - **Consistency correction 2 (rule 9, 2026-11-24).** Rohit's diagnosis of check 2 showed that the coding's onset
     reading (it flagged only rises above 1.2× the baseline p95) missed sustained drops and small sustained shifts. An
@@ -177,10 +176,10 @@ Decision: to be recorded by the team.
 - Rests on: D12 (reserved groups count normally; the prototype is the single-pass verifier,
   `configs/verifier_pilot.toml`, `max_retries = 0`; the head-to-head says so and is not a result about the retry
   loop) and Adhi's Gate 1 list on issue #37, item 4: all three models as judges, the top sweep model as the G1e judge,
-  the other two reported alongside. Sonika and Pavani have agreed it; Rohit's agreement is on #37.
+  the other two reported alongside. Recorded as D14 point 1 (agreed on #37 by all four).
 - Margin and coverage tolerance (5 points, ±5 coverage points): signed off 2026-11-15 (#22).
 - The report gives **applies: continue either way; the head-to-head is reported as found.** G1e has no branch.
-- **The G1e judge is gpt-oss-20b** (#37 item 4), judging gpt-oss-20b's diagnoses. At OpsPilot's coverage, the judge's
+- **The G1e judge is gpt-oss-20b** (D14 point 1, #37 item 4), judging gpt-oss-20b's diagnoses. At OpsPilot's coverage, the judge's
   matched precision is 33.3% (realised coverage 30.0%) and the prototype's is 41.7% (95% CI 12.5% to 71.4%). The
   report's gap is judge minus prototype: **−8.3 points, 95% CI [−52.4, +8.5]**. In other words, **the prototype's
   matched precision is 41.7% against the judge's 33.3%: the prototype is numerically ahead by 8.3 points, but the CI
@@ -190,10 +189,9 @@ Decision: to be recorded by the team.
   decide nothing.
 - **Failed judge runs.** 23 judge runs ended on setup failures: 8 gpt-oss-20b (HTTP 500) and 15 qwen3-14b (guard
   stops). Under metrics.md §3 rule 6 a judge run that did not submit makes the judge arm abstain on that case (not
-  accepted, no score, counted in N). That was agreed on #37, and none is rerun. They are recorded here as
-  **setup-caused**, not as judge errors.
+  accepted, no score, counted in N). That is D14 point 3 (agreed on #37 by all four), and none is rerun. They are
+  recorded here as **setup-caused**, not as judge errors. D14 also asks for the sensitivity view below.
 - [PENDING: G1e sensitivity without the 8 failed gpt-oss judge cases]
-- [PENDING: decision write-up of #37 item 4 and the judge-abstain decision on `dev` (see G1f).]
 
 ## 3. Lead research question
 
@@ -259,9 +257,21 @@ consistency correction 2) and are inputs to Stage 2, not Gate 1 outcomes.
 - **Failure-mode consistency correction 2.** Nine of the 19 effective-M2 runs were recoded by an operational form of
   rule 9 agreed and posted on #37 before it was applied (see G1c). Independent codes and κ are untouched.
 - **Failed judge runs count as abstains.** The 23 failed judge runs (8 gpt-oss-20b HTTP 500s, 15 qwen3-14b guard
-  stops) are judge abstains under metrics.md §3 rule 6, as agreed on #37, and are setup-caused.
-- **Adhi's Gate 1 list on issue #37.** Items 4 (judges) and 5 (G1f not triggered under D8) are agreed by Sonika and
-  Pavani, with Rohit on #37; the decision write-up is pending on `dev`. D13's items still need team sign-off.
+  stops) are judge abstains under metrics.md §3 rule 6, as recorded in D14 point 3, and are setup-caused.
+- **Adhi's Gate 1 list on issue #37.** Items 4 (judges) and 5 (G1f not triggered under D8) and the judge-abstain
+  decision are recorded in D14 (2026-11-24, agreed on #37 by all four). D13's items still need team sign-off.
+
+## 6a. Team decisions at sign-off
+
+Agreed on #81, pending everyone's approval.
+
+- **Point estimates decide; CIs are reported prominently.** This is a choice made **after the results were seen**,
+  and it is stated as such here. Where a CI spans zero or the rule's margin, the record says so next to the point
+  reading.
+- **Checks 4 and 7 are reported as negative findings.** They are not reworked and are not in the main-study arm.
+- **G1a "persists" moves to the limitations** (section 7) instead of staying an open gate item.
+- **Gate 1 is signed off in writing on #81 instead of in a meeting.** This is a deviation from the plan's shared
+  meeting duty (all four attend the Gate 1 meeting).
 
 ## 7. Limitations
 
@@ -286,6 +296,8 @@ consistency correction 2) and are inputs to Stage 2, not Gate 1 outcomes.
 - Several verdict-arm intervals are undefined in many resamples (the report says so); precision at matched coverage is
   not reported here.
 - The reserved groups (D6) count in G1b, G1d and G1e (D12) but not in building checks or failure-mode coding.
+- **G1a "persists" is a limitation, not an open gate item.** The disjoint re-measurement was not produced (team
+  decision at sign-off, below: agreed on #81, pending everyone's approval). The lead is provisional on it.
 - Dev set only; the test set is sealed and not used.
 
 ## 8. Thresholds used
