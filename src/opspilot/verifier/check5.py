@@ -9,13 +9,23 @@ shared [onset] detector, in each signature metric's direction, with the same cut
 checks 2 and 3 (an onset whose run starts at the window's first point is missing evidence).
 Doc: docs/verifier/CHECK5.md.
 
-Reads only root_cause.fault_type and root_cause.service. The agent's fault_signature claims are
-NOT read or verified (Adhi's point 4).
+Reads root_cause.fault_type and root_cause.service, and (with [check5].verify_claims = true) the
+`service` and `signal` of the diagnosis's fault_signature claims (task 2.2 strengthening, design note
+docs/verifier/CHECK5_STRENGTHEN.md section 5 (d); Rohit, 2026-11-24; provisional D5 row).
 
-pass     some metric of root_cause.fault_type's signature shows an onset on root_cause.service
-         in its direction (up/down).
-fail     every signature metric has a K baseline and points in the window, and none shows an
-         onset in its direction.
+Check 5 reads K (simple_metrics), and every K series is a point-for-point copy of one M series
+(CHECK5_STRENGTHEN.md section 2), so its signature evidence is BARO's input. Relevant for Gate 1 G1a.
+
+Claim rule (narrow): a fault_signature claim that names a `signal` is judged on the claimed service's
+M series (metrics table, metric baseline), with the shared detector and no direction (claims carry
+none). Refuted = baseline and points in the window and no onset. Claims without a signal are not
+judged; a claim that can't be judged (no baseline, no points, cut-off onset) is listed as missing
+evidence but doesn't change the status by itself. The rule doesn't depend on the library.
+
+fail     a fault_signature claim is refuted (checked first, library or not); or every signature
+         metric has a K baseline and points in the window, and none shows an onset in its direction.
+pass     no claim is refuted, and some metric of root_cause.fault_type's signature shows an onset on
+         root_cause.service in its direction (up/down).
 abstain  (missing evidence) the fault type has no library entry ("unknown", or one removed for the
          hidden-fault test); or a signature metric has no usable K baseline (store v1.2.0 has K
          baselines, but not for series with no data in the baseline window; the verifier never
@@ -34,18 +44,24 @@ from pathlib import Path
 from .onset import (
     DIRECTIONS,
     OnsetConfig,
+    OnsetConfigError,
     SignalData,
     Window,
     describe,
     load_case_times,
     load_signal,
     parse_onset_config,
+    parse_persistence_unit,
     scan_signals,
     search_window,
+    unit_name,
+    with_unit,
 )
 from .record import CONFIG_PATH, PROJECT_ROOT, CheckResult, config_hash
 
-_KEYS = ("library", "library_sha256", "baseline_signal_type", "no_signature")
+_KEYS = ("library", "library_sha256", "baseline_signal_type", "no_signature", "persistence_unit", "verify_claims")
+# Prefix of a refuted-claim reason (the hidden-fault test, task 4.2, tells claim fails from signature ones).
+REFUTED = "fault_signature claim refuted"
 _ENTRY_KEYS = ("metrics", "reason", "source")
 # Where an entry comes from. Only "hypothesis" exists so far: written before any dev inspection,
 # not from a cited source (Adhi's PR #17 review, point 2). Anything else is refused (fail closed).
@@ -76,7 +92,8 @@ class Check5Config:
     baseline_signal_type: str
     no_signature: str
     signatures: dict[str, Signature]
-    onset: OnsetConfig
+    onset: OnsetConfig  # [onset], with [check5].persistence_unit applied (with_unit)
+    verify_claims: bool = False  # the committed config sets it ([check5].verify_claims); False only for hand-built configs
 
 
 def _fault_types() -> tuple[str, ...]:
@@ -140,6 +157,12 @@ def parse_check5_config(data: dict, path: Path | str = CONFIG_PATH, root: Path =
         raise Check5ConfigError(f"{path}: [check5].no_signature: only 'abstain' is implemented")
     if not (isinstance(section["baseline_signal_type"], str) and section["baseline_signal_type"]):
         raise Check5ConfigError(f"{path}: [check5].baseline_signal_type must be a non-empty string")
+    if not isinstance(section["verify_claims"], bool):
+        raise Check5ConfigError(f"{path}: [check5].verify_claims must be true or false")
+    try:
+        unit = parse_persistence_unit(section["persistence_unit"], "[check5].persistence_unit")
+    except OnsetConfigError as e:
+        raise Check5ConfigError(f"{path}: {e}") from e
     lib = Path(section["library"])
     lib = lib if lib.is_absolute() else root / lib
     if not lib.exists():
@@ -150,7 +173,8 @@ def parse_check5_config(data: dict, path: Path | str = CONFIG_PATH, root: Path =
     with open(lib, "rb") as fh:
         signatures = parse_library(tomllib.load(fh), lib)
     return Check5Config(lib, section["library_sha256"], section["baseline_signal_type"],
-                        section["no_signature"], signatures, parse_onset_config(data.get("onset"), path))
+                        section["no_signature"], signatures,
+                        with_unit(parse_onset_config(data.get("onset"), path), unit), section["verify_claims"])
 
 
 def load_check5_config(path: Path | str = CONFIG_PATH, root: Path = PROJECT_ROOT) -> Check5Config:
@@ -158,15 +182,61 @@ def load_check5_config(path: Path | str = CONFIG_PATH, root: Path = PROJECT_ROOT
         return parse_check5_config(tomllib.load(fh), path, root)
 
 
-def check5(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Check5Config) -> CheckResult:
-    """Pure check 5. `data` maps each signature metric to its K baseline (None if missing) and points."""
+def signature_claims(diagnosis: dict) -> list[tuple[str, str]]:
+    """(service, signal) of the fault_signature claims that name a signal, in claim order, no duplicates."""
+    out: list[tuple[str, str]] = []
+    for c in diagnosis.get("claims") or []:
+        if (c.get("type") == "fault_signature" and c.get("signal") and c.get("service")
+                and (k := (c["service"], c["signal"])) not in out):
+            out.append(k)
+    return out
+
+
+@dataclass
+class ClaimScan:
+    refuted: list[str]
+    missing: list[str]
+    supported_ids: list[str]
+    baseline_ids: list[str]
+
+
+def scan_claims(diagnosis: dict, claim_data: dict[tuple[str, str], SignalData], window: Window,
+                cfg: Check5Config) -> ClaimScan:
+    """The claim rule (module docstring). claim_data maps (service, signal) to its M baseline and points."""
+    out = ClaimScan([], [], [], [])
+    if not cfg.verify_claims:
+        return out
+    for svc, signal in signature_claims(diagnosis):
+        scan = scan_signals(svc, {signal: claim_data.get((svc, signal), SignalData(None))}, window, cfg.onset)
+        out.baseline_ids += [i for i in scan.baseline_ids if i not in out.baseline_ids]
+        if scan.onsets:
+            out.supported_ids += [i for i in scan.onsets[0].evidence_ids if i not in out.supported_ids]
+        elif scan.quiet:
+            out.refuted.append(f"{svc} {signal}")
+        else:
+            out.missing += [f"fault_signature claim on {svc} {signal}: {m}" for m in scan.missing]
+    return out
+
+
+def check5(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Check5Config,
+           claim_data: dict[tuple[str, str], SignalData] | None = None) -> CheckResult:
+    """Pure check 5. `data` maps each signature metric to its K baseline (None if missing) and points;
+    `claim_data` maps each claimed (service, signal) to its M baseline and points (claim rule)."""
     rc = diagnosis["root_cause"]["service"]
     ft = diagnosis["root_cause"]["fault_type"]
+    claims = scan_claims(diagnosis, claim_data or {}, window, cfg)
+    if claims.refuted:
+        return CheckResult(check_id="check5", status="fail",
+                           reason=f"{REFUTED}: no run of {cfg.onset.persistence_points} anomalous "
+                                  f"{unit_name(cfg.onset)} in {window} for {', '.join(claims.refuted)} "
+                                  f"(data present)",
+                           evidence_ids_used=claims.baseline_ids, missing_evidence=claims.missing)
     sig = cfg.signatures.get(ft)
     if sig is None:
         return CheckResult(check_id="check5", status="abstain",
                            reason=f"fault type {ft!r} has no entry in the signature library",
-                           evidence_ids_used=[], missing_evidence=[f"fault signature for {ft}"])
+                           evidence_ids_used=claims.supported_ids,
+                           missing_evidence=[f"fault signature for {ft}", *claims.missing])
     missing = [f"no K baseline for {rc} {s}" for s, _ in sig.metrics if data.get(s, SignalData(None)).baseline is None]
     present = {s: data[s] for s, _ in sig.metrics if data.get(s, SignalData(None)).baseline is not None}
     scan = scan_signals(rc, present, window, cfg.onset, dict(sig.metrics))
@@ -176,18 +246,21 @@ def check5(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Ch
         ids = [i for o in [first, *[o for o in scan.onsets if o is not first]] for i in o.evidence_ids]
         return CheckResult(check_id="check5", status="pass",
                            reason=f"{ft} signature ({expected}) on {rc}: {describe(first)} in {window}",
-                           evidence_ids_used=list(dict.fromkeys(ids)), missing_evidence=[])
+                           evidence_ids_used=list(dict.fromkeys(ids + claims.supported_ids)),
+                           missing_evidence=claims.missing)
     missing += scan.missing
     if missing:
         return CheckResult(check_id="check5", status="abstain",
                            reason=f"{ft} signature ({expected}) on {rc} can't be judged: "
                                   f"{len(missing)} signature metric(s) lack a usable K baseline or data, or "
                                   f"have an onset cut off by the window start",
-                           evidence_ids_used=scan.baseline_ids, missing_evidence=missing)
+                           evidence_ids_used=list(dict.fromkeys(scan.baseline_ids + claims.supported_ids)),
+                           missing_evidence=missing + claims.missing)
     return CheckResult(check_id="check5", status="fail",
                        reason=f"{ft} signature ({expected}) on {rc}: no run of {cfg.onset.persistence_points} "
-                              f"anomalous points in the expected direction in {window}",
-                       evidence_ids_used=scan.baseline_ids, missing_evidence=[])
+                              f"anomalous {unit_name(cfg.onset)} in the expected direction in {window}",
+                       evidence_ids_used=list(dict.fromkeys(scan.baseline_ids + claims.supported_ids)),
+                       missing_evidence=claims.missing)
 
 
 def run_check5(case_id: str, diagnosis: dict, *, tools=None, cfg: Check5Config | None = None) -> CheckResult:
@@ -211,7 +284,9 @@ def run_check5(case_id: str, diagnosis: dict, *, tools=None, cfg: Check5Config |
     sig = cfg.signatures.get(ft)
     data = {s: load_signal(con, case_id, rc, s, window, cfg.baseline_signal_type, table=LIBRARY_TABLE)
             for s, _ in (sig.metrics if sig else ())}
-    return check5(diagnosis, data, window, cfg)
+    claim_data = ({k: load_signal(con, case_id, k[0], k[1], window, "metric", table="metrics")
+                   for k in signature_claims(diagnosis)} if cfg.verify_claims else {})
+    return check5(diagnosis, data, window, cfg, claim_data)
 
 
 def main(argv: list[str] | None = None) -> int:

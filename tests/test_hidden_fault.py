@@ -212,3 +212,14 @@ def test_temp_config_edit_refuses_when_check5_lacks_a_key():
                      if not line.startswith("library_sha256")) + "\n"
     with pytest.raises(HiddenFaultError, match="no \\['library_sha256'\\] line"):
         point_check5_at(text, "/tmp/lib.toml", "0" * 64)
+
+
+def test_refuted_claim_is_unchanged_when_its_type_is_removed():
+    """The claim rule fails before the library is read, so removing the fault type changes nothing."""
+    from tests.test_check5 import QUIET, _cdiag, _claim
+
+    diag = _cdiag(_claim(), ft="cpu")
+    claim_data = {("svc-a", "container-cpu-usage-seconds-total"): QUIET}
+    r = hidden_fault(diag, ["cpu"], lambda cfg: check5(diag, {"cpu": _k("cpu", [50] * 5)}, WIN, cfg, claim_data))
+    assert r.control.status == r.reduced.status == "fail"
+    assert r.expected == "unchanged (refuted claim)" and r.ok and r.verdict == "reject"

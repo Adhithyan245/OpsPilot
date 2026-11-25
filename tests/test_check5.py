@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from opspilot.verifier.check5 import (
+    REFUTED,
     Check5ConfigError,
     check5,
     load_check5_config,
@@ -235,3 +236,78 @@ def test_run_check5_guards():
         run_check5("re2-tt-001", dict(diag, case_id="re2-tt-001"))
     with pytest.raises(TypeError):
         run_check5([CASE], diag)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------- claim rule (verify_claims, 2026-11-24)
+
+
+def _claim(svc="svc-a", signal="container-cpu-usage-seconds-total"):
+    return {"type": "fault_signature", "service": svc, "statement": "a claim", "evidence_ids": ["x-001/M/1"],
+            **({"signal": signal} if signal else {})}
+
+
+def _cdiag(*claims, rc="svc-a", ft="cpu"):
+    return dict(_diag(rc, ft), claims=list(claims))
+
+
+SIG = {"cpu": _k("cpu", [50] * 5)}          # the cpu signature passes
+ONSET = _k("m", [50] * 5)                    # an M series with a real onset
+QUIET = _k("m", [10] * 8)                    # baseline and points, no onset
+
+
+def test_committed_config_verifies_claims_and_names_k_as_baros_input():
+    assert C5.verify_claims is True and C5.onset.persistence_unit == "points"
+    import opspilot.verifier.check5 as mod
+    assert "BARO's input" in mod.__doc__
+
+
+def test_refuted_claim_fails_even_when_the_signature_passes():
+    key = ("svc-a", "container-cpu-usage-seconds-total")
+    r = check5(_cdiag(_claim()), SIG, WIN, C5, {key: QUIET})
+    assert r.status == "fail" and r.reason.startswith(REFUTED) and "svc-a container-cpu-usage-seconds-total" in r.reason
+    assert r.evidence_ids_used == ["x-001/B/1"]
+
+
+def test_supported_claim_adds_its_evidence_and_keeps_pass():
+    key = ("svc-a", "container-cpu-usage-seconds-total")
+    r = check5(_cdiag(_claim()), SIG, WIN, C5, {key: ONSET})
+    assert r.status == "pass" and r.missing_evidence == []
+    assert "x-001/M/10" in r.evidence_ids_used
+
+
+def test_unjudgeable_claim_is_missing_evidence_but_does_not_change_pass():
+    r = check5(_cdiag(_claim(svc="svc-b")), SIG, WIN, C5, {})   # no data for that claim
+    assert r.status == "pass"
+    assert r.missing_evidence == [("fault_signature claim on svc-b container-cpu-usage-seconds-total: "
+                                   "metric baseline for svc-b container-cpu-usage-seconds-total")]
+
+
+def test_claim_without_signal_is_not_judged():
+    r = check5(_cdiag(_claim(signal=None)), SIG, WIN, C5, {})
+    assert r.status == "pass" and r.missing_evidence == []
+
+
+def test_claim_rule_off_ignores_claims():
+    import dataclasses
+    off = dataclasses.replace(C5, verify_claims=False)
+    key = ("svc-a", "container-cpu-usage-seconds-total")
+    assert check5(_cdiag(_claim()), SIG, WIN, off, {key: QUIET}).status == "pass"
+
+
+def test_refuted_claim_fails_without_a_library_entry():
+    key = ("svc-a", "s")
+    r = check5(_cdiag(_claim(signal="s"), ft="unknown"), {}, WIN, C5, {key: QUIET})
+    assert r.status == "fail" and r.reason.startswith(REFUTED)
+
+
+def test_other_claim_types_are_not_judged():
+    anomaly = dict(_claim(), type="anomaly")
+    r = check5(_cdiag(anomaly), SIG, WIN, C5, {("svc-a", "container-cpu-usage-seconds-total"): QUIET})
+    assert r.status == "pass"
+
+
+def test_verify_claims_must_be_a_bool(tmp_path):
+    with pytest.raises(Check5ConfigError, match="verify_claims"):
+        load_check5_config(_copy(tmp_path, cfg_edit=lambda t: t.replace("verify_claims = true", 'verify_claims = "yes"')))
+    with pytest.raises(Check5ConfigError, match="must have exactly"):
+        load_check5_config(_copy(tmp_path, cfg_edit=lambda t: t.replace("verify_claims = true\n", "")))

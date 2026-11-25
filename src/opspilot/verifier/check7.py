@@ -83,12 +83,15 @@ from pathlib import Path
 from .onset import (
     Baseline,
     OnsetConfig,
+    OnsetConfigError,
     Point,
     Window,
     detect_onset,
     is_anomalous,
     load_onset_config,
+    parse_persistence_unit,
     search_window,
+    with_unit,
 )
 from .record import CONFIG_PATH, CheckResult, config_hash
 
@@ -111,6 +114,8 @@ class Check7Config:
     one_supporting: str
     none_supporting: str
     config_sha256: str
+    # [check7].persistence_unit, resolved ("[NEEDS]" -> the detector default "points"); applied in check7()
+    persistence_unit: str = "points"
     # Specificity: None = unset ([NEEDS], provisional D5 rows, tuned at task 2.9). See the module docstring.
     specificity_rule: str | None = None
     specificity_onset_fraction: float | None = None
@@ -129,7 +134,7 @@ class Check7Config:
 
 
 REQUIRED_KEYS = frozenset({"metric_signals", "root_cause_claimed_signals", "span_signals", "log_signals",
-                           "min_families", "one_supporting", "none_supporting"})
+                           "min_families", "one_supporting", "none_supporting", "persistence_unit"})
 # Optional: absent = unset ([NEEDS]); the repo's convention is a commented-out key (configs/eval.toml).
 SPECIFICITY_KEYS = ("specificity_rule", "specificity_onset_fraction", "specificity_magnitude_fraction",
                     "not_specific")
@@ -165,6 +170,11 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         errs.append("one_supporting must be 'abstain' or 'fail'")
     if c["none_supporting"] not in {"abstain", "fail"}:
         errs.append("none_supporting must be 'abstain' or 'fail'")
+    unit = "points"
+    try:
+        unit = parse_persistence_unit(c["persistence_unit"], "persistence_unit")
+    except OnsetConfigError as e:
+        errs.append(str(e))
     if "specificity_rule" in c and c["specificity_rule"] not in SPECIFICITY_RULES:
         errs.append(f"specificity_rule must be one of {list(SPECIFICITY_RULES)}, got {c['specificity_rule']!r}")
     if "not_specific" in c and c["not_specific"] not in {"abstain", "fail"}:
@@ -177,7 +187,7 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         raise Check7ConfigError(f"{path}: [check7]: " + "; ".join(errs))
     return Check7Config(tuple(c["metric_signals"]), c["root_cause_claimed_signals"], tuple(c["span_signals"]),
                         tuple(c["log_signals"]), mf, c["one_supporting"], c["none_supporting"], config_hash(path),
-                        **{k: (float(c[k]) if k.endswith("_fraction") else c[k]) for k in SPECIFICITY_KEYS if k in c})
+                        unit, **{k: (float(c[k]) if k.endswith("_fraction") else c[k]) for k in SPECIFICITY_KEYS if k in c})
 
 
 def metric_signals_for(diagnosis: dict, cfg: Check7Config) -> list[str]:
@@ -274,10 +284,12 @@ class Profile:
 
 
 def profile(service: str, series: list[Series], sources: dict[str, bool], window: Window, alert_ts: datetime,
-            onset_cfg: OnsetConfig, min_families: int) -> Profile:
+            onset_cfg: OnsetConfig, cfg: Check7Config) -> Profile:
+    """Onsets use [check7] persistence_unit (#78), as check7() does; the magnitude counts every point."""
+    onset_cfg = with_unit(onset_cfg, cfg.persistence_unit)
     j = judge_families(service, series, sources, window, onset_cfg)
     times = sorted(j.support_ts.values())
-    confirmation = times[min_families - 1] if len(times) >= min_families else None
+    confirmation = times[cfg.min_families - 1] if len(times) >= cfg.min_families else None
     magnitude = 0.0
     for s in series:
         if s.family != "metrics" or s.baseline is None or not sources.get("metrics", False):
@@ -350,6 +362,7 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
     each supporting onset's run (Adhi's PR #18 review, point 3: an audit trail on every status). A would-be
     pass also needs specificity (module docstring): `peers` is called then, and Check7ConfigError is raised
     while the specificity keys are unset."""
+    onset_cfg = with_unit(onset_cfg, cfg.persistence_unit)       # [check7] persistence_unit (#78)
     root = diagnosis["root_cause"]["service"]
     j = judge_families(root, series, sources, window, onset_cfg)
     exists, support, unknown, used, missing = j.exists, j.support, j.unknown, j.used, j.missing
@@ -550,7 +563,7 @@ def case_peers(con, case_id: str, root: str, window: Window, alert_ts: datetime,
     """Claim-free profiles of the root and every other valid service of the case (read-only)."""
     def prof(svc):
         s = load_series(con, case_id, {"root_cause": {"service": svc}, "claims": []}, window, cfg, bin_s)
-        return profile(svc, s, sources, window, alert_ts, onset_cfg, cfg.min_families)
+        return profile(svc, s, sources, window, alert_ts, onset_cfg, cfg)
     valid = valid_services(con, case_id)
     return prof(root), [prof(s) for s in valid if s != root], len(valid)
 

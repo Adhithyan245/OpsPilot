@@ -158,14 +158,20 @@ do-not-merge until G1a is recorded**, and a note to Sonika about the config-hash
 | #41 follow-up, option (b) | `judge_families()` lists `a baselined <family> series for X in W` on every status. No status changes. A fail that lists it is no longer root-cause side (M2), since the M2 item needs nothing missing. |
 | Specificity, scaled by the case's valid services | A would-be pass must be specific to X. X's onset rank (when its `min_families`-th family confirms) and/or its metrics magnitude rank (largest anomalous share from `alert_ts` to the window end) must be at most `ceil(fraction × n_valid)`. Valid services come from the store's `valid_services` view minus `[baro.valid_services] exclude` (the pinned D-7 rule). Every service, X included, is profiled claim-free on the same signals. Code: `profile()`, `ranks()`, `rank_limit()`, `specificity()`, `case_peers()` in `check7.py`. |
 | All new values unset (`[NEEDS]`) | `specificity_rule`, `specificity_onset_fraction`, `specificity_magnitude_fraction` and `not_specific` are **commented out** in `[check7]` (unset, as in `configs/eval.toml`). Each is a D5 row with the value `unset`; `check_provisional_values.py` now accepts `unset` rows and fails if the key gets a value without the row changing. **While a key the rule needs is unset, a would-be pass raises `Check7ConfigError`** (fail closed, no default). Abstain and fail outcomes still run. |
-| Persistence not changed in check 7 | It belongs in the shared `[onset]` detector, decided with check 2 at task 2.9 (§2, §4 R7). |
+| Persistence not changed in check 7 | It belongs in the shared `[onset]` detector, decided with check 2 at task 2.9 (§2, §4 R7). **Update 2026-11-24:** #78 (`rohit/check5-strengthen`) adds that shared setting, `persistence_unit`, to `onset.py` and to `[check2]`–`[check7]` (all `"[NEEDS]"`, meaning the detector default `"points"`). This branch is based on #78 and reuses `[check7] persistence_unit` in `check7()`, in the peer profiles (`profile()`) and in the script. It adds no persistence key of its own. With `"points"`, the measured numbers are unchanged. |
 | Measurement script committed | `scripts/check7_separation.py`: reserved and pilot loaders first, `guard_cases`, labels via `load_dev_labels(cases=...)` after all store reads, counts only. It reproduces §2 and §3 exactly (11/22, 10.9%, 15 of 49 fails, same persistence shape) and prints specificity ranks as fractions of valid services for 2.9. |
 | Not in `[checks]`; PR held until G1a; Sonika told | As stated in the PR. |
 
-**Config hash: unchanged.** The new keys are comments, so the parsed `verifier.toml`, its hash
-(`bc5ad633…`) and `verifier_pilot.toml`'s equality check are unchanged. The hash changes at task 2.9,
-when the values are set. Until then the change in behaviour is in code only: check 7 cannot pass.
-This has no effect on any verdict record, because check 7 isn't in any `[checks]` arm.
+**Config hash.** The specificity keys are comments, so this branch's parsed `verifier.toml` and its hash
+are identical to #78's (`1ae00516…`), and `verifier_pilot.toml`'s equality check passes. The hash already
+differs from dev because of #78's `persistence_unit` keys. It changes again at task 2.9, when the
+specificity values are set. Until then the change in behaviour is in code only: check 7 cannot pass. This
+has no effect on any verdict record, because check 7 isn't in any `[checks]` arm.
+
+**Two unset conventions:** #78 writes unset as the string `"[NEEDS]"`, which resolves to a default.
+This branch writes unset as a commented-out key, and a would-be pass fails closed. The difference is
+deliberate: a persistence unit has a no-change default ("points", the behaviour since #15), but the
+specificity fractions don't.
 
 **For Sonika (failure-mode coding):**
 - A not-specific outcome adds one item, `an onset specific to X (...): not specific`. It has no

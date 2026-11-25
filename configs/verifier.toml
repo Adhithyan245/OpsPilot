@@ -142,6 +142,11 @@ no_traces = "abstain"
 # Root cause = symptom service: not applicable (no path to judge; the agent prompt, v0.3.0, says
 # to give no path claim then). Same as check 3. Adhi's PR #16 review, point 1; Rohit, 2026-11-11.
 same_service = "abstain"
+# Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
+# (onset.py). "[NEEDS]" = not chosen; the detector then uses its default "points", the behaviour
+# since #15. To be chosen at task 2.9 together for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24;
+# design note docs/verifier/CHECK5_STRENGTHEN.md section 4). PROVISIONAL, D5 row.
+persistence_unit = "[NEEDS]"
 
 # BARO-agreement filter (task 1.6) and the single-source BARO ranking it reads.
 # Plan: docs/verifier/baro_filter_plan.md. Code: src/opspilot/verifier/baro.py, baro_filter.py.
@@ -252,6 +257,11 @@ signals = "claimed"
 # Metric baselines and series only (B signal_type 'metric', M rows), not simple_metrics (K),
 # which is BARO's input (Rohit, 2026-11-11).
 signal_type = "metric"
+# Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
+# (onset.py). "[NEEDS]" = not chosen; the detector then uses its default "points", the behaviour
+# since #15. To be chosen at task 2.9 together for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24;
+# design note docs/verifier/CHECK5_STRENGTHEN.md section 4). PROVISIONAL, D5 row.
+persistence_unit = "[NEEDS]"
 
 # Check 3: the root-cause onset comes before the symptom service's own detected onset, not
 # alert_ts (which is the injection time, verifier_interfaces.md I6). Code: check3.py.
@@ -266,6 +276,11 @@ symptom_signals = ["istio-latency-50", "istio-latency-90", "istio-latency-95", "
 clock_skew_margin_s = 15
 # Root cause == symptom service: "abstain" (not applicable, no missing evidence; Rohit, 2026-11-11).
 same_service = "abstain"
+# Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
+# (onset.py). "[NEEDS]" = not chosen; the detector then uses its default "points", the behaviour
+# since #15. To be chosen at task 2.9 together for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24;
+# design note docs/verifier/CHECK5_STRENGTHEN.md section 4). PROVISIONAL, D5 row.
+persistence_unit = "[NEEDS]"
 
 # Check 5: the claimed fault type's signature shows on the root-cause service (task 2.2,
 # pre-Gate-1 prototype). Code: check5.py. Doc: docs/verifier/CHECK5.md. DRAFT definition
@@ -284,6 +299,15 @@ baseline_signal_type = "simple_metric"
 # A fault type without a library entry (e.g. "unknown", or one removed for the hidden-fault test,
 # task 4.2): abstain with missing evidence, so the router gives not_sure.
 no_signature = "abstain"
+# Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
+# (onset.py). "[NEEDS]" = not chosen; the detector then uses its default "points", the behaviour
+# since #15. To be chosen at task 2.9 together for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24;
+# design note docs/verifier/CHECK5_STRENGTHEN.md section 4). PROVISIONAL, D5 row.
+persistence_unit = "[NEEDS]"
+# Claim rule: a fault_signature claim naming a signal fails check 5 when that M signal has a baseline
+# and points on the claimed service and shows no onset (CHECK5_STRENGTHEN.md section 5 (d); Rohit,
+# 2026-11-24). PROVISIONAL, D5 row.
+verify_claims = true
 
 # Check 7: second source agrees (task 2.2). Code: src/opspilot/verifier/check7.py.
 # PRE-GATE-1 PROTOTYPE: the plan puts task 2.2 after Gate 1 (Stage 2); rule G1c may reorder or
@@ -313,6 +337,11 @@ min_families = 2
 one_supporting = "abstain"
 # Families exist (at least min_families), but none supports: "fail". Rohit, 2026-11-11.
 none_supporting = "fail"
+# Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
+# (onset.py). "[NEEDS]" = not chosen; the detector then uses its default "points", the behaviour
+# since #15. To be chosen at task 2.9 together for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24;
+# design note docs/verifier/CHECK5_STRENGTHEN.md section 4). PROVISIONAL, D5 row.
+persistence_unit = "[NEEDS]"
 # Specificity (task 2.2 strengthening; docs/verifier/CHECK7_STRENGTHEN.md; Rohit, 2026-11-24). A would-be
 # pass must also be specific to the root cause among the case's valid services: its onset rank (when its
 # min_families-th family confirms) and/or its metrics magnitude rank (largest anomalous share after

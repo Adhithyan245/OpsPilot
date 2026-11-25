@@ -95,7 +95,7 @@ def case_rows(con, case_id: str, cfg, ocfg, bin_s: int) -> list[dict]:
             status = "would_pass"     # needs the specificity condition (unset until 2.9)
         else:
             status = C7.check7(diag, series, sources, window, ocfg, cfg).status
-        profiles[svc] = C7.profile(svc, series, sources, window, alert, ocfg, cfg.min_families)
+        profiles[svc] = C7.profile(svc, series, sources, window, alert, ocfg, cfg)
         rows.append({"case_id": case_id, "dataset": dataset, "system": system, "service": svc, "status": status,
                      "n_support": n_support, "no_data": j.no_data, "support": sorted(j.support),
                      "shape": run_shape(series, window, ocfg) if n_support else {}})
@@ -176,9 +176,11 @@ def main(argv: list[str] | None = None) -> int:
     from opspilot.ingest import config as ingest_config
     from opspilot.ingest.store import connect
     from opspilot.verifier.check7 import load_check7_config
-    from opspilot.verifier.onset import load_onset_config
+    from opspilot.verifier.onset import load_onset_config, with_unit
 
-    cfg, ocfg = load_check7_config(), load_onset_config()
+    cfg = load_check7_config()
+    # [check7] persistence_unit (#78; "[NEEDS]" resolves to the detector default "points"), as check7() uses it
+    ocfg = with_unit(load_onset_config(), cfg.persistence_unit)
     con = connect()
     try:
         store_ids = [r[0] for r in con.execute("SELECT case_id FROM cases").fetchall()]

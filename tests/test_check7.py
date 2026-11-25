@@ -438,14 +438,14 @@ def test_not_specific_can_fail_and_cites_the_services_ranked_ahead(cfg, ocfg):
     assert _bid("svc") in r.evidence_ids_used
 
 
-def test_profile_confirmation_and_magnitude(ocfg):
+def test_profile_confirmation_and_magnitude(cfg, ocfg):
     from opspilot.verifier.check7 import profile
     series = [_series("metrics", True), _series("spans", True), _series("logs", False)]
-    p = profile("svc", series, ALL, WIN, T0, ocfg, 2)
+    p = profile("svc", series, ALL, WIN, T0, ocfg, cfg)
     assert p.confirmation == T0 + timedelta(seconds=30)        # both families' onsets at point 3
     assert p.magnitude == pytest.approx(17 / 20)               # metrics: 17 of 20 points anomalous after alert_ts
-    assert profile("svc", series[:1], ALL, WIN, T0, ocfg, 2).confirmation is None
-    assert profile("svc", series, {**ALL, "metrics": False}, WIN, T0, ocfg, 2).magnitude == 0.0
+    assert profile("svc", series[:1], ALL, WIN, T0, ocfg, cfg).confirmation is None
+    assert profile("svc", series, {**ALL, "metrics": False}, WIN, T0, ocfg, cfg).magnitude == 0.0
 
 
 @pytest.mark.parametrize("key, value, fragment", [
