@@ -219,8 +219,8 @@ for task 3.4 (see "Check 4 as built"; Adhi's PR #18 point 5); not tuned.
 - **Specificity:** a would-be pass must also be specific to the root cause among the case's valid
   services, by onset rank and/or metrics magnitude rank, each at most a fraction of the number of
   valid services.
-- **All four new `[check7]` keys are unset (`[NEEDS]`):** they're provisional D5 rows tuned at 2.9.
-  Until they're set, check 7 cannot pass (fail closed).
+- **All four new `[check7]` keys are `"[NEEDS]"`:** unset means specificity is off, which is check 7's
+  current behaviour. They're provisional D5 rows; 2.9 turns specificity on with real values.
 - **#41 follow-up:** a family with a source but no baselined series is listed as missing on every
   status.
 - **Persistence unchanged:** it stays in the shared detector, for 2.9.

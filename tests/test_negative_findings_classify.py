@@ -26,7 +26,7 @@ from tests.test_onset import WIN, b, pts
 QUIET2 = SignalData(b(signal="sig2"), tuple(pts([10] * 10)))
 C7 = load_check7_config()
 O7 = load_onset_config()
-# TEST VALUES ONLY: the committed specificity keys are unset ([NEEDS]); a pass needs them (check7.py).
+# TEST VALUES ONLY: the committed specificity keys are "[NEEDS]" (off); these turn specificity on (check7.py).
 C7S = dataclasses.replace(C7, specificity_rule="either", specificity_onset_fraction=1.0,
                           specificity_magnitude_fraction=1.0, not_specific="abstain")
 SRC2 = {"metrics": True, "spans": True, "logs": False}

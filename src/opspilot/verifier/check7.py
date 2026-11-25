@@ -64,9 +64,11 @@ with a strictly larger magnitude (none if X has none or a zero magnitude). A ran
 most ceil(fraction * n_valid) (specificity_onset_fraction / specificity_magnitude_fraction), so the rule
 scales with the number of valid services. specificity_rule combines them ("either", "both", "onset",
 "magnitude"); a would-be pass that is not specific gets not_specific ("abstain" or "fail").
-All four keys are UNSET ([NEEDS], provisional D5 rows; tuned at task 2.9 with the harness). While any
-key the rule needs is unset, check 7 cannot pass: a would-be pass raises Check7ConfigError (fail closed,
-never a guessed default). Abstain and fail outcomes don't need them and still run.
+All four keys are UNSET ([NEEDS]: absent from [check7]; provisional D5 rows with value `unset`, tuned at
+task 2.9 with the harness). Same convention as #78's persistence_unit and #77's check 4: unset = OFF =
+current behaviour. With specificity_rule unset, check 7 passes exactly as before (same status, reason,
+evidence and missing evidence; peers are not read). Task 2.9 turns it on with real values. A half-set
+configuration (a rule without the keys it needs, or values without a rule) is refused at load.
 The [onset] persistence issue (5 one-second points vs ~15 s istio steps) affects check 7 too; it is
 left to the shared detector, decided with check 2 at task 2.9 (design note section 2).
 """
@@ -116,28 +118,36 @@ class Check7Config:
     config_sha256: str
     # [check7].persistence_unit, resolved ("[NEEDS]" -> the detector default "points"); applied in check7()
     persistence_unit: str = "points"
-    # Specificity: None = unset ([NEEDS], provisional D5 rows, tuned at task 2.9). See the module docstring.
+    # Specificity: None = unset ([NEEDS], key absent). specificity_rule unset = the condition is OFF, i.e. check
+    # 7's behaviour before it was added (same convention as #78's persistence_unit and #77's check 4).
     specificity_rule: str | None = None
     specificity_onset_fraction: float | None = None
     specificity_magnitude_fraction: float | None = None
     not_specific: str | None = None
 
-    def unset_specificity_keys(self) -> list[str]:
-        """The specificity keys a pass needs that are unset (empty: the condition can be judged)."""
+    @property
+    def specificity_on(self) -> bool:
+        return self.specificity_rule is not None
+
+    def needed_specificity_keys(self) -> list[str]:
+        """The keys the chosen rule needs besides specificity_rule itself (empty when the condition is off)."""
         rule = self.specificity_rule
-        need = ["specificity_rule", "not_specific"]
-        if rule in (None, "either", "both", "onset"):
+        if rule is None:
+            return []
+        need = ["not_specific"]
+        if rule in ("either", "both", "onset"):
             need.append("specificity_onset_fraction")
-        if rule in (None, "either", "both", "magnitude"):
+        if rule in ("either", "both", "magnitude"):
             need.append("specificity_magnitude_fraction")
-        return [k for k in need if getattr(self, k) is None]
+        return need
 
 
-REQUIRED_KEYS = frozenset({"metric_signals", "root_cause_claimed_signals", "span_signals", "log_signals",
-                           "min_families", "one_supporting", "none_supporting", "persistence_unit"})
-# Optional: absent = unset ([NEEDS]); the repo's convention is a commented-out key (configs/eval.toml).
 SPECIFICITY_KEYS = ("specificity_rule", "specificity_onset_fraction", "specificity_magnitude_fraction",
                     "not_specific")
+REQUIRED_KEYS = frozenset({"metric_signals", "root_cause_claimed_signals", "span_signals", "log_signals",
+                           "min_families", "one_supporting", "none_supporting"})
+# Optional: absent = unset ([NEEDS]) = off / current behaviour (D5 value `unset`; as #77 and #78).
+OPTIONAL_KEYS = frozenset({"persistence_unit", *SPECIFICITY_KEYS})
 SPECIFICITY_RULES = ("either", "both", "onset", "magnitude")
 
 
@@ -146,9 +156,9 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         c = tomllib.load(fh).get("check7")
     if not isinstance(c, dict):
         raise Check7ConfigError(f"{path}: missing [check7] table")
-    if not REQUIRED_KEYS <= set(c) or not set(c) <= REQUIRED_KEYS | set(SPECIFICITY_KEYS):
+    if not REQUIRED_KEYS <= set(c) or not set(c) <= REQUIRED_KEYS | OPTIONAL_KEYS:
         raise Check7ConfigError(f"{path}: [check7] must have exactly {sorted(REQUIRED_KEYS)}, plus optionally "
-                                f"{list(SPECIFICITY_KEYS)} (unset when absent), got {sorted(c)}")
+                                f"{sorted(OPTIONAL_KEYS)} (absent = unset = off/current behaviour), got {sorted(c)}")
     errs = []
 
     def names(k, allowed=None):
@@ -175,19 +185,32 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         unit = parse_persistence_unit(c["persistence_unit"], "persistence_unit")
     except OnsetConfigError as e:
         errs.append(str(e))
-    if "specificity_rule" in c and c["specificity_rule"] not in SPECIFICITY_RULES:
-        errs.append(f"specificity_rule must be one of {list(SPECIFICITY_RULES)}, got {c['specificity_rule']!r}")
-    if "not_specific" in c and c["not_specific"] not in {"abstain", "fail"}:
-        errs.append("not_specific must be 'abstain' or 'fail'")
+    spec = {k: c.get(k) for k in SPECIFICITY_KEYS}
+    if spec["specificity_rule"] is not None and spec["specificity_rule"] not in SPECIFICITY_RULES:
+        errs.append(f"specificity_rule must be absent (off) or one of {list(SPECIFICITY_RULES)}, "
+                    f"got {spec['specificity_rule']!r}")
+    if spec["not_specific"] is not None and spec["not_specific"] not in {"abstain", "fail"}:
+        errs.append("not_specific must be absent, 'abstain' or 'fail'")
     for k in ("specificity_onset_fraction", "specificity_magnitude_fraction"):
-        v = c.get(k)
-        if k in c and not (isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v) and 0 < v <= 1):
-            errs.append(f"{k} must be a fraction of the case's valid services, 0 < {k} <= 1, got {v!r}")
+        v = spec[k]
+        if v is not None and not (isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+                                  and 0 < v <= 1):
+            errs.append(f"{k} must be absent or a fraction of the case's valid services, 0 < {k} <= 1, got {v!r}")
+        elif v is not None:
+            spec[k] = float(v)
+    if spec["specificity_rule"] is None:
+        if extra := [k for k in SPECIFICITY_KEYS if spec[k] is not None]:
+            errs.append(f"{extra} set while specificity_rule is unset (off): set the rule too, or leave them "
+                        "unset")
+    elif spec["specificity_rule"] in SPECIFICITY_RULES:
+        probe = Check7Config((), False, (), (), 2, "abstain", "fail", "", "points", **spec)
+        if missing := [k for k in probe.needed_specificity_keys() if spec[k] is None]:
+            errs.append(f"specificity_rule = {spec['specificity_rule']!r} needs {missing}, which are unset")
     if errs:
         raise Check7ConfigError(f"{path}: [check7]: " + "; ".join(errs))
     return Check7Config(tuple(c["metric_signals"]), c["root_cause_claimed_signals"], tuple(c["span_signals"]),
                         tuple(c["log_signals"]), mf, c["one_supporting"], c["none_supporting"], config_hash(path),
-                        unit, **{k: (float(c[k]) if k.endswith("_fraction") else c[k]) for k in SPECIFICITY_KEYS if k in c})
+                        unit, **spec)
 
 
 def metric_signals_for(diagnosis: dict, cfg: Check7Config) -> list[str]:
@@ -326,8 +349,8 @@ class Specificity:
 
 
 def specificity(root: Profile, others: list[Profile], n_valid: int, cfg: Check7Config) -> Specificity:
-    if unset := cfg.unset_specificity_keys():
-        raise Check7ConfigError(f"[check7] {unset} unset ([NEEDS], D5, tuned at task 2.9)")
+    if not cfg.specificity_on or [k for k in cfg.needed_specificity_keys() if getattr(cfg, k) is None]:
+        raise Check7ConfigError("specificity() needs specificity_rule and the keys it uses set")
     rule = cfg.specificity_rule
     onset_rank, mag_rank = ranks(root, others)
     parts, ok, ahead = [], {}, set()
@@ -360,8 +383,8 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
 
     missing_evidence is kept on every status, and evidence_ids_used cites every judged baseline row plus
     each supporting onset's run (Adhi's PR #18 review, point 3: an audit trail on every status). A would-be
-    pass also needs specificity (module docstring): `peers` is called then, and Check7ConfigError is raised
-    while the specificity keys are unset."""
+    pass also needs specificity (module docstring) when specificity_rule is set: `peers` is called then.
+    With specificity_rule unset (off) the pass is returned as before specificity existed."""
     onset_cfg = with_unit(onset_cfg, cfg.persistence_unit)       # [check7] persistence_unit (#78)
     root = diagnosis["root_cause"]["service"]
     j = judge_families(root, series, sources, window, onset_cfg)
@@ -395,11 +418,9 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
         return [f"quiet families {fams} for {root} (signals {sigs}) in {window}{besides}: {_NEGATIVE} for {sigs}"]
 
     if len(support) >= cfg.min_families:
-        if unset := cfg.unset_specificity_keys():
-            raise Check7ConfigError(
-                f"{len(support)} families support {root}, but a pass needs the specificity condition and "
-                f"[check7] {unset} are unset ([NEEDS]; provisional D5 rows, tuned at task 2.9). Check 7 does not "
-                "pass without them (fail closed); set them in configs/verifier.toml once decided.")
+        if not cfg.specificity_on:          # unset = off: check 7's behaviour before specificity (D5)
+            return res("pass", f"{len(support)} families support {root}: " + "; ".join(support.values()),
+                       negative(quiet))
         if peers is None:
             raise ValueError("check7: a would-be pass needs `peers` (the case's valid-service profiles)")
         root_profile, others, n_valid = peers()

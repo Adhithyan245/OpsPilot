@@ -157,21 +157,20 @@ do-not-merge until G1a is recorded**, and a note to Sonika about the config-hash
 |---|---|
 | #41 follow-up, option (b) | `judge_families()` lists `a baselined <family> series for X in W` on every status. No status changes. A fail that lists it is no longer root-cause side (M2), since the M2 item needs nothing missing. |
 | Specificity, scaled by the case's valid services | A would-be pass must be specific to X. X's onset rank (when its `min_families`-th family confirms) and/or its metrics magnitude rank (largest anomalous share from `alert_ts` to the window end) must be at most `ceil(fraction × n_valid)`. Valid services come from the store's `valid_services` view minus `[baro.valid_services] exclude` (the pinned D-7 rule). Every service, X included, is profiled claim-free on the same signals. Code: `profile()`, `ranks()`, `rank_limit()`, `specificity()`, `case_peers()` in `check7.py`. |
-| All new values unset (`[NEEDS]`) | `specificity_rule`, `specificity_onset_fraction`, `specificity_magnitude_fraction` and `not_specific` are **commented out** in `[check7]` (unset, as in `configs/eval.toml`). Each is a D5 row with the value `unset`; `check_provisional_values.py` now accepts `unset` rows and fails if the key gets a value without the row changing. **While a key the rule needs is unset, a would-be pass raises `Check7ConfigError`** (fail closed, no default). Abstain and fail outcomes still run. |
+| All new values unset (`[NEEDS]`): **unset = off, current behaviour** (Rohit, 2026-11-24, revised) | `specificity_rule`, `specificity_onset_fraction`, `specificity_magnitude_fraction` and `not_specific` are present in `[check7]` as `"[NEEDS]"`, the same convention as #78's `persistence_unit` and check 4. **Unset means the condition is OFF:** check 7 passes exactly as it did before specificity existed (same status, reason, evidence and missing evidence), and peers are not read. Task 2.9 turns it on with real values. A half-set configuration (a rule without the keys it needs, or values without a rule) is refused at load. Each key is a D5 row with the value `"[NEEDS]"`, recorded as "unset = off, current behaviour". *Superseded first version (2026-11-24):* the keys were commented out and a would-be pass raised `Check7ConfigError`. |
 | Persistence not changed in check 7 | It belongs in the shared `[onset]` detector, decided with check 2 at task 2.9 (§2, §4 R7). **Update 2026-11-24:** #78 (`rohit/check5-strengthen`) adds that shared setting, `persistence_unit`, to `onset.py` and to `[check2]`–`[check7]` (all `"[NEEDS]"`, meaning the detector default `"points"`). This branch is based on #78 and reuses `[check7] persistence_unit` in `check7()`, in the peer profiles (`profile()`) and in the script. It adds no persistence key of its own. With `"points"`, the measured numbers are unchanged. |
 | Measurement script committed | `scripts/check7_separation.py`: reserved and pilot loaders first, `guard_cases`, labels via `load_dev_labels(cases=...)` after all store reads, counts only. It reproduces §2 and §3 exactly (11/22, 10.9%, 15 of 49 fails, same persistence shape) and prints specificity ranks as fractions of valid services for 2.9. |
 | Not in `[checks]`; PR held until G1a; Sonika told | As stated in the PR. |
 
-**Config hash.** The specificity keys are comments, so this branch's parsed `verifier.toml` and its hash
-are identical to #78's (`1ae00516…`), and `verifier_pilot.toml`'s equality check passes. The hash already
-differs from dev because of #78's `persistence_unit` keys. It changes again at task 2.9, when the
-specificity values are set. Until then the change in behaviour is in code only: check 7 cannot pass. This
-has no effect on any verdict record, because check 7 isn't in any `[checks]` arm.
+**Config hash.** The four `"[NEEDS]"` keys are real keys, so the hash changes again on top of #78's
+(`1ae00516…` → `e59cdb84…`). The six verifier fixtures were regenerated with
+`opspilot.verifier.fixture_hashes`, and `verifier_pilot.toml` carries the same keys, so its equality check
+passes. The hash changes once more at task 2.9, when the values are set. With everything `"[NEEDS]"`, check 7's
+outcomes are the same as before (the #41 (b) wording aside). Check 7 isn't in any `[checks]` arm, so no
+verdict changes.
 
-**Two unset conventions:** #78 writes unset as the string `"[NEEDS]"`, which resolves to a default.
-This branch writes unset as a commented-out key, and a would-be pass fails closed. The difference is
-deliberate: a persistence unit has a no-change default ("points", the behaviour since #15), but the
-specificity fractions don't.
+**One unset convention:** like `persistence_unit` (#78) and check 4, `"[NEEDS]"` resolves to the no-change
+default. For specificity, that default is "off".
 
 **For Sonika (failure-mode coding):**
 - A not-specific outcome adds one item, `an onset specific to X (...): not specific`. It has no
@@ -179,7 +178,7 @@ specificity fractions don't.
 - The quiet-families item on that outcome still says `besides the onset in [...]`, so `m6_candidate`
   would read it as single-source.
 
-Both are recorded in `tests/test_negative_findings_classify.py`. Neither can happen until the keys are
-set, at 2.9.
+Both are recorded in `tests/test_negative_findings_classify.py`. Neither can happen while specificity is
+off (`"[NEEDS]"`), i.e. until 2.9 turns it on.
 
 **Open for the team (Q6):** whether istio latency and span latency count as one source (§4 R4b).

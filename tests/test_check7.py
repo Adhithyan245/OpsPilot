@@ -48,7 +48,7 @@ def ocfg():
 
 @pytest.fixture(scope="module")
 def scfg(cfg):
-    """TEST VALUES ONLY (logic tests), not a proposal: the committed specificity keys are unset ([NEEDS]).
+    """TEST VALUES ONLY (logic tests), not a proposal: the committed specificity keys are "[NEEDS]" (off).
     Fractions of 1.0 make every ranked service specific, so outcome tests see the pre-specificity result."""
     return dataclasses.replace(cfg, specificity_rule="either", specificity_onset_fraction=1.0,
                                specificity_magnitude_fraction=1.0, not_specific="abstain")
@@ -99,6 +99,8 @@ def test_committed_config(cfg):
     assert cfg.min_families == 2 and cfg.one_supporting == "abstain" and cfg.none_supporting == "fail"
     assert cfg.span_signals == ("span_latency_us", "span_error_rate") and cfg.log_signals == ("log_rate",)
     assert all("latency" in s or "error" in s for s in cfg.metric_signals) and cfg.root_cause_claimed_signals
+    assert (cfg.specificity_rule, cfg.specificity_onset_fraction, cfg.specificity_magnitude_fraction,
+            cfg.not_specific) == (None, None, None, None)       # all "[NEEDS]": specificity off
 
 
 @pytest.mark.parametrize("old, new, fragment", [
@@ -135,19 +137,24 @@ def test_two_families_pass(scfg, ocfg):
     assert "specific: specificity (either) among 1 valid services" in r.reason
 
 
-def test_would_be_pass_with_unset_specificity_fails_closed(cfg, ocfg):
-    # committed config: the specificity keys are unset ([NEEDS]); check 7 never passes without them
-    assert cfg.unset_specificity_keys() == ["specificity_rule", "not_specific", "specificity_onset_fraction",
-                                            "specificity_magnitude_fraction"]
-    with pytest.raises(Check7ConfigError, match="unset"):
-        check7(_diag(), [_series("metrics", True), _series("spans", True)], ALL, WIN, ocfg, cfg, _peers())
+def test_unset_specificity_is_off_and_passes_as_before(cfg, ocfg):
+    # committed config: every specificity key is "[NEEDS]" = OFF, check 7's behaviour before specificity
+    # (D5; same convention as persistence_unit). Peers are not read and the reason has no specificity part.
+    assert not cfg.specificity_on and cfg.needed_specificity_keys() == []
+    def boom():
+        raise AssertionError("peers called")
+    series = [_series("metrics", True), _series("spans", True), _series("logs", False)]
+    r = check7(_diag(), series, ALL, WIN, ocfg, cfg, boom)
+    assert r.status == "pass" and "specific" not in r.reason
+    assert r == check7(_diag(), series, ALL, WIN, ocfg, cfg)          # identical without peers
 
 
-def test_unset_keys_depend_on_the_rule(cfg):
-    assert dataclasses.replace(cfg, specificity_rule="onset", not_specific="abstain").unset_specificity_keys() == [
-        "specificity_onset_fraction"]
-    assert dataclasses.replace(cfg, specificity_rule="magnitude", not_specific="fail",
-                               specificity_magnitude_fraction=0.5).unset_specificity_keys() == []
+def test_needed_keys_depend_on_the_rule(cfg):
+    assert dataclasses.replace(cfg, specificity_rule="onset").needed_specificity_keys() == [
+        "not_specific", "specificity_onset_fraction"]
+    assert dataclasses.replace(cfg, specificity_rule="magnitude").needed_specificity_keys() == [
+        "not_specific", "specificity_magnitude_fraction"]
+    assert len(dataclasses.replace(cfg, specificity_rule="either").needed_specificity_keys()) == 3
 
 
 def test_abstain_and_fail_run_without_specificity_keys(cfg, ocfg):
@@ -309,10 +316,10 @@ def _load(name):
 
 
 @needs_case
-def test_correct_fixture_needs_specificity_keys(cfg):
-    # committed config: specificity unset, so the would-be pass on metrics and spans fails closed
-    with pytest.raises(Check7ConfigError, match="2 families support ts-order-service"):
-        run_check7(CASE, _load("correct"), cfg=cfg)
+def test_correct_fixture_passes_with_specificity_off(cfg):
+    # committed config: specificity "[NEEDS]" = off, so the pass is the one recorded before specificity
+    r = run_check7(CASE, _load("correct"), cfg=cfg)
+    assert r.status == "pass" and "metrics:" in r.reason and "spans:" in r.reason and "specific" not in r.reason
 
 
 @needs_case
@@ -448,6 +455,18 @@ def test_profile_confirmation_and_magnitude(cfg, ocfg):
     assert profile("svc", series, {**ALL, "metrics": False}, WIN, T0, ocfg, cfg).magnitude == 0.0
 
 
+def _with(tmp_path, **values):
+    """The committed config with some [check7] specificity keys set (TEST VALUES ONLY)."""
+    text = CONFIG_PATH.read_text(encoding="utf-8")
+    for k, v in values.items():
+        old = f'{k} = "[NEEDS]"'
+        assert text.count(old) == 1, k
+        text = text.replace(old, f"{k} = {v}")
+    p = tmp_path / "v.toml"
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
 @pytest.mark.parametrize("key, value, fragment", [
     ("specificity_rule", '"any"', "specificity_rule"),
     ("not_specific", '"pass"', "not_specific"),
@@ -456,23 +475,34 @@ def test_profile_confirmation_and_magnitude(cfg, ocfg):
     ("specificity_onset_fraction", "true", "fraction"),
 ])
 def test_bad_specificity_value_is_refused(tmp_path, key, value, fragment):
-    text = CONFIG_PATH.read_text(encoding="utf-8").replace('none_supporting = "fail"',
-                                                           f'none_supporting = "fail"\n{key} = {value}')
-    p = tmp_path / "v.toml"
-    p.write_text(text, encoding="utf-8")
     with pytest.raises(Check7ConfigError, match=fragment):
-        load_check7_config(p)
+        load_check7_config(_with(tmp_path, **{key: value}))
 
 
 def test_set_specificity_values_load(tmp_path):
-    text = CONFIG_PATH.read_text(encoding="utf-8").replace(
-        'none_supporting = "fail"', 'none_supporting = "fail"\nspecificity_rule = "either"\n'
-        'specificity_onset_fraction = 0.5\nspecificity_magnitude_fraction = 1\nnot_specific = "abstain"')
+    c = load_check7_config(_with(tmp_path, specificity_rule='"either"', specificity_onset_fraction="0.5",
+                                 specificity_magnitude_fraction="1", not_specific='"abstain"'))
+    assert (c.specificity_rule, c.specificity_onset_fraction, c.specificity_magnitude_fraction, c.not_specific) == (
+        "either", 0.5, 1.0, "abstain") and c.specificity_on
+
+
+def test_half_set_specificity_is_refused(tmp_path):
+    # a rule without the keys it needs, or values without a rule: refused at load, never a silent default
+    with pytest.raises(Check7ConfigError, match="needs"):
+        load_check7_config(_with(tmp_path, specificity_rule='"onset"', not_specific='"abstain"'))
+    with pytest.raises(Check7ConfigError, match="off"):
+        load_check7_config(_with(tmp_path, specificity_onset_fraction="0.5"))
+    c = load_check7_config(_with(tmp_path, specificity_rule='"onset"', specificity_onset_fraction="0.5",
+                                 not_specific='"fail"'))     # magnitude fraction may stay "[NEEDS]"
+    assert c.specificity_magnitude_fraction is None
+
+
+def test_missing_specificity_key_is_refused(tmp_path):
+    text = CONFIG_PATH.read_text(encoding="utf-8").replace('not_specific = "[NEEDS]"\n', "")
     p = tmp_path / "v.toml"
     p.write_text(text, encoding="utf-8")
-    c = load_check7_config(p)
-    assert (c.specificity_rule, c.specificity_onset_fraction, c.specificity_magnitude_fraction, c.not_specific) == (
-        "either", 0.5, 1.0, "abstain") and c.unset_specificity_keys() == []
+    with pytest.raises(Check7ConfigError, match="must have exactly"):
+        load_check7_config(p)
 
 
 def test_unknown_check7_key_is_refused(tmp_path):

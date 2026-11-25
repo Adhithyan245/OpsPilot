@@ -10,7 +10,7 @@ the case (opspilot.verifier.check7.valid_services), it judges check 7's families
      wrong services of a case, then over cases; no seed) reach min_families supporting families;
   2. specificity: for those would-be passes, the onset and magnitude ranks as a fraction of the case's valid
      services (correct ones listed, wrong ones as quartiles). Descriptive only: the [check7] specificity
-     fractions are UNSET ([NEEDS]) and are tuned at task 2.9 with the harness, not here;
+     fractions are "[NEEDS]" (specificity off) and are tuned at task 2.9 with the harness, not here;
   3. the #41 follow-up: outcomes that list a family with a source but no baselined series;
   4. the [onset] persistence shape of supporting runs (metrics: distinct values and seconds covered by the 5
      points; spans: seconds covered). The fix belongs to the shared detector (task 2.9, with check 2).
@@ -92,7 +92,7 @@ def case_rows(con, case_id: str, cfg, ocfg, bin_s: int) -> list[dict]:
         j = C7.judge_families(svc, series, sources, window, ocfg)
         n_exist, n_support = sum(j.exists.values()), len(j.support)
         if n_exist >= cfg.min_families and n_support >= cfg.min_families:
-            status = "would_pass"     # needs the specificity condition (unset until 2.9)
+            status = "would_pass"     # 2+ families; specificity decides once 2.9 turns it on
         else:
             status = C7.check7(diag, series, sources, window, ocfg, cfg).status
         profiles[svc] = C7.profile(svc, series, sources, window, alert, ocfg, cfg)

@@ -558,13 +558,12 @@ to update its table in the same PR.
    - **What changed:** the #41 follow-up (b), wording only, and a specificity condition. A would-be pass must be
      specific to the root cause by onset rank and/or metrics magnitude rank, each as a fraction of the case's valid
      services.
-   - **New keys:** the four new `[check7]` keys are **unset** (commented out). They're D5 rows with the value
-     `unset`, and `scripts/check_provisional_values.py` now supports that.
-   - **Check 7 cannot pass until the keys are set at 2.9:** a would-be pass raises `Check7ConfigError`.
+   - **New keys:** the four new `[check7]` keys are `"[NEEDS]"` (same convention as #78's `persistence_unit`).
+     **Unset = off = current check 7 behaviour**; 2.9 turns specificity on with real values. They're D5 rows.
+     The config hash changes on top of #78 (`e59cdb84…`); fixtures were regenerated.
    - **Based on #78** (`rohit/check5-strengthen` merged in; the PR targets it, so it merges after #78). It reuses
      #78's `[check7] persistence_unit` ("[NEEDS]" = "points") in check 7, its peer profiles and the script; no
-     persistence key of its own. Relative to #78 the config hash is unchanged (the specificity keys are comments).
-     Check 7 is not in `[checks]`.
+     persistence key of its own. Check 7 is not in `[checks]`.
    - **How to run:** `python scripts/check7_separation.py [--json out.json]` (reserved and pilot guards built in,
      counts only).
    - **Sonika:** flagged on the PR. The not-specific item counts as a gap, and `m6_candidate` would read that
