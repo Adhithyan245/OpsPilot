@@ -5,6 +5,55 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D15: Deadline Dec 8; scope cuts; checks 4 and 7 in a secondary variant; Gate 1 signed off in writing
+
+- **Date:** 2026-11-25
+- **Proposed by:** Adhi (team chat and #81, 2026-11-24), with changes from Pavani, Rohit and Sonika. **Agreed by all
+  four:** Sonika and Pavani on #81 (2026-11-24/25), Rohit in the team chat (2026-11-25). Recorded by Adhi.
+- **Decision:**
+  1. **Deadline.** All work is done by **2026-12-08**; the presentation is on **2026-12-09**; submission is by
+     **2026-12-10**. This closes the plan's `[NEEDS: deadline]` (CLAUDE.md section 10, PROJECT_PLAN.md, TEAM_PLAN.md).
+     The start date and hours per person stay open.
+  2. **Schedule** (a plan, not a gate; dates can move inside the deadline):
+     - Gate 1 signed off by 2026-11-26.
+     - Stage 2 build and tuning on dev, 2026-11-26 to 11-30: check 5, the shared detector's persistence fix (counting
+       distinct samples, tuned with checks 2, 5 and 7; Rohit), the LLM-judge arm (2.5) and diagnosis sharing across
+       arms (2.6; Adhi), thresholds (2.9).
+     - Dev dry run of all Must arms on 2026-12-01 (Rohit's Mac). Sonika runs the full metrics pipeline on its output
+       on 2026-12-01/02, so the harness is tested end to end before the held-out run.
+     - **M2 on 2026-12-02**: every parameter, threshold, prompt and check frozen (rule 7.4).
+     - Held-out test run **once** on 2026-12-03/04 (rule 7.5), then metrics, curves and CIs (Sonika), the BARO-onset
+       ablation (3.3) and the sanity checks (3.4).
+     - Report, package, README and replay check, finished by 2026-12-08.
+     Rohit's Mac stays otherwise idle on the dry-run and held-out days. Sonika is available in the evenings this week,
+     so her steps are planned around that.
+  3. **Dry-run fallback.** If the dev dry run hits a setup failure, it is fixed and a short smoke test (a few dev cases,
+     all Must arms) is run before M2. The held-out run is never started straight after a fix, because it runs once.
+  4. **Scope cuts**, in the plan's cut order:
+     - Stage E (showing the gap): cut.
+     - The DiagGuard-prompt and sanitization arms: cut.
+     - The second main-study model and the RQ3 model comparison: not run, since G1d gives gpt-oss-20b alone (D13 (c)).
+     - The poisoning evaluation (Should, task 4.1): a small subset only, and only if the Mac is free after the held-out
+       run; otherwise cut.
+     - The Must tier is not cut.
+  5. **Checks 4 and 7** (Must tier) are built and reported, but not strengthened: Rohit's dev measurements show they
+     cannot separate right from wrong diagnoses on this data (CHECK4_STRENGTHEN.md, CHECK7_STRENGTHEN.md; #76, #77).
+     Two configurations are fixed now and frozen at M2, before any held-out run:
+     - **Main OpsPilot arm:** `[checks].opspilot` = checks 1, 2, 3 and 5. The results report this arm.
+     - **Secondary variant:** the full system (checks 1 to 5 and 7, with 4 and 7 untuned and their guards off), run on
+       the same diagnoses. It makes no model calls and is reported as exploratory, next to the negative findings.
+  6. **Gate 1 is signed off in writing**, by each member's approval of #81 (the Gate 1 decision record), instead of
+     in a meeting. This is a deviation from the plan's shared duty to attend the Gate 1 meeting, and the report's
+     deviations section says so. The record also states the team decisions made at sign-off, including that point
+     estimates decide with CIs reported, a choice made after the results were seen.
+- **Why:** the deadline leaves about two weeks, so the scope is cut now, in the plan's own order, rather than late.
+  Freezing both check configurations before M2 keeps the secondary variant from becoming a rerun chosen after the
+  held-out results.
+- **What changes:** CLAUDE.md section 10, PROJECT_PLAN.md and TEAM_PLAN.md record the deadline (in this PR). Nothing
+  in the Gate 1 rules or thresholds changes.
+
+---
+
 ## D14: Judge models for G1e; G1f not triggered under D8; judge setup failures count as abstains
 
 - **Date:** 2026-11-24

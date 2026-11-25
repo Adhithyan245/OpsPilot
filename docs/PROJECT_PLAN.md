@@ -2,7 +2,7 @@
 
 **Project:** OpsPilot, a deterministic, agent-agnostic verifier for LLM root-cause diagnoses in microservice incidents.
 **Companion documents:** Revised Proposal (the what and why) and Team Work Split (who does what).
-**Assumptions:** 6 weeks, about 240 person-hours in total. Placeholders to fill in before we start: `[NEEDS: start date]`, `[NEEDS: deadline]`, `[NEEDS: API budget]`.
+**Assumptions:** 6 weeks, about 240 person-hours in total. Placeholders to fill in before we start: `[NEEDS: start date]`, ~~`[NEEDS: deadline]`~~ (work done by 2026-12-08, presentation 2026-12-09, submission by 2026-12-10; D15), `[NEEDS: API budget]`.
 
 ---
 
@@ -262,7 +262,7 @@ The benchmark results this term show whether the method works. Only the shadow p
 
 ## 11. Open items before we start
 
-- [ ] Start date, deadline, and hours per person.
+- [ ] Start date and hours per person. (Deadline decided in D15: work done by 2026-12-08, presentation 2026-12-09.)
 - [ ] API budget.
 - [ ] Success thresholds (section 1).
 - [ ] Model roster frozen (Stage 1).
