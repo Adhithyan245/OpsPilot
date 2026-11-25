@@ -87,7 +87,7 @@ class Check7Config:
     one_supporting: str
     none_supporting: str
     config_sha256: str
-    # [check7].persistence_unit, resolved ("[NEEDS]" -> the detector default "points"); applied in check7()
+    # [check7].persistence_unit, resolved (absent = unset -> the detector default "points"); applied in check7()
     persistence_unit: str = "points"
 
 
@@ -97,8 +97,8 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
     if not isinstance(c, dict):
         raise Check7ConfigError(f"{path}: missing [check7] table")
     keys = {"metric_signals", "root_cause_claimed_signals", "span_signals", "log_signals", "min_families",
-            "one_supporting", "none_supporting", "persistence_unit"}
-    if set(c) != keys:
+            "one_supporting", "none_supporting"}
+    if set(c) - {"persistence_unit"} != keys:   # persistence_unit is optional: absent = unset = "points"
         raise Check7ConfigError(f"{path}: [check7] must have exactly {sorted(keys)}, got {sorted(c)}")
     errs = []
 
@@ -123,7 +123,7 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         errs.append("none_supporting must be 'abstain' or 'fail'")
     unit = "points"
     try:
-        unit = parse_persistence_unit(c["persistence_unit"], "persistence_unit")
+        unit = parse_persistence_unit(c, "persistence_unit")
     except OnsetConfigError as e:
         errs.append(str(e))
     if errs:

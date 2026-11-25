@@ -157,7 +157,7 @@ state in CHECK5.md that check 5 is not independent of BARO's input.**
 
 *Proposed:* a check-5-only `persistence_unit`. *Decided by Rohit (section 8):* in the **shared detector**
 instead. `persistence_unit = "points" | "distinct_samples"` in `onset.py`; detector default `"points"`.
-Every check that uses the detector (2, 3, 4, 5, 7) has its own `persistence_unit`, all `"[NEEDS]"`
+Every check that uses the detector (2, 3, 4, 5, 7) has its own optional `persistence_unit`, all unset (key absent; D5 value `unset`)
 (not chosen), which means the default `"points"`: no verdict changes today. Chosen at task 2.9 for the
 checks together; provisional D5 rows. The `baro_onset` rule (D5) has no setting and stays on `"points"`.
 
@@ -214,7 +214,7 @@ argues against them as signatures rather than for them. No entry is changed in t
 ## 6. What the PR contains
 
 1. `onset.py`: `persistence_unit` (shared detector, default `"points"`); checks 2, 3, 4, 5, 7 each read
-   their own `"[NEEDS]"` setting. `check5.py`: the claim rule (`verify_claims`). Hidden-fault test
+   their own optional setting, all unset (absent = "points"). `check5.py`: the claim rule (`verify_claims`). Hidden-fault test
    (task 4.2): a refuted claim is expected to be unchanged when its type is removed. Tests:
    `tests/test_persistence_unit.py`, `tests/test_check5.py`, `tests/test_hidden_fault.py`.
 2. `configs/verifier.toml` and `configs/verifier_pilot.toml` (kept equal): the five `persistence_unit`
@@ -239,7 +239,7 @@ argues against them as signatures rather than for them. No entry is changed in t
 
 - **(a)** Keep the K series. Check 5 shares BARO's input (K equals M point for point), stated in CHECK5.md and
   `check5.py`; relevant for G1a. `persistence_unit` goes in the **shared** detector, default `"points"`;
-  each check's setting stays `"[NEEDS]"` (provisional D5 rows), chosen with checks 2 and 7 at task 2.9.
+  each check's setting stays unset, i.e. absent from the config (provisional D5 rows, value `unset`; unset = current behaviour, the same rule as #76 and #77), chosen with checks 2 and 7 at task 2.9.
 - **(b)** Keep abstain on zero or missing baselines.
 - **(c)** Keep the f1–f5 entries; document that check 5 can't tell them apart from trusted evidence (the
   stack traces are in untrusted fields).

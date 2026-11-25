@@ -172,7 +172,7 @@ on the correct `re2-tt-004` diagnosis from fail into abstain. Since the problem 
 this case, the result on it is not an independent test of the rule; that needs other dev cases
 (task 2.9). Candidate (b), distinct-value persistence, is **implemented as an option but not chosen**
 (2026-11-24, check 5 strengthening PR): `persistence_unit = "points" | "distinct_samples"` in the shared
-detector; `[check2]` and `[check3]` (like checks 4, 5 and 7) have `persistence_unit = "[NEEDS]"`, which means
+detector; `[check2]` and `[check3]` (like checks 4, 5 and 7) leave `persistence_unit` unset (key absent), which means
 the detector default `"points"`, so nothing changes until task 2.9 chooses (D5 rows). General hold times
 across the store (Pavani's figures): medians 1–6 s, 90th percentiles 8–14 s, varying by system; the 5–6 s
 above is what re2-tt-004's istio latency series showed.

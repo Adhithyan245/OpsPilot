@@ -78,8 +78,8 @@ def case_onset_from_scan(scan: Scan, signals: list[str], window: Window) -> dict
            f"{[x for x in signals if x not in scan.cut_off and x not in scan.quiet]}")
     return {**base, "status": "cut_off" if scan.cut_off else "no_data",
             "reason": f"{gap}; no fallback to alert_ts",
-            "missing_evidence": [f"symptom onset for {scan.entity} (signals {list(signals)}) in {window}: "
-                                 "no clean onset", *scan.missing]}
+            "missing_evidence": [(f"symptom onset for {scan.entity} (signals {list(signals)}) in {window}: "
+                                  "no clean onset"), *scan.missing]}
 
 
 def case_onset(symptom_service: str, data: dict[str, SignalData], window: Window, cfg: Check3Config) -> dict:
