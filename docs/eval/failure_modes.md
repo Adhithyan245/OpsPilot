@@ -327,7 +327,9 @@ From `coding_v1.csv`, rows with `codable = 1` and a saved effective mode:
    check 1 only reads cited-but-unseen IDs, so M1 rows coded under the extended rule 7 (baseline-only or edge-only
    citations) show as check 1 passes. That is not a coding issue.
 6. **Order:** checks by descending count. Tie-break: the sync agenda (item 9) proposes the mode with more
-   wrong-but-confident runs; if still tied it stays `[TBD: team]`. Checks 1–3 are already prototyped, so the actionable order is
+   wrong-but-confident runs. **This rule is a proposal, pending the G1c sign-off** (with the taxonomy and the sample size), and
+   gate1_rules.md lists G1c's tie-break as open. The code applies it now that τ is set, so its use is **provisional until G1c is
+   signed off**. If still tied it stays `[TBD: team]`. The cut-off τ it uses is `gate1.tau = 0.8`, signed off 2026-11-15 (#22). Checks 1–3 are already prototyped, so the actionable order is
    among 4, 5 and 7; the six-way order is reported too.
 
 The Gate 1 report (PR #24, branch `sonika/gate1-report`) has a `_g1c()` that returns "not computable". It would read the
@@ -341,8 +343,10 @@ stage 2 summary in its place; that change is made on that branch, not here.
   primary and has no `final_mode`. Stops with ConfigUnsetError while `[bootstrap]` in `configs/eval.toml` is unset.
 - A check's count is the sum over the modes whose **primary** check it is; the `also` checks (M2 → check 7) are not counted.
 - **Tie-break:** more wrong-but-confident runs first = service-level wrong runs with `auto_confidence ≥ τ` (G1b's definition; strict-only
-  runs are not wrong in that sense). **τ = `gate1.tau`**, the one value G1b also uses (proposed as 0.8 on #22). It is **not set on this branch** until #22 adds `[gate1]` to
-  `configs/eval.toml`, so no tie-break is applied and every tie is left `[TBD: team]` until then. Anything still tied after the tie-break stays `[TBD: team]`.
+  runs are not wrong in that sense). **τ = `gate1.tau = 0.8`**, the one value G1b also uses, **signed off 2026-11-15 (#22)** and set in
+  `configs/eval.toml [gate1]`. The tie-break rule that uses it (more wrong-but-confident runs first) is **still a proposal, pending the G1c
+  sign-off** (with the taxonomy and the sample size; gate1_rules.md lists G1c's tie-break as open). The code applies it now that τ is set, so
+  its use is **provisional until G1c is signed off**. Anything still tied after the tie-break stays `[TBD: team]`.
 - **Rank stability** is reported as the share of bootstrap resamples with the same ranks as the point order, the share where each
   check is first (ties included), and pairwise ahead / tied / behind. The alt_mode check switches every ambiguous run to its
   `alt_mode` (whatever `final_mode` says) and also one run at a time.
@@ -375,6 +379,6 @@ never set a mode.
 | `failure_modes.seed = 20261116`, `second_coder_fraction = 0.25`, `second_coder_min = 15` (proposals, set) | team |
 | `census_max = 60` and `sample_size = 60` (proposals) | team |
 | Pool across models for G1c, with per-model beside (decided by Sonika; team sign-off) | team |
-| Tie-break between equal counts: sign-off, and `gate1.tau` (proposed 0.8 on #22; shared with G1b), unset here until #22 merges | team (item 9) |
+| Tie-break between equal counts: sign-off of the rule (more wrong-but-confident runs first), pending the G1c sign-off; the code applies it provisionally. `gate1.tau = 0.8` (shared with G1b) is signed off 2026-11-15 (#22) | team (item 9) |
 | `[bootstrap]` settings in `configs/eval.toml` (stage 2 stops until they are set) | team (metrics.md section 7) |
 | That the tool-call log's file name equals the run record's `run_id` | check on the first real sweep |
