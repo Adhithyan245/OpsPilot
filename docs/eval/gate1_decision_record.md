@@ -25,7 +25,7 @@ below are the report's).
 | Agent cost log | `…/cost_log.jsonl` | `d28588aacafafd3fff301f137ed62bbf0be46f097cd6d752b6c0ee383b2201c1` |
 | Case list | `splits/dev_sweep60.csv` | `d7e53ca8e6b143ace693e8f9dcc452c19657474dc1e0a45a88aed3f5548a7bce` |
 | Dev labels | `labels/dev_labels.csv` | `adaeb1836a978e668a7bd1b91b35e509e0591150af9015a4dfdc888b7a10f660` |
-| Judge pass (task 1.5) | `<sweep>/judge` (judges: gpt-oss-20b, qwen3-14b, qwen3-8b) | 261 judge run records and the judge cost log, hashed per file in `provenance.input_files` (262 `judge/` files). Bundle as posted on #37: zip SHA-256 `b471d3834bd22f01378013e4d4c84f5bbbf79ef7338f596083cd35f0894f581d`, `judge/` digest `60b235405009adcbecaee18665cae0ad775f338814c4b6e51ca56121acf82eb1` (verified locally on 2026-11-24: zip OK, 262 files, digest matches with both sort orders) |
+| Judge pass (task 1.5) | `<sweep>/judge` (judges: gpt-oss-20b, qwen3-14b, qwen3-8b; the sweep ran agent 0.7.1, the judge pass judge 0.2.0 at commit `42cc73c`) | 261 judge run records and the judge cost log, hashed per file in `provenance.input_files` (262 `judge/` files). Bundle as posted on #37: zip SHA-256 `b471d3834bd22f01378013e4d4c84f5bbbf79ef7338f596083cd35f0894f581d`, `judge/` digest `60b235405009adcbecaee18665cae0ad775f338814c4b6e51ca56121acf82eb1` (verified locally on 2026-11-24: zip OK, 262 files, digest matches with both sort orders) |
 | Sweep verdicts (G1e prototype, `configs/verifier_pilot.toml`) | 150 verdict files in the report's `verdicts/` group | per file, in `provenance.input_files`; verifier config `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55` (D12) |
 | Pilot case list (G1a) | pilot cases, 32 cases | `807e27c50b75489f6a74b66d5a701ca41dee35a7bde69e4078f41fbacb4c45ce` |
 | Pilot verdicts (G1a) | 34 pilot verdict files (17 diagnoses × OpsPilot and BARO filter) | per file, in `provenance.input_files` |
@@ -130,9 +130,12 @@ Decision: the main study uses `gpt-oss-20b` alone, D13 (c) (confirmed by approva
   - Second coder: 15 runs second-coded of the 15 expected. One row (`18365c`) was unblinded: its first code was shown
     to the second coder as a worked example on 2026-11-22 before she coded it, so it is excluded from the agreement
     check and replaced by the next seeded run. Its first coding stays in the counts.
-  - The two disagreements (4b250f, c85ba9) were settled by discussion between the two coders, so Adhi did not need to adjudicate (D13 (b)).
+  - The two disagreements (4b250f, c85ba9) were settled by discussion between the two coders, so Adhi did not need to adjudicate (D13 (b)). The path of `4b250f`, in one place: independent codes (Sonika M2 with alternative M7, Pavani M7), then discussion (M2), then consistency correction 2 below (M3). Its final code is M3.
   - AI assistance (codebook follow-up 5): both coders used AI assistance under the same written rules. Each code is the coder’s own final judgement, and the agreement check measures consistency between the two coders’ final judgements.
-  - **Consistency correction 1 (rule A)** moved four runs to M1 (`4740d5`, `a2a590`, `8d69ec`, `bcd558`).
+  - **Consistency correction 1 (rule A)** moved four runs to M1 (`4740d5`, `a2a590`, `8d69ec`, `bcd558`). Rule A, as agreed:
+    > M1 is primary only when no claim about the blamed service cites evidence from the claimed signal (never returned, another signal or service, or only alert/baseline/edge); if at least one does, even with normal values (as calibration 2e9bbb), the data-based mode stays primary, with M1 as a secondary.
+
+    The two coders agreed it in the team chat on 2026-11-23, after an audit had listed the candidate runs but before any `final_mode` was changed. Unlike correction 2, it was not posted on GitHub beforehand.
   - **Consistency correction 2 (rule 9, 2026-11-24).** Rohit's diagnosis of check 2 showed that the coding's onset
     reading (it flagged only rises above 1.2× the baseline p95) missed sustained drops and small sustained shifts. An
     operational form of rule 9 was agreed by Sonika, Pavani and Rohit and posted on #37 **before it was applied**. It
@@ -225,7 +228,7 @@ consistency correction 2) and are inputs to Stage 2, not Gate 1 outcomes.
    - Rohit's diagnosis of check 2 (#37 and chat; diagnosis only, nothing tuned): it counts "5 in a row" on 1-second
      points, while the istio values change only every few seconds, and its robust-z bound can fall inside the
      baseline's own spread. His proposed fixes are persistence counted in real samples, a point outside the baseline
-     band, and a direction field on claims. **They wait until G1a is recorded**, because 9 of the 13 runs he read
+     band, and a direction field on claims (a diagnosis schema change: version bump, prompt change and a real-Ollama test, so it needs Adhi's sign-off). **They wait until G1a is recorded**, because 9 of the 13 runs he read
      were pilot cases.
 2. **Checks 4 and 7 address none of the observed failures** (0 coded runs each). That is why the rules give check 5
    first among 4/5/7. For the 7 M5 runs the cross-tab has no automatic status for check 5 (`(none)`).
@@ -244,11 +247,19 @@ consistency correction 2) and are inputs to Stage 2, not Gate 1 outcomes.
 - **D12, G1e single pass.** G1e's prototype is the single-pass verifier (`max_retries = 0`), not the main study's OpsPilot
   arm with retries.
 - **D9 (e), (f), time instead of cost.** G1d's tie-break and RQ3 use time per case and per accepted diagnosis, valid only
-  because all roster models ran on Rohit's Mac, one at a time, under the same load. Confirmed by approval of PR #81 that no run broke that
-  condition.
+  because all roster models ran on Rohit's Mac, one at a time, under the same load. Rohit's confirmation (#81): every
+  sweep, judge and pilot run used for Gate 1 ran on his Mac, one model at a time, with no other model work running at
+  the same time. The Mac was otherwise lightly used but not strictly controlled, so timings compare well but are not
+  from a locked-down machine.
 - **Second-coder replacement (`18365c`).** See G1c. Its first coding stays in the G1c counts.
 - **Failure-mode consistency correction 2.** Nine of the 19 effective-M2 runs were recoded by an operational form of
   rule 9 agreed and posted on #37 before it was applied (see G1c). Independent codes and κ are untouched.
+  It was applied **after κ and the G1c counts were computed**, prompted by Rohit's check 2 diagnosis (D13 keeps the check
+  owner out of adjudication; the codes stayed the coders' call). Both coders had seen results under the original
+  criterion before the 15 s amendment was proposed and withdrawn. The G1c conclusions do not depend on the corrections:
+  order among checks 4/5/7 and residual: independent primary codes, check 5 first, 35% (21 of 60); after discussion
+  and rule A, before correction 2, check 5 first (stable in 99.7% of resamples), 30% (18 of 60); final, check 5 first
+  (99.7%), 43% (26 of 60).
 - **Failed judge runs count as abstains.** The 23 failed judge runs (8 gpt-oss-20b HTTP 500s, 15 qwen3-14b guard
   stops) are judge abstains under metrics.md §3 rule 6, as recorded in D14 point 3, and are setup-caused.
 - **Scope change: checks 4 and 7.** They are Must tier in the plan, but run only in the secondary variant, not the main arm, on the evidence in section 6a.
@@ -264,7 +275,7 @@ Agreed on #81.
 - **Point estimates decide; CIs are reported prominently.** This is a choice made **after the results were seen**,
   and it is stated as such here. Where a CI spans zero or the rule's margin, the record says so next to the point
   reading.
-- **Both arms.** Main-study arm: checks 1, 2, 3 and 5. Secondary variant: the full system (checks 1–5 and 7, with 4 and 7 untuned and their guards off) on the same diagnoses: no model calls, reported as exploratory, fixed now and frozen at M2 before any held-out run (proposed by Pavani and Rohit, agreed on #81). Checks 4 and 7 are reported as negative findings, not reworked.
+- **Both arms.** Main-study arm: checks 1, 2, 3 and 5. Secondary variant: the full system (checks 1–5 and 7, with 4 and 7 untuned and their guards off) on the same diagnoses: no model calls, reported as exploratory, fixed now and frozen at M2 before any held-out run (proposed by Pavani; Rohit said he was fine either way and Adhi supported it; agreed on #81). Checks 4 and 7 are reported as negative findings, not reworked.
 - **Exploratory evidence for those negative findings** (from #76 and #77, which are open and held until G1a, not merged; a dev sample of 15–22 cases measured during the Gate 1 review, untuned, not pre-registered): check 4 passes 73% of wrong services with a path to the symptom (correct paths are one hop, and most services are anomalous); check 7's two sources are mostly istio and span latency from the same requests, so not independent.
 - **Gate 1 is signed off in writing on #81 instead of in a meeting.** This is a deviation from the plan's shared
   meeting duty (all four attend the Gate 1 meeting).
