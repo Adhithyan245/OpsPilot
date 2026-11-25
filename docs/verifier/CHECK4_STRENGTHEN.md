@@ -75,11 +75,25 @@ istio series are stored at 1 s; consecutive identical values run for a median of
 9–14) on the four cases inspected. Of the **245 hop onsets** found above, **141 (58 %)** are a run
 of 5 identical values, i.e. one underlying sample; 79 have 2 distinct values. So check 4 is affected
 as much as check 2. The fix belongs in `onset.py` (distinct-value persistence, open for 2.9) and would
-change checks 2, 3, 4, 5 and 7 together, so it is **not built here**: the check 5 strengthening branch
-(`rohit/check5-strengthen`, not on dev yet) is adding a `persistence_unit` setting to the shared
-`onset.py`. Check 4 reads persistence only through `hop_onset` → `scan_signals`, so it picks that up
-with no check 4 change once it is on dev. It would make fewer services anomalous, which may help the
-vacuous-path problem a little; not measured.
+change checks 2, 3, 4, 5 and 7 together, so it is **not built here**. It comes from PR #78
+(`rohit/check5-strengthen`), which adds `persistence_unit` to the shared `onset.py` and a
+`[check4] persistence_unit` key; this branch **merges #78 and reuses that key** (no check 4 setting of
+its own). It is `"[NEEDS]"`, which means the detector default `"points"` (behaviour since #15), until
+task 2.9 chooses it for checks 2, 3, 4, 5 and 7 together. `run_check4` and `scripts/check4_vacuous.py`
+both apply it through `onset.with_unit`.
+
+**Effect on check 4, measured 2026-11-24** (`scripts/check4_vacuous.py`, same 15 cases, all three rules
+off, only `[check4] persistence_unit` changed; an informational run, not a choice):
+
+| `persistence_unit` | correct root | wrong services with a path that pass (in cases where the correct root passes) |
+|---|---|---|
+| `"[NEEDS]"` → points | pass 12, abstain 3 | 151 / 207 |
+| `"distinct_samples"` | pass 11, **fail 1**, abstain 3 | 115 / 181 |
+
+So distinct samples remove some vacuous passes, but on `re2-tt-077` the correct root **fails**:
+ts-ui-dashboard (the symptom) has no onset left on any of its five latency/error signals. That is a
+false rejection, and check 3 reads the same symptom signals. Task 2.9 should weigh it when choosing the
+unit (Sonika tracks false rejection).
 
 ## 5. Proposed fixes (stored evidence only) and their measured effect
 
@@ -165,6 +179,9 @@ option (a), see section 3. Persistence: not here, see section 4.
   off the call graph (e.g. databases in TT) have no hop data, so they were `no_data` and outside the share
   anyway; the measured shares in section 2 don't change materially.
 - `hop_onset` now also returns `cut_off` (the cut-off signals), for B1.
+- **Based on PR #78.** This branch merges `rohit/check5-strengthen` and PR #77 targets it, so #77
+  merges after #78. Merge conflicts were only `[check4]` (both sets of keys kept), D5 rows (both kept)
+  and fixture config hashes (regenerated).
 - **Measurement script:** `scripts/check4_vacuous.py` (guarded: reserved and pilot lists read first and
   excluded, `guard_cases`, labels only via `load_dev_labels(cases=...)`). With the committed config it
   reproduces section 2 exactly. With a config that switches a rule on, it shows that rule's effect. At

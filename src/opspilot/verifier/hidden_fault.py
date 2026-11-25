@@ -30,7 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .check5 import Check5Config, load_check5_config
+from .check5 import REFUTED, Check5Config, load_check5_config
 from .record import CONFIG_PATH, PROJECT_ROOT, CheckResult, config_hash
 
 LIBRARY_PATH = PROJECT_ROOT / "configs" / "fault_signatures.toml"
@@ -48,7 +48,7 @@ class HiddenFaultReport:
     control: CheckResult
     reduced: CheckResult
     verdict: str
-    expected: str  # "abstain + not_sure" or "unchanged"
+    expected: str  # "abstain + not_sure", "unchanged" or "unchanged (refuted claim)"
     ok: bool
     notes: tuple[str, ...]
 
@@ -154,7 +154,13 @@ def hidden_fault(diagnosis: dict, remove, run: Callable[[Check5Config], CheckRes
         raise HiddenFaultError(f"real config file(s) changed during the run: {changed}")
     ft = diagnosis["root_cause"]["fault_type"]
     notes = []
-    if ft in remove:
+    if ft in remove and control.status == "fail" and control.reason.startswith(REFUTED):
+        # The claim rule (check 5 strengthening, 2026-11-24) fails a refuted fault_signature claim before the
+        # library is consulted, so removing the fault type must change nothing.
+        expected = "unchanged (refuted claim)"
+        ok = reduced == control
+        notes.append("check 5 failed on a refuted fault_signature claim, which doesn't depend on the library")
+    elif ft in remove:
         expected = "abstain + not_sure"
         ok = (reduced.status == "abstain" and f"fault signature for {ft}" in reduced.missing_evidence
               and verdict == "not_sure")

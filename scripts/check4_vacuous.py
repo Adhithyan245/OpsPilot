@@ -8,7 +8,8 @@ for every other valid service (the store's `valid_services` view minus configs/e
 harness reads it). Each diagnosis has one full `propagation_path` claim along the **shortest directed call path**
 from the claimed root to the symptom service (call/entry_call edges, the path most favourable to the diagnosis;
 ties broken by name), and is judged with check 4's pure core and `hop_onset`, exactly as `run_check4` does,
-under the `[check4]` and `[onset]` of `--config`. Run it with a config that switches rules A, B1 or C on to see
+under the `[check4]` and `[onset]` of `--config`, with `[check4] persistence_unit` (shared setting from
+PR #78; "[NEEDS]" = the detector default "points") applied as `run_check4` applies it. Run it with a config that switches rules A, B1 or C on to see
 their effect; the committed config has them off. Results: docs/verifier/CHECK4_STRENGTHEN.md.
 
 This is a description of check 4 on dev, not a tuning run: values are tuned at task 2.9 with the #26 harness.
@@ -139,10 +140,11 @@ def main(argv: list[str] | None = None) -> int:
     from opspilot.eval.services import valid_services_by_case
     from opspilot.ingest.store import connect
     from opspilot.verifier.check4 import hop_onset, load_check4_config
-    from opspilot.verifier.onset import load_onset_config
+    from opspilot.verifier.onset import load_onset_config, unit_name, with_unit
 
     cfg = load_check4_config(a.config) if a.config else load_check4_config()
-    ocfg = load_onset_config(a.config) if a.config else load_onset_config()
+    # check 4's own persistence_unit (#78), applied exactly as run_check4 applies it
+    ocfg = with_unit(load_onset_config(a.config) if a.config else load_onset_config(), cfg.persistence_unit)
     rng = random.Random(a.seed)
     con = connect()
     try:
@@ -177,12 +179,13 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"dev cases in the store: {n_store_dev}; with traces: {len(set(traced) & set(dev_case_ids()))}; excluded "
           f"(reserved or pilot, data not loaded): {len(set(traced) & set(dev_case_ids())) - len(cases)}; run: {len(cases)}")
-    print(f"config: {cfg.config_sha256}; rules on: "
+    print(f"config: {cfg.config_sha256}; persistence unit: {unit_name(ocfg)}; rules on: "
           f"{[k for k in ('onset_order', 'root_before_neighbours', 'specificity_guard') if getattr(cfg, k)] or 'none'}")
     print("\n".join(summary(rows)))
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:
-            json.dump({"n_run": len(cases), "config_sha256": cfg.config_sha256, "seed": a.seed, "rows": rows},
+            json.dump({"n_run": len(cases), "config_sha256": cfg.config_sha256, "persistence_unit": ocfg.persistence_unit,
+                       "seed": a.seed, "rows": rows},
                       fh, indent=1)
     return 0
 

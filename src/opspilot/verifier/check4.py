@@ -75,6 +75,8 @@ class Check4Config:
     no_traces: str
     same_service: str
     config_sha256: str
+    # [check4].persistence_unit, resolved ("[NEEDS]" -> the detector default "points"); applied in run_check4
+    persistence_unit: str = "points"
     # Strengthening rules (all off by default; values None = unset, [NEEDS] until task 2.9).
     specificity_guard: bool = False
     max_anomalous_share: float | None = None
@@ -91,7 +93,8 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
     if not isinstance(c, dict):
         raise Check4ConfigError(f"{path}: missing [check4] table")
     keys = {"edge_types", "direction", "require_endpoints", "hop_signals", "root_cause_claimed_signals", "no_traces",
-            "same_service", "specificity_guard", "root_before_neighbours", "onset_order", "onset_order_min_hops"}
+            "same_service", "specificity_guard", "root_before_neighbours", "onset_order", "onset_order_min_hops",
+            "persistence_unit"}
     optional = set(_RULE_VALUES.values())      # unset ([NEEDS]) until task 2.9: absent from the file
     if not keys <= set(c) or not set(c) <= keys | optional:
         raise Check4ConfigError(f"{path}: [check4] must have {sorted(keys)} and may have {sorted(optional)}, "
@@ -114,6 +117,12 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
         errs.append(f"same_service {c['same_service']!r} is not implemented (abstain)")
     if c["no_traces"] != "abstain":
         errs.append(f"no_traces {c['no_traces']!r} is not implemented (abstain)")
+    from .onset import OnsetConfigError, parse_persistence_unit
+    unit = "points"
+    try:
+        unit = parse_persistence_unit(c["persistence_unit"], "persistence_unit")
+    except OnsetConfigError as e:
+        errs.append(str(e))
     for flag, value_key in _RULE_VALUES.items():
         if not isinstance(c[flag], bool):
             errs.append(f"{flag} must be true or false")
@@ -131,7 +140,7 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
         raise Check4ConfigError(f"{path}: [check4]: " + "; ".join(errs))
     rule = {k: c[k] for k in (*_RULE_VALUES, "onset_order_min_hops")}
     rule.update({v: (float(c[v]) if v in c else None) for v in _RULE_VALUES.values()})
-    return Check4Config(**rule, edge_types=frozenset(et), direction=c["direction"], require_endpoints=True,
+    return Check4Config(**rule, persistence_unit=unit, edge_types=frozenset(et), direction=c["direction"], require_endpoints=True,
                         hop_signals=tuple(c["hop_signals"]), root_cause_claimed_signals=c["root_cause_claimed_signals"],
                         same_service=c["same_service"], no_traces=c["no_traces"], config_sha256=config_hash(path))
 
@@ -316,14 +325,14 @@ def run_check4(case_id: str, diagnosis: dict, *, con=None, cfg: Check4Config | N
     """Check 4 on ONE dev case, reading the store (read-only)."""
     from opspilot.agent.guards import assert_dev_cases
 
-    from .onset import load_onset_config
+    from .onset import load_onset_config, with_unit
 
     if not isinstance(case_id, str):
         raise TypeError("run_check4 takes one case_id")
     assert_dev_cases([case_id])
     _validate(diagnosis, case_id)
     cfg = cfg or load_check4_config()
-    onset_cfg = onset_cfg or load_onset_config()
+    onset_cfg = with_unit(onset_cfg or load_onset_config(), cfg.persistence_unit)
     own = con is None
     if own:
         from opspilot.ingest.store import connect
