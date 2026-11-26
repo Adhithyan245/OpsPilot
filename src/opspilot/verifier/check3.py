@@ -32,17 +32,22 @@ from pathlib import Path
 
 from .check2 import Check2Config, _con, _validate, claimed_signals, parse_check2_config
 from .onset import (
+    DEFAULT_PERSISTENCE_UNIT,
+    PERSISTENCE_KEY,
+    OnsetConfigError,
     SignalData,
     Window,
     describe,
     load_case_times,
     load_signal,
+    parse_persistence_unit,
     scan_signals,
     search_window,
+    with_unit,
 )
 from .record import CONFIG_PATH, CheckResult
 
-_KEYS = ("symptom_signals", "clock_skew_margin_s", "same_service")
+_KEYS = ("symptom_signals", "clock_skew_margin_s", "same_service")  # plus the optional persistence_unit
 
 
 class Check3ConfigError(ValueError):
@@ -55,6 +60,8 @@ class Check3Config:
     clock_skew_margin_s: float
     same_service: str
     check2: Check2Config  # root-cause signals and the shared [onset] detector
+    # [check3].persistence_unit, resolved (absent = unset -> the detector default "points"); used on both sides of check 3
+    persistence_unit: str = DEFAULT_PERSISTENCE_UNIT
 
 
 def parse_check3_config(data: dict, path: Path | str = CONFIG_PATH) -> Check3Config:
@@ -62,8 +69,9 @@ def parse_check3_config(data: dict, path: Path | str = CONFIG_PATH) -> Check3Con
     if not isinstance(section, dict):
         raise Check3ConfigError(f"{path}: missing [check3] table")
     errs = []
-    if set(section) != set(_KEYS):
-        raise Check3ConfigError(f"{path}: [check3] must have exactly {list(_KEYS)}, got {sorted(section)}")
+    if set(section) - {PERSISTENCE_KEY} != set(_KEYS):
+        raise Check3ConfigError(f"{path}: [check3] must have exactly {list(_KEYS)} (and may have {PERSISTENCE_KEY}), "
+                                f"got {sorted(section)}")
     sig = section["symptom_signals"]
     if not (isinstance(sig, list) and sig and all(isinstance(s, str) and s for s in sig) and len(sig) == len(set(sig))):
         errs.append("[check3].symptom_signals must be a non-empty list of distinct metric names")
@@ -72,9 +80,13 @@ def parse_check3_config(data: dict, path: Path | str = CONFIG_PATH) -> Check3Con
         errs.append("[check3].clock_skew_margin_s must be a number >= 0")
     if section["same_service"] != "abstain":
         errs.append(f"[check3].same_service: only 'abstain' is implemented, got {section['same_service']!r}")
+    try:
+        unit = parse_persistence_unit(section, "[check3].persistence_unit")
+    except OnsetConfigError as e:
+        errs.append(str(e))
     if errs:
         raise Check3ConfigError(f"{path}: " + "; ".join(errs))
-    return Check3Config(tuple(sig), m, section["same_service"], parse_check2_config(data, path))
+    return Check3Config(tuple(sig), m, section["same_service"], parse_check2_config(data, path), unit)
 
 
 def load_check3_config(path: Path | str = CONFIG_PATH) -> Check3Config:
@@ -95,7 +107,7 @@ def check3(diagnosis: dict, rc_data: dict[str, SignalData], symptom_service: str
                            reason=f"no anomaly claim with a signal on the root-cause service {rc}",
                            evidence_ids_used=[],
                            missing_evidence=[f"an anomaly claim with a signal on root-cause service {rc}"])
-    onset_cfg = cfg.check2.onset
+    onset_cfg = with_unit(cfg.check2.onset, cfg.persistence_unit)
     rcs = scan_signals(rc, {s: rc_data.get(s, SignalData(None)) for s in signals}, window, onset_cfg)
     sym = scan_signals(symptom_service, {s: symptom_data.get(s, SignalData(None)) for s in cfg.symptom_signals},
                        window, onset_cfg)
