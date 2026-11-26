@@ -405,6 +405,32 @@ def test_rule_values_load_when_set(tmp_path):
     assert (c.max_anomalous_share, c.neighbour_margin_s, c.onset_order_margin_s) == (0.5, 10.0, 0.0)
 
 
+def test_new_keys_are_optional_and_absent_means_off(tmp_path, cfg):
+    """A [check4] without any strengthening key (e.g. a frozen pilot copy) loads with every rule off."""
+    import re
+    text = CONFIG_PATH.read_text(encoding="utf-8")
+    for k in ("specificity_guard", "root_before_neighbours", "onset_order", "onset_order_min_hops"):
+        text, n = re.subn(rf"^{k} = .*\n", "", text, flags=re.MULTILINE)
+        assert n == 1
+    p = tmp_path / "v.toml"
+    p.write_text(text, encoding="utf-8")
+    c = load_check4_config(p)
+    assert (c.specificity_guard, c.root_before_neighbours, c.onset_order) == (False, False, False)
+    assert c.onset_order_min_hops is None and c.max_anomalous_share is None
+    hop = _timed_hop({"root": 30, "mid": 0, "front": 5, "nb": 0})
+    assert check4(_diag(PATH3), CASE_OK, EDGES3 + _edges(("nb", "root")), hop, c).status == "pass"
+
+
+def test_onset_order_on_needs_min_hops(tmp_path):
+    text = (CONFIG_PATH.read_text(encoding="utf-8").replace("onset_order = false", "onset_order = true", 1)
+            .replace("onset_order_min_hops = 2\n", "", 1)
+            .replace("[check4]\n", "[check4]\nonset_order_margin_s = 0\n", 1))
+    p = tmp_path / "v.toml"
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(Check4ConfigError, match="needs onset_order_min_hops"):
+        load_check4_config(p)
+
+
 def test_unknown_check4_key_is_refused(tmp_path):
     text = CONFIG_PATH.read_text(encoding="utf-8").replace("[check4]\n", "[check4]\nsome_threshold = 1\n", 1)
     p = tmp_path / "v.toml"

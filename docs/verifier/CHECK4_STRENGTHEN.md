@@ -170,6 +170,10 @@ option (a), see section 3. Persistence: not here, see section 4.
 | C, specificity guard | `specificity_guard = false`, `max_anomalous_share` **unset** | Population = services on a call/entry_call edge; judged = those `normal` or `anomalous`. If a would-be pass has share anomalous > the value, it becomes a **not-applicable abstain with no missing evidence**, so the router treats check 4 as neutral (the verdict comes from the other checks) instead of Accept-supporting. A fail is never softened |
 
 - A and B1 only run on paths whose services all show an onset (otherwise the hop rule already decides).
+- **Every new key is optional; absent = off** (2026-11-25): the three flags (absent = `false`),
+  `onset_order_min_hops` (required only when `onset_order = true`) and the three values. A `[check4]`
+  without them, such as a frozen pilot copy, loads with every rule off and judges exactly as before.
+  `verifier.toml` still lists the flags as `false` and `onset_order_min_hops = 2`, so the D5 rows stay.
 - **Unset values** are absent from the config file. Switching a rule on while its value is unset is a
   config error (fail closed). Each is a D5 row with value `unset` (kind `number`, PR #77), and
   `scripts/check_provisional_values.py` now accepts `unset` rows: the key must be absent from the config.
