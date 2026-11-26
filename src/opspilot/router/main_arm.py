@@ -52,6 +52,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tomllib
@@ -124,7 +125,7 @@ def _now() -> str:
 def _git_head() -> dict:
     def run(*a):
         try:
-            return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True, timeout=10).stdout.strip()
+            return subprocess.run(["git", *a], check=False, cwd=ROOT, capture_output=True, text=True, timeout=10).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return None
     status = run("status", "--porcelain")
@@ -198,7 +199,7 @@ def verifier_block(config_path: Path, sha: str, check_ids: list[str], router_cfg
 
 # Manifest keys that must be identical on --resume (everything except when/where it was made).
 FROZEN_MANIFEST_KEYS = ("format", "driver_version", "model_key", "agent", "agent_mismatch", "verifier", "sweep",
-                        "cases", "reserved", "flags")
+                        "cases", "reserved", "pilot", "flags")
 
 
 def ollama_preflight(spec) -> dict:
@@ -244,14 +245,47 @@ def verify_done(out: Path, cid: str) -> dict:
     return m
 
 
+def interrupted_marker(out: Path, cid: str) -> Path:
+    return out / "interrupted" / f"{cid}.json"
+
+
+def mark_interrupted(out: Path, cid: str, kind: str, detail: str) -> None:
+    """Why a case stopped mid-way: kind 'infrastructure' (Ollama unreachable, Ctrl-C / SIGTERM) or 'error'
+    (anything else: a bug, a failed integrity check). A hard kill leaves no marker and counts as
+    infrastructure (the process was interrupted from outside)."""
+    _write_atomic({"case_id": cid, "kind": kind, "detail": detail, "at": _now()}, interrupted_marker(out, cid))
+
+
+def _seeds_by_attempt(runs_dir: Path) -> dict[int, int | None]:
+    seeds = {}
+    for f in sorted(runs_dir.glob("*.json")) if runs_dir.is_dir() else []:
+        try:
+            r = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue                                   # a cut-off file from a kill
+        seeds[r.get("attempt")] = (r.get("ollama") or {}).get("seed")
+    return seeds
+
+
 def abandon(out: Path, cid: str) -> dict | None:
-    """Move a half-done case's outputs to abandoned/<case>/<stamp>/ and log it. None if there was nothing."""
+    """D16 (5): the only re-run is a case interrupted by infrastructure. Its partial outputs move to
+    abandoned/<case>/<stamp>/ (never read again) and the case is run again from attempt 1, with the same
+    seeds (they derive from case, repeat and attempt). A case stopped by an error is refused instead.
+    None if the case has no partial outputs."""
+    im = interrupted_marker(out, cid)
     present = [p for p in case_paths(out, cid) if p.exists()]
+    info = json.loads(im.read_text(encoding="utf-8")) if im.is_file() else None
+    if info is not None and info.get("kind") != "infrastructure":
+        raise MainArmError(f"a case stopped by an error ({info.get('detail')}), not by infrastructure; it is not "
+                           "re-run (D16 (5)). Fix the cause and raise it with the team; refusing.")
     if not present:
+        if im.is_file():
+            im.unlink()
         return None
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     dest = out / "abandoned" / cid / stamp
     run_ids = sorted(f.stem for f in (out / "runs" / cid).glob("*.json")) if (out / "runs" / cid).is_dir() else []
+    seeds = _seeds_by_attempt(out / "runs" / cid)
     moved = []
     for p in present:
         target = dest / p.parent.name
@@ -259,12 +293,56 @@ def abandon(out: Path, cid: str) -> dict | None:
         shutil.move(str(p), str(target))
         moved.append(to_portable(target))
     entry = {"case_id": cid, "moved_at": _now(), "to": to_portable(dest), "moved": moved,
-             "retry_run_ids": run_ids,
-             "reason": "outputs without a done marker (the run stopped mid-case); the case is run again from "
-                       "attempt 1. Their cost-log lines stay in cost_log.jsonl (the spend happened)."}
+             "retry_run_ids": run_ids, "retry_seeds": {str(k): v for k, v in seeds.items()},
+             "interruption": info or {"kind": "infrastructure", "detail": "no marker: the process was killed"},
+             "reason": "infrastructure-interrupted case (D16 (5)); run again from attempt 1 with the same seeds. "
+                       "Its cost-log lines stay in cost_log.jsonl (the spend happened)."}
+    if im.is_file():
+        shutil.move(str(im), str(dest / "interrupted.json"))
     with open(out / "abandoned" / "index.jsonl", "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")
     return entry
+
+
+OLLAMA_FIELDS = ("digest", "seed", "temperature", "num_predict")     # Adhi's requirement (2026-11-26), rule 7.6
+
+
+def check_retry_run(run: dict, *, case_id: str, agent: dict, cost_lines: list[dict], attempt1_seed) -> list[str]:
+    """Adhi's agent-side requirements for a run this driver made (attempt >= 2). Problems, or []."""
+    from opspilot.agent.loop import run_seed
+    errs = []
+    k = run.get("attempt")
+    for key in ("agent_version", "interface_version"):
+        if run.get(key) != agent[key]:
+            errs.append(f"{key} {run.get(key)!r}, expected {agent[key]!r}")
+    o = run.get("ollama")
+    if not isinstance(o, dict):
+        errs.append("no ollama block")
+        o = {}
+    if miss := [f for f in OLLAMA_FIELDS if o.get(f) is None]:
+        errs.append(f"ollama block lacks {miss}")
+    want = run_seed("agent", case_id, 1, k)        # apply_run_seed(session, spec, "agent", case, repeat, attempt)
+    if o.get("seed") is not None and o.get("seed") != want:
+        errs.append(f"seed {o.get('seed')} is not run_seed('agent', case, 1, {k}) = {want}")
+    if o.get("seed") is not None and o.get("seed") == attempt1_seed:
+        errs.append("seed equals attempt 1's seed (attempt= was not passed through)")
+    # rule 7.3: one cost-log line per model request (ollama.prompt_tokens has one entry per request)
+    n_req = len(o["prompt_tokens"]) if isinstance(o.get("prompt_tokens"), list) else None
+    n_lines = sum(1 for e in cost_lines if e.get("run_id") == run.get("run_id"))
+    if n_req is not None and n_lines != n_req:
+        errs.append(f"{n_lines} cost-log line(s) for {n_req} model request(s)")
+    elif n_req is None and (run.get("turns") or 0) > 0 and n_lines == 0:
+        errs.append("model calls made but no cost-log line")
+    return errs
+
+
+def check_attempt1_run(run: dict, *, num_predict_required: bool) -> list[str]:
+    """The sweep's attempt-1 run must carry the ollama facts too (num_predict only from agent 0.8.0 on)."""
+    o = run.get("ollama") if isinstance(run.get("ollama"), dict) else {}
+    need = OLLAMA_FIELDS if num_predict_required else tuple(f for f in OLLAMA_FIELDS if f != "num_predict")
+    if not run.get("interface_version"):
+        return ["no interface_version"]
+    return [f"ollama block lacks {miss}"] if (miss := [f for f in need if o.get(f) is None]) else []
 
 
 # ---------------------------------------------------------------- run
@@ -300,7 +378,7 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
                  case_ids: list[str] | None = None, root: Path | str | None = None, resume: bool = False,
                  include_reserved: bool = False, allow_agent_mismatch: bool = False,
                  config_path: Path | str = CONFIG_PATH, base_config_path: Path | str = CONFIG_PATH,
-                 eval_config_path=None, reserved_path=None,
+                 eval_config_path=None, reserved_path=None, pilot_path=None,
                  checks: dict[str, P.CheckFn] | None = None, baro: Callable | None = None,
                  store: P.StoreContext | None = None, baro_config=None,
                  diagnose_factory: DiagnoseFactory | None = None, preflight: Callable | None = None,
@@ -351,10 +429,26 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
         raise MainArmError(f"sweep directory {sweep_dir} does not exist")
     manifest = P.load_sweep_manifest(sweep_dir, [model_key])
     check_model_folder(sweep_dir, model_key, cases)
+    # Pilot cases (G1a's 30) are allowed; the manifest records whether any are in the list (Adhi, 2026-11-26).
+    pilot_ids, pilot_sha = P.load_pilot_cases(pilot_path or P.PILOT_CASES, P.load_eval_config(eval_config_path))
+    n_pilot = len(set(cases) & set(pilot_ids))
 
-    # 4. Agent versions.
+    # 4. Agent versions, then every stored attempt-1 run (before any output is written).
     agent = agent_block(spec)
     mismatch = check_agent_versions(manifest["agent_version"], agent["agent_version"], allow_agent_mismatch)
+    for i, cid in enumerate(cases, start=1):
+        p = P.run_path(sweep_dir, model_key, cid)
+        if not p.is_file():
+            continue
+        try:
+            run1 = P._check_run(json.loads(p.read_text(encoding="utf-8")), p, cid, model_key, manifest["agent_version"])
+            if errs := check_attempt1_run(run1, num_predict_required=mismatch is None):
+                raise MainArmError(f"{p}: {'; '.join(errs)}")
+        except Exception as e:
+            if cid in reserved:
+                raise MainArmError(f"the stored run of a reserved case (case {i} of {len(cases)}) is refused: "
+                                   f"{_redact(e, cid)}") from None
+            raise
 
     # 5. Output folder and manifest.
     out = verifier_dir(root) / "main_arm" / f"{sweep_dir.name}-{model_key}-{sha[:12]}"
@@ -367,8 +461,10 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
                   "agent_version": manifest["agent_version"]},
         "cases": {**cases_prov, "n": len(cases), "n_reserved": n_res},
         "reserved": {"file_sha256": _sha256_file(reserved_file)},
+        "pilot": {"file_sha256": pilot_sha, "n_in_cases": n_pilot, "included": n_pilot > 0},
         "flags": {"include_reserved": include_reserved, "allow_agent_mismatch": allow_agent_mismatch},
     }
+    new_manifest = json.loads(json.dumps(new_manifest))     # as it reads back (tuples become lists)
     mpath = out / "driver_manifest.json"
     if mpath.exists():
         if not resume:
@@ -420,9 +516,10 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
             verify_done(out, cid)
             res.skipped.append(cid)
             continue
-        if abandon(out, cid) is not None:
+        abandoned = abandon(out, cid)
+        if abandoned is not None:
             res.abandoned.append(cid)
-            log(f"[{i}/{len(cases)}] {name}: half-done outputs moved to abandoned/")
+            log(f"[{i}/{len(cases)}] {name}: infrastructure-interrupted outputs moved to abandoned/; run again")
         try:
             p = P.run_path(sweep_dir, model_key, cid)
             if not p.is_file():
@@ -430,8 +527,7 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
                                "completed_at": _now()}, done_marker(out, cid))
                 res.done_now.append(cid)
                 continue
-            with open(p, encoding="utf-8") as fh:
-                run1 = P._check_run(json.load(fh), p, cid, model_key, manifest["agent_version"])
+            run1 = json.loads(p.read_text(encoding="utf-8"))     # checked in step 4
             judge.rank(cid)
             bf = judge.judge_baro_filter(cid, run1) if run1.get("status") == "submitted" and run1.get("diagnosis") \
                 else None
@@ -439,20 +535,23 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
             records = run_retry_loop(cid, factory(cid, spec, cost_log), verify_for(cid), config_path=config_path,
                                      audit=audit, root=out, repeat=1, sweep_run=p)
             events = parse_audit(audit.path).events
-            attempts = []
-            for e in events:
-                if e["event"] == "attempt":
-                    r = e["run_record"]
-                    attempts.append({"attempt": e["attempt"], "run_id": r.get("run_id"), "status": r.get("status"),
-                                     "agent_version": r.get("agent_version"), "saved_by": e.get("saved_by"),
-                                     "error": r.get("error")})
-            for a in attempts[1:]:
-                if a["agent_version"] != agent["agent_version"]:
-                    raise MainArmError(f"attempt {a['attempt']} was made by agent {a['agent_version']!r}, not "
-                                       f"{agent['agent_version']!r}; refusing")
-                if a["status"] == "api_error" and str(a["error"] or "").startswith(CONNECTION_ERRORS):
-                    raise OllamaUnreachable(f"attempt {a['attempt']} could not reach Ollama ({a['error']}). The run "
+            runs = [e["run_record"] for e in events if e["event"] == "attempt"]
+            attempts = [{"attempt": r.get("attempt"), "run_id": r.get("run_id"), "status": r.get("status"),
+                         "agent_version": r.get("agent_version"), "seed": (r.get("ollama") or {}).get("seed"),
+                         "saved_by": e.get("saved_by"), "error": r.get("error")}
+                        for e, r in zip([e for e in events if e["event"] == "attempt"], runs)]
+            seed1 = (run1.get("ollama") or {}).get("seed")
+            entries = cost_log.entries()
+            for r in runs[1:]:
+                if r.get("status") == "api_error" and str(r.get("error") or "").startswith(CONNECTION_ERRORS):
+                    raise OllamaUnreachable(f"attempt {r['attempt']} could not reach Ollama ({r['error']}). The run "
                                             "stopped; start Ollama and run again with --resume (this case is redone).")
+                if errs := check_retry_run(r, case_id=cid, agent=agent, cost_lines=entries, attempt1_seed=seed1):
+                    raise MainArmError(f"attempt {r.get('attempt')} run {r.get('run_id')}: {'; '.join(errs)}")
+                old = (abandoned or {}).get("retry_seeds", {}).get(str(r.get("attempt")))
+                if old is not None and old != (r.get("ollama") or {}).get("seed"):
+                    raise MainArmError(f"the re-run's attempt {r.get('attempt')} seed differs from the abandoned "
+                                       f"run's ({old}); D16 (5) needs the same seed")
             if bf is not None:
                 write_records([bf], out / "records")
             judge.write_rankers()
@@ -465,17 +564,20 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
                            "verdicts": [{"attempt": r.diagnosis.attempt, "verdict": r.verdict,
                                          "router_action": r.router.action} for r in records],
                            "baro_filter_verdict": None if bf is None else bf["verdict"],
+                           "rerun_of": None if abandoned is None else abandoned["to"],
                            "files": {f.relative_to(out).as_posix(): _sha256_file(f) for f in files},
                            "completed_at": _now()}, done_marker(out, cid))
             res.done_now.append(cid)
             if not is_res:
                 chain = " -> ".join(f"{r.verdict}/{r.router.action}" for r in records) or end
                 log(f"[{i}/{len(cases)}] {cid}: {len(attempts)} attempt(s); {chain}")
-        except (MainArmError, P.PilotError):
-            if is_res:
-                raise MainArmError(f"a reserved case (case {i} of {len(cases)}) failed") from None
+        except (OllamaUnreachable, KeyboardInterrupt) as e:
+            mark_interrupted(out, cid, "infrastructure", _redact(e, cid) if is_res else f"{type(e).__name__}: {e}")
+            if is_res and not isinstance(e, KeyboardInterrupt):
+                raise OllamaUnreachable(f"a reserved case (case {i} of {len(cases)}): Ollama unreachable") from None
             raise
         except Exception as e:
+            mark_interrupted(out, cid, "error", _redact(e, cid) if is_res else f"{type(e).__name__}: {e}")
             if is_res:
                 raise MainArmError(f"a reserved case (case {i} of {len(cases)}) failed: {_redact(e, cid)}") from None
             raise
@@ -534,6 +636,10 @@ def main(argv: list[str] | None = None) -> int:
                          "only (D10 test)")
     a = ap.parse_args(argv)
     from opspilot.eval.errors import HarnessError
+
+    def _term(signum, frame):                       # SIGTERM counts as an infrastructure interruption
+        raise KeyboardInterrupt(f"signal {signum}")
+    signal.signal(signal.SIGTERM, _term)
     try:
         res = run_main_arm(model_key=a.model_key, sweep_dir=a.sweep_dir, cases_path=a.cases, case_ids=a.case_ids,
                            root=a.root, resume=a.resume, include_reserved=a.include_reserved,
@@ -542,6 +648,9 @@ def main(argv: list[str] | None = None) -> int:
     except OllamaUnreachable as e:
         print(f"STOPPED: {e}", file=sys.stderr)
         return 3
+    except KeyboardInterrupt:
+        print("STOPPED: interrupted; run again with --resume (the interrupted case is redone)", file=sys.stderr)
+        return 130
     except (P.PilotError, HarnessError, OSError, ValueError) as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
         return 2

@@ -13,12 +13,15 @@ import pytest
 
 from opspilot.agent import config as acfg
 from opspilot.agent.config import ModelSpec
+from opspilot.agent.loop import run_seed
+from opspilot.agent.models import Usage
 from opspilot.audit.log import parse_audit
 from opspilot.audit.replay import replay_audit
 from opspilot.eval import adapters as ad
 from opspilot.eval import io as eval_io
 from opspilot.eval.errors import ReservedFileError
 from opspilot.router import main_arm as M
+from opspilot.tools.interface import INTERFACE_VERSION
 from opspilot.verifier import pilot as P
 from opspilot.verifier.record import CONFIG_PATH, CheckResult, configured_checks
 
@@ -27,6 +30,7 @@ from .test_pilot import _ranking, _run
 MK = "example"
 A, B_, C_, R = "ma-alpha", "ma-bravo", "ma-charlie", "ma-reserved"     # synthetic, unit tests only
 CASES = [A, B_, C_, R]
+EXTRA = "ma-extra"                                                    # a dev case with no stored run
 CUR = acfg.AGENT_VERSION
 SPEC = ModelSpec(key=MK, provider="ollama", model_id="fake:1b", input_per_mtok=0.0, output_per_mtok=0.0,
                  cache_read_per_mtok=None, cache_write_per_mtok=None, effort=None)
@@ -35,7 +39,7 @@ SPEC = ModelSpec(key=MK, provider="ollama", model_id="fake:1b", input_per_mtok=0
 @pytest.fixture(autouse=True)
 def ma_dev_ids(monkeypatch):
     real = eval_io.dev_case_ids()
-    monkeypatch.setattr(eval_io, "dev_case_ids", lambda: frozenset(real | set(CASES)))
+    monkeypatch.setattr(eval_io, "dev_case_ids", lambda: frozenset(real | set(CASES) | {EXTRA}))
 
 
 def _check(cid):
@@ -50,8 +54,16 @@ def _check(cid):
 CHECKS = {c: _check(c) for c in configured_checks(CONFIG_PATH)["opspilot"]}
 
 
+def _ollama(cid, attempt, *, num_predict=True, n_req=1):
+    o = {"digest": "d" * 64, "seed": run_seed("agent", cid, 1, attempt), "temperature": 1.0,
+         "prompt_tokens": [[10, 0]] * n_req}
+    if num_predict:
+        o["num_predict"] = 5000
+    return o
+
+
 class Env:
-    def __init__(self, tmp_path, cases=CASES, reserved=(R,), sweep_agent=CUR):
+    def __init__(self, tmp_path, cases=CASES, reserved=(R,), sweep_agent=CUR, pilot=(B_,)):
         tmp_path.mkdir(parents=True, exist_ok=True)
         self.tmp = tmp_path
         self.cases = tmp_path / "cases.csv"
@@ -59,20 +71,28 @@ class Env:
         self.reserved = tmp_path / "reserved_remeasure.json"
         self.reserved.write_text(json.dumps(sorted(reserved)))
         self.eval_cfg = tmp_path / "eval.toml"
-        self.eval_cfg.write_text(f'[reserved]\nsha256 = "{hashlib.sha256(self.reserved.read_bytes()).hexdigest()}"\n')
+        self.pilot = tmp_path / "pilot_cases.json"
+        self.pilot.write_text(json.dumps(sorted(pilot)))
+        sha = lambda f: hashlib.sha256(f.read_bytes()).hexdigest()
+        self.eval_cfg.write_text(f'[reserved]\nsha256 = "{sha(self.reserved)}"\n[pilot]\nsha256 = "{sha(self.pilot)}"\n')
         self.sweep = tmp_path / "sweep-x"
         (self.sweep / MK).mkdir(parents=True)
         (self.sweep / "manifest.json").write_text(json.dumps(
             {"kind": "agent_sweep", "models": [{"key": MK}], "n_cases": len(cases), "repeats": 1,
              "roster_frozen": True, "agent_version": sweep_agent}))
         for c in cases:
-            self.add_run(_run(c, model_key=MK, agent_version=sweep_agent,
+            self.add_run(_run(c, model_key=MK, agent_version=sweep_agent, interface_version=INTERFACE_VERSION,
+                              ollama=_ollama(c, 1, num_predict=sweep_agent == CUR),
                               status="invalid_submission" if c == C_ else "submitted"))
         self.root = tmp_path / "verifier"
         self.baro_calls, self.diag_calls, self.preflights = [], [], 0
         self.agent_status = "submitted"
         self.agent_error = None
         self.crash_on = None
+        self.interrupt_on = None
+        self.retry_agent = CUR
+        self.tamper = None          # a function(run) -> None applied to each retry run record
+        self.cost_lines = 1
 
     def add_run(self, run):
         (self.sweep / MK / f"{run['case_id']}.json").write_text(json.dumps(run))
@@ -86,9 +106,17 @@ class Env:
             self.diag_calls.append((cid, attempt))
             if self.crash_on == (cid, attempt):
                 raise RuntimeError("simulated crash mid-case")
-            run = _run(cid, model_key=MK, agent_version=CUR, status=self.agent_status)
+            if self.interrupt_on == (cid, attempt):
+                raise KeyboardInterrupt("simulated Ctrl-C")
+            run = _run(cid, model_key=MK, agent_version=self.retry_agent, status=self.agent_status,
+                       interface_version=INTERFACE_VERSION, ollama=_ollama(cid, attempt))
             run.update(run_id=f"retry-{cid}-a{attempt}-{len(self.diag_calls)}", attempt=attempt, error=self.agent_error)
             run.pop("repeat", None)
+            for _ in range(self.cost_lines):
+                cost_log.record(spec=spec, usage=Usage(), run_id=run["run_id"], case_id=cid, role="agent",
+                                request_id=None, latency_s=0.0)
+            if self.tamper:
+                self.tamper(run)
             return run
         return diagnose
 
@@ -97,10 +125,10 @@ class Env:
         return {"base_url": "fake", "model": spec.model_id, "digest": None}
 
     def go(self, **over):
-        kw = dict(model_key=MK, sweep_dir=self.sweep, cases_path=self.cases, root=self.root, include_reserved=True,
-                  eval_config_path=self.eval_cfg, reserved_path=self.reserved, checks=CHECKS, baro=self.baro,
-                  store=P.StoreContext(tools=object()), diagnose_factory=self.factory, preflight=self.preflight,
-                  spec=SPEC)
+        kw = {"model_key": MK, "sweep_dir": self.sweep, "cases_path": self.cases, "root": self.root,
+              "include_reserved": True, "eval_config_path": self.eval_cfg, "reserved_path": self.reserved,
+              "pilot_path": self.pilot, "checks": CHECKS, "baro": self.baro, "store": P.StoreContext(tools=object()),
+              "diagnose_factory": self.factory, "preflight": self.preflight, "spec": SPEC}
         kw.update(over)
         return M.run_main_arm(**kw)
 
@@ -170,7 +198,7 @@ def test_harness_chain_rule_accepts_the_output_with_retry_runs(tmp_path):
                            verifier_config=CONFIG_PATH)
     assert rows
     # without the retry runs, R3 fails: the reason the harness needs a retry-runs input
-    with pytest.raises(Exception, match="sent_back"):
+    with pytest.raises(Exception, match="matches no agent run|sent_back"):
         ad.verdict_rows(eval_io.load_records(out / "records"),
                         ad.parse_agent_runs(eval_io.load_records(env.sweep / MK)), CASES,
                         config_archive_dir=out / "configs", verifier_config=CONFIG_PATH)
@@ -221,23 +249,14 @@ def test_agent_mismatch_refused_by_default(tmp_path, monkeypatch):
 
 def test_the_one_allowed_mismatch_is_recorded(tmp_path, monkeypatch):
     monkeypatch.setattr(acfg, "AGENT_VERSION", "0.8.1")
-    global CUR
     env = Env(tmp_path, sweep_agent="0.7.1")
-    monkeypatch.setattr(M, "CUR", "0.8.1", raising=False)
-    env_cur = "0.8.1"
-
-    def factory(cid, spec, cost_log):
-        def diagnose(attempt, feedback, prev):
-            run = _run(cid, model_key=MK, agent_version=env_cur)
-            run.update(run_id=f"retry-{cid}-a{attempt}", attempt=attempt)
-            run.pop("repeat", None)
-            return run
-        return diagnose
-    out = env.go(allow_agent_mismatch=True, diagnose_factory=factory).out_dir
+    env.retry_agent = "0.8.1"
+    out = env.go(allow_agent_mismatch=True).out_dir
     m = json.loads((out / "driver_manifest.json").read_text())
     assert m["agent_mismatch"]["sweep_agent_version"] == "0.7.1"
     assert m["agent_mismatch"]["retry_agent_version"] == "0.8.1"
     assert m["flags"]["allow_agent_mismatch"] is True
+    assert env.diag_calls == [(A, 2)]
 
 
 @pytest.mark.parametrize("sweep,cur", [("0.6.0", "0.8.1"), ("0.7.1", "0.8.0"), ("0.8.1", "0.7.1")])
@@ -287,7 +306,7 @@ def test_resume_refuses_a_changed_verifier_version(tmp_path, monkeypatch):
 def test_resume_refuses_a_changed_case_list(tmp_path):
     env = Env(tmp_path)
     env.go()
-    env.cases.write_text("case_id\n" + "".join(f"{c}\n" for c in CASES[:2]))
+    env.cases.write_text("case_id\n" + "".join(f"{c}\n" for c in [*CASES, EXTRA]))
     with pytest.raises(M.MainArmError, match="cases"):
         env.go(resume=True)
 
@@ -306,12 +325,12 @@ def test_resume_refuses_a_tampered_finished_case(tmp_path):
 
 def test_half_done_case_is_abandoned_and_rerun(tmp_path):
     env = Env(tmp_path)
-    env.crash_on = (A, 2)
-    with pytest.raises(RuntimeError, match="simulated crash"):
+    env.interrupt_on = (A, 2)
+    with pytest.raises(KeyboardInterrupt):
         env.go()
     out = next((env.root / "main_arm").iterdir())
     assert not (out / "cases" / f"{A}.json").exists() and (out / "audit" / A).is_dir()
-    env.crash_on = None
+    env.interrupt_on = None
     res = env.go(resume=True)
     assert A in res.abandoned and A in res.done_now
     idx = [json.loads(line) for line in (out / "abandoned" / "index.jsonl").read_text().splitlines()]
@@ -322,15 +341,6 @@ def test_half_done_case_is_abandoned_and_rerun(tmp_path):
     agent = eval_io.load_records(env.sweep / MK) + eval_io.load_records(out / "runs")
     ad.verdict_rows(eval_io.load_records(out / "records"), ad.parse_agent_runs(agent, assume_first_repeat=True),
                     CASES, config_archive_dir=out / "configs", verifier_config=CONFIG_PATH)
-
-
-def test_ollama_down_stops_the_run_without_a_marker(tmp_path):
-    env = Env(tmp_path)
-    env.agent_status, env.agent_error = "api_error", "ConnectError: [Errno 61] Connection refused"
-    with pytest.raises(M.OllamaUnreachable):
-        env.go()
-    out = next((env.root / "main_arm").iterdir())
-    assert not (out / "cases" / f"{A}.json").exists()
 
 
 def test_other_api_errors_are_outcomes(tmp_path):
@@ -350,3 +360,115 @@ def test_the_driver_never_writes_the_sweep_cost_log(tmp_path):
     out = env.go(diagnose_factory=factory).out_dir
     assert seen and all(p == out / "cost_log.jsonl" for p in seen)
     assert not (env.sweep / "cost_log.jsonl").exists()
+
+
+# ---------------------------------------------------------------- Adhi's agent-side requirements (2026-11-26)
+
+
+def test_retry_seed_is_its_own_and_recorded(tmp_path):
+    env = Env(tmp_path)
+    out = env.go().out_dir
+    m = json.loads((out / "cases" / f"{A}.json").read_text())
+    s1, s2 = (a["seed"] for a in m["attempts"])
+    assert s2 == run_seed("agent", A, 1, 2) and s2 != s1
+
+
+def test_retry_that_copies_attempt_1_seed_is_refused(tmp_path):
+    env = Env(tmp_path)
+    env.tamper = lambda r: r["ollama"].update(seed=run_seed("agent", A, 1, 1))
+    with pytest.raises(M.MainArmError, match="seed"):
+        env.go()
+
+
+@pytest.mark.parametrize("field", M.OLLAMA_FIELDS)
+def test_retry_without_an_ollama_field_is_refused(tmp_path, field):
+    env = Env(tmp_path)
+    env.tamper = lambda r: r["ollama"].pop(field)
+    with pytest.raises(M.MainArmError, match=field):
+        env.go()
+
+
+def test_retry_with_another_interface_version_is_refused(tmp_path):
+    env = Env(tmp_path)
+    env.tamper = lambda r: r.update(interface_version="0.0.1")
+    with pytest.raises(M.MainArmError, match="interface_version"):
+        env.go()
+
+
+def test_every_model_request_needs_a_cost_log_line(tmp_path):
+    env = Env(tmp_path)
+    env.cost_lines = 0
+    with pytest.raises(M.MainArmError, match="cost-log"):
+        env.go()
+
+
+def test_attempt_1_without_ollama_facts_is_refused_before_any_output(tmp_path):
+    env = Env(tmp_path)
+    run = json.loads((env.sweep / MK / f"{A}.json").read_text())
+    run["ollama"].pop("seed")
+    env.add_run(run)
+    with pytest.raises(M.MainArmError, match="seed"):
+        env.go()
+    assert not env.root.exists() and env.baro_calls == []
+
+
+def test_pilot_cases_are_recorded_in_the_manifest(tmp_path):
+    env = Env(tmp_path, pilot=(B_, EXTRA))
+    m = json.loads((env.go().out_dir / "driver_manifest.json").read_text())
+    assert m["pilot"]["included"] is True and m["pilot"]["n_in_cases"] == 1
+    env2 = Env(tmp_path / "two", pilot=(EXTRA,))
+    assert json.loads((env2.go().out_dir / "driver_manifest.json").read_text())["pilot"]["included"] is False
+
+
+# ---------------------------------------------------------------- D16 (5): the only re-run path
+
+
+def test_ctrl_c_mid_case_is_infrastructure_and_rerun_with_the_same_seed(tmp_path):
+    env = Env(tmp_path)
+    env.interrupt_on = (A, 2)
+    with pytest.raises(KeyboardInterrupt):
+        env.go()
+    out = next((env.root / "main_arm").iterdir())
+    assert json.loads((out / "interrupted" / f"{A}.json").read_text())["kind"] == "infrastructure"
+    env.interrupt_on = None
+    res = env.go(resume=True)
+    assert A in res.abandoned and not (out / "interrupted" / f"{A}.json").exists()
+    m = json.loads((out / "cases" / f"{A}.json").read_text())
+    assert m["rerun_of"] and m["attempts"][1]["seed"] == run_seed("agent", A, 1, 2)
+
+
+def test_ollama_down_is_infrastructure_and_rerun(tmp_path):
+    env = Env(tmp_path)
+    env.agent_status, env.agent_error = "api_error", "ConnectError: [Errno 61] Connection refused"
+    with pytest.raises(M.OllamaUnreachable):
+        env.go()
+    env.agent_status, env.agent_error = "submitted", None
+    res = env.go(resume=True)
+    assert A in res.abandoned and A in res.done_now
+
+
+def test_a_case_stopped_by_an_error_is_never_rerun(tmp_path):
+    env = Env(tmp_path)
+    env.crash_on = (A, 2)
+    with pytest.raises(RuntimeError):
+        env.go()
+    out = next((env.root / "main_arm").iterdir())
+    assert json.loads((out / "interrupted" / f"{A}.json").read_text())["kind"] == "error"
+    env.crash_on = None
+    n = len(env.diag_calls)
+    with pytest.raises(M.MainArmError, match="not re-run"):
+        env.go(resume=True)
+    assert len(env.diag_calls) == n and (out / "audit" / A).is_dir()
+
+
+def test_a_hard_kill_leaves_no_marker_and_counts_as_infrastructure(tmp_path):
+    env = Env(tmp_path)
+    env.interrupt_on = (A, 2)
+    with pytest.raises(KeyboardInterrupt):
+        env.go()
+    out = next((env.root / "main_arm").iterdir())
+    (out / "interrupted" / f"{A}.json").unlink()        # as if the process had been killed
+    env.interrupt_on = None
+    res = env.go(resume=True)
+    idx = json.loads((out / "abandoned" / "index.jsonl").read_text().splitlines()[0])
+    assert A in res.abandoned and "killed" in idx["interruption"]["detail"]
