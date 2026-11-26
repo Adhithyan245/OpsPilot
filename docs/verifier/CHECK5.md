@@ -16,11 +16,42 @@ the optional `direction` and the `simple_metrics` table to it.
 > `diskio`, 2 `workload`), because they have no data in the baseline window. Check 5 abstains on
 > those with `no K baseline for <service> <metric>`. The verifier never computes baselines itself.
 
-**What check 5 reads:** only `root_cause.fault_type` and `root_cause.service`. The agent's
-`fault_signature` claims are **not** read or verified, so a check 5 pass says nothing about them
-(Adhi's PR #17 review, point 4).
+**What check 5 reads:** `root_cause.fault_type` and `root_cause.service`. With the claim rule on
+(`[check5] verify_claims = true`; built in the strengthening PR #78, **unset = off** until task 2.9), also the
+`service` and `signal` of the diagnosis's `fault_signature` claims (claim rule below; Adhi's PR #17 review,
+point 4).
+
+> **Check 5 shares BARO's input (relevant for Gate 1 G1a).** Every K (`simple_metrics`) series is a
+> point-for-point copy of one M series (`cpu` = `container-cpu-usage-seconds-total`, `mem` =
+> `container-memory-usage-bytes`, `diskio` = `container-blkio-device-usage-total`, `socket` =
+> `container-sockets`, `latency-50/90` = `istio-latency-50/90`, `error` = `istio-error-total`,
+> `workload` = `istio-request-total`), measured on 22 allowed dev cases
+> ([CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md) section 2). BARO ranks those same numbers, so check 5's
+> signature evidence is not independent of the BARO-agreement filter, and renaming K to M would change
+> nothing. Kept on K by decision (Rohit, 2026-11-24).
+
+> **Strengthening (2026-11-24, PR held open until G1a is recorded):** design, measurements and
+> decisions in [CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md). Check 5 is still not in any `[checks]` arm.
 
 ## Rule
+
+**Claim rule** (`verify_claims`, provisional D5 row; **unset = off**, the committed config leaves it out so no
+config hash moves; switched on at task 2.9 at the earliest). When on, it is checked first and independent of the
+library: a `fault_signature` claim that names a `signal` is judged on the claimed service's M series
+(`metrics`, metric baseline), with the shared detector and no direction. If the series has a baseline
+and points in the window and shows **no** onset, the claim is refuted and check 5 **fails**
+(`fault_signature claim refuted: ...`). A claim that can't be judged (no baseline, no points, cut-off
+onset) is added to `missing_evidence` but doesn't change the status by itself. Claims without a
+`signal` are not judged. Claims about **any** service are judged, not only the root cause's (intended: a false
+claim about stored evidence is wrong wherever it points; check 2, which tests the root cause's own anomaly,
+limits its claims to the root cause). The hidden-fault test (task 4.2) expects a refuted-claim fail to be unchanged
+when the fault type is removed.
+
+**Persistence unit:** `[check5] persistence_unit` is unset (key absent; not chosen; means the detector default
+`"points"`, the behaviour since #15). `"distinct_samples"` would collapse consecutive equal values
+first. Chosen at task 2.9 with checks 2, 3, 4 and 7 (provisional D5 rows).
+
+Signature rule (unchanged):
 
 For the diagnosis's `root_cause` (`service`, `fault_type`):
 
@@ -99,18 +130,31 @@ IDs `re2-tt-004/B/1900`, `re2-tt-004/K/261651`, ...), `wrong_service` **fail**, 
 
 ## Open points
 
-1. **K baselines:** in store v1.2.0. **Open behaviour choice (for D5, not decided here):** a K
-   series with no data before the fault has no baseline, so check 5 abstains. Should "no series
-   before the fault" count as zero (e.g. for `error`)? Pavani left this to the verifier; it waits
-   on the team.
-2. **f1–f5 share one signature** (`error` up), so check 5 cannot tell those fault types apart.
-3. **K is BARO's input.** Check 2 avoids K to stay independent of BARO; check 5 reads the series BARO
-   ranks. Relevant to Gate 1 rule G1a (agreement with the BARO filter).
+1. **K baselines:** in store v1.2.0. A K series with no data before the fault has no baseline, so
+   check 5 abstains. **Kept as abstain** (Rohit, 2026-11-24; proposed to the team in D5): on 22
+   allowed dev cases every root-cause series without a baseline also had no points in the window, and
+   counting a missing series as zero would turn 5 of 22 correct diagnoses into fails
+   (CHECK5_STRENGTHEN.md section 5 (b)).
+2. **f1–f5 share one signature** (`error` up), so check 5 cannot tell those fault types apart, and it
+   **can't tell them apart from trusted evidence at all**: on the allowed cases (f1 and f4 only; no f2,
+   f3 or f5), K `error` is absent, trusted `span_error_rate` and `log_rate` show nothing, and cpu, mem,
+   socket and latency move the same way for f1 and f4. The stack traces RCAEval points to are in
+   `logs.message`, `template` and `error`, which the store tags **untrusted**. The entries are kept
+   (they abstain, so the router gives not_sure). Kept by decision (Rohit, 2026-11-24).
+3. **K is BARO's input**, and K equals M point for point (box above). Check 2 avoids K to stay
+   independent of BARO; check 5 reads the series BARO ranks. Relevant to Gate 1 rule G1a.
+   Kept by decision (Rohit, 2026-11-24).
 4. **K `error` exists for only 16 of 68 entities in `re2-tt-004`**, so `loss` and f1–f5 will often
    abstain for missing data.
 5. Whether `delay` should also list `latency-50`, and `loss` also `latency-90`: kept to one metric
    each for now (Rohit, 2026-11-11).
-6. **Open for task 2.9 (Adhi's PR #17 review):** RCAEval (arXiv 2412.17015, section 3.2) says the
+6. **Check 5 tells fault types apart poorly** (measured, CHECK5_STRENGTHEN.md section 3): with the K
+   library it passes 53 of 90 wrong fault types on the right service (a cpu fault also lifts mem,
+   socket and latency). Every library entry stays `source = "hypothesis"`.
+7. **Repeated samples:** every mem and socket onset on the 22 cases is one held value. Hold times
+   (Pavani's figures): medians 1–6 s, 90th percentiles 8–14 s, varying by system. `distinct_samples`
+   addresses this; the choice is made at task 2.9.
+8. **Open for task 2.9 (Adhi's PR #17 review):** RCAEval (arXiv 2412.17015, section 3.2) says the
    RE3 code-level root causes are found from stack traces in the service's logs. That points to
    logs, not the K `error` metric, so the f1–f5 entries may be the wrong kind of signal. Not
    changed now (rule 0.2, waits on PR #19).

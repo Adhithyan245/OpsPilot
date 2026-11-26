@@ -23,8 +23,9 @@ and this runner judge the same way.
 
 ## Choices that need Sonika's OK
 
-- **A. The config is `configs/verifier_pilot.toml`, not `configs/verifier.toml`.** The two files differ
-  only in `[router] max_retries = 0` (checked by `pilot.check_pilot_config`). With `verifier.toml`
+- **A. The config is `configs/verifier_pilot.toml`, not `configs/verifier.toml`.** When chosen, the two
+  files differed only in `[router] max_retries = 0`; since 2026-11-25 (PR #78) the pilot config is frozen at
+  config hash `0e7d95f3…` and `pilot.check_pilot_config` checks that hash, not equality with `verifier.toml`. With `verifier.toml`
   (`max_retries = 2`), a rejected or Not sure attempt 1 is recorded as `router.action = "sent_back"`. The
   sweep has no attempt 2, so the report's R3 chain check (`adapters._check_chains`) raises `ChainError`.
   `build_sweep` does not catch that error, so the whole report would fail. Recording `"final"` under
@@ -112,7 +113,7 @@ python scripts/replay.py --audit <out>/audit/<model_key>/<case>/<loop_id>.jsonl 
 ## Order and refusals
 
 1. `load_reserved_case_ids()` runs first and fails closed.
-2. The config must be the pilot copy of `verifier.toml` (choice A).
+2. The config must be the frozen pilot config, config hash `0e7d95f3…` (choice A; PR #78).
 3. Case list: a list holding reserved cases without the flag is refused (choice B, count only).
 4. The sweep `manifest.json` must be an agent sweep listing every requested model key. Each model folder
    may hold only `<case_id>.json` files for listed cases. A repeat file (`.rN`), a subfolder or an
