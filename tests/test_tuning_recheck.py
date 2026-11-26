@@ -395,3 +395,68 @@ def test_real_check_loaders_read_a_swept_temp_config(tmp_path, unit):
     c2, c3, c5 = load_check2_config(cfg), load_check3_config(cfg), load_check5_config(cfg)
     assert c5.verify_claims is False and c5.onset.persistence_unit == want
     assert c2.onset.persistence_unit == want and c3.persistence_unit == want   # check 3 holds its resolved unit
+
+
+# ---------------------------------------------------------------- samples_or_duration and its T in the grid
+
+
+def test_t_is_sweepable_for_checks_2_3_5_only():
+    for sec in ("check2", "check3", "check5"):
+        s = parse_sweep(f"{sec}.persistence_duration_s", ["unset", "5", "10.5"], D5, TREE, recheck=True)
+        assert s.values == (UNSET, 5, 10.5)
+    for sec in ("check4", "check7"):
+        with pytest.raises(TuningError, match="not sweepable in the re-check mode"):
+            parse_sweep(f"{sec}.persistence_duration_s", ["5"], D5, TREE, recheck=True)
+    with pytest.raises(TuningError, match="needs the re-check mode"):
+        parse_sweep("check2.persistence_duration_s", ["5"], D5, TREE)
+
+
+def test_persistence_mix_ok():
+    from opspilot.verifier.tuning import persistence_mix_ok
+    U, T = ("check2", "persistence_unit"), ("check2", "persistence_duration_s")
+    assert persistence_mix_ok({U: UNSET, T: UNSET}, TREE)
+    assert persistence_mix_ok({U: "distinct_samples"}, TREE)
+    assert persistence_mix_ok({U: "samples_or_duration", T: 5}, TREE)
+    assert not persistence_mix_ok({U: "samples_or_duration", T: UNSET}, TREE)
+    assert not persistence_mix_ok({U: "samples_or_duration"}, TREE)        # T absent in the config
+    assert not persistence_mix_ok({U: "points", T: 5}, TREE)
+    assert not persistence_mix_ok({T: 5}, TREE)                            # unit absent in the config
+
+
+def test_unit_and_t_mixes_the_detector_refuses_are_skipped_and_counted():
+    seen = []
+
+    def c2(case, run, cfg_path, ctx):
+        sec = tomllib.loads(Path(cfg_path).read_text(encoding="utf-8"))["check2"]
+        seen.append((sec.get("persistence_unit"), sec.get("persistence_duration_s")))
+        return _res("check2", "pass")
+
+    checks, _ = stand_in_checks()
+    checks["check2"] = c2
+    rep = _recheck(_sweeps(("check2.persistence_unit", *UNITS, '"samples_or_duration"'),
+                           ("check2.persistence_duration_s", "unset", "5", "10")), checks)
+    assert rep.meta["combinations_skipped_unit_t_mix"] == 5
+    assert [r.setting for r in _pooled(rep)][1:] == [
+        {"check2.persistence_unit": UNSET_LABEL, "check2.persistence_duration_s": UNSET_LABEL},
+        {"check2.persistence_unit": "distinct_samples", "check2.persistence_duration_s": UNSET_LABEL},
+        {"check2.persistence_unit": "samples_or_duration", "check2.persistence_duration_s": 5},
+        {"check2.persistence_unit": "samples_or_duration", "check2.persistence_duration_s": 10}]
+    assert set(seen) == {(None, None), ("distinct_samples", None), ("samples_or_duration", 5),
+                         ("samples_or_duration", 10)}
+
+
+def test_real_check_loaders_read_samples_or_duration_from_a_temp_config(tmp_path):
+    from opspilot.verifier.check2 import load_check2_config
+    from opspilot.verifier.check3 import load_check3_config
+    from opspilot.verifier.check5 import load_check5_config
+
+    overrides = {}
+    for s in ("check2", "check3", "check5"):
+        overrides[(s, "persistence_unit")] = "samples_or_duration"
+        overrides[(s, "persistence_duration_s")] = 20
+    cfg = tmp_path / "verifier.toml"
+    cfg.write_text(config_with(CONFIG_PATH.read_text(), overrides))
+    c2, c3, c5 = load_check2_config(cfg), load_check3_config(cfg), load_check5_config(cfg)
+    assert (c2.onset.persistence_unit, c2.onset.persistence_duration_s) == ("samples_or_duration", 20.0)
+    assert (c3.persistence_unit, c3.persistence_duration_s) == ("samples_or_duration", 20.0)
+    assert (c5.onset.persistence_unit, c5.onset.persistence_duration_s) == ("samples_or_duration", 20.0)

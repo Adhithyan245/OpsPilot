@@ -137,7 +137,10 @@ python scripts/tune_provisional.py --recheck --cases <case list> \
 ```
 
 - **Sweepable:** the `[router]` verdict rules (as v1) plus the allow-list `RECHECK_SWEEPABLE`:
-  `persistence_unit` of checks 2, 3 and 5, and `[check5] verify_claims`. Refused: checks 4 and 7
+  `persistence_unit` and `persistence_duration_s` (T of `"samples_or_duration"`) of checks 2, 3 and 5,
+  and `[check5] verify_claims`. A combination that mixes a unit and T the detector would refuse (T
+  without `"samples_or_duration"`, or that unit without T) is skipped and counted in
+  `meta.combinations_skipped_unit_t_mix`. Refused: checks 4 and 7
   (untuned, D15 (5)), `[onset]`, `[baro]`, every other check key, `max_retries`, `send_back`.
   `unset` is a value of its own (the key absent, as D5 records it); it is not the same config, or
   hash, as the literal `"points"`, though it behaves the same.

@@ -1,6 +1,10 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-25 (task 2.9, `rohit/tuning-2-9`, local, not pushed, cut from `rohit/full-system-variant`
+**Last updated:** 2026-11-26 (task 2.9, `rohit/tuning-2-9`, local: third `persistence_unit` option
+`"samples_or_duration"` in the shared `onset.py` (N distinct samples or T s continuously anomalous; T =
+per-check `persistence_duration_s`, unset/[NEEDS]), wired into checks 2, 3, 4, 5, 7 (default still "points", no
+config or hash change), D5 rows added, harness grid takes T for checks 2, 3, 5; T candidates still open).
+Before that: 2026-11-25 (task 2.9, `rohit/tuning-2-9`, local, not pushed, cut from `rohit/full-system-variant`
 `c3499eb`: design approved by Rohit, [TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md); tuning harness v2 **re-check mode** built,
 fixture tests only, no real sweep run; see [TUNING.md](TUNING.md) "Re-check mode").
 Before that: 2026-11-25 (Stage 2 config for the 2026-12-01 dev dry run, PR
@@ -596,7 +600,9 @@ to update its table in the same PR.
 00. **#92 (`rohit/full-system-variant`):** ready for review (Sonika, Adhi); full suite green. It merges after #78
    and #77. The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
 
-0a. **Task 2.9 tuning (`rohit/tuning-2-9`):** harness v2 built, not run. Next: rebase onto `rohit/full-system-variant`
+0a. **Task 2.9 tuning (`rohit/tuning-2-9`):** harness v2 built, not run. `samples_or_duration` added 2026-11-26;
+   before 11-27 the T candidates ([NEEDS]) and shared-vs-per-check T must be decided. The D5 rows for
+   `persistence_duration_s` say pr `78` as a placeholder: correct it to the PR that carries the change. Next: rebase onto `rohit/full-system-variant`
    when it is pushed (don't merge `dev` into the stack); on 2026-11-27 fix the case list (53 or 21) and commit the grid,
    selection rule and hashes; run only on Rohit's go; then a PR with D5 rows (value, cases used, date). Message for
    Sonika: "Task 2.9 tuning harness v2 (re-check mode) is on `rohit/tuning-2-9`, not pushed yet. Before the run on

@@ -79,6 +79,7 @@ class Check4Config:
     config_sha256: str
     # [check4].persistence_unit, resolved (absent = unset -> the detector default "points"); applied in run_check4
     persistence_unit: str = DEFAULT_PERSISTENCE_UNIT
+    persistence_duration_s: float | None = None   # T with "samples_or_duration" ([check4].persistence_duration_s)
     # Strengthening rules (all off by default; values None = unset, [NEEDS] until task 2.9).
     specificity_guard: bool = False
     max_anomalous_share: float | None = None
@@ -99,8 +100,9 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
     # Optional keys; absent = unset = off / current behaviour, so a config without them (e.g. a frozen
     # pilot copy) judges exactly as before: the three rule flags (absent = false), onset_order_min_hops
     # (needed only when onset_order is on), the three rule values ([NEEDS], task 2.9) and #78's
-    # persistence_unit (absent = the detector default "points").
-    optional = {*_RULE_VALUES, *_RULE_VALUES.values(), "onset_order_min_hops", "persistence_unit"}
+    # persistence_unit (absent = the detector default "points") with its T, persistence_duration_s.
+    optional = {*_RULE_VALUES, *_RULE_VALUES.values(), "onset_order_min_hops", "persistence_unit",
+                "persistence_duration_s"}
     if not keys <= set(c) or not set(c) <= keys | optional:
         raise Check4ConfigError(f"{path}: [check4] must have {sorted(keys)} and may have {sorted(optional)}, "
                                 f"got {sorted(c)}")
@@ -122,10 +124,10 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
         errs.append(f"same_service {c['same_service']!r} is not implemented (abstain)")
     if c["no_traces"] != "abstain":
         errs.append(f"no_traces {c['no_traces']!r} is not implemented (abstain)")
-    from .onset import OnsetConfigError, parse_persistence_unit
-    unit = DEFAULT_PERSISTENCE_UNIT
+    from .onset import OnsetConfigError, parse_persistence
+    unit, dur = DEFAULT_PERSISTENCE_UNIT, None
     try:
-        unit = parse_persistence_unit(c, "persistence_unit")
+        unit, dur = parse_persistence(c, "[check4]")
     except OnsetConfigError as e:
         errs.append(str(e))
     flags = {f: c.get(f, False) for f in _RULE_VALUES}          # absent = off
@@ -149,7 +151,7 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
         raise Check4ConfigError(f"{path}: [check4]: " + "; ".join(errs))
     rule = {**flags, "onset_order_min_hops": mh}
     rule.update({v: (float(c[v]) if v in c else None) for v in _RULE_VALUES.values()})
-    return Check4Config(**rule, persistence_unit=unit, edge_types=frozenset(et), direction=c["direction"], require_endpoints=True,
+    return Check4Config(**rule, persistence_unit=unit, persistence_duration_s=dur, edge_types=frozenset(et), direction=c["direction"], require_endpoints=True,
                         hop_signals=tuple(c["hop_signals"]), root_cause_claimed_signals=c["root_cause_claimed_signals"],
                         same_service=c["same_service"], no_traces=c["no_traces"], config_sha256=config_hash(path))
 
@@ -341,7 +343,7 @@ def run_check4(case_id: str, diagnosis: dict, *, con=None, cfg: Check4Config | N
     assert_dev_cases([case_id])
     _validate(diagnosis, case_id)
     cfg = cfg or load_check4_config()
-    onset_cfg = with_unit(onset_cfg or load_onset_config(), cfg.persistence_unit)
+    onset_cfg = with_unit(onset_cfg or load_onset_config(), cfg.persistence_unit, cfg.persistence_duration_s)
     own = con is None
     if own:
         from opspilot.ingest.store import connect

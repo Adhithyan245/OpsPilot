@@ -10,8 +10,9 @@ Two modes, neither makes a model call:
   - re-check mode (v2, `recheck`; docs/verifier/TUNING_2_9_PLAN.md): re-runs the configured
     [checks].opspilot checks on each stored attempt-1 agent run, per setting, against the read-only
     store, then routes. It can also sweep the allow-listed check keys in RECHECK_SWEEPABLE
-    (persistence_unit of checks 2, 3 and 5; [check5] verify_claims). "unset" (key absent) is a value
-    of its own. Checks 4 and 7, [onset], [baro] and every other check key stay refused (D15 (5)).
+    (persistence_unit and persistence_duration_s of checks 2, 3 and 5; [check5] verify_claims). "unset"
+    (key absent) is a value of its own. A combination that mixes a unit and T the detector would refuse
+    (T without "samples_or_duration", or that unit without T) is skipped and counted, not run. Checks 4 and 7, [onset], [baro] and every other check key stay refused (D15 (5)).
   - in both, max_retries and send_back are refused: their effect needs new agent attempts.
 
 Guards, before any file about a case is opened (CLAUDE.md §7.1; V4; D6, Sonika's PR #26 review):
@@ -63,7 +64,12 @@ SWEEPABLE = {("router", k) for k in ("on_fail", "on_abstain_missing", "on_abstai
 NEEDS_NEW_RUNS = {("router", "max_retries"), ("router", "send_back")}
 # Re-check mode only (task 2.9 design, approved 2026-11-25): the main arm's check keys that are tuned.
 RECHECK_SWEEPABLE = {("check2", "persistence_unit"), ("check3", "persistence_unit"),
-                     ("check5", "persistence_unit"), ("check5", "verify_claims")}
+                     ("check5", "persistence_unit"), ("check5", "verify_claims"),
+                     # T of "samples_or_duration" (added 2026-11-26); its candidate values are [NEEDS]
+                     ("check2", "persistence_duration_s"), ("check3", "persistence_duration_s"),
+                     ("check5", "persistence_duration_s")}
+# persistence_duration_s applies only with this persistence_unit (onset.parse_persistence refuses other mixes).
+DURATION_UNIT, DURATION_KEY, UNIT_KEY = "samples_or_duration", "persistence_duration_s", "persistence_unit"
 ARM = "opspilot"
 UNSET_LITERAL = "unset"     # --sweep value meaning "key absent" (re-check keys only)
 UNSET_LABEL = "(unset)"     # how reports show it
@@ -202,6 +208,23 @@ def config_with(text: str, overrides: Mapping[tuple[str, str], object]) -> str:
     if a != b:
         raise TuningError("overriding changed other values (refusing)")
     return new
+
+
+def persistence_mix_ok(overrides: Mapping[tuple[str, str], object], tree: dict) -> bool:
+    """False if, for some check section, the setting's persistence_unit and persistence_duration_s don't
+    fit together: T set without "samples_or_duration", or that unit without T. Values not overridden come
+    from `tree` (the current config). Such a combination is skipped, not run (the loaders would refuse it)."""
+    for sec in {sec for sec, _ in overrides}:
+        cur = tree.get(sec, {})
+
+        def eff(key, sec=sec, cur=cur):
+            v = overrides.get((sec, key), cur.get(key, UNSET))
+            return UNSET if v is UNSET else v
+
+        unit, t = eff(UNIT_KEY), eff(DURATION_KEY)
+        if (unit == DURATION_UNIT) != (t is not UNSET):
+            return False
+    return True
 
 
 def _label(v):
@@ -828,7 +851,13 @@ def recheck(agent_records, labels, valid: Mapping[str, frozenset[str]], sweeps: 
     report.pilot = {"cases": len(pilot_used),
                     "groups": len(set(case_groups(pilot_used, labels)[0].tolist())) if pilot_used else 0,
                     **((g1a_loader or g1a_result_unlock)() if pilot_used else {"g1a_result": None})}
-    combos = list(itertools.product(*[s.values for s in sweeps])) if sweeps else []
+    tree = tomllib.loads(Path(config_path).read_text(encoding="utf-8"))
+    combos, mixed_out = [], 0
+    for combo in (itertools.product(*[s.values for s in sweeps]) if sweeps else []):
+        if persistence_mix_ok({(s.section, s.key): v for s, v in zip(sweeps, combo, strict=True)}, tree):
+            combos.append(combo)
+        else:
+            mixed_out += 1
 
     verdicts: list[dict[str, str]] = []          # per setting: run_id -> verdict
     statuses: list[dict[str, dict[str, str]]] = []   # per setting: run_id -> {check_id: status}
@@ -909,6 +938,10 @@ def recheck(agent_records, labels, valid: Mapping[str, frozenset[str]], sweeps: 
             report.results.append(res)
         if g == pooled:
             report.selection = selection_rule(group_results)
+    report.meta["combinations_skipped_unit_t_mix"] = mixed_out
+    if mixed_out:
+        report.notes.append(f"{mixed_out} combination(s) skipped: persistence_duration_s applies only with "
+                            "persistence_unit 'samples_or_duration', which requires it")
     if skipped:
         report.notes.append("runs not re-checked: " + ", ".join(f"{n} {why}" for why, n in sorted(skipped.items())))
     if pilot_used:

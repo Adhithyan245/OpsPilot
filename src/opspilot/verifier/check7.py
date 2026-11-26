@@ -56,6 +56,7 @@ from pathlib import Path
 
 from .onset import (
     DEFAULT_PERSISTENCE_UNIT,
+    PERSISTENCE_KEYS,
     Baseline,
     OnsetConfig,
     OnsetConfigError,
@@ -63,7 +64,7 @@ from .onset import (
     Window,
     detect_onset,
     load_onset_config,
-    parse_persistence_unit,
+    parse_persistence,
     search_window,
     with_unit,
 )
@@ -90,6 +91,7 @@ class Check7Config:
     config_sha256: str
     # [check7].persistence_unit, resolved (absent = unset -> the detector default "points"); applied in check7()
     persistence_unit: str = DEFAULT_PERSISTENCE_UNIT
+    persistence_duration_s: float | None = None   # T with "samples_or_duration" ([check7].persistence_duration_s)
 
 
 def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
@@ -99,7 +101,7 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         raise Check7ConfigError(f"{path}: missing [check7] table")
     keys = {"metric_signals", "root_cause_claimed_signals", "span_signals", "log_signals", "min_families",
             "one_supporting", "none_supporting"}
-    if set(c) - {"persistence_unit"} != keys:   # persistence_unit is optional: absent = unset = "points"
+    if set(c) - PERSISTENCE_KEYS != keys:   # persistence_unit is optional: absent = unset = "points"
         raise Check7ConfigError(f"{path}: [check7] must have exactly {sorted(keys)}, got {sorted(c)}")
     errs = []
 
@@ -122,16 +124,16 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         errs.append("one_supporting must be 'abstain' or 'fail'")
     if c["none_supporting"] not in {"abstain", "fail"}:
         errs.append("none_supporting must be 'abstain' or 'fail'")
-    unit = DEFAULT_PERSISTENCE_UNIT
+    unit, dur = DEFAULT_PERSISTENCE_UNIT, None
     try:
-        unit = parse_persistence_unit(c, "persistence_unit")
+        unit, dur = parse_persistence(c, "[check7]")
     except OnsetConfigError as e:
         errs.append(str(e))
     if errs:
         raise Check7ConfigError(f"{path}: [check7]: " + "; ".join(errs))
     return Check7Config(tuple(c["metric_signals"]), c["root_cause_claimed_signals"], tuple(c["span_signals"]),
                         tuple(c["log_signals"]), mf, c["one_supporting"], c["none_supporting"], config_hash(path),
-                        unit)
+                        unit, dur)
 
 
 def metric_signals_for(diagnosis: dict, cfg: Check7Config) -> list[str]:
@@ -174,7 +176,7 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
     that family is *unknown* rather than quiet. missing_evidence is kept on every status, and
     evidence_ids_used cites every judged baseline row plus each supporting onset's run (Adhi's PR #18
     review, point 3: an audit trail on every status)."""
-    onset_cfg = with_unit(onset_cfg, cfg.persistence_unit)
+    onset_cfg = with_unit(onset_cfg, cfg.persistence_unit, cfg.persistence_duration_s)
     root = diagnosis["root_cause"]["service"]
     exists, support, unknown, used, missing = {}, {}, set(), [], []
     judged_signals: dict[str, list[str]] = {}

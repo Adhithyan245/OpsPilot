@@ -43,6 +43,7 @@ from pathlib import Path
 
 from .onset import (
     DIRECTIONS,
+    PERSISTENCE_KEYS,
     OnsetConfig,
     OnsetConfigError,
     SignalData,
@@ -51,7 +52,7 @@ from .onset import (
     load_case_times,
     load_signal,
     parse_onset_config,
-    parse_persistence_unit,
+    parse_persistence,
     scan_signals,
     search_window,
     unit_name,
@@ -62,7 +63,7 @@ from .record import CONFIG_PATH, PROJECT_ROOT, CheckResult, config_hash
 _KEYS = ("library", "library_sha256", "baseline_signal_type", "no_signature")
 # Optional keys (2026-11-25: absent = unset = off / current behaviour, so the frozen pilot config still loads):
 # persistence_unit (absent: the detector default "points") and verify_claims (absent: false, claims not read).
-_OPTIONAL = ("persistence_unit", "verify_claims")
+_OPTIONAL = ("persistence_unit", "persistence_duration_s", "verify_claims")
 # Prefix of a refuted-claim reason (the hidden-fault test, task 4.2, tells claim fails from signature ones).
 REFUTED = "fault_signature claim refuted"
 _ENTRY_KEYS = ("metrics", "reason", "source")
@@ -164,7 +165,7 @@ def parse_check5_config(data: dict, path: Path | str = CONFIG_PATH, root: Path =
     if not isinstance(verify_claims, bool):
         raise Check5ConfigError(f"{path}: [check5].verify_claims must be true or false")
     try:
-        unit = parse_persistence_unit(section, "[check5].persistence_unit")
+        unit, dur = parse_persistence(section, "[check5]")
     except OnsetConfigError as e:
         raise Check5ConfigError(f"{path}: {e}") from e
     lib = Path(section["library"])
@@ -178,7 +179,7 @@ def parse_check5_config(data: dict, path: Path | str = CONFIG_PATH, root: Path =
         signatures = parse_library(tomllib.load(fh), lib)
     return Check5Config(lib, section["library_sha256"], section["baseline_signal_type"],
                         section["no_signature"], signatures,
-                        with_unit(parse_onset_config(data.get("onset"), path), unit), verify_claims)
+                        with_unit(parse_onset_config(data.get("onset"), path), unit, dur), verify_claims)
 
 
 def load_check5_config(path: Path | str = CONFIG_PATH, root: Path = PROJECT_ROOT) -> Check5Config:

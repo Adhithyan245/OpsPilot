@@ -76,9 +76,20 @@ qwen3-8b 8, so **27 diagnoses**. The correct/wrong split has not been looked at.
 
 | Stage | Keys | Values | Settings |
 |---|---|---|---|
-| A (re-check) | `[check2]`, `[check3]`, `[check5]` `persistence_unit` | unset, `"distinct_samples"` each | 8 |
-| A (re-check) | `[check5] verify_claims` | `true`, `false` | ×2 = 16 |
+| A (re-check) | `[check2]`, `[check3]`, `[check5]` `persistence_unit` | unset, `"distinct_samples"`, `"samples_or_duration"` each | |
+| A (re-check) | `[check2]`, `[check3]`, `[check5]` `persistence_duration_s` (T) | unset, plus **T candidates `[NEEDS]`** | per check: 2 + k valid (unit, T) pairs for k T candidates |
+| A (re-check) | `[check5] verify_claims` | `true`, `false` | (2 + k)³ × 2 in all, e.g. 128 for k = 2 |
 | B (router, v1 path) | `on_fail`, `on_abstain_missing`, `on_abstain_not_applicable`, `on_all_pass`, `accept_requires_pass` | values the router accepts | on stage A's winner |
+
+**`samples_or_duration` (added 2026-11-26, Rohit, from a #78 finding).** `distinct_samples` misses a series that
+jumps to a level and holds it (one distinct value), likely the re2-tt-077 false rejection, while `"points"` passes
+brief blips. The third unit: a run of consecutive anomalous points qualifies at N distinct samples (N =
+`[onset] persistence_points`, as `distinct_samples`) **or** once it has stayed anomalous for T seconds (first point
+to latest). T is each check's `persistence_duration_s`: required with this unit, refused with any other, unset now.
+The harness skips (and counts) combinations that mix a unit and T the detector would refuse. With T unreachable it
+gives exactly `distinct_samples` (tested). **Open before the grid is fixed on 11-27:** the T candidate values
+(`[NEEDS]`; not chosen here) and whether T is one shared value or swept per check (per check makes the grid
+(2 + k)³ × 2).
 
 Confirmed as is (not swept; recorded as "confirmed" D5 rows at M2): `max_retries`, `send_back` (need new agent
 attempts), `[check1]`, `[onset]` numbers, `[check2] signals/signal_type`, `[check3]` margin and symptom list,
