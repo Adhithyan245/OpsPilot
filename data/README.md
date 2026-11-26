@@ -24,7 +24,11 @@ behind, check and delete it by hand.
 M2 freeze: at M2, run `python scripts/m2_freeze_record.py` and commit `docs/eval/m2_freeze.json`. The loader
 reads the frozen hashes from that committed, unmodified file and computes the live hashes itself from
 `configs/agent.toml` (agent and `[judge]` separately), `configs/verifier.toml`,
-`configs/verifier_full_system.toml` and `configs/verifier_pilot.toml`.
+`configs/verifier_full_system.toml` and `configs/verifier_pilot.toml`. Code is frozen too: the record also
+holds a hash of every git-tracked file under `src/` (working-tree content, sorted by path; untracked files
+ignored) and the agent, judge, verifier, ranker, interface, store-schema and harness versions, read from where
+the code defines them (`opspilot.eval.sealed.VERSION_SOURCES`). Any difference refuses and names what changed.
+Commit everything before running the freeze script, so the record's `harness_commit` is not `-dirty`.
 
 **Scope:** the ledger and the marker gate reads of the sealed *labels*. They do not stop the 3.1 test-set runs
 (the arms running on test cases) from being run twice; nothing in this module enforces that yet, so the

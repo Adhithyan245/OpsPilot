@@ -44,9 +44,24 @@ the full-system variant, checks 1-5 and 7, D15) and `verifier_pilot` (configs/ve
 single-pass config of the sweep verdicts and the G1e prototype, D12) are each hashed separately with
 `opspilot.verifier.record.config_hash` (parsed TOML, so comment-only edits keep the hash). A missing file
 refuses, and so does a full-system file with the same hash as the main one.
+
+Code is frozen too (Adhi's pre-M2 request), so a prompt or check edit after M2 is caught, not only a config
+edit. `live_code_state` adds, to the same mapping:
+- `src_tree`: SHA-256 over every file under src/ that git tracks (`git ls-files`), in sorted path order, one
+  line `<path>\\0<blob sha>\\n` per file, where the blob sha is `git hash-object` of the WORKING-TREE file (so an
+  uncommitted edit to a tracked file is caught; git's line-ending filters apply, so a CRLF checkout of the same
+  commit hashes the same). A tracked file deleted from the working tree hashes as `<path>\\0deleted`. Untracked
+  files are ignored. No tracked file under src/, or no git, refuses;
+- `version.<name>` for each of VERSION_SOURCES, read from where the code defines it: the agent and judge
+  versions from configs/agent.toml (`[agent] agent_version`, `[judge] judge_version`, which
+  opspilot.agent.config reads), the others from the module-level string constant in the named file under
+  src/ (parsed with `ast`, never imported, so the versions are those of `root`, not of this process).
+`assert_frozen` requires exactly FROZEN_KEYS (the configs, `src_tree` and the versions) on both sides and names
+each one that differs. A freeze record without the code fields (written before this change) refuses.
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import io as _io
 import json
@@ -88,6 +103,23 @@ CONFIG_FILES = {
     "verifier_pilot": Path("configs") / "verifier_pilot.toml",
 }
 REQUIRED_CONFIGS = tuple(CONFIG_FILES)
+
+# Code frozen at M2 (see the module docstring). Each version: (file under root, where in it). A ".toml" file
+# gives a dotted table key; a ".py" file gives the name of a module-level string constant.
+SRC_REL = Path("src")
+VERSION_SOURCES = {
+    "agent": (Path("configs") / "agent.toml", "agent.agent_version"),
+    "judge": (Path("configs") / "agent.toml", "judge.judge_version"),
+    "verifier": (Path("src") / "opspilot" / "verifier" / "__init__.py", "VERIFIER_VERSION"),
+    "ranker": (Path("src") / "opspilot" / "verifier" / "baro.py", "RANKER_VERSION"),
+    "interface": (Path("src") / "opspilot" / "tools" / "interface.py", "INTERFACE_VERSION"),
+    "store_schema": (Path("src") / "opspilot" / "ingest" / "config.py", "SCHEMA_VERSION"),
+    "harness": (Path("src") / "opspilot" / "eval" / "__init__.py", "HARNESS_VERSION"),
+}
+SRC_TREE_KEY = "src_tree"
+VERSION_KEYS = tuple(f"version.{k}" for k in VERSION_SOURCES)
+CODE_KEYS = (SRC_TREE_KEY, *VERSION_KEYS)
+FROZEN_KEYS = (*REQUIRED_CONFIGS, *CODE_KEYS)
 
 
 class SealedLoaderError(SealedAccessError):
@@ -150,20 +182,91 @@ def live_config_hashes(*, root: Path | str = PROJECT_ROOT, agent: Path | str | N
         raise FreezeError(
             f"the full-system config {paths['verifier_full']} has the same hash as the main config "
             f"{paths['verifier_main']}; the two variants must be different files with different settings.")
+    out.update(live_code_state(root))
+    return out
+
+
+def _src_tree_hash(root: Path) -> tuple[str, int]:
+    """(hash, number of files) of the git-tracked files under src/ in `root` (see the module docstring)."""
+    try:
+        ls = _git(root, "ls-files", "-z", "--", SRC_REL.as_posix() + "/")
+    except OSError as e:
+        raise FreezeError(f"cannot run git to list the tracked files under src/ ({e}); refusing.") from e
+    if ls.returncode != 0:
+        raise FreezeError(f"git ls-files failed in {root} ({ls.stderr.strip()}); the src/ tree cannot be hashed.")
+    paths = sorted(p for p in ls.stdout.split("\0") if p)
+    if not paths:
+        raise FreezeError(f"no git-tracked files under {root / SRC_REL}; the src/ tree cannot be frozen.")
+    present = [p for p in paths if (root / p).is_file()]
+    shas: dict[str, str] = {}
+    if present:
+        try:
+            ho = subprocess.run(["git", "-C", str(root), "hash-object", "--stdin-paths"], input="\n".join(present) + "\n",
+                                capture_output=True, text=True)
+        except OSError as e:
+            raise FreezeError(f"cannot run git hash-object ({e}); refusing.") from e
+        got = ho.stdout.split()
+        if ho.returncode != 0 or len(got) != len(present):
+            raise FreezeError(f"git hash-object failed in {root} ({ho.stderr.strip()}); refusing.")
+        shas = dict(zip(present, got))
+    h = hashlib.sha256()
+    for p in paths:
+        h.update(f"{p}\0{shas.get(p, 'deleted')}\n".encode("utf-8"))
+    return h.hexdigest(), len(paths)
+
+
+def _read_version(root: Path, name: str) -> str:
+    rel, where = VERSION_SOURCES[name]
+    path = root / rel
+    if not path.is_file():
+        raise FreezeError(f"version {name!r}: {rel.as_posix()} is missing; refusing.")
+    if path.suffix == ".toml":
+        node = _parse_toml(path)
+        for part in where.split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+        value = node
+    else:
+        try:
+            tree = ast.parse(path.read_bytes(), filename=str(path))
+        except SyntaxError as e:
+            raise FreezeError(f"version {name!r}: cannot parse {rel.as_posix()} ({e}); refusing.") from e
+        value = None
+        for stmt in tree.body:
+            target = (stmt.targets[0] if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                      else stmt.target if isinstance(stmt, ast.AnnAssign) else None)
+            if isinstance(target, ast.Name) and target.id == where and isinstance(stmt.value, ast.Constant):
+                value = stmt.value.value
+    if not isinstance(value, str) or not value:
+        raise FreezeError(f"version {name!r}: no string {where} in {rel.as_posix()}; refusing.")
+    return value
+
+
+def live_code_state(root: Path | str = PROJECT_ROOT) -> dict[str, str]:
+    """`src_tree` and `version.<name>` for the checkout at `root`, keyed by CODE_KEYS (module docstring)."""
+    root = Path(root)
+    out = {SRC_TREE_KEY: _src_tree_hash(root)[0]}
+    out.update({f"version.{k}": _read_version(root, k) for k in VERSION_SOURCES})
     return out
 
 
 def assert_frozen(frozen: Mapping[str, str], live: Mapping[str, str]) -> None:
-    """M2 freeze check: both mappings must name exactly REQUIRED_CONFIGS and every live hash must equal
-    the frozen one. Any difference, missing or extra key refuses."""
+    """M2 freeze check: both mappings must name exactly FROZEN_KEYS (the config hashes, the src/ tree hash
+    and the versions) and every live value must equal the frozen one. Any difference, missing or extra key
+    refuses, naming which."""
     for label, m in (("frozen", frozen), ("live", live)):
-        if set(m) != set(REQUIRED_CONFIGS):
-            raise FreezeError(f"{label} config hashes must name exactly {list(REQUIRED_CONFIGS)}, got {sorted(m)}.")
-    changed = [k for k in REQUIRED_CONFIGS if frozen[k] != live[k]]
+        if set(m) != set(FROZEN_KEYS):
+            missing = [k for k in FROZEN_KEYS if k not in m]
+            extra = sorted(set(m) - set(FROZEN_KEYS))
+            raise FreezeError(f"{label} freeze state must name exactly {list(FROZEN_KEYS)}; missing {missing}, "
+                              f"extra {extra}. A freeze record from before the code freeze must be rewritten.")
+    changed = [k for k in FROZEN_KEYS if frozen[k] != live[k]]
     if changed:
+        detail = [f"{k} (frozen {frozen[k]!r}, live {live[k]!r})" if k in VERSION_KEYS else k for k in changed]
+        hint = (" src/ changed: compare with the record's harness_commit (git diff <commit> -- src/)."
+                if SRC_TREE_KEY in changed else "")
         raise FreezeError(
-            "M2 freeze check failed: live config hash differs from the frozen hash for "
-            f"{changed}. Nothing may change after M2 (CLAUDE.md rule 7.4); refusing.")
+            f"M2 freeze check failed: live value differs from the frozen one for {', '.join(detail)}.{hint} "
+            "Nothing may change after M2 (CLAUDE.md rule 7.4); refusing.")
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
@@ -200,21 +303,38 @@ def read_freeze_record(root: Path | str = PROJECT_ROOT) -> tuple[dict[str, str],
     hashes = data.get("config_hashes") if isinstance(data, dict) else None
     if not isinstance(hashes, dict) or not all(isinstance(v, str) and v for v in hashes.values()):
         raise FreezeError(f"M2 freeze record {path} has no valid 'config_hashes' object.")
-    return dict(hashes), hashlib.sha256(raw).hexdigest()
+    tree = data.get("src_tree_sha256")
+    versions = data.get("versions")
+    if not isinstance(tree, str) or not tree:
+        raise FreezeError(f"M2 freeze record {path} has no 'src_tree_sha256' (written before the code freeze?); refusing.")
+    if not isinstance(versions, dict) or not all(isinstance(v, str) and v for v in versions.values()):
+        raise FreezeError(f"M2 freeze record {path} has no valid 'versions' object; refusing.")
+    out = dict(hashes)
+    out[SRC_TREE_KEY] = tree
+    out.update({f"version.{k}": v for k, v in versions.items()})
+    return out, hashlib.sha256(raw).hexdigest()
 
 
 def write_freeze_record(root: Path | str = PROJECT_ROOT, *, commit: str | None = None) -> Path:
-    """Write the M2 freeze record (live config hashes, paths, timestamp, harness commit) under `root`.
-    Refuses if it already exists (the freeze happens once). Commit the file afterwards."""
+    """Write the M2 freeze record (live config hashes, src/ tree hash, versions, their sources, timestamp,
+    harness commit) under `root`. Refuses if it already exists (the freeze happens once). Commit the file
+    afterwards."""
     root = Path(root)
     path = root / FREEZE_RECORD_REL
     if path.exists():
         raise FreezeError(f"{path} already exists; the M2 freeze record is written once.")
+    live = live_config_hashes(root=root)
     record = {
         "frozen_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "harness_commit": commit if commit is not None else harness_commit(root),
         "config_files": {k: v.as_posix() for k, v in CONFIG_FILES.items()},
-        "config_hashes": live_config_hashes(root=root),
+        "config_hashes": {k: live[k] for k in REQUIRED_CONFIGS},
+        "src_tree_sha256": live[SRC_TREE_KEY],
+        "src_tree_files": _src_tree_hash(root)[1],
+        "src_tree_method": "sha256 over sorted git-tracked paths under src/: '<path>\\0<git hash-object of the "
+                           "working-tree file>\\n' each (opspilot.eval.sealed._src_tree_hash)",
+        "versions": {k: live[f"version.{k}"] for k in VERSION_SOURCES},
+        "version_sources": {k: f"{rel.as_posix()}: {where}" for k, (rel, where) in VERSION_SOURCES.items()},
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
