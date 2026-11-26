@@ -89,7 +89,7 @@ def stand_in_checks(*, c2_fails=("c3", "c4"), c3_abstains=("c1",), c3_fails=("c2
         return _res("check3", "pass")
 
     def c5(case, run, cfg_path, ctx):
-        on = tomllib.loads(Path(cfg_path).read_text(encoding="utf-8"))["check5"]["verify_claims"]
+        on = tomllib.loads(Path(cfg_path).read_text(encoding="utf-8"))["check5"].get("verify_claims", False)   # absent = off (#78)
         return _res("check5", "fail" if on and case in c5_fails else "pass")
 
     return {"check1": c1, "check2": c2, "check3": c3, "check5": c5}, seen
@@ -144,8 +144,10 @@ def test_router_keys_are_still_sweepable_in_recheck_mode():
     assert s.values == ("not_sure", "reject")
 
 
-def test_verify_claims_takes_booleans():
-    assert parse_sweep("check5.verify_claims", ["true", "false"], D5, TREE, recheck=True).values == (True, False)
+def test_verify_claims_takes_unset_and_booleans():
+    assert "verify_claims" not in TREE["check5"]          # unset on the base (#78): absent = off
+    s = parse_sweep("check5.verify_claims", ["unset", "true", "false"], D5, TREE, recheck=True)
+    assert s.values == (UNSET, True, False)
 
 
 # ---------------------------------------------------------------- config_with: insert and remove
@@ -231,9 +233,9 @@ def test_results_per_model_and_pooled():
 def test_check5_keys_with_check5_in_the_arm():
     assert "check5" in TREE["checks"]["opspilot"]       # main arm = checks 1, 2, 3, 5 (D15 (5))
     checks, _ = stand_in_checks(c5_fails=("c3",))
-    rep = _recheck(_sweeps(("check5.verify_claims", "true", "false")), checks)
-    ref, on, off = _pooled(rep)
-    assert (ref.rejected, on.rejected, off.rejected, off.verdict_changes) == (1, 1, 0, 1)
+    rep = _recheck(_sweeps(("check5.verify_claims", "unset", "true")), checks)
+    ref, off, on = _pooled(rep)
+    assert (ref.rejected, off.rejected, on.rejected, on.verdict_changes) == (0, 0, 1, 1)
 
 
 def test_checks_see_the_setting_config_not_the_real_file():

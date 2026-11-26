@@ -43,7 +43,6 @@ from pathlib import Path
 
 from .onset import (
     DIRECTIONS,
-    PERSISTENCE_KEYS,
     OnsetConfig,
     OnsetConfigError,
     SignalData,
