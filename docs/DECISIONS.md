@@ -5,6 +5,41 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D16: Main-study analysis rules, fixed before the held-out run
+
+- **Date:** 2026-11-25 (before M2 and before any held-out run)
+- **Proposed by:** Sonika (#37, 2026-11-25, comment 7181365542). **Agreed by Pavani on #37.** **Pending:** Adhi's and
+  Rohit's approval of this PR. Recorded by Sonika.
+- **Decision:**
+  1. **Headline = attempt 1** (metrics.md §1, as signed). Every arm (OpsPilot with checks 1, 2, 3 and 5; the LLM
+     judge; the BARO filter) judges the **same diagnoses** with the **same denominators**. The retry loop is a
+     **separate, labelled analysis** of the full system, not part of the headline.
+  2. **Full-system variant.** The full system (checks 1 to 5 and 7, D15 (5)) is a **second verifier config** with
+     `max_retries = 0`, its own config hash, **frozen at M2**, and reported as **exploratory** (D15). The harness
+     accepts **one config hash per (arm, variant)**.
+  3. **Success criteria stay as signed** in gate1_rules.md §5 (2026-11-15, before any results): a precision margin of
+     **at least 5 points with the 95% interval excluding 0**, against the judge and against the BARO-agreement filter.
+     D15's "point estimates decide" covers **Gate 1's rules only**, not these criteria.
+  4. **An arm that cannot reach `c* = 0.5`** is reported as **"not matched at c\*"**, and matched precision is
+     compared at **`c_ops`** instead. Evidence from the dress rehearsal (#88): gpt-oss-20b submits on 46.7% of cases,
+     so matched precision at `c*` was undefined in most resamples.
+  5. **The test runs once.** No agent or judge run is re-run. Every run counts as recorded: `api_error` and guard
+     stops as non-submitted, judge failures as abstains (D14), and the report flags them. A **verifier crash** is
+     fixed and re-run per metrics.md §9 R5, since the verifier is deterministic and a re-run cannot be selected by
+     outcome.
+  6. **Main model and judge.** gpt-oss-20b is the main model (D13 (c)) and the main judge (D14), **named by a config
+     key** (`gpt-oss-20b`, `configs/agent.toml`), not by position or by result. **Task 3.3's metric** is the AC@1 and
+     AC@3 of the BARO-onset ranking **minus** those of main BARO, with **paired cluster-bootstrap CIs**.
+- **Why:** these rules are written before the held-out run so that none is chosen after seeing it (CLAUDE.md rules
+  7.2, 7.4, 7.5). Point 3 keeps D15's after-the-results choice from loosening the thresholds signed before Stage 1.
+  Point 4 comes from the rehearsal showing that a fixed `c*` is undefined for an arm that submits on fewer than half
+  the cases. Point 5 separates agent and judge runs, which are not deterministic and not re-run, from the verifier,
+  which is.
+- **What changes:** metrics.md (§3 rule 5, §6, §9 R5, §10, §11) and gate1_rules.md (§4, §5) are updated in this PR to
+  cite D16. No threshold value changes.
+
+---
+
 ## D15: Deadline Dec 8; scope cuts; checks 4 and 7 in a secondary variant; Gate 1 signed off in writing
 
 - **Date:** 2026-11-25
