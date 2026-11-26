@@ -460,3 +460,52 @@ def test_real_check_loaders_read_samples_or_duration_from_a_temp_config(tmp_path
     assert (c2.onset.persistence_unit, c2.onset.persistence_duration_s) == ("samples_or_duration", 20.0)
     assert (c3.persistence_unit, c3.persistence_duration_s) == ("samples_or_duration", 20.0)
     assert (c5.onset.persistence_unit, c5.onset.persistence_duration_s) == ("samples_or_duration", 20.0)
+
+
+# ---------------------------------------------------------------- one shared T for checks 2, 3, 5 (2026-11-26)
+
+SOD = '"samples_or_duration"'
+UNITS3 = (*UNITS, SOD)
+
+
+def test_shared_t_parses_to_its_three_checks():
+    s = parse_sweep("shared.persistence_duration_s", ["unset", "30", "60"], D5, TREE, recheck=True)
+    assert (s.name, s.values, s.targets) == ("shared.persistence_duration_s", (UNSET, 30, 60),
+                                             ("check2", "check3", "check5"))
+    with pytest.raises(TuningError, match="needs the re-check mode"):
+        parse_sweep("shared.persistence_duration_s", ["30"], D5, TREE)
+
+
+def test_shared_t_and_a_per_check_t_cannot_be_swept_together():
+    sw = _sweeps(("check2.persistence_unit", SOD), ("check2.persistence_duration_s", "30"),
+                 ("shared.persistence_duration_s", "60"))
+    with pytest.raises(TuningError, match="can't be swept together"):
+        _recheck(sw)
+
+
+def test_shared_t_goes_only_to_the_checks_on_samples_or_duration():
+    seen = {}
+
+    def spy(cid):
+        def f(case, run, cfg_path, ctx):
+            sec = tomllib.loads(Path(cfg_path).read_text(encoding="utf-8"))[cid]
+            seen.setdefault(cfg_path.name, {})[cid] = (sec.get("persistence_unit"), sec.get("persistence_duration_s"))
+            return _res(cid, "pass")
+        return f
+
+    checks, _ = stand_in_checks()
+    for cid in ("check2", "check3", "check5"):
+        checks[cid] = spy(cid)
+    rep = _recheck(_sweeps(("check2.persistence_unit", *UNITS3), ("check3.persistence_unit", *UNITS3),
+                           ("check5.persistence_unit", *UNITS3), ("shared.persistence_duration_s", "unset", "30", "60")),
+                   checks)
+    # 27 unit mixes x 3 T: 8 mixes with no samples_or_duration run with T unset only; 19 run with 30 and 60
+    assert len(_pooled(rep)) == 1 + 8 + 19 * 2 and rep.meta["combinations_skipped_unit_t_mix"] == 81 - 46
+    labels = [r.setting for r in _pooled(rep)[1:]]
+    assert all(set(x) == {"check2.persistence_unit", "check3.persistence_unit", "check5.persistence_unit",
+                          "shared.persistence_duration_s"} for x in labels)
+    for cfg in seen.values():
+        for unit, t in cfg.values():
+            assert (unit == "samples_or_duration") == (t is not None)
+    mixed = {"check2": ("samples_or_duration", 30), "check3": ("distinct_samples", None), "check5": (None, None)}
+    assert mixed in seen.values()

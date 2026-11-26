@@ -136,11 +136,16 @@ python scripts/tune_provisional.py --recheck --cases <case list> \
     --sweep check5.verify_claims true false
 ```
 
+The task 2.9 grid (TUNING_2_9_PLAN.md section 3) uses all three units for each check and
+`--sweep shared.persistence_duration_s unset 30 60`.
+
 - **Sweepable:** the `[router]` verdict rules (as v1) plus the allow-list `RECHECK_SWEEPABLE`:
   `persistence_unit` and `persistence_duration_s` (T of `"samples_or_duration"`) of checks 2, 3 and 5,
   and `[check5] verify_claims`. A combination that mixes a unit and T the detector would refuse (T
   without `"samples_or_duration"`, or that unit without T) is skipped and counted in
-  `meta.combinations_skipped_unit_t_mix`. Refused: checks 4 and 7
+  `meta.combinations_skipped_unit_t_mix`. `shared.persistence_duration_s` sweeps one T for checks 2, 3
+  and 5 together: written only to the ones on `"samples_or_duration"`, absent in the others; a T with
+  none of them on that unit is skipped. It can't be combined with a per-check T sweep. Refused: checks 4 and 7
   (untuned, D15 (5)), `[onset]`, `[baro]`, every other check key, `max_retries`, `send_back`.
   `unset` is a value of its own (the key absent, as D5 records it); it is not the same config, or
   hash, as the literal `"points"`, though it behaves the same.

@@ -1,6 +1,7 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-26 (task 2.9, `rohit/tuning-2-9`, local: third `persistence_unit` option
+**Last updated:** 2026-11-26, later (task 2.9: shared T for checks 2, 3, 5 with candidates 30 s / 60 s in the
+grid; D5 rows carry their sources and pr `TODO`). Earlier that day (task 2.9, `rohit/tuning-2-9`, local: third `persistence_unit` option
 `"samples_or_duration"` in the shared `onset.py` (N distinct samples or T s continuously anomalous; T =
 per-check `persistence_duration_s`, unset/[NEEDS]), wired into checks 2, 3, 4, 5, 7 (default still "points", no
 config or hash change), D5 rows added, harness grid takes T for checks 2, 3, 5; T candidates still open).
@@ -601,8 +602,9 @@ to update its table in the same PR.
    and #77. The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
 
 0a. **Task 2.9 tuning (`rohit/tuning-2-9`):** harness v2 built, not run. `samples_or_duration` added 2026-11-26;
-   before 11-27 the T candidates ([NEEDS]) and shared-vs-per-check T must be decided. The D5 rows for
-   `persistence_duration_s` say pr `78` as a placeholder: correct it to the PR that carries the change. Next: rebase onto `rohit/full-system-variant`
+   decided 2026-11-26 (Rohit; agreed by Sonika): the third unit and one T shared by checks 2, 3, 5, candidates 30 s and 60 s (sources in
+   TUNING_2_9_PLAN.md section 3 and the D5 rows); grid 92 settings. The `persistence_duration_s` D5 rows say pr
+   `TODO`: set the PR number when this lands in a PR. Next: rebase onto `rohit/full-system-variant`
    when it is pushed (don't merge `dev` into the stack); on 2026-11-27 fix the case list (53 or 21) and commit the grid,
    selection rule and hashes; run only on Rohit's go; then a PR with D5 rows (value, cases used, date). Message for
    Sonika: "Task 2.9 tuning harness v2 (re-check mode) is on `rohit/tuning-2-9`, not pushed yet. Before the run on

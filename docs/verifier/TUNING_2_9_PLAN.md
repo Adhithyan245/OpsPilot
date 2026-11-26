@@ -77,8 +77,8 @@ qwen3-8b 8, so **27 diagnoses**. The correct/wrong split has not been looked at.
 | Stage | Keys | Values | Settings |
 |---|---|---|---|
 | A (re-check) | `[check2]`, `[check3]`, `[check5]` `persistence_unit` | unset, `"distinct_samples"`, `"samples_or_duration"` each | |
-| A (re-check) | `[check2]`, `[check3]`, `[check5]` `persistence_duration_s` (T) | unset, plus **T candidates `[NEEDS]`** | per check: 2 + k valid (unit, T) pairs for k T candidates |
-| A (re-check) | `[check5] verify_claims` | `true`, `false` | (2 + k)³ × 2 in all, e.g. 128 for k = 2 |
+| A (re-check) | one T shared by checks 2, 3, 5 (`shared.persistence_duration_s`) | unset, `30`, `60` s | 8 unit mixes with no `samples_or_duration` (T unset) + 19 with it × 2 T = 46 |
+| A (re-check) | `[check5] verify_claims` | `true`, `false` | × 2 = **92** settings |
 | B (router, v1 path) | `on_fail`, `on_abstain_missing`, `on_abstain_not_applicable`, `on_all_pass`, `accept_requires_pass` | values the router accepts | on stage A's winner |
 
 **`samples_or_duration` (added 2026-11-26, Rohit, from a #78 finding).** `distinct_samples` misses a series that
@@ -87,9 +87,18 @@ brief blips. The third unit: a run of consecutive anomalous points qualifies at 
 `[onset] persistence_points`, as `distinct_samples`) **or** once it has stayed anomalous for T seconds (first point
 to latest). T is each check's `persistence_duration_s`: required with this unit, refused with any other, unset now.
 The harness skips (and counts) combinations that mix a unit and T the detector would refuse. With T unreachable it
-gives exactly `distinct_samples` (tested). **Open before the grid is fixed on 11-27:** the T candidate values
-(`[NEEDS]`; not chosen here) and whether T is one shared value or swept per check (per check makes the grid
-(2 + k)³ × 2).
+gives exactly `distinct_samples` (tested). **Decided by Rohit, 2026-11-26, and agreed by Sonika (as Rohit relayed it, 2026-11-26): the third unit, one shared T, and the T candidates 30 s and 60 s with the reasons below. All fixed before any tuning run:**
+- **One T shared** by checks 2, 3 and 5 (not per check), to keep the grid small with this little data. In each
+  setting the harness writes T to every one of those checks whose unit is `samples_or_duration`, and leaves it absent
+  in the others; T set with no check on that unit is skipped (the same setting as T unset).
+- **T candidates: 30 s and 60 s.** 60 s = the failure-mode coding criterion's "continuously outside for at least
+  60 s" (rule 9, consistency correction 2, `docs/eval/gate1_decision_record.md` on dev; agreed by Sonika and Pavani
+  before it was applied). 30 s = about twice the istio-latency series' 90th-percentile step length, 8–14 s by system
+  (Pavani's measurements on #79, `docs/data/STORE_SCHEMA.md` "Metric series repeat values in steps" on dev).
+- N stays `[onset] persistence_points` (5), as in `distinct_samples`; the coding criterion's own count (4 distinct
+  values) is not used, since `persistence_points` is not being tuned.
+- The five `persistence_duration_s` D5 rows say pr `TODO` until this lands in a PR (`check_provisional_values.py`
+  accepts `TODO` and lists it on every run).
 
 Confirmed as is (not swept; recorded as "confirmed" D5 rows at M2): `max_retries`, `send_back` (need new agent
 attempts), `[check1]`, `[onset]` numbers, `[check2] signals/signal_type`, `[check3]` margin and symptom list,

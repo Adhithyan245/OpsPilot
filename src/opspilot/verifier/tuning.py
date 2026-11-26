@@ -70,6 +70,11 @@ RECHECK_SWEEPABLE = {("check2", "persistence_unit"), ("check3", "persistence_uni
                      ("check5", "persistence_duration_s")}
 # persistence_duration_s applies only with this persistence_unit (onset.parse_persistence refuses other mixes).
 DURATION_UNIT, DURATION_KEY, UNIT_KEY = "samples_or_duration", "persistence_duration_s", "persistence_unit"
+# One T shared by checks 2, 3 and 5 in the task 2.9 grid (Rohit, 2026-11-26: keeps the grid small with this little
+# data). Swept as `shared.persistence_duration_s`: in each setting T is written to every one of these checks whose
+# persistence_unit is "samples_or_duration", and left absent in the others.
+SHARED_T_SPEC = f"shared.{DURATION_KEY}"
+SHARED_T_TARGETS = ("check2", "check3", "check5")
 ARM = "opspilot"
 UNSET_LITERAL = "unset"     # --sweep value meaning "key absent" (re-check keys only)
 UNSET_LABEL = "(unset)"     # how reports show it
@@ -106,6 +111,7 @@ class Sweep:
     section: str
     key: str
     values: tuple  # parsed TOML values
+    targets: tuple = ()   # SHARED_T_SPEC only: the check sections the one T is written to
 
     @property
     def name(self) -> str:
@@ -122,6 +128,13 @@ def parse_sweep(spec: str, literals: Iterable[str], d5_text: str, tree: dict, *,
         raise TuningError(f"--sweep needs section.key, got {spec!r}")
     parser = _d5_parser()
     rows = {(r.section, r.key): r for r in parser.parse_values(d5_text) if r.file == "verifier.toml"}
+    if spec == SHARED_T_SPEC:
+        if not recheck:
+            raise TuningError(f"{spec} needs the re-check mode (--recheck)")
+        for sec in SHARED_T_TARGETS:     # each target must be a sweepable D5 row on this checkout
+            parse_sweep(f"{sec}.{DURATION_KEY}", ["unset"], d5_text, tree, recheck=True)
+        one = parse_sweep(f"{SHARED_T_TARGETS[0]}.{DURATION_KEY}", literals, d5_text, tree, recheck=True)
+        return Sweep("shared", DURATION_KEY, one.values, SHARED_T_TARGETS)
     if (section, key) not in rows:
         raise TuningError(f"{spec} is not a provisional value in D5 (docs/DECISIONS.md)")
     if (section, key) in NEEDS_NEW_RUNS:
@@ -225,6 +238,27 @@ def persistence_mix_ok(overrides: Mapping[tuple[str, str], object], tree: dict) 
         if (unit == DURATION_UNIT) != (t is not UNSET):
             return False
     return True
+
+
+def expand_combo(sweeps: list[Sweep], combo: tuple, tree: dict) -> dict | None:
+    """The config overrides of one combination, or None if it is skipped: a unit/T mix the detector would
+    refuse (persistence_mix_ok), or a shared T set while none of its checks uses "samples_or_duration"
+    (the same setting as T unset)."""
+    overrides = {(s.section, s.key): v for s, v in zip(sweeps, combo, strict=True) if not s.targets}
+    for s, v in zip(sweeps, combo, strict=True):
+        if not s.targets:
+            continue
+        used = False
+        for sec in s.targets:
+            if (sec, DURATION_KEY) in overrides:
+                raise TuningError(f"{SHARED_T_SPEC} and {sec}.{DURATION_KEY} can't be swept together")
+            unit = overrides.get((sec, UNIT_KEY), tree.get(sec, {}).get(UNIT_KEY, UNSET))
+            on = unit == DURATION_UNIT
+            used |= on
+            overrides[(sec, DURATION_KEY)] = v if (on and v is not UNSET) else UNSET
+        if v is not UNSET and not used:
+            return None
+    return overrides if persistence_mix_ok(overrides, tree) else None
 
 
 def _label(v):
@@ -854,8 +888,8 @@ def recheck(agent_records, labels, valid: Mapping[str, frozenset[str]], sweeps: 
     tree = tomllib.loads(Path(config_path).read_text(encoding="utf-8"))
     combos, mixed_out = [], 0
     for combo in (itertools.product(*[s.values for s in sweeps]) if sweeps else []):
-        if persistence_mix_ok({(s.section, s.key): v for s, v in zip(sweeps, combo, strict=True)}, tree):
-            combos.append(combo)
+        if (ov := expand_combo(sweeps, combo, tree)) is not None:
+            combos.append((combo, ov))
         else:
             mixed_out += 1
 
@@ -865,7 +899,7 @@ def recheck(agent_records, labels, valid: Mapping[str, frozenset[str]], sweeps: 
     with tempfile.TemporaryDirectory(prefix="opspilot-recheck-") as d:
         check_ids = None
         for i, combo in enumerate([None, *combos]):
-            overrides = {} if combo is None else {(s.section, s.key): v for s, v in zip(sweeps, combo, strict=True)}
+            overrides = {} if combo is None else combo[1]
             tmp = Path(d) / f"verifier.{i}.toml"
             tmp.write_text(config_with(text, overrides) if overrides else text, encoding="utf-8")
             ids = configured_checks(tmp)[ARM]
@@ -879,7 +913,7 @@ def recheck(agent_records, labels, valid: Mapping[str, frozenset[str]], sweeps: 
                 raise TuningError("a setting changed [checks]; refusing")
             rcfg = load_router_config(tmp)            # fail-closed parser
             settings.append(({"current config": True} if combo is None else
-                             {f"{s}.{k}": _label(v) for (s, k), v in overrides.items()}, config_hash(tmp)))
+                             {s.name: _label(v) for s, v in zip(sweeps, combo[0], strict=True)}, config_hash(tmp)))
             v_i, s_i = {}, {}
             for r in used:
                 results = [checks[c](r.case_id, data[r.run_id], tmp, ctx) for c in check_ids]
@@ -941,7 +975,8 @@ def recheck(agent_records, labels, valid: Mapping[str, frozenset[str]], sweeps: 
     report.meta["combinations_skipped_unit_t_mix"] = mixed_out
     if mixed_out:
         report.notes.append(f"{mixed_out} combination(s) skipped: persistence_duration_s applies only with "
-                            "persistence_unit 'samples_or_duration', which requires it")
+                            "persistence_unit 'samples_or_duration', which requires it (a shared T with no check on "
+                            "that unit is the same setting as T unset)")
     if skipped:
         report.notes.append("runs not re-checked: " + ", ".join(f"{n} {why}" for why, n in sorted(skipped.items())))
     if pilot_used:
