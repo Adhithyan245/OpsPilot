@@ -42,7 +42,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
      - **Main OpsPilot arm:** checks 1, 2, 3 and 5. The results report this arm. On dev today
        `[checks].opspilot` is still checks 1, 2 and 3; Rohit adds check 5 when it lands in Stage 2, before M2.
      - **Secondary variant:** the full system (checks 1 to 5 and 7, with 4 and 7 untuned and their guards off; the
-       guard flags are on #76 and #77, held until G1a is recorded), run on the same diagnoses. It makes no model calls and is reported as exploratory, next to the negative findings.
+       guard flags are on #76 and #77, whose hold ended when the Gate 1 record with G1a merged, #81), run on the same diagnoses. It makes no model calls and is reported as exploratory, next to the negative findings.
   6. **Gate 1 is signed off in writing**, by each member's approval of #81 (the Gate 1 decision record), instead of
      in a meeting. This is a deviation from the plan's shared duty to attend the Gate 1 meeting, and the report's
      deviations section says so. The record also states the team decisions made at sign-off, including that point
