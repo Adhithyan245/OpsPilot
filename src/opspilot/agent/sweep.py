@@ -29,7 +29,7 @@ from pathlib import Path
 
 from . import config
 from .cost import CostLog, budget_reached
-from .guards import SplitGuardError, StoreVersionError, assert_dev_cases
+from .guards import HeldOutPass, SplitGuardError, StoreVersionError, assert_cases_allowed, open_held_out
 from .loop import new_run_id, run_agent, save_record
 
 DEFAULT_CASES = config.SPLITS_DIR / "dev_sweep60.csv"
@@ -45,7 +45,7 @@ def read_case_ids(path: Path | str) -> list[str]:
 
 
 def check_guards(case_ids: list[str], model_keys: list[str], allow_unfrozen: bool,
-                 n_runs: int | None = None) -> list:
+                 n_runs: int | None = None, held_out: HeldOutPass | None = None) -> list:
     """n_runs: how many agent/judge runs the caller is about to start. Before Gate 1 sign-off
     only one is allowed (the Gate 0 case); rule 7.2."""
     if n_runs is None:
@@ -55,8 +55,10 @@ def check_guards(case_ids: list[str], model_keys: list[str], allow_unfrozen: boo
                          f"not signed off yet (configs/agent.toml [gate1] signed_off = false; see "
                          f"{config.GATE1_RECORD}). Until then only a single run (the Gate 0 case) "
                          "is allowed (CLAUDE.md rule 7.2).")
+    if held_out is not None and allow_unfrozen:
+        raise GuardError("--allow-unfrozen is never allowed on held-out cases (rule 7.4).")
     try:
-        assert_dev_cases(case_ids)
+        assert_cases_allowed(case_ids, held_out)
     except SplitGuardError as e:
         raise GuardError(str(e)) from e
     if not config.ROSTER_FROZEN and not allow_unfrozen:
@@ -84,12 +86,51 @@ def _default_backend(run_id: str):
     return EvidenceTools(run_id=run_id)
 
 
-def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_cost_usd: float,
+HELD_OUT_MARKER = "held_out_sweep.json"   # under config.RUNS_DIR (data/, never committed)
+
+
+def _claim_held_out_folder(out_dir: Path, ticket: HeldOutPass) -> dict:
+    """Rule 7.5: the held-out set runs once. The first held-out sweep records its folder here; the same
+    folder may be resumed (completing cases an infrastructure fault interrupted, D16 (5)), any other
+    folder is refused."""
+    marker = config.RUNS_DIR / HELD_OUT_MARKER
+    entry = {"sweep_dir": str(out_dir.resolve()), "freeze_record_sha256": ticket.freeze_record_sha256,
+             "agent_version": config.AGENT_VERSION, "n_cases": len(ticket.case_ids)}
+    if marker.exists():
+        old = json.loads(marker.read_text(encoding="utf-8"))
+        if old.get("sweep_dir") != entry["sweep_dir"]:
+            raise GuardError(f"a held-out sweep already exists ({old.get('sweep_dir')}); the held-out set "
+                             "runs once (rule 7.5). Resume that folder instead of starting another.")
+        if old.get("freeze_record_sha256") != ticket.freeze_record_sha256:
+            raise GuardError("the M2 freeze record changed since this held-out sweep started; refusing.")
+        return old
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    entry["started_at"] = datetime.now(UTC).isoformat()
+    marker.write_text(json.dumps(entry, indent=2), encoding="utf-8")
+    return entry
+
+
+def run_sweep(*, case_ids: list[str] | None, model_keys: list[str], out_dir: Path, max_cost_usd: float,
               allow_unfrozen: bool = False, repeats: int = 1,
               backend_factory: Callable[[str], object] = _default_backend,
-              session_factory=None, log: Callable[[str], None] = print) -> dict:
+              session_factory=None, log: Callable[[str], None] = print, held_out: bool = False) -> dict:
+    """held_out=True (task 3.1, after M2): runs every test case once, after the M2 freeze check
+    (guards.open_held_out). `case_ids` must then be None: the case list comes from the test split,
+    read only after the check."""
+    ticket = None
+    if held_out:
+        if case_ids is not None:
+            raise GuardError("a held-out sweep runs every test case; don't pass a case list.")
+        if repeats != 1:
+            raise GuardError("a held-out sweep runs one repeat (the main analysis is repeat 1, metrics.md §1).")
+        try:
+            ticket = open_held_out()
+        except SplitGuardError as e:
+            raise GuardError(str(e)) from e
+        case_ids = sorted(ticket.case_ids)
     specs = check_guards(case_ids, model_keys, allow_unfrozen,
-                         n_runs=len(case_ids) * len(model_keys) * repeats)
+                         n_runs=len(case_ids) * len(model_keys) * repeats, held_out=ticket)
+    held_out_entry = _claim_held_out_folder(out_dir, ticket) if ticket else None
     out_dir.mkdir(parents=True, exist_ok=True)
     cost_log = CostLog(out_dir / "cost_log.jsonl")
     spent = cost_log.total()
@@ -99,9 +140,15 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
                 # True only if the roster is frozen AND every swept model is in it (Gate 1 report, G1d).
                 "roster_frozen": all(config.in_frozen_roster(s.key) for s in specs),
                 "agent_version": config.AGENT_VERSION, "caps": config.AGENT_CAPS.__dict__}
+    if held_out_entry:
+        manifest["held_out"] = {"freeze_record_sha256": ticket.freeze_record_sha256,
+                                "started_at": held_out_entry.get("started_at")}
     mpath = out_dir / "manifest.json"
     if mpath.exists():   # resuming: keep what earlier runs of this sweep recorded (PR #24 review)
         old = json.loads(mpath.read_text(encoding="utf-8"))
+        if bool(old.get("held_out")) != bool(held_out_entry):
+            raise GuardError(f"{out_dir} is {'a' if old.get('held_out') else 'not a'} held-out sweep; "
+                             "dev and held-out runs never share a folder.")
         if old.get("agent_version") != config.AGENT_VERSION:
             raise GuardError(f"{out_dir} was started with agent_version {old.get('agent_version')!r}; "
                              f"this code is {config.AGENT_VERSION!r}. Start a new sweep folder instead "
@@ -135,7 +182,7 @@ def run_sweep(*, case_ids: list[str], model_keys: list[str], out_dir: Path, max_
                 try:
                     rec = run_agent(cid, backend=backend_factory(rid), spec=spec, run_id=rid,
                                     cost_log=cost_log, max_cost_usd=round(max_cost_usd - spent, 6),
-                                    repeat=rep, **kw)
+                                    repeat=rep, held_out=ticket, **kw)
                 except StoreVersionError as e:   # before any model call
                     raise GuardError(str(e)) from e
                 except KeyError as e:   # raised by the backend before any model call
@@ -271,11 +318,25 @@ def load_diagnoses(sweep_dir: Path, model_key: str | None = None) -> list[dict]:
 
 def run_judges(*, sweep_dir: Path, judge_keys: list[str], max_cost_usd: float,
                allow_unfrozen: bool = False, backend_factory=_default_backend,
-               session_factory=None, log: Callable[[str], None] = print) -> dict:
+               session_factory=None, log: Callable[[str], None] = print, held_out: bool = False) -> dict:
+    """held_out=True: judge a held-out sweep (one started with held_out=True), after the same M2
+    freeze check, which must name the same freeze record the sweep ran under."""
     from .judge import run_judge
+    manifest = json.loads((sweep_dir / "manifest.json").read_text(encoding="utf-8"))         if (sweep_dir / "manifest.json").exists() else {}
+    if bool(manifest.get("held_out")) != held_out:
+        raise GuardError(f"{sweep_dir} is {'a' if manifest.get('held_out') else 'not a'} held-out sweep; "
+                         f"judge it {'with' if manifest.get('held_out') else 'without'} --held-out.")
     diags = load_diagnoses(sweep_dir)
+    ticket = None
+    if held_out:
+        try:
+            ticket = open_held_out([d["case_id"] for d in diags])
+        except SplitGuardError as e:
+            raise GuardError(str(e)) from e
+        if ticket.freeze_record_sha256 != manifest["held_out"].get("freeze_record_sha256"):
+            raise GuardError("the M2 freeze record differs from the one the held-out sweep ran under; refusing.")
     specs = check_guards([d["case_id"] for d in diags], judge_keys, allow_unfrozen,
-                         n_runs=len(diags) * len(judge_keys))
+                         n_runs=len(diags) * len(judge_keys), held_out=ticket)
     cost_log = CostLog(sweep_dir / "judge" / "cost_log.jsonl")
     spent, counts, stopped = cost_log.total(), {}, None
     for spec in specs:
@@ -290,7 +351,7 @@ def run_judges(*, sweep_dir: Path, judge_keys: list[str], max_cost_usd: float,
             rid = new_run_id(f"judge-{spec.key}")
             kw = {"session_factory": session_factory} if session_factory else {}
             rec = run_judge(d, backend=backend_factory(rid), spec=spec, run_id=rid, cost_log=cost_log,
-                            max_cost_usd=round(max_cost_usd - spent, 6), **kw)
+                            max_cost_usd=round(max_cost_usd - spent, 6), held_out=ticket, **kw)
             spent = round(spent + (rec["cost_usd"] or 0), 6)
             if rec["status"] == "cost_limit":
                 stopped = f"budget reached during judge run: ${spent:.4f} >= ${max_cost_usd:.4f}"
@@ -319,12 +380,15 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--repeats", type=int, default=1)
     s.add_argument("--limit", type=int, default=None, help="only the first N cases (smoke test)")
     s.add_argument("--allow-unfrozen", action="store_true")
+    s.add_argument("--held-out", action="store_true",
+                   help="task 3.1, after M2 only: every test case, once, after the M2 freeze check")
 
     j = sub.add_parser("judge", help="Task 1.5: run LLM judges on a sweep's diagnoses")
     j.add_argument("--sweep-dir", required=True)
     j.add_argument("--judge-models", nargs="+", required=True)
     j.add_argument("--max-cost-usd", type=float, required=True)
     j.add_argument("--allow-unfrozen", action="store_true")
+    j.add_argument("--held-out", action="store_true", help="judge a held-out sweep (after M2 only)")
 
     c = sub.add_parser("costs", help="Cost totals (rule 7.3)")
     c.add_argument("--log", default=None, help="cost_log.jsonl (default: all under data/runs)")
@@ -341,7 +405,14 @@ def main(argv: list[str] | None = None) -> int:
 
     a = ap.parse_args(argv)
     try:
-        if a.cmd == "sweep":
+        if a.cmd == "sweep" and a.held_out:
+            if a.case or a.limit is not None or a.cases != str(DEFAULT_CASES):
+                raise GuardError("--held-out runs every test case: --case, --cases and --limit are not allowed.")
+            out = Path(a.out) if a.out else config.RUNS_DIR / new_run_id("heldout")
+            print(json.dumps(run_sweep(case_ids=None, model_keys=a.models, out_dir=out,
+                                       max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen,
+                                       repeats=a.repeats, held_out=True), indent=2))
+        elif a.cmd == "sweep":
             cases = a.case if a.case else read_case_ids(a.cases)
             if a.limit is not None:
                 if a.limit < 1:
@@ -353,7 +424,8 @@ def main(argv: list[str] | None = None) -> int:
                                        repeats=a.repeats), indent=2))
         elif a.cmd == "judge":
             print(json.dumps(run_judges(sweep_dir=Path(a.sweep_dir), judge_keys=a.judge_models,
-                                        max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen), indent=2))
+                                        max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen,
+                                        held_out=a.held_out), indent=2))
         elif a.cmd == "guard-test":
             print(json.dumps(guard_test(a.model, a.case, num_ctx=a.num_ctx, wrong_digest=a.wrong_digest), indent=2))
         elif a.cmd == "latency":

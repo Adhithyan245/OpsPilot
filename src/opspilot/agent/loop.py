@@ -37,7 +37,7 @@ from .diagnosis import (
     model_facing_schema,
     validate_diagnosis,
 )
-from .guards import assert_dev_cases, assert_store_version
+from .guards import HeldOutPass, assert_cases_allowed, assert_store_version
 from .models import ModelSession, ToolResult, Usage, open_session
 
 SessionFactory = Callable[[ModelSpec, str, list[dict], int], ModelSession]
@@ -215,10 +215,11 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
               cost_log: CostLog | None = None, session_factory: SessionFactory = open_session,
               caps: Caps | None = None, attempt: int = 1, feedback: str | None = None,
               previous_diagnosis: dict | None = None, max_cost_usd: float | None = None,
-              repeat: int = 1) -> dict:
+              repeat: int = 1, held_out: HeldOutPass | None = None) -> dict:
     """Run the agent on one case. Returns a JSON-serialisable run record (never raises for
-    model or API problems; those become the record's `status`)."""
-    assert_dev_cases([case_id])
+    model or API problems; those become the record's `status`). A test case needs `held_out`, a pass
+    from guards.open_held_out() (the M2 freeze check); without it only dev cases run."""
+    assert_cases_allowed([case_id], held_out)
     run_id = run_id or new_run_id("agent")
     caps = caps or config.AGENT_CAPS
     cost_log = cost_log or CostLog()
