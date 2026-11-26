@@ -19,10 +19,19 @@ HEADER = "case_id,dataset,system,root_cause_service,fault_type\n"
 DEV = HEADER + "d1,RE2,OB,svc-a,cpu\nd2,RE2,OB,svc-a,cpu\n"
 TEST = HEADER + "t1,RE2,OB,svc-b,mem\nt2,RE2,TT,svc-c,disk\n"
 CONFIGS = {
-    "configs/agent.toml": '[agent]\nx = 1\n[judge]\nmax_turns = 20\n',
+    "configs/agent.toml": '[agent]\nx = 1\nagent_version = "9.0.0"\n[judge]\nmax_turns = 20\njudge_version = "9.1.0"\n',
     "configs/verifier.toml": '[router]\nmax_retries = 2\n[checks]\nmain = ["c1", "c2", "c3", "c5"]\n',
     "configs/verifier_full_system.toml": '[router]\nmax_retries = 2\n[checks]\nmain = ["c1", "c2", "c3", "c4", "c5", "c7"]\n',
     "configs/verifier_pilot.toml": '[router]\nmax_retries = 0\n[checks]\nmain = ["c1", "c2", "c3", "c5"]\n',
+}
+# A fake src/ tree: the files the versions are read from, plus one more (fake values, not the real ones).
+SRC = {
+    "src/opspilot/verifier/__init__.py": 'VERIFIER_VERSION = "9.2.0"\n',
+    "src/opspilot/verifier/baro.py": 'RANKER_VERSION = "9.3.0"\n',
+    "src/opspilot/tools/interface.py": 'INTERFACE_VERSION = "9.4.0"\n',
+    "src/opspilot/ingest/config.py": 'SCHEMA_VERSION = "9.5.0"\n',
+    "src/opspilot/eval/__init__.py": 'HARNESS_VERSION: str = "9.6.0"\n',
+    "src/opspilot/agent/prompt.py": 'PROMPT = "investigate"\n',
 }
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null",
        "-c", "commit.gpgsign=false"]
@@ -30,6 +39,16 @@ GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "
 
 def _git(root, *args):
     subprocess.run([*GIT, "-C", str(root), *args], check=True, capture_output=True)
+
+
+def _tree(root, git=True):
+    """Fake configs and src/ under `root`; with git, a repo with them added to the index (tracked)."""
+    for rel, text in {**CONFIGS, **SRC}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    if git:
+        _git(root, "init", "-q")
+        _git(root, "add", "configs", "src")
 
 
 def _rewrite(path, text):
@@ -42,9 +61,7 @@ def _rewrite(path, text):
 def _make(tmp_path, test_csv=TEST, dev_csv=DEV, manifest_hash=None, n_test=2, freeze=True):
     root = tmp_path
     (root / "splits").mkdir(parents=True, exist_ok=True)
-    for rel, text in CONFIGS.items():
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text)
+    _tree(root)
     labels = root / "data" / "sealed" / "test_labels.csv"
     labels.parent.mkdir(parents=True, exist_ok=True)
     labels.write_text(test_csv, newline="")
@@ -55,10 +72,9 @@ def _make(tmp_path, test_csv=TEST, dev_csv=DEV, manifest_hash=None, n_test=2, fr
     man = root / "splits" / "split_manifest.json"
     man.write_text(json.dumps({"sealed_test_labels_sha256": h, "n_test": n_test,
                                "group_key": ["dataset", "system", "root_cause_service", "fault_type"]}))
-    _git(root, "init", "-q")
     if freeze:
         sealed.write_freeze_record(root, commit="freeze0")
-        _git(root, "add", "configs", "docs")
+        _git(root, "add", "configs", "src", "docs")
         _git(root, "commit", "-q", "-m", "m2 freeze")
     return dict(root=root, labels_path=labels, manifest_path=man, dev_labels_path=dev,
                 ledger_path=root / "data" / "sealed_ledger.json", commit="abc123")
@@ -79,7 +95,7 @@ def test_correct_hash_passes_and_ledger_and_marker_record_the_read(tmp_path):
     (entry,) = json.loads(paths["ledger_path"].read_text())["reads"]
     frozen, freeze_sha = sealed.read_freeze_record(paths["root"])
     assert entry["harness_commit"] == "abc123" and entry["config_hashes"] == frozen
-    assert set(frozen) == set(sealed.REQUIRED_CONFIGS) and entry["m2_freeze_record_sha256"] == freeze_sha
+    assert set(frozen) == set(sealed.FROZEN_KEYS) and entry["m2_freeze_record_sha256"] == freeze_sha
     want = hashlib.sha256(paths["labels_path"].read_bytes()).hexdigest()
     assert entry["labels_sha256"] == want and entry["timestamp_utc"] and entry["reread_reason"] is None
     marker_text = _marker(paths).read_text()
@@ -186,8 +202,8 @@ def test_an_existing_lock_refuses_and_a_failed_read_releases_its_own_lock(tmp_pa
 
 # ---- M2 freeze check
 @pytest.mark.parametrize("name,rel,text", [
-    ("agent", "configs/agent.toml", '[agent]\nx = 2\n[judge]\nmax_turns = 20\n'),
-    ("judge", "configs/agent.toml", '[agent]\nx = 1\n[judge]\nmax_turns = 21\n'),
+    ("agent", "configs/agent.toml", '[agent]\nx = 2\nagent_version = "9.0.0"\n[judge]\nmax_turns = 20\njudge_version = "9.1.0"\n'),
+    ("judge", "configs/agent.toml", '[agent]\nx = 1\nagent_version = "9.0.0"\n[judge]\nmax_turns = 21\njudge_version = "9.1.0"\n'),
     ("verifier_main", "configs/verifier.toml", '[router]\nmax_retries = 1\n'),
     ("verifier_full", "configs/verifier_full_system.toml", '[router]\nmax_retries = 1\n[checks]\nmain = ["c1"]\n'),
     ("verifier_pilot", "configs/verifier_pilot.toml", '[router]\nmax_retries = 0\n[checks]\nmain = ["c1"]\n'),
@@ -254,11 +270,10 @@ def test_full_system_config_identical_to_main_refuses(tmp_path):
 
 def test_verifier_files_use_the_verifier_config_hash_each_separately(tmp_path):
     from opspilot.verifier.record import config_hash
-    for r, text in CONFIGS.items():
-        (tmp_path / r).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / r).write_text(text)
+    _tree(tmp_path)
     h = sealed.live_config_hashes(root=tmp_path)
-    assert set(h) == set(sealed.REQUIRED_CONFIGS) == {"agent", "judge", "verifier_main", "verifier_full", "verifier_pilot"}
+    assert set(h) == set(sealed.FROZEN_KEYS)
+    assert set(sealed.REQUIRED_CONFIGS) == {"agent", "judge", "verifier_main", "verifier_full", "verifier_pilot"}
     for key, rel in (("verifier_main", "verifier.toml"), ("verifier_full", "verifier_full_system.toml"),
                      ("verifier_pilot", "verifier_pilot.toml")):
         assert h[key] == config_hash(tmp_path / "configs" / rel)
@@ -271,7 +286,7 @@ def test_default_full_system_path_is_verifier_full_system_toml():
 
 
 def test_missing_or_extra_config_key_refuses():
-    cfg = {k: k[0] * 64 for k in sealed.REQUIRED_CONFIGS}
+    cfg = {k: k[0] * 64 for k in sealed.FROZEN_KEYS}
     live = dict(cfg)
     live.pop("verifier_pilot")
     with pytest.raises(sealed.FreezeError):
@@ -286,12 +301,13 @@ def test_freeze_record_script(tmp_path, capsys):
     spec = importlib.util.spec_from_file_location("m2_freeze_record", sealed.PROJECT_ROOT / "scripts" / "m2_freeze_record.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    for r, text in CONFIGS.items():
-        (tmp_path / r).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / r).write_text(text)
+    _tree(tmp_path)
     assert mod.main(["--root", str(tmp_path)]) == 0
     rec = json.loads((tmp_path / sealed.FREEZE_RECORD_REL).read_text())
     assert set(rec["config_hashes"]) == set(sealed.REQUIRED_CONFIGS)
+    assert rec["versions"] == {"agent": "9.0.0", "judge": "9.1.0", "verifier": "9.2.0", "ranker": "9.3.0",
+                               "interface": "9.4.0", "store_schema": "9.5.0", "harness": "9.6.0"}
+    assert len(rec["src_tree_sha256"]) == 64 and rec["src_tree_files"] == len(SRC)
     with pytest.raises(sealed.FreezeError):
         mod.main(["--root", str(tmp_path)])
 
@@ -446,3 +462,95 @@ def test_preflight_script_needs_the_flag_and_exit_codes(tmp_path, capsys):
     assert mod.main(args + ["--final-test"]) == 0
     paths["labels_path"].write_text("changed")
     assert mod.main(args + ["--final-test"]) == 1
+
+
+# ---------------------------------------------------------------- code freeze (src/ tree and versions)
+def _check(root):
+    frozen, _ = sealed.read_freeze_record(root)
+    sealed.assert_frozen(frozen, sealed.live_config_hashes(root=root))
+
+
+def test_unchanged_checkout_passes_the_code_freeze(tmp_path):
+    paths = _make(tmp_path)
+    _check(paths["root"])
+    assert set(_load(paths)) == {"t1", "t2"}
+
+
+def test_a_changed_src_file_refuses_committed_or_not(tmp_path):
+    paths = _make(tmp_path)
+    root = paths["root"]
+    _rewrite(root / "src/opspilot/agent/prompt.py", 'PROMPT = "investigate carefully"\n')
+    with pytest.raises(sealed.FreezeError, match=r"differs from the frozen one for src_tree\."):
+        _check(root)
+    _git(root, "commit", "-qam", "edit after M2")          # committing the edit does not help
+    with pytest.raises(sealed.FreezeError, match="src_tree"):
+        _load(paths)
+    assert not paths["ledger_path"].exists() and not _marker(paths).exists()
+
+
+def test_a_deleted_or_newly_tracked_src_file_refuses(tmp_path):
+    root = _make(tmp_path / "a")["root"]
+    (root / "src/opspilot/agent/prompt.py").unlink()
+    with pytest.raises(sealed.FreezeError, match="src_tree"):
+        _check(root)
+    root = _make(tmp_path / "b")["root"]
+    (root / "src/opspilot/agent/extra.py").write_text("X = 1\n")
+    _git(root, "add", "src")
+    with pytest.raises(sealed.FreezeError, match="src_tree"):
+        _check(root)
+
+
+def test_a_changed_version_refuses_and_is_named(tmp_path):
+    root = _make(tmp_path / "a")["root"]
+    _rewrite(root / "src/opspilot/verifier/baro.py", 'RANKER_VERSION = "9.3.1"\n')
+    with pytest.raises(sealed.FreezeError, match=r"version\.ranker \(frozen '9\.3\.0', live '9\.3\.1'\)"):
+        _check(root)
+    root = _make(tmp_path / "b")["root"]                    # a config-defined version (agent.toml)
+    _rewrite(root / "configs/agent.toml", CONFIGS["configs/agent.toml"].replace("9.1.0", "9.1.1"))
+    with pytest.raises(sealed.FreezeError, match=r"version\.judge \(frozen '9\.1\.0', live '9\.1\.1'\)"):
+        _check(root)
+
+
+def test_a_changed_version_alone_refuses_even_if_the_tree_hash_matched(tmp_path):
+    frozen = {k: k[0] * 64 for k in sealed.FROZEN_KEYS}
+    with pytest.raises(sealed.FreezeError, match=r"for version\.harness \(") as e:
+        sealed.assert_frozen(frozen, {**frozen, "version.harness": "other"})
+    assert "src_tree" not in str(e.value)
+
+
+def test_untracked_files_under_src_are_ignored(tmp_path):
+    paths = _make(tmp_path)
+    root = paths["root"]
+    (root / "src/opspilot/agent/scratch.py").write_text("NOTES = 1\n")
+    (root / "src/opspilot/new_pkg").mkdir()
+    (root / "src/opspilot/new_pkg/__init__.py").write_text("")
+    _check(root)
+    assert set(_load(paths)) == {"t1", "t2"}
+
+
+def test_missing_version_or_no_git_refuses(tmp_path):
+    _tree(tmp_path / "a")
+    (tmp_path / "a/src/opspilot/eval/__init__.py").write_text('"""no version here"""\n')
+    with pytest.raises(sealed.FreezeError, match="version 'harness'"):
+        sealed.live_config_hashes(root=tmp_path / "a")
+    _tree(tmp_path / "b", git=False)
+    with pytest.raises(sealed.FreezeError, match="git ls-files failed|src/ tree"):
+        sealed.live_config_hashes(root=tmp_path / "b")
+
+
+def test_a_freeze_record_without_the_code_fields_refuses(tmp_path):
+    paths = _make(tmp_path)
+    root = paths["root"]
+    rec = root / sealed.FREEZE_RECORD_REL
+    data = json.loads(rec.read_text())
+    del data["src_tree_sha256"], data["versions"]
+    rec.write_text(json.dumps(data))
+    _git(root, "commit", "-qam", "old-format record")
+    with pytest.raises(sealed.FreezeError, match="src_tree_sha256"):
+        sealed.read_freeze_record(root)
+
+
+def test_the_real_checkout_defines_every_frozen_version():
+    """The VERSION_SOURCES point at constants that exist in this checkout (read only, no git needed)."""
+    for name in sealed.VERSION_SOURCES:
+        assert sealed._read_version(sealed.PROJECT_ROOT, name)
