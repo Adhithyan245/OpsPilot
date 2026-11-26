@@ -76,7 +76,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 
 | Task | What | State |
 |---|---|---|
-| 2.3 / 2.6 | Main-arm multi-case driver `router/main_arm.py` (retry loop over a case list, first-pass sharing, BARO filter + rankers, resume, D16 (5) re-run path) | **Open, #PRNUM** (`rohit/main-arm-driver`, stacked on #92). D10 real-Ollama test passed 2026-11-26. [MAIN_ARM.md](MAIN_ARM.md) |
+| 2.3 / 2.6 | Main-arm multi-case driver `router/main_arm.py` (retry loop over a case list, first-pass sharing, BARO filter + rankers, resume, D16 (5) re-run path) | **Open, #100** (`rohit/main-arm-driver`, stacked on #92). D10 real-Ollama test passed 2026-11-26. [MAIN_ARM.md](MAIN_ARM.md) |
 | 0.4 | Verdict-record schema v1.1.0 | **On dev** (#2, #3; config-hash rule #5, #8). [VERDICT_RECORD.md](VERDICT_RECORD.md) |
 | 0.4 / D9 (c) | Verdict record v1.2.0: `score` = passes over the applicable checks; router rule 4a "no check applies" | **Open, [#57](https://github.com/Adhithyan245/OpsPilot/pull/57)** (`rohit/score-applicable-checks`). Verdicts, router actions and feedback unchanged (exhaustive test); config hash unchanged (`bc5ad633…`). Sonika's harness side merged (#61); xfail removed, joinable fixtures 1.2.0; waiting for re-approval |
 | 1.6 | Check 1: evidence exists | **On dev** (#13). Provisional `[check1]` |
@@ -149,7 +149,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#60](https://github.com/Adhithyan245/OpsPilot/pull/60) | `rohit/baro-onset` | 3.3 prep | Merged (`bd5acc2`), 2026-11-22 |
 | [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | Merged 2026-11-22 (`24b8bdc`); real-Ollama test (D10) passed, result posted on #58 |
 | [#92](https://github.com/Adhithyan245/OpsPilot/pull/92) | `rohit/full-system-variant` | 2.2 / D15 (5) | **Open, ready for review** (Sonika, Adhi) 2026-11-26, base `rohit/check4-strengthen` (#77) |
-| [#PRNUM](https://github.com/Adhithyan245/OpsPilot/pull/PRNUM) | `rohit/main-arm-driver` | 2.3 / 2.6 | **Open** 2026-11-26, base `rohit/full-system-variant` (#92); D10 passed; reviewers Adhi (agent side), Sonika |
+| [#100](https://github.com/Adhithyan245/OpsPilot/pull/100) | `rohit/main-arm-driver` | 2.3 / 2.6 | **Open** 2026-11-26, base `rohit/full-system-variant` (#92); D10 passed; reviewers Adhi (agent side), Sonika |
 | [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; approved by Adhi at `b3226e4`; caught up with dev (handoff-only conflict), re-approval requested |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
