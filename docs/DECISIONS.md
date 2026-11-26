@@ -26,6 +26,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
      An arm ‘cannot reach c*’ if its matched precision at c* is undefined on the original sample, or undefined in
      more than the configured max_undefined_fraction (5%) of the bootstrap resamples, the same rule the CIs use;
      implemented in src/opspilot/eval/success.py (#94).
+     ‘Not matched at c*’ also covers an arm that reaches c* but whose realised coverage is outside the match tolerance (coverage.match_tolerance, 5 points) of the other arm’s there; such a comparison also falls back to c_ops, where the tolerance applies again, and is ‘not computable’ only if it fails there too (#94).
      When an arm cannot reach `c* = 0.5`, the §5 success test (a margin of at least 5 points with the 95% CI excluding 0) is applied at `c_ops` instead, and the report says so ("not matched at c\*"); it is not reported as "not evaluable".
   5. **The test runs once.** No agent or judge run is re-run. Every run counts as recorded: `api_error` and guard
      stops as non-submitted, judge failures as abstains (D14), and the report flags them. There are **two
