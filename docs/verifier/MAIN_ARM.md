@@ -1,0 +1,124 @@
+# Main-arm driver (the retry loop over many cases)
+
+Owner: Rohit. Code: `src/opspilot/router/main_arm.py`. Tests: `tests/test_main_arm.py`.
+Agent side reviewed by Adhi. Tasks 2.3 (router and retry loop) and 2.6 (first-pass sharing), for the
+2026-12-01 dev dry run (D15 (2)).
+
+## What it does
+
+For one model key and a case list, it runs the reject-and-retry loop (`router.run_retry_loop`) on every case:
+
+- **Attempt 1** is the stored run from an attempt-1 sweep (first-pass sharing, D16 (1)). The sweep is made by
+  the agent's own sweep command (`opspilot.agent.sweep`) in the usual `<sweep>/<model>/<case>.json` layout, so
+  the judge pass and Sonika's `main_study` read it as it is. The driver only reads the sweep. It never writes
+  into the sweep folder, not even its cost log.
+- **Attempts 2 and up** are new agent runs on Ollama, made through Adhi's `agent.integration.make_diagnose`
+  (used as is) with the verifier's feedback. There are up to `[router].max_retries` of them
+  (`configs/verifier.toml`, 2, provisional).
+- It also writes the **BARO-agreement filter** records and the **BARO ranker output** under the same config,
+  so every main-variant output has one config hash (#90, `check_ranker_config_hashes`).
+
+The main arm is checks 1, 2, 3 and 5 (D15 (5)). The full-system variant comes from
+`sweep_verdicts --variant full_system` instead, which never retries.
+
+```bash
+PYTHONPATH=<worktree>/src python -m opspilot.router.main_arm \
+    --sweep-dir data/runs/<attempt-1 sweep> --model-key gpt-oss-20b [--cases splits/dev_sweep60.csv | --case <id> ...] \
+    [--root <verifier dir>] [--resume] [--include-reserved-for-measurement] [--allow-agent-mismatch]
+```
+
+Exit codes: 0 done, 2 refused (nothing run, or nothing more run), 3 Ollama unreachable (stopped; `--resume`
+later), 130 interrupted (Ctrl-C / SIGTERM; `--resume` later).
+
+## Order of checks
+
+1. `load_reserved_case_ids()` (Sonika, rule V4) runs before anything else and fails closed. A reserved case in
+   the list is refused unless `--include-reserved-for-measurement` is given. Even then, no per-case result of a
+   reserved case is printed or listed in the summary: only counts.
+2. The config must be `configs/verifier.toml` (same parsed hash). The pilot and full-system copies are refused.
+3. Cases come from a dev split CSV (`load_split`) or `--case` IDs (the dev guard applies to both). The model key
+   must be in the frozen roster and in the sweep manifest. The model folder must hold only `<case>.json` files:
+   a repeat file is refused. Files of cases outside the list are allowed. The manifest records whether pilot
+   cases (`splits/pilot_cases.json`, read with Sonika's loader) are in the list.
+4. **Agent version.** The sweep's `agent_version` must equal the code's. `--allow-agent-mismatch` allows
+   exactly one pair, 0.7.1 (sweep) + 0.8.1 (retries), and records it in the manifest. This is for the D10 test
+   only (Rohit, 2026-11-25). The dry run and the held-out run use a fresh attempt-1 sweep on the frozen agent.
+   Then every stored attempt-1 run in the list is checked: `interface_version`, plus the ollama block
+   (`digest`, `seed`, `temperature`, and `num_predict` unless the 0.7.1 pair is allowed, since 0.7.1 didn't
+   record it).
+5. **Output folder and manifest.** `driver_manifest.json` is written once. `--resume` continues the folder only
+   if all of these are unchanged; otherwise it refuses:
+   - agent: version, interface, diagnosis schema, model spec, caps, `[ollama]`, parsed `agent.toml` hash
+   - verifier: version, verdict-record schema, config hash, checks, router rules, store schema
+   - sweep manifest hash, the case list, the reserved and pilot file hashes, the flags
+6. **Ollama preflight** (only if a case is left): the model must be listed by `GET /api/tags`.
+7. **Per case**, in case-ID order:
+   - The reserved list is reloaded and must not have changed.
+   - A case with a done marker (`cases/<case>.json`, with every listed file's sha256 re-checked) is skipped
+     and makes no model call.
+   - BARO ranks the case, the loop runs, the `baro_filter` record is written (submitted attempt 1 only), and
+     the done marker is written last.
+
+### Agent-side requirements (Adhi, 2026-11-26)
+
+Each retry run record is checked before the case's done marker is written. A failed check stops the run, and
+the case is marked `error`:
+
+- `agent_version` and `interface_version` equal the code's.
+- The `ollama` block has `digest`, `seed`, `temperature` and `num_predict`.
+- `seed == run_seed("agent", case, 1, attempt)` and differs from attempt 1's seed: `attempt=` is passed through
+  `make_diagnose`, so attempt 2 never copies attempt 1.
+- There is one line in `<out>/cost_log.jsonl` per model request (rule 7.3). `ollama.prompt_tokens` has one
+  entry per request.
+
+`max_cost_usd` is `None`: the budget is $0 on Ollama (D8). A cap of `0.0` would make `make_diagnose` raise
+before attempt 2.
+
+### Re-runs (D16 (5)): one path only
+
+The only re-run is a case **interrupted by infrastructure**:
+
+- A retry that ends in `api_error` from a connection failure (`ConnectError` / `ConnectTimeout`: Ollama down).
+  The run stops with exit 3.
+- Ctrl-C or SIGTERM (exit 130).
+- A hard kill, which leaves no marker.
+
+On `--resume`, the case's partial outputs (`audit/`, `records/`, `runs/` for that case) move to
+`abandoned/<case>/<stamp>/` and are never read again. `abandoned/index.jsonl` records what moved, the retry
+run IDs and their seeds. The case is then run from attempt 1 with the same seeds, and the driver checks that
+the seeds match. The abandoned runs' cost-log lines stay in `cost_log.jsonl`, because that spend happened.
+
+A case stopped by anything else (a bug, a failed check) is marked `interrupted/<case>.json` with kind
+`error`, and `--resume` refuses it. Any other agent status (`api_error` from the server, e.g. a full context
+window, `invalid_submission`, `turn_limit`, ...) is an outcome and is kept, as in the sweep.
+
+**Open (Sonika, R5):** the abandon-and-rerun path needs her OK. The abandoned outputs sit outside every folder
+the harness reads.
+
+## Output layout
+
+```
+<verifier dir>/main_arm/<sweep>-<model_key>-<config sha12>/
+  driver_manifest.json  resumes.jsonl  summary.json
+  cost_log.jsonl                               agent spend of attempts 2+ (the driver's own log)
+  records/<case>/<run_id>.a<k>.{opspilot,baro_filter}.json     -> main_study --sweep-verdicts
+  rankers/ranker_output/<case>.ranker_output.json               -> main_study --ranker-dir
+  rankers/ranking/<case>.ranking.json                           BARO's full ranking (not a record)
+  runs/<case>/<run_id>.json                    attempts 2+ (the sweep owns attempt 1, R5)
+  audit/<case>/<loop_id>.jsonl  configs/<sha>.toml  cases/<case>.json  interrupted/  abandoned/
+```
+
+The config is also archived at `<verifier dir>/configs/<sha>.toml`, so `OPSPILOT_VERIFIER_DIR=<verifier dir>`
+resolves every hash, as with the `sweep_verdicts` Stage 2 modes.
+
+**Open (Sonika):** `main_study` reads agent runs only from `<sweep>/<model>/`. A `sent_back` attempt-1
+record then has no successor, and R3 fails ("matches no agent run" / "sent_back but has no successor"). The
+harness needs an input for `<out>/runs` and `<out>/cost_log.jsonl`
+(`tests/test_main_arm.py::test_harness_chain_rule_accepts_the_output_with_retry_runs` shows that the chains
+validate once those runs are loaded).
+
+## D10 real-Ollama test
+
+Cases (none reserved): `re2-tt-019`, `re2-ss-054` (both rejected at attempt 1 by checks 1–3 in a09b6f) and
+`re2-ob-008` (attempt 1 not submitted: no model call). Sweep a09b6f (agent 0.7.1) with
+`--allow-agent-mismatch`, root `data/verifier/d10_test/`. Results: see the PR and the handoff.

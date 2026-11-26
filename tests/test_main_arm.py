@@ -472,3 +472,22 @@ def test_a_hard_kill_leaves_no_marker_and_counts_as_infrastructure(tmp_path):
     res = env.go(resume=True)
     idx = json.loads((out / "abandoned" / "index.jsonl").read_text().splitlines()[0])
     assert A in res.abandoned and "killed" in idx["interruption"]["detail"]
+
+
+def test_case_subset_ignores_other_cases_files_but_not_repeat_files(tmp_path):
+    env = Env(tmp_path)
+    res = env.go(cases_path=None, case_ids=[B_])
+    assert res.done_now == [B_] and env.baro_calls == [B_]
+    env2 = Env(tmp_path / "two")
+    (env2.sweep / MK / f"{A}.r2.json").write_text("{}")
+    with pytest.raises(M.MainArmError, match="not an attempt-1, repeat-1"):
+        env2.go(cases_path=None, case_ids=[B_])
+
+
+def test_ollama_preflight_failure_writes_nothing(tmp_path):
+    env = Env(tmp_path)
+    def down(spec):
+        raise M.OllamaUnreachable("down")
+    with pytest.raises(M.OllamaUnreachable):
+        env.go(preflight=down)
+    assert not env.root.exists()

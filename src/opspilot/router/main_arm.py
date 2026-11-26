@@ -15,25 +15,38 @@ Order. Each step refuses (exit 2) if its input is missing or wrong; nothing is r
      --include-reserved-for-measurement; their per-case results are never printed, only counted.
   2. The config must be configs/verifier.toml (same parsed hash). The pilot and full-system copies are refused.
   3. The cases: a dev split CSV (`load_split`), or --case IDs (dev guard). The model key must be in the
-     frozen roster and in the sweep manifest; the model folder must hold only <case>.json files of listed cases.
+     frozen roster and in the sweep manifest; the model folder must hold only <case>.json files (no repeat
+     files). Whether pilot cases (splits/pilot_cases.json, read with Sonika's loader) are in the list is
+     recorded in the manifest.
   4. Agent version: the sweep's agent_version must equal the current code's AGENT_VERSION. With
      --allow-agent-mismatch exactly one pair is allowed, ALLOWED_AGENT_MISMATCH (sweep 0.7.1, retries 0.8.1),
      recorded in the manifest. Rohit's decision, 2026-11-25: for the D10 test only; the dry run and the
-     held-out run use a fresh attempt-1 sweep on the frozen agent.
+     held-out run use a fresh attempt-1 sweep on the frozen agent (D16 (1)), made with the agent's own sweep
+     command in the usual <sweep>/<model>/<case>.json layout. The driver only reads it.
+     Then every stored attempt-1 run of the list is checked before any output: interface_version and the
+     ollama block (digest, seed, temperature; num_predict too unless the 0.7.1 mismatch is allowed, as 0.7.1
+     did not record it).
   5. The output folder <verifier dir>/main_arm/<sweep>-<model_key>-<config sha12>/ and its manifest
      (driver_manifest.json, written once). An existing folder is continued only with --resume, and only if
      every version and input hash in the manifest is unchanged (agent, interface, diagnosis schema, model
-     spec, agent.toml, verifier, verifier config, store schema, sweep manifest, case list, reserved file,
-     flags); otherwise refused.
+     spec, agent.toml, verifier, verifier config, store schema, sweep manifest, case list, reserved and
+     pilot files, flags); otherwise refused.
   6. Ollama preflight (only if a case is left to do): the model must be served (GET /api/tags).
   7. Per case, in case-ID order: the reserved list is reloaded and must not have changed; a case with a done
-     marker (cases/<case>.json, every listed file's sha256 checked) is skipped with no model call; a case
-     with outputs but no marker (a crash or stop mid-case) is moved to abandoned/<case>/<stamp>/ and run
-     again from attempt 1 [NEEDS Sonika's OK under R5]; then BARO ranks the case, the loop runs, the
-     baro_filter record is written (submitted attempt 1 only), and last the done marker.
-     A retry that ends in api_error from a connection failure (ConnectError / ConnectTimeout: Ollama down)
-     stops the whole run without a done marker, so the case is redone on --resume; any other agent status
-     is an outcome and kept, as in the sweep.
+     marker (cases/<case>.json, every listed file's sha256 checked) is skipped with no model call. Then BARO
+     ranks the case, the loop runs (make_diagnose is used as is: attempt= is passed through, so each retry
+     gets its own seed from run_seed), the baro_filter record is written (submitted attempt 1 only), and last
+     the done marker. Before the marker, every retry run record is checked (Adhi, 2026-11-26): agent_version
+     and interface_version are the code's; the ollama block has digest, seed, temperature and num_predict;
+     the seed is run_seed("agent", case, 1, attempt) and not attempt 1's; there is one cost-log line per
+     model request (rule 7.3). A failed check stops the run.
+     Re-runs (D16 (5)): the ONLY re-run is a case interrupted by infrastructure: Ollama unreachable (a retry
+     ending in api_error ConnectError / ConnectTimeout), Ctrl-C or SIGTERM (written to interrupted/<case>.json),
+     or a hard kill (no marker). On --resume its partial outputs move to abandoned/<case>/<stamp>/ (never read
+     again) and the case is run from attempt 1 with the same seeds (checked against the abandoned runs).
+     A case stopped by anything else (a bug, a failed check) is marked kind "error" and refused on --resume.
+     Any other agent status (api_error from the server, invalid_submission, turn_limit, ...) is an outcome
+     and kept, as in the sweep. [NEEDS Sonika's OK under R5.]
 
 Layout (one tree; the harness inputs are marked):
   <out>/driver_manifest.json  resumes.jsonl  summary.json  cost_log.jsonl (agent spend of attempts 2+)
@@ -223,6 +236,20 @@ def ollama_preflight(spec) -> dict:
     return {"base_url": base, "model": spec.model_id, "digest": hit.get("digest"), "checked_at": _now()}
 
 
+def check_model_folder(sweep_dir: Path, model_key: str) -> None:
+    """The sweep's model folder holds only <case_id>.json files (attempt 1, repeat 1): a repeat file (.rN),
+    a subfolder or any other JSON is refused. Unlike sweep_verdicts' check, files of cases not in this run's
+    list are allowed (e.g. --case for the D10 test). Only counts are printed (a name could be a reserved case)."""
+    import re
+    folder = Path(sweep_dir) / model_key
+    if not folder.is_dir():
+        raise MainArmError(f"{folder} does not exist: the sweep has no folder for model key {model_key!r}")
+    ok = re.compile(r"^[A-Za-z0-9_-]+\.json$")
+    if bad := [f for f in folder.rglob("*.json") if f.parent != folder or not ok.match(f.name)]:
+        raise MainArmError(f"{folder} holds {len(bad)} JSON file(s) that are not an attempt-1, repeat-1 run "
+                           "(<case_id>.json); only repeat 1 and attempt 1 are read. Refusing.")
+
+
 # ---------------------------------------------------------------- per-case state
 
 
@@ -392,7 +419,7 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
     from opspilot.audit.records import write_records
     from opspilot.router.router import load_router_config, run_retry_loop
     from opspilot.verifier.baro import load_baro_config
-    from opspilot.verifier.sweep_verdicts import _Judge, check_model_folder
+    from opspilot.verifier.sweep_verdicts import _Judge
 
     # 1. Reserved groups first (rule V4). Fails closed.
     reserved = P.load_reserved(eval_config_path, reserved_path)
@@ -428,7 +455,7 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
     if not sweep_dir.is_dir():
         raise MainArmError(f"sweep directory {sweep_dir} does not exist")
     manifest = P.load_sweep_manifest(sweep_dir, [model_key])
-    check_model_folder(sweep_dir, model_key, cases)
+    check_model_folder(sweep_dir, model_key)
     # Pilot cases (G1a's 30) are allowed; the manifest records whether any are in the list (Adhi, 2026-11-26).
     pilot_ids, pilot_sha = P.load_pilot_cases(pilot_path or P.PILOT_CASES, P.load_eval_config(eval_config_path))
     n_pilot = len(set(cases) & set(pilot_ids))
@@ -464,6 +491,10 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
         "pilot": {"file_sha256": pilot_sha, "n_in_cases": n_pilot, "included": n_pilot > 0},
         "flags": {"include_reserved": include_reserved, "allow_agent_mismatch": allow_agent_mismatch},
     }
+    # 6. Ollama preflight, only if a case is left; before anything is written, so a refusal leaves nothing.
+    todo = [c for c in cases if not done_marker(out, c).is_file()]
+    served = (preflight or ollama_preflight)(spec) if todo else None
+
     new_manifest = json.loads(json.dumps(new_manifest))     # as it reads back (tuples become lists)
     mpath = out / "driver_manifest.json"
     if mpath.exists():
@@ -489,10 +520,7 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
         if archive_config(config_path, where) != sha:
             raise MainArmError("the archived config hash differs; refusing")
 
-    # 6. Ollama preflight, only if a case is left.
-    todo = [c for c in cases if not done_marker(out, c).is_file()]
-    if todo:
-        served = (preflight or ollama_preflight)(spec)
+    if served is not None:
         with open(out / "resumes.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"preflight": served}) + "\n")
 
