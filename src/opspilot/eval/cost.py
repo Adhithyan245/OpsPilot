@@ -4,8 +4,12 @@ Two things are computed here, from different sources:
 
 * `arm_costs`: cost and latency per case and per accepted diagnosis, per arm and model, from the saved
   run records (`agent_run.cost_usd`, `latency_s`; the judge's own `cost_usd`, `latency_s`). Attempt 1,
-  repeat 1 only. Per case = the mean over all N cases (non-submitted runs cost what they cost; a case
-  with no saved record has nothing recorded and counts 0, and is counted in `n_without_record`).
+  repeat 1 only. Per case = the mean over all N cases (non-submitted runs cost what they cost). A case
+  with no saved record is **not computable** (D9 (e)): it is counted in `n_without_record` and the arm's
+  cost and latency figures are None, never 0 and never dropped.
+* `chain_time_per_case`: time per case summed over every attempt of a retry chain (D9 (e)/(f)), for the later
+  retry analysis. With `attempts=1` (the default) it is the primary analysis's attempt-1 figure, which
+  `agent_spend` uses. A missing attempt or a missing `latency_s` makes it not computable (None), never 0.
   Per accepted diagnosis = everything the arm spent over all N, divided by |A|; undefined if |A| = 0.
 * `agent_spend` / `judge_spend`: the G1d/G1f figure, from the cost log. Cost per case = spend from log
   lines whose `run_id` has a saved run record with `repeat = 1`, divided by N (the number of cases in
@@ -200,17 +204,48 @@ def agent_spend(entries: Iterable[CostEntry], runs: list[AgentRun], case_ids: It
     # D9 (e): time beside cost. Same population as `main_usd` (attempt 1, repeat 1, saved), any run status. A model
     # with a missing repeat-1 run (fewer than N cases covered) is not computable: not 0 (a crashing model would look
     # faster) and not dropped (the hard cases would be hidden). Taken from the run records, not the cost log.
-    seconds: dict[str, dict[str, float | None]] = defaultdict(dict)
-    for r in runs:
-        if r.attempt == 1 and r.repeat == 1:
-            seconds[r.model_key][r.case_id] = r.latency_s
-
     def total(model_key: str) -> float | None:
-        per_case = seconds.get(model_key, {})
-        if set(per_case) != cases or None in per_case.values():
-            return None
-        return math.fsum(per_case.values())
+        t = chain_time_per_case(runs, cases, model_key, repeat=1, attempts=1)
+        return None if t is None else t * len(cases)
     return [dataclasses.replace(rep, main_latency_s=total(rep.model_key)) for rep in reports]
+
+
+def chain_latency_s(runs: Iterable[AgentRun], case_id: str, model_key: str, *, repeat: int = 1,
+                    attempts: int = 1) -> float | None:
+    """Wall-clock seconds of one chain: the sum of `latency_s` over attempts 1..`attempts` of (case, model, repeat).
+
+    D9 (e)/(f): None ("not computable") if any of those attempts has no saved run or no `latency_s`; never 0 for a
+    missing attempt (a crashing chain would look fast). `attempts=1` is the primary analysis (attempt 1 only)."""
+    if attempts < 1:
+        raise ValueError(f"attempts must be >= 1, got {attempts}.")
+    slot = {r.attempt: r for r in runs if (r.case_id, r.model_key, r.repeat) == (case_id, model_key, repeat)}
+    secs = []
+    for a in range(1, attempts + 1):
+        run = slot.get(a)
+        if run is None or run.latency_s is None:
+            return None
+        secs.append(run.latency_s)
+    return math.fsum(secs)
+
+
+def chain_time_per_case(runs: Iterable[AgentRun], case_ids: Iterable[str], model_key: str, *, repeat: int = 1,
+                        attempts: int | Mapping[str, int] = 1) -> float | None:
+    """Time per case = the mean over all N cases of `chain_latency_s`, i.e. summed over every attempt of the chain.
+
+    `attempts` is the number of attempts to sum for every case (1 = the primary analysis, unchanged), or a
+    {case_id: number of attempts} mapping for the retry analysis (the length of each verdict chain, which the caller
+    reads from the verdict records; a case missing from the mapping is not computable). None (not computable) if any
+    case has a missing attempt or latency (D9 (e)/(f)): not 0, not dropped."""
+    cases = list(dict.fromkeys(case_ids))
+    runs = list(runs)
+    secs = []
+    for c in cases:
+        k = attempts if isinstance(attempts, int) else attempts.get(c)
+        t = None if k is None else chain_latency_s(runs, c, model_key, repeat=repeat, attempts=k)
+        if t is None:
+            return None
+        secs.append(t)
+    return math.fsum(secs) / len(cases) if cases else None
 
 
 def judge_spend(entries: Iterable[CostEntry], judge_costs: Mapping[tuple[str, str], JudgeCost],
