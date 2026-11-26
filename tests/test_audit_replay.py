@@ -22,7 +22,7 @@ from opspilot.audit import (
 from opspilot.audit.replay import compare_records, replay_audit
 from opspilot.router import run_retry_loop
 from opspilot.verifier.record import CONFIG_PATH, config_hash, validate_verdict_record
-from tests.test_router import JOIN, MISSING, F, FakeAgent, P, _c, _read
+from tests.test_router import C5, JOIN, MISSING, F, FakeAgent, P, _c, _read
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 CASE = "re2-tt-004"
@@ -57,7 +57,7 @@ def _joinable_loop(root: Path, config_path: Path = CONFIG_PATH):
 def _reject_loop(root: Path):
     audit = AuditLog(CASE, root=root)
     recs = run_retry_loop(CASE, FakeAgent([_run("a1")]),
-                          lambda run: [_c("check1", F), _c("check2", P), _c("check3", "abstain", MISSING)],
+                          lambda run: [_c("check1", F), _c("check2", P), _c("check3", "abstain", MISSING), C5],
                           audit=audit)
     return audit, recs
 
@@ -80,7 +80,7 @@ def test_audit_log_records_every_step(tmp_path):
     assert events[4]["next_attempt"] == 2 and events[4]["feedback"] == recs[0].router.feedback
     assert events[5]["feedback_in"] == recs[0].router.feedback
     assert events[5]["previous_run_id"] == recs[0].diagnosis.run_id
-    assert [c["status"] for c in events[2]["checks"]] == ["fail", "pass", "abstain"]
+    assert [c["status"] for c in events[2]["checks"]] == ["fail", "pass", "abstain", "abstain"]   # check 5 not applicable
     assert events[-1]["reason"] == "final" and events[-1]["n_records"] == 2
     # Originals on disk, valid, and the same as the in-memory records.
     idx = index_records(tmp_path / "records")
@@ -285,7 +285,7 @@ def test_point1_tests_never_write_to_the_real_data_dir():
 def test_point2_caller_run_record_is_not_changed(tmp_path):
     a1 = _run("a1")
     before = json.dumps(a1, sort_keys=True)
-    run_retry_loop(CASE, lambda attempt, fb, prev: a1, lambda run: [_c("check1", P), _c("check2", P), _c("check3", P)],
+    run_retry_loop(CASE, lambda attempt, fb, prev: a1, lambda run: [_c("check1", P), _c("check2", P), _c("check3", P), C5],
                    audit=AuditLog(CASE, root=tmp_path), repeat=2)
     assert json.dumps(a1, sort_keys=True) == before and "repeat" not in a1
     saved = json.loads((tmp_path / "runs" / CASE / f"{a1['run_id']}.json").read_text())
@@ -437,7 +437,7 @@ def test_replay_no_diagnosis_on_attempt_2_default_out_dir(tmp_path, store):
     failed = dict(_run("a2"), status="turn_limit", diagnosis=None)
     audit = AuditLog(CASE, root=tmp_path)
     recs = run_retry_loop(CASE, FakeAgent([_run("a1"), failed]),
-                          lambda run: [_c("check1", F), _c("check2", P), _c("check3", "abstain", MISSING)],
+                          lambda run: [_c("check1", F), _c("check2", P), _c("check3", "abstain", MISSING), C5],
                           audit=audit)
     assert len(recs) == 1 and read_audit(audit.path)[-1]["reason"] == "no_diagnosis"
     report = replay_audit(audit.path, store=store)

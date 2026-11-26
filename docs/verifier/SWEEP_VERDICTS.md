@@ -1,6 +1,49 @@
-# G1e sweep verdicts
+# Sweep verdicts (G1e, and the Stage 2 full-system and BARO modes)
 
 Owner: Rohit. Code: `src/opspilot/verifier/sweep_verdicts.py`. Tests: `tests/test_sweep_verdicts.py`.
+
+## Stage 2 modes (PR #92, D15 (5); for the 2026-12-01 dev dry run)
+
+The runner has three modes. Each output folder holds one config, so one config hash, which is what the harness
+needs: one hash per (arm, variant) (#90, `adapters.verifier_group_versions`).
+
+| Mode | Arms | Config (default) | Records | Output folder |
+|---|---|---|---|---|
+| default (G1e, below) | opspilot + baro_filter | `verifier_pilot.toml` (checks 1–3, `max_retries = 0`) | both arms, `variant` null | `<sweep>-<sha12>/` |
+| `--variant full_system` | opspilot only | `verifier_full_system.toml` (checks 1–5 and 7, `max_retries = 0`) | opspilot, `variant = "full_system"`, always final | `<sweep>-full_system-<sha12>/` |
+| `--arms baro_filter` | baro_filter only, plus BARO ranker output | `verifier.toml` only (the main config; any other is refused) | baro_filter, `variant` null | `<sweep>-baro_filter-<sha12>/` |
+
+- **Why `--arms baro_filter`.** The main OpsPilot arm (checks 1, 2, 3, 5; `max_retries = 2`) is made by the
+  retry loop with `configs/verifier.toml`. #90's `check_ranker_config_hashes` requires the ranker output to carry
+  the same hash as every main-variant group, so `baro_filter` records and rankers must be made with
+  `verifier.toml` too, not with the pilot config. A `baro_filter` record is always final, so `max_retries = 2`
+  doesn't matter for it.
+- **Why the full-system variant has no BARO.** BARO is the same for both OpsPilot configurations, and
+  `baro_filter.py` takes the main ranking only. The full-system group has no rankers, so #90 does not compare it.
+- **Config archive.** The two Stage 2 modes archive their config in the output folder and also at
+  `<verifier dir>/configs/<hash>.toml`, where the retry loop archives `verifier.toml`. So the harness resolves
+  every hash with `OPSPILOT_VERIFIER_DIR=<verifier dir>`.
+- **In step.** `verifier_full_system.toml` must equal `verifier.toml` except `[checks].opspilot` and `[router]
+  max_retries`, both pinned (`pilot.check_derived_config`, `check_full_system_config`). The pilot copy is held the
+  same way, with `[checks].opspilot` pinned at checks 1–3.
+- Everything else is as for G1e below: the reserved list first, reserved cases only behind
+  `--include-reserved-for-measurement`, stored attempt-1 repeat-1 runs only, no model calls (tests block the
+  agent modules and the network), each model's outputs written once, and audit logs that replay
+  (`scripts/replay.py`). The full-system logs record the variant, so replay rebuilds the same records.
+
+```bash
+python -m opspilot.verifier.sweep_verdicts --sweep-dir <dry-run sweep> --cases <dev case list> \
+    --model-key gpt-oss-20b --variant full_system [--include-reserved-for-measurement]
+python -m opspilot.verifier.sweep_verdicts --sweep-dir <dry-run sweep> --cases <dev case list> \
+    --model-key gpt-oss-20b --arms baro_filter [--include-reserved-for-measurement]
+```
+
+**Not here:** the multi-case driver that runs the main arm through the retry loop (`router.run_retry_loop` with
+Adhi's `agent.integration.make_diagnose`, `sweep_run=` for first-pass sharing). Who writes it is being agreed with
+Adhi. **Open for Sonika:** `main_study --sweep-verdicts` reads one folder, and the main arm's records, the
+`baro_filter` mode's records and the full-system records are in three folders.
+
+## G1e (the default mode)
 
 **Status (2026-11-21):** built and tested on fixtures, plus the real checks 1–3 and real BARO on
 `re2-tt-004`. **Not run on the sweep yet.** Choices A, B and C below are waiting for Sonika's OK on the PR.

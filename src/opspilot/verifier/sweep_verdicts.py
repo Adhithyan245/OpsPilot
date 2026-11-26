@@ -14,7 +14,7 @@ PR #90):
   --arms baro_filter  Stage 2 dry run and later: the BARO-agreement filter and BARO ranker output only, with
                       configs/verifier.toml, so they carry the main arm's hash (the harness's
                       check_ranker_config_hashes compares rankers with every main-variant group). The main
-                      opspilot arm's records come from the retry loop (router.run_retry_loop), not from here.
+                      opspilot arm's records come from the router's retry loop, not from here.
   The two Stage 2 modes also archive their config at <verifier dir>/configs/<hash>.toml, where the retry
   loop archives verifier.toml, so OPSPILOT_VERIFIER_DIR=<verifier dir> resolves every hash for the harness.
 

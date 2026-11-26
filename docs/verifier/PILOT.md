@@ -62,7 +62,9 @@ Exit 0 prints the per-model counts and folders. Exit 2 prints `REFUSED: ...`.
    start/resume times go into each summary, so a smoke sweep (`roster_frozen = false`) is
    visible. Every run must carry the manifest's `agent_version`.
 4. **Pilot config.** `configs/verifier_pilot.toml` is `verifier.toml` with `[router]
-   max_retries = 0`. `check_pilot_config` and a test refuse any other difference. The file is
+   max_retries = 0` and `[checks].opspilot` = checks 1–3 (the G1e prototype, D12; `verifier.toml`'s main arm
+   is checks 1, 2, 3 and 5 since D15 (5), PR #92). `check_pilot_config` (via `check_derived_config`) and a test
+   refuse any other difference. The file is
    archived with `archive_config`, and its hash is the one hash on every record and ranker
    output of both arms. It's re-hashed before writing, so a change mid-run causes a refusal.
 5. **Checks.** The OpsPilot arm runs `[checks].opspilot` as configured (checks 1–3 until Gate 1).
