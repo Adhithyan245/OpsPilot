@@ -1,6 +1,12 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-26 (main-arm multi-case driver, `rohit/main-arm-driver`, PR stacked on #92:
+**Last updated:** 2026-11-26, later (Sonika's three requests on #100: retry run records must carry `repeat = 1`
+(checked); every abandonment is logged with its cause, `ollama_unreachable` / `sigint` / `sigterm` / `hard_kill`,
+and counted in `summary.json`, still the only re-run path (D16 (5) (b)); `splits/dryrun_cases.csv` committed, 53
+cases = `dev_sweep60` minus the 7 reserved, pilot included (32), SHA-256 `e2f05d81…`, one list for the sweep, the
+judge pass and the driver; it overlaps 2.9's tuning cases, so the dry run checks the pipeline, not performance.
+Driver 1.1.0. **Adhi's review on #100 requests changes** (see Open issues).)
+Before that: 2026-11-26 (main-arm multi-case driver, `rohit/main-arm-driver`, PR stacked on #92:
 `python -m opspilot.router.main_arm` runs the retry loop over a case list for one model key. Attempt 1 is read from an
 attempt-1 sweep (D16 (1)); retries go to Ollama through Adhi's `make_diagnose`, used as is; the BARO filter records
 and rankers are written under the same hash. It has one manifest per output folder and refuses a changed version on
@@ -358,7 +364,7 @@ python scripts/tune_provisional.py --help
 # Main-arm driver (retry loop over a case list; Ollama for attempts 2+). Doc: MAIN_ARM.md. Reserved cases make it
 # refuse; the dry run uses a case list without them. --resume continues a folder (refused if any version changed).
 PYTHONPATH=<worktree>/src OPSPILOT_STORE_DIR=<store> python -m opspilot.router.main_arm --sweep-dir data/runs/<attempt-1 sweep> \
-    --model-key gpt-oss-20b --cases <dev case list without reserved cases> [--resume]
+    --model-key gpt-oss-20b --cases splits/dryrun_cases.csv [--resume]
 # Replay one case from its audit log (no model calls)
 python scripts/replay.py --help
 
@@ -536,14 +542,22 @@ Messages to send now:
   statuses with not-applicable abstains (verdict and score unchanged); `fill=False` keeps a deliberately short record.
   Both owners review their files on #92. My own tests and fixtures are updated (check 5
   as a not-applicable abstain; fixture hashes regenerated).
+- **#100: Adhi requested changes (2026-11-26, on `bdea33a`), not yet addressed.** Blocking: with a pinned digest,
+  Ollama down at the start of a retry raises `RuntimeError: Could not read the digest … (ConnectError: …)`, which
+  doesn't *start with* `ConnectError`, so the case is marked `error` and `--resume` refuses. Fix: match the names
+  anywhere in the message (or walk the chain), and test it through a real `OllamaSession` with a pinned digest.
+  Before Dec 1: (C) a missing attempt-1 file is marked `no_stored_run` and skipped for good, so refuse or count it
+  up front; a short real run on a fresh 0.8.1 sweep. Non-blocking: (B) write down that a mid-reply crash or a hang
+  stays an `api_error` outcome; (D) no documented way past an `error` case; (E) a cut-off last cost-log line after
+  a hard kill makes `CostLog.entries()` raise; (F) for Sonika: count cost per accepted diagnosis only over run IDs
+  in `records/`; (H) pass `held_out=` through after #101 (Adhi offers to do it).
 - **Main-arm driver (2026-11-26, `rohit/main-arm-driver`): three things need someone else.**
   (1) Sonika: `main_study` reads agent runs only from `<sweep>/<model>/`. A `sent_back` attempt-1 record then has
   no successor, and R3 fails. The harness needs an input for `<out>/runs` (attempts 2+) and `<out>/cost_log.jsonl`.
   (2) Sonika: OK under R5 for the abandon-and-rerun path (D16 (5)). The abandoned outputs sit outside every
   folder the harness reads.
   (3) The dry run needs a fresh attempt-1 sweep on the frozen agent (0.8.1; a09b6f is 0.7.1, so the driver
-  refuses it without `--allow-agent-mismatch`, which is for D10 only). It also needs a case list with the 7
-  reserved cases removed (rehearsal, not measurement; Rohit, 2026-11-26).
+  refuses it without `--allow-agent-mismatch`, which is for D10 only), on `splits/dryrun_cases.csv` (committed).
 - **Harness reads one `--sweep-verdicts` folder (#92 / #88).** Main-arm, baro_filter and full-system records are in
   three folders. Sonika's call.
 

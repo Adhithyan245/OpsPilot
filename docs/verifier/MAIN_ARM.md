@@ -30,15 +30,29 @@ PYTHONPATH=<worktree>/src python -m opspilot.router.main_arm \
 Exit codes: 0 done, 2 refused (nothing run, or nothing more run), 3 Ollama unreachable (stopped; `--resume`
 later), 130 interrupted (Ctrl-C / SIGTERM; `--resume` later).
 
+## The dry-run case list: `splits/dryrun_cases.csv`
+
+`splits/dev_sweep60.csv` minus the 7 reserved cases (`splits/reserved_remeasure.json`): **53 cases**, same columns
+(`case_id,dataset,system`) and order. Pilot cases are included (32 of the 53). Committed for Sonika's #100 request.
+
+- **SHA-256:** `e2f05d814ff1d7fe7e1aa9a91eb9e2e13f4a39c9c795128e8171f744e76ce812`
+- **One list for the whole dry run:** the fresh attempt-1 sweep (Adhi's sweep command), the LLM-judge pass and
+  this driver all use this same file, so every arm sees the same cases.
+- **It overlaps task 2.9's tuning cases.** 2.9 tunes on stored attempt-1 records of non-reserved dev cases, and
+  these sweep cases are where those records come from. The dry run therefore **checks the pipeline end to end,
+  not performance**: its numbers are not a held-out measurement and must not be reported as one.
+
+`tests/test_main_arm.py::test_committed_dryrun_case_list` checks the hash, the count, that no case is reserved and
+that it is exactly `dev_sweep60.csv` minus the reserved cases.
+
 ## Order of checks
 
 1. `load_reserved_case_ids()` (Sonika, rule V4) runs before anything else and fails closed. A reserved case in
    the list is refused unless `--include-reserved-for-measurement` is given. Even then, no per-case result of a
    reserved case is printed or listed in the summary: only counts. The driver raises; it never skips reserved
    cases quietly (Rohit, 2026-11-26, following the rule that every multi-case verifier script raises on a reserved
-   case). **The 2026-12-01 dry run is a rehearsal, not a measurement:** it uses a case list with the reserved
-   cases removed, not `--include-reserved-for-measurement`. `splits/dev_sweep60.csv` holds 7 reserved cases, so
-   it can't be used as is.
+   case). **The 2026-12-01 dry run is a rehearsal, not a measurement:** it uses `splits/dryrun_cases.csv`
+   (below), not `--include-reserved-for-measurement`.
 2. The config must be `configs/verifier.toml` (same parsed hash). The pilot and full-system copies are refused.
 3. Cases come from a dev split CSV (`load_split`) or `--case` IDs (the dev guard applies to both). The model key
    must be in the frozen roster and in the sweep manifest. The model folder must hold only `<case>.json` files:
@@ -69,6 +83,7 @@ Each retry run record is checked before the case's done marker is written. A fai
 the case is marked `error`:
 
 - `agent_version` and `interface_version` equal the code's.
+- `repeat` is written, and is 1 (`run_retry_loop` stamps it; the harness doesn't assume it; Sonika's #100 request 1).
 - The `ollama` block has `digest`, `seed`, `temperature` and `num_predict`.
 - `seed == run_seed("agent", case, 1, attempt)` and differs from attempt 1's seed: `attempt=` is passed through
   `make_diagnose`, so attempt 2 never copies attempt 1.
@@ -84,8 +99,13 @@ The only re-run is a case **interrupted by infrastructure**:
 
 - A retry that ends in `api_error` from a connection failure (`ConnectError` / `ConnectTimeout`: Ollama down).
   The run stops with exit 3.
-- Ctrl-C or SIGTERM (exit 130).
+- Ctrl-C (SIGINT) or SIGTERM (exit 130).
 - A hard kill, which leaves no marker.
+
+Each interruption is logged with its **cause**: `ollama_unreachable`, `sigint`, `sigterm` or `hard_kill` (no marker
+found on `--resume`). The cause goes into `interrupted/<case>.json` and into the case's entry in
+`abandoned/index.jsonl`. `summary.json` counts abandonments, in total and by cause (`abandonments`). This is
+exception (b) of D16 (5) and the driver's only re-run path (Sonika's #100 request 2).
 
 On `--resume`, the case's partial outputs (`audit/`, `records/`, `runs/` for that case) move to
 `abandoned/<case>/<stamp>/` and are never read again. `abandoned/index.jsonl` records what moved, the retry

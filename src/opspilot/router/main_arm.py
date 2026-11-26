@@ -37,12 +37,12 @@ Order. Each step refuses (exit 2) if its input is missing or wrong; nothing is r
      ranks the case, the loop runs (make_diagnose is used as is: attempt= is passed through, so each retry
      gets its own seed from run_seed), the baro_filter record is written (submitted attempt 1 only), and last
      the done marker. Before the marker, every retry run record is checked (Adhi, 2026-11-26): agent_version
-     and interface_version are the code's; the ollama block has digest, seed, temperature and num_predict;
+     and interface_version are the code's; repeat is written as 1 (Sonika, #100); the ollama block has digest, seed, temperature and num_predict;
      the seed is run_seed("agent", case, 1, attempt) and not attempt 1's; there is one cost-log line per
      model request (rule 7.3). A failed check stops the run.
      Re-runs (D16 (5)): the ONLY re-run is a case interrupted by infrastructure: Ollama unreachable (a retry
      ending in api_error ConnectError / ConnectTimeout), Ctrl-C or SIGTERM (written to interrupted/<case>.json),
-     or a hard kill (no marker). On --resume its partial outputs move to abandoned/<case>/<stamp>/ (never read
+     or a hard kill (no marker); each is logged with its cause (CAUSES) and counted in summary.json. On --resume its partial outputs move to abandoned/<case>/<stamp>/ (never read
      again) and the case is run from attempt 1 with the same seeds (checked against the abandoned runs).
      A case stopped by anything else (a bug, a failed check) is marked kind "error" and refused on --resume.
      Any other agent status (api_error from the server, invalid_submission, turn_limit, ...) is an outcome
@@ -82,9 +82,9 @@ from opspilot.verifier.record import CONFIG_PATH, config_hash, configured_checks
 ROOT = P.ROOT
 DEFAULT_CASES = ROOT / "splits" / "dev_sweep60.csv"
 AGENT_TOML = ROOT / "configs" / "agent.toml"
-DRIVER_VERSION = "1.0.0"
+DRIVER_VERSION = "1.1.0"   # 1.1.0: repeat required on retries; abandonment causes (#100, Sonika)
 MANIFEST_FORMAT = "main_arm_manifest.v1"
-SUMMARY_FORMAT = "main_arm_summary.v1"
+SUMMARY_FORMAT = "main_arm_summary.v2"   # v2: abandonments by cause
 INCLUDE_FLAG = "--include-reserved-for-measurement"
 MISMATCH_FLAG = "--allow-agent-mismatch"
 # (sweep agent_version, current agent_version): the only pair --allow-agent-mismatch accepts. Rohit,
@@ -99,6 +99,24 @@ CASE_DIRS = ("audit", "records", "runs")
 
 class MainArmError(P.PilotError):
     """The driver cannot run as asked; nothing further is done."""
+
+
+class Terminated(KeyboardInterrupt):
+    """SIGTERM, raised by main()'s handler; told apart from Ctrl-C (SIGINT) in the abandonment log."""
+
+
+# Causes of an infrastructure interruption (Sonika's #100 request 2). Only these lead to a re-run (D16 (5) (b)).
+CAUSES = ("ollama_unreachable", "sigint", "sigterm", "hard_kill")
+
+
+def interruption_cause(e: BaseException) -> str:
+    if isinstance(e, OllamaUnreachable):
+        return "ollama_unreachable"
+    if isinstance(e, Terminated):
+        return "sigterm"
+    if isinstance(e, KeyboardInterrupt):
+        return "sigint"
+    raise TypeError(f"not an infrastructure interruption: {type(e).__name__}")
 
 
 class OllamaUnreachable(MainArmError):
@@ -276,11 +294,14 @@ def interrupted_marker(out: Path, cid: str) -> Path:
     return out / "interrupted" / f"{cid}.json"
 
 
-def mark_interrupted(out: Path, cid: str, kind: str, detail: str) -> None:
+def mark_interrupted(out: Path, cid: str, kind: str, detail: str, cause: str | None = None) -> None:
     """Why a case stopped mid-way: kind 'infrastructure' (Ollama unreachable, Ctrl-C / SIGTERM) or 'error'
     (anything else: a bug, a failed integrity check). A hard kill leaves no marker and counts as
     infrastructure (the process was interrupted from outside)."""
-    _write_atomic({"case_id": cid, "kind": kind, "detail": detail, "at": _now()}, interrupted_marker(out, cid))
+    if kind == "infrastructure" and cause not in CAUSES:
+        raise ValueError(f"an infrastructure interruption needs a cause in {CAUSES}, got {cause!r}")
+    _write_atomic({"case_id": cid, "kind": kind, "cause": cause, "detail": detail, "at": _now()},
+                  interrupted_marker(out, cid))
 
 
 def _seeds_by_attempt(runs_dir: Path) -> dict[int, int | None]:
@@ -321,7 +342,9 @@ def abandon(out: Path, cid: str) -> dict | None:
         moved.append(to_portable(target))
     entry = {"case_id": cid, "moved_at": _now(), "to": to_portable(dest), "moved": moved,
              "retry_run_ids": run_ids, "retry_seeds": {str(k): v for k, v in seeds.items()},
-             "interruption": info or {"kind": "infrastructure", "detail": "no marker: the process was killed"},
+             "cause": (info or {}).get("cause") or "hard_kill",
+             "interruption": info or {"kind": "infrastructure", "cause": "hard_kill",
+                                      "detail": "no marker: the process was killed"},
              "reason": "infrastructure-interrupted case (D16 (5)); run again from attempt 1 with the same seeds. "
                        "Its cost-log lines stay in cost_log.jsonl (the spend happened)."}
     if im.is_file():
@@ -339,6 +362,8 @@ def check_retry_run(run: dict, *, case_id: str, agent: dict, cost_lines: list[di
     from opspilot.agent.loop import run_seed
     errs = []
     k = run.get("attempt")
+    if "repeat" not in run or run["repeat"] != 1 or isinstance(run["repeat"], bool):
+        errs.append(f"repeat must be written as 1, got {run.get('repeat', '<missing>')!r} (Sonika's #100 request 1)")
     for key in ("agent_version", "interface_version"):
         if run.get(key) != agent[key]:
             errs.append(f"{key} {run.get(key)!r}, expected {agent[key]!r}")
@@ -600,7 +625,8 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
                 chain = " -> ".join(f"{r.verdict}/{r.router.action}" for r in records) or end
                 log(f"[{i}/{len(cases)}] {cid}: {len(attempts)} attempt(s); {chain}")
         except (OllamaUnreachable, KeyboardInterrupt) as e:
-            mark_interrupted(out, cid, "infrastructure", _redact(e, cid) if is_res else f"{type(e).__name__}: {e}")
+            mark_interrupted(out, cid, "infrastructure", _redact(e, cid) if is_res else f"{type(e).__name__}: {e}",
+                             cause=interruption_cause(e))
             if is_res and not isinstance(e, KeyboardInterrupt):
                 raise OllamaUnreachable(f"a reserved case (case {i} of {len(cases)}): Ollama unreachable") from None
             raise
@@ -636,8 +662,15 @@ def write_summary(out: Path, cases: list[str], reserved: frozenset[str], model_k
             continue
         rows.append({"case_id": cid, "end_reason": m["end_reason"], "n_attempts": len(m["attempts"]),
                      "verdicts": [x["verdict"] for x in v], "baro_filter_verdict": m.get("baro_filter_verdict")})
+    idx_path = out / "abandoned" / "index.jsonl"
+    idx = [json.loads(line) for line in idx_path.read_text(encoding="utf-8").splitlines() if line.strip()] \
+        if idx_path.is_file() else []
+    abandonments = {"total": len(idx), "by_cause": {k: sum(1 for e in idx if e.get("cause") == k) for k in CAUSES},
+                    "n_cases": len({e["case_id"] for e in idx}),
+                    "note": "infrastructure interruptions, each re-run from attempt 1 (D16 (5) (b), the only re-run "
+                            "path); details in abandoned/index.jsonl"}
     summary = {"format": SUMMARY_FORMAT, "model_key": model_key, "config_sha256": sha, "n_cases": len(cases),
-               "counts": dict(sorted(c.items())),
+               "counts": dict(sorted(c.items())), "abandonments": abandonments,
                "reserved": {"n_cases": len(set(cases) & reserved), "n_done": n_res_done,
                             "note": "counted above; no per-case row for a reserved case"},
                "harness_inputs": {"sweep_verdicts": to_portable(out / "records"),
@@ -666,7 +699,7 @@ def main(argv: list[str] | None = None) -> int:
     from opspilot.eval.errors import HarnessError
 
     def _term(signum, frame):                       # SIGTERM counts as an infrastructure interruption
-        raise KeyboardInterrupt(f"signal {signum}")
+        raise Terminated(f"signal {signum}")
     signal.signal(signal.SIGTERM, _term)
     # A process started in the background by a non-interactive shell inherits SIGINT as ignored, so Ctrl-C /
     # kill -INT would do nothing (found in the D10 test, 2026-11-26). Restore Python's handler explicitly.

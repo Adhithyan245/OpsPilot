@@ -90,6 +90,7 @@ class Env:
         self.agent_error = None
         self.crash_on = None
         self.interrupt_on = None
+        self.interrupt_with = KeyboardInterrupt
         self.retry_agent = CUR
         self.tamper = None          # a function(run) -> None applied to each retry run record
         self.cost_lines = 1
@@ -107,7 +108,7 @@ class Env:
             if self.crash_on == (cid, attempt):
                 raise RuntimeError("simulated crash mid-case")
             if self.interrupt_on == (cid, attempt):
-                raise KeyboardInterrupt("simulated Ctrl-C")
+                raise self.interrupt_with("simulated interruption")
             run = _run(cid, model_key=MK, agent_version=self.retry_agent, status=self.agent_status,
                        interface_version=INTERFACE_VERSION, ollama=_ollama(cid, attempt))
             run.update(run_id=f"retry-{cid}-a{attempt}-{len(self.diag_calls)}", attempt=attempt, error=self.agent_error)
@@ -509,3 +510,99 @@ def test_main_restores_sigint_and_maps_sigterm(monkeypatch):
         signal.signal(signal.SIGINT, old_int)
         signal.signal(signal.SIGTERM, old_term)
     assert seen["int"] is signal.default_int_handler and callable(seen["term"])
+    with pytest.raises(M.Terminated):
+        seen["term"](signal.SIGTERM, None)
+
+
+# ---------------------------------------------------------------- Sonika's #100 requests
+
+
+def test_retry_run_records_carry_repeat_1(tmp_path):
+    env = Env(tmp_path)
+    out = env.go().out_dir
+    (f,) = (out / "runs" / A).glob("*.json")
+    assert json.loads(f.read_text())["repeat"] == 1
+
+
+@pytest.mark.parametrize("bad", [None, 2, True])
+def test_a_retry_without_repeat_1_is_refused(bad):
+    run = _run(A, model_key=MK, agent_version=CUR, interface_version=INTERFACE_VERSION, ollama=_ollama(A, 2))
+    run.update(attempt=2, run_id="r2")
+    if bad is None:
+        run.pop("repeat")
+    else:
+        run["repeat"] = bad
+    agent = {"agent_version": CUR, "interface_version": INTERFACE_VERSION}
+    cost = [{"run_id": "r2"}]
+    assert any("repeat" in e for e in M.check_retry_run(run, case_id=A, agent=agent, cost_lines=cost,
+                                                          attempt1_seed=None))
+    run["repeat"] = 1
+    assert M.check_retry_run(run, case_id=A, agent=agent, cost_lines=cost, attempt1_seed=None) == []
+
+
+@pytest.mark.parametrize("exc,cause", [(KeyboardInterrupt, "sigint"), (M.Terminated, "sigterm"),
+                                       (M.OllamaUnreachable, "ollama_unreachable")])
+def test_each_abandonment_is_logged_with_its_cause(tmp_path, exc, cause):
+    env = Env(tmp_path)
+    env.interrupt_on, env.interrupt_with = (A, 2), exc
+    with pytest.raises(exc):
+        env.go()
+    out = next((env.root / "main_arm").iterdir())
+    assert json.loads((out / "interrupted" / f"{A}.json").read_text())["cause"] == cause
+    env.interrupt_on = None
+    res = env.go(resume=True)
+    (entry,) = [json.loads(line) for line in (out / "abandoned" / "index.jsonl").read_text().splitlines()]
+    assert entry["cause"] == cause
+    ab = res.summary["abandonments"]
+    assert ab["total"] == 1 and ab["by_cause"][cause] == 1 and sum(ab["by_cause"].values()) == 1
+
+
+def test_hard_kill_cause_and_counts_add_up_over_several_abandonments(tmp_path):
+    env = Env(tmp_path)
+    env.interrupt_on = (A, 2)
+    with pytest.raises(KeyboardInterrupt):
+        env.go()
+    out = next((env.root / "main_arm").iterdir())
+    (out / "interrupted" / f"{A}.json").unlink()                  # as if killed: no marker
+    env.interrupt_with = M.Terminated
+    with pytest.raises(M.Terminated):
+        env.go(resume=True)                                         # abandons (hard_kill), then SIGTERM again
+    env.interrupt_on = None
+    res = env.go(resume=True)                                       # abandons (sigterm), then completes
+    causes = [json.loads(line)["cause"] for line in (out / "abandoned" / "index.jsonl").read_text().splitlines()]
+    assert causes == ["hard_kill", "sigterm"]
+    assert res.summary["abandonments"]["by_cause"] == {"ollama_unreachable": 0, "sigint": 0, "sigterm": 1,
+                                                       "hard_kill": 1}
+    assert res.summary["abandonments"]["n_cases"] == 1
+
+
+def test_an_error_is_never_an_abandonment(tmp_path):
+    env = Env(tmp_path)
+    env.crash_on = (A, 2)
+    with pytest.raises(RuntimeError):
+        env.go()
+    out = next((env.root / "main_arm").iterdir())
+    m = json.loads((out / "interrupted" / f"{A}.json").read_text())
+    assert m["kind"] == "error" and m["cause"] is None
+    with pytest.raises(M.MainArmError, match="not re-run"):
+        env.go(resume=True)
+    assert not (out / "abandoned").exists()
+
+
+def test_interruption_cause_rejects_other_exceptions():
+    with pytest.raises(TypeError):
+        M.interruption_cause(RuntimeError("bug"))
+
+
+DRYRUN = Path(__file__).resolve().parents[1] / "splits" / "dryrun_cases.csv"
+DRYRUN_SHA256 = "e2f05d814ff1d7fe7e1aa9a91eb9e2e13f4a39c9c795128e8171f744e76ce812"   # docs/verifier/MAIN_ARM.md
+
+
+def test_committed_dryrun_case_list():
+    # the real reserved file is read for case IDs only (no labels in it)
+    assert hashlib.sha256(DRYRUN.read_bytes()).hexdigest() == DRYRUN_SHA256
+    ids = eval_io.load_split(DRYRUN)
+    reserved = P.load_reserved()
+    sweep = set(eval_io.load_split(DRYRUN.parent / "dev_sweep60.csv"))
+    assert len(ids) == 53 and not set(ids) & reserved
+    assert set(ids) == sweep - reserved
