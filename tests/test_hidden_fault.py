@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -269,6 +270,87 @@ def test_the_real_reserved_list_loads_and_does_not_hold_the_test_case():
     from opspilot.verifier.pilot import load_reserved
     reserved = load_reserved()
     assert reserved and CASE not in reserved
+
+
+# ---------------------------------------------------------------- run-record path (Adhi's review on #93, point 3)
+
+RUN = FIX / "joinable" / CASE / "agent_run.a1.json"
+
+
+def _spy_checks(monkeypatch):
+    """Replace checks 1, 2, 3 (both the registry and check 1's direct path) and run_check5 with spies, so the
+    run-record plumbing is tested without the store. Returns the list of (check_id, run_record) calls."""
+    from opspilot.verifier import check1, pilot
+    from opspilot.verifier import check5 as c5mod
+
+    calls = []
+
+    def reg(cid):
+        def f(case_id, run, cfg_path, ctx):
+            calls.append((cid, run))
+            return _cr(cid, "pass")
+        return f
+
+    for cid in ("check1", "check2", "check3"):
+        monkeypatch.setitem(pilot.CHECKS, cid, reg(cid))
+
+    def direct_check1(case_id, diagnosis, run_record, *, tools=None, cfg=None):
+        calls.append(("check1-direct", run_record))
+        return _cr("check1", "pass")
+    monkeypatch.setattr(check1, "run_check1", direct_check1)
+
+    def fake_check5(case_id, diagnosis, *, tools=None, cfg=None):
+        ft = diagnosis["root_cause"]["fault_type"]
+        if ft in cfg.signatures:
+            return _cr("check5", "pass")
+        return _cr("check5", "abstain", [f"fault signature for {ft}"])
+    monkeypatch.setattr(c5mod, "run_check5", fake_check5)
+    monkeypatch.setattr(pilot, "StoreContext", lambda tools=None: SimpleNamespace(tools=None, con=None))  # no store
+    return calls
+
+
+def test_run_record_goes_to_check1_through_the_registry(monkeypatch):
+    calls = _spy_checks(monkeypatch)
+    run = json.loads(RUN.read_text())
+    r = run_hidden_fault(CASE, run["diagnosis"], ["disk"], run_record=run)
+    by = dict(calls)
+    assert by["check1"] is run                          # check 1 reads the run's tool-call log
+    assert "check1-direct" not in by
+    for cid in ("check2", "check3"):                    # the others get the same record (they read its diagnosis)
+        assert by[cid] is run
+    assert r.ok and r.arm_verdict_control == "accept" and r.arm_verdict_reduced == "not_sure"
+
+
+def test_without_a_run_record_check1_gets_none(monkeypatch):
+    calls = _spy_checks(monkeypatch)
+    diag = json.loads((FIX / f"{CASE}.correct.json").read_text())
+    r = run_hidden_fault(CASE, diag, ["disk"])
+    by = dict(calls)
+    assert by["check1-direct"] is None and "check1" not in by
+    for cid in ("check2", "check3"):
+        assert by[cid] == {"case_id": CASE, "diagnosis": diag}
+    assert r.ok
+
+
+def test_a_run_record_with_another_diagnosis_is_refused_before_any_check(monkeypatch):
+    calls = _spy_checks(monkeypatch)
+    run = json.loads(RUN.read_text())
+    other = json.loads((FIX / f"{CASE}.correct.json").read_text())
+    assert other != run["diagnosis"]
+    with pytest.raises(HiddenFaultError, match="different diagnosis"):
+        run_hidden_fault(CASE, other, ["disk"], run_record=run)
+    assert calls == []
+
+
+@needs_store
+def test_cli_with_a_run_record_routes_the_full_arm():
+    r = _cli("--case", CASE, "--diagnosis", str(RUN), "--remove", "disk")
+    assert r.returncode in (0, 1), r.stderr
+    out = json.loads(r.stdout)
+    assert out["input"]["record_type"] == "agent_run"
+    assert out["arm"]["checks"] == ["check1", "check2", "check3", "check5"]
+    assert out["arm"]["verdict_reduced"] != "accept"
+    assert out["ok"] is True, out
 
 
 def test_run_hidden_fault_is_dev_only():
