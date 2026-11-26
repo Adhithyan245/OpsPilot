@@ -34,7 +34,11 @@ later), 130 interrupted (Ctrl-C / SIGTERM; `--resume` later).
 
 1. `load_reserved_case_ids()` (Sonika, rule V4) runs before anything else and fails closed. A reserved case in
    the list is refused unless `--include-reserved-for-measurement` is given. Even then, no per-case result of a
-   reserved case is printed or listed in the summary: only counts.
+   reserved case is printed or listed in the summary: only counts. The driver raises; it never skips reserved
+   cases quietly (Rohit, 2026-11-26, following the rule that every multi-case verifier script raises on a reserved
+   case). **The 2026-12-01 dry run is a rehearsal, not a measurement:** it uses a case list with the reserved
+   cases removed, not `--include-reserved-for-measurement`. `splits/dev_sweep60.csv` holds 7 reserved cases, so
+   it can't be used as is.
 2. The config must be `configs/verifier.toml` (same parsed hash). The pilot and full-system copies are refused.
 3. Cases come from a dev split CSV (`load_split`) or `--case` IDs (the dev guard applies to both). The model key
    must be in the frozen roster and in the sweep manifest. The model folder must hold only `<case>.json` files:

@@ -668,6 +668,9 @@ def main(argv: list[str] | None = None) -> int:
     def _term(signum, frame):                       # SIGTERM counts as an infrastructure interruption
         raise KeyboardInterrupt(f"signal {signum}")
     signal.signal(signal.SIGTERM, _term)
+    # A process started in the background by a non-interactive shell inherits SIGINT as ignored, so Ctrl-C /
+    # kill -INT would do nothing (found in the D10 test, 2026-11-26). Restore Python's handler explicitly.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         res = run_main_arm(model_key=a.model_key, sweep_dir=a.sweep_dir, cases_path=a.cases, case_ids=a.case_ids,
                            root=a.root, resume=a.resume, include_reserved=a.include_reserved,

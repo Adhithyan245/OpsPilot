@@ -491,3 +491,21 @@ def test_ollama_preflight_failure_writes_nothing(tmp_path):
     with pytest.raises(M.OllamaUnreachable):
         env.go(preflight=down)
     assert not env.root.exists()
+
+
+def test_main_restores_sigint_and_maps_sigterm(monkeypatch):
+    import signal
+    seen = {}
+    def fake(**kw):
+        seen["int"] = signal.getsignal(signal.SIGINT)
+        seen["term"] = signal.getsignal(signal.SIGTERM)
+        raise KeyboardInterrupt
+    old_int, old_term = signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)               # as inherited by a background job
+    monkeypatch.setattr(M, "run_main_arm", fake)
+    try:
+        assert M.main(["--sweep-dir", "x", "--model-key", MK]) == 130
+    finally:
+        signal.signal(signal.SIGINT, old_int)
+        signal.signal(signal.SIGTERM, old_term)
+    assert seen["int"] is signal.default_int_handler and callable(seen["term"])
