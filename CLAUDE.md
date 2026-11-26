@@ -81,6 +81,10 @@ RQ3 cost-precision margin.
   `get_recent_changes` tool exists in the interface.
 - **OpenRCA 2.0 is cut** (decision D1, 2026-11-06): no public data with verified propagation
   paths, and RCABench has none either. Task 4.3 and the OpenRCA 2.0 adapter are dropped.
+- **D15 cuts (2026-11-25, deadline 2026-12-08):** Stage E, the DiagGuard-prompt and sanitization arms, and the
+  second main-study model are cut; the poisoning evaluation is a small subset only if time allows. Checks 4 and 7 are
+  built but not strengthened: the main OpsPilot arm is checks 1, 2, 3 and 5, and the full system (checks 1–5 and 7)
+  runs as a secondary variant. Both are frozen at M2.
 - **Scope-cut order** if we fall behind: Stage E (showing the gap), then ~~OpenRCA 2.0~~ (already cut), then the DiagGuard and sanitization arms,
   then the second model, then RE3. **The Must tier is never cut.**
 - If real capacity is lower than planned, Stage E (showing the gap) is cut first, then Stage 4 (robustness).
@@ -327,7 +331,8 @@ Python ≥ 3.11. Storage is DuckDB + Parquet.
 
 ## 10. Open items (undecided; do not guess)
 
-- Start date, deadline and hours per person.
+- Start date and hours per person. ~~Deadline.~~ Closed by D15: work done by 2026-12-08, presentation
+  2026-12-09, submission by 2026-12-10.
 - ~~API budget.~~ Closed by D8 (docs/DECISIONS.md): budget = $0, decided 2026-11-15.
 - Success thresholds (section 1).
 - ~~Model roster frozen (Stage 1).~~ Frozen 2026-11-15 by Adhi (see section 5); the plan text

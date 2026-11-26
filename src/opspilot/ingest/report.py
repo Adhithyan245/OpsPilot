@@ -97,7 +97,7 @@ def build_report() -> str:
     checks.append(("Timestamps are TIMESTAMPTZ (UTC)", tz == "TIMESTAMP WITH TIME ZONE", tz))
 
     # --- timing / size
-    log = [json.loads(l) for l in (config.STORE_DIR / "_manifest" / "ingest_log.jsonl").read_text().splitlines()]
+    log = [json.loads(l) for l in (config.STORE_DIR / "_manifest" / "ingest_log.jsonl").read_text(encoding="utf-8").splitlines()]
     lg = pd.DataFrame(log).drop_duplicates("case_id", keep="last")
     lg["stored_mb"] = lg["bytes"].map(lambda b: sum(b.values()) / 1e6)
     lg["raw_mb"] = lg["raw_bytes"] / 1e6
@@ -152,5 +152,5 @@ def build_report() -> str:
            "## Tool backend latency (ms; warm DuckDB, sample of dev cases)", "", _md(latdf), ""]
     text = "\n".join(md)
     config.DOCS_DIR.mkdir(exist_ok=True)
-    (config.DOCS_DIR / "INGESTION_REPORT.md").write_text(text)
+    (config.DOCS_DIR / "INGESTION_REPORT.md").write_text(text, encoding="utf-8")
     return text

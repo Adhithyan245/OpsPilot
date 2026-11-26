@@ -5,6 +5,102 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D15: Deadline Dec 8; scope cuts; checks 4 and 7 in a secondary variant; Gate 1 signed off in writing
+
+- **Date:** 2026-11-25
+- **Proposed by:** Adhi (team chat and #81, 2026-11-24), with changes from Pavani, Rohit and Sonika. **Agreed by all
+  four:** Sonika and Pavani on #81 (2026-11-24/25), Rohit in the team chat (2026-11-25). Recorded by Adhi.
+- **Decision:**
+  1. **Deadline.** All work is done by **2026-12-08**; the presentation is on **2026-12-09**; submission is by
+     **2026-12-10**. This closes the plan's `[NEEDS: deadline]` (CLAUDE.md section 10, PROJECT_PLAN.md, TEAM_PLAN.md).
+     The start date and hours per person stay open.
+  2. **Schedule** (a plan, not a gate; dates can move inside the deadline):
+     - Gate 1 signed off by 2026-11-26.
+     - Stage 2 build and tuning on dev, 2026-11-26 to 11-30: check 5, the shared detector's persistence fix (counting
+       distinct samples, tuned with checks 2, 5 and 7; Rohit), the LLM-judge arm (2.5) and diagnosis sharing across
+       arms (2.6; Adhi), thresholds (2.9).
+     - Dev dry run of all Must arms on 2026-12-01 (Rohit's Mac). Sonika runs the full metrics pipeline on its output
+       on 2026-12-01/02, so the harness is tested end to end before the held-out run.
+     - **M2 on 2026-12-02**: every parameter, threshold, prompt and check frozen (rule 7.4).
+     - Held-out test run **once** on 2026-12-03/04 (rule 7.5), then metrics, curves and CIs (Sonika), the BARO-onset
+       ablation (3.3) and the sanity checks (3.4).
+     - Report, package, README and replay check, finished by 2026-12-08.
+     Rohit's Mac stays otherwise idle on the dry-run and held-out days. Sonika is available in the evenings this week,
+     so her steps are planned around that.
+  3. **Dry-run fallback.** If the dev dry run hits a setup failure, it is fixed and a short smoke test (a few dev cases,
+     all Must arms) is run before M2. The held-out run is never started straight after a fix, because it runs once.
+  4. **Scope cuts**, in the plan's cut order:
+     - Stage E (showing the gap): cut.
+     - The DiagGuard-prompt and sanitization arms: cut.
+     - The second main-study model and the RQ3 model comparison: not run, since G1d gives gpt-oss-20b alone (D13 (c)).
+     - The poisoning evaluation (Should, task 4.1): a small subset only, and only if the Mac is free after the held-out
+       run; otherwise cut.
+     - The Must tier is not cut.
+  5. **Checks 4 and 7** (Must tier) are built and reported, but not strengthened: Rohit's dev measurements show they
+     cannot separate right from wrong diagnoses on this data (CHECK4_STRENGTHEN.md, CHECK7_STRENGTHEN.md; #76, #77).
+     Two configurations are fixed now and frozen at M2, before any held-out run:
+     - **Main OpsPilot arm:** checks 1, 2, 3 and 5. The results report this arm. On dev today
+       `[checks].opspilot` is still checks 1, 2 and 3; Rohit adds check 5 when it lands in Stage 2, before M2.
+     - **Secondary variant:** the full system (checks 1 to 5 and 7, with 4 and 7 untuned and their guards off; the
+       guard flags are on #76 and #77, held until G1a is recorded), run on the same diagnoses. It makes no model calls and is reported as exploratory, next to the negative findings.
+  6. **Gate 1 is signed off in writing**, by each member's approval of #81 (the Gate 1 decision record), instead of
+     in a meeting. This is a deviation from the plan's shared duty to attend the Gate 1 meeting, and the report's
+     deviations section says so. The record also states the team decisions made at sign-off, including that point
+     estimates decide with CIs reported, a choice made after the results were seen.
+- **Why:** the deadline leaves about two weeks, so the scope is cut now, in the plan's own order, rather than late.
+  Freezing both check configurations before M2 keeps the secondary variant from becoming a rerun chosen after the
+  held-out results.
+- **What changes:** CLAUDE.md section 10, PROJECT_PLAN.md and TEAM_PLAN.md record the deadline (in this PR). Nothing
+  in the Gate 1 rules or thresholds changes.
+
+---
+
+## D14: Judge models for G1e; G1f not triggered under D8; judge setup failures count as abstains
+
+- **Date:** 2026-11-24
+- **Proposed by:** Adhi (#37, items 4 and 5 of the Gate 1 list on 2026-11-22; the judge setup failures on
+  2026-11-23, after Rohit's post-judge check). **Agreed on #37 by all four:** items 4 and 5 by Sonika, Pavani
+  and Rohit; the judge setup failures by Pavani and Rohit, and by Sonika on 2026-11-24, who withdrew her earlier
+  suggestion to rerun the 8 gpt-oss 500s. Recorded by Adhi.
+- **The judge pass (task 1.5):** on `sweep-20261120T015320Z-a09b6f`, judge 0.2.0, run from dev `42cc73c` (`45e1baf`
+  plus #71, which changed only failure-mode files in `eval/`), Ollama 0.40.11, on Rohit's Mac. Every submitted
+  attempt-1 diagnosis (87) × the three roster models = 261 judge runs, reserved cases included (D12). Statuses, from
+  Rohit's setup check on #37 (read-only; no verdict read): gpt-oss-20b 77 submitted, 8 api_error, 2
+  invalid_submission; qwen3-14b 70 submitted, 15 api_error, 1 no_submission, 1 max_tokens; qwen3-8b 83 submitted,
+  3 no_submission, 1 max_tokens. All 261 records carry judge 0.2.0, `num_predict` 5000/4500/6500, a seed and a
+  temperature, and the roster digests; the Ollama log has no truncation. SHA-256: `judge/` digest
+  `60b235405009adcbecaee18665cae0ad775f338814c4b6e51ca56121acf82eb1` (run from inside the sweep folder, so paths
+  read `judge/…`), judge bundle zip `b471d3834bd22f01378013e4d4c84f5bbbf79ef7338f596083cd35f0894f581d` (261 judge
+  records plus `judge/cost_log.jsonl`; both verified by Sonika and Pavani on 2026-11-24). Ollama log
+  `935b13f21afb871c1f459ad12499d30b0d6476c11ca5d1040ef77862d206d87f` (final, after Ollama stopped) and
+  `judge-run.log` `a7b9a1648472c23476861dcb8f3faa69fb09e52ec9285ef27ef3ce0753c7db71` (Rohit, 2026-11-25).
+- **Decision:**
+  1. **Judge models (G1e, "which judge model" was `[TBD: team]`).** All three roster models run as judges, as task
+     1.5 says. **G1e's head-to-head uses the top sweep model as the judge**, chosen by the same rule as the G1a
+     pilot model (D9 (b)): gpt-oss-20b, as named in Sonika's Gate 1 report (#37). The other two judges are reported
+     alongside and decide nothing.
+  2. **G1f is not triggered (D8).** G1f holds if the projected cost (measured cost per case × the planned case runs)
+     exceeds the budget. The budget is $0 and every roster model costs $0 per case, so the projection is $0 for any
+     number of planned runs and never exceeds it. The planned number of runs is still needed for the main-study run
+     plan, as a time question for RQ3 (D9 (f)), not for G1f.
+  3. **Judge setup failures count as abstains; no rerun.** 23 judge runs ended on setup failures: the 8 gpt-oss-20b
+     api_errors (Ollama HTTP 500s after generation finished; cause unknown, because judge 0.2.0 did not keep the
+     response body; #72 keeps it from agent 0.8.1 / judge 0.2.1 on) and the 15 qwen3-14b api_errors (guard stops,
+     none a misfire; 2 would have fit with the full 4,500 reserve, by under 900 tokens, and stopped only on the
+     1.2 characters-per-token margin). Under metrics.md §3 rule 6, written before any result, a judge run that did
+     not submit makes the judge arm **abstain** on that case: not accepted, no score, counted in N. That rule is
+     followed: **none of the 23 is rerun**, and each is recorded as setup-caused in the Gate 1 decision record.
+     The Gate 1 report adds a **G1e sensitivity view without the 8 cases whose gpt-oss-20b judge run failed**;
+     if it changes G1e's reading, the decision record says so.
+- **Why:** points 1 and 2 fill a `[TBD: team]` with the rule the team already uses (D9 (b)) and with arithmetic on
+  D8. Point 3 follows the pre-registered metrics rule rather than rerunning only the failed runs, the same reasoning
+  as the D11 flags: a rerun chosen after the fact would mix versions (judge 0.2.1 from #72) and select runs by their
+  outcome.
+- **What changes:** nothing in the Gate 1 rules or thresholds. The Gate 1 report and decision record (Sonika) use
+  gpt-oss-20b as the G1e judge, state G1f as not triggered (D8), and include the sensitivity view in point 3.
+
+---
+
 ## D13: Codebook v1 after calibration; second-coder agreement threshold κ ≥ 0.6; adjudication; G1d with no second model
 
 - **Date:** 2026-11-21 (before the second coding and before any sweep result is read)
