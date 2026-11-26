@@ -131,6 +131,79 @@ def test_falls_back_when_c_star_is_undefined_in_too_many_resamples():
     assert j["verdict"] == "not_met" and j["difference_points"]["point"] == A(2.0)
 
 
+def arm_cov(base, at, point, vals, cov):
+    return arm(base, at, point, vals, cov=cov)
+
+
+def test_coverage_within_the_tolerance_is_evaluated():
+    # 50% vs 54%: a 4-point gap, inside the 5-point tolerance
+    s = arm(OPS, "c_star", 0.8, 0.8 + SHARED) | arm_cov(JUDGE, "c_star", 0.7, 0.7 + SHARED, 0.54) \
+        | arm(FILTER, "c_star", 0.7, 0.7 + SHARED)
+    j = crit(ev(boot(s)), "vs_judge")
+    assert j["verdict"] == "met" and j["coverage_match"]["matched"] is True
+    assert j["coverage_match"]["spread_points"] == A(4.0) and j["coverage_match"]["tolerance_points"] == A(5.0)
+
+
+def test_exactly_the_tolerance_is_matched():
+    s = arm(OPS, "c_star", 0.8, 0.8 + SHARED) | arm_cov(JUDGE, "c_star", 0.7, 0.7 + SHARED, 0.55) \
+        | arm(FILTER, "c_star", 0.7, 0.7 + SHARED)
+    assert crit(ev(boot(s)), "vs_judge")["verdict"] == "met"
+
+
+def test_coverage_outside_the_tolerance_is_not_computable_at_c_star():
+    # 50% vs 58%: 8 points apart; the precision gap would be met, but it is not a matched comparison
+    s = arm(OPS, "c_star", 0.8, 0.8 + SHARED) | arm_cov(JUDGE, "c_star", 0.6, 0.6 + SHARED, 0.58) \
+        | arm(FILTER, "c_star", 0.7, 0.7 + SHARED)
+    rep = ev(boot(s))
+    j = crit(rep, "vs_judge")
+    assert j["verdict"] == "not_computable" and j["difference_points"] is None and j["comparison_point"] == "c_star"
+    assert "coverage not matched at c_star" in j["reason"] and "OpsPilot 50.00%" in j["reason"]
+    assert "58.00%" in j["reason"] and "tolerance" in j["reason"] and "Not compared" in j["reason"]
+    assert j["coverage_match"]["matched"] is False and j["coverage_match"]["spread_points"] == A(8.0)
+    assert crit(rep, "vs_filter")["verdict"] == "met"          # the other comparison is matched and unaffected
+
+
+def test_coverage_outside_the_tolerance_is_not_computable_at_c_ops_after_the_fallback():
+    # the judge cannot reach c*, so the comparison falls back to c_ops; there OpsPilot covers 40% and the judge 47%
+    s = arm(OPS, "c_star", 0.8, 0.8 + SHARED) | arm(JUDGE, "c_star", None, np.full(B, np.nan)) \
+        | arm(FILTER, "c_star", 0.7, 0.7 + SHARED) \
+        | arm_cov(OPS, "c_ops", 0.9, 0.9 + SHARED, 0.40) | arm_cov(JUDGE, "c_ops", 0.7, 0.7 + SHARED, 0.47)
+    j = crit(ev(boot(s)), "vs_judge")
+    assert j["comparison_point"] == "c_ops" and j["verdict"] == "not_computable"
+    assert j["reason"].startswith("not matched at c*") and "coverage not matched at c_ops" in j["reason"]
+    assert "OpsPilot 40.00%" in j["reason"] and "47.00%" in j["reason"] and j["difference_points"] is None
+
+
+def test_coverage_within_the_tolerance_at_c_ops_is_evaluated():
+    s = arm(OPS, "c_star", 0.8, 0.8 + SHARED) | arm(JUDGE, "c_star", None, np.full(B, np.nan)) \
+        | arm(FILTER, "c_star", 0.7, 0.7 + SHARED) \
+        | arm_cov(OPS, "c_ops", 0.9, 0.9 + SHARED, 0.40) | arm_cov(JUDGE, "c_ops", 0.7, 0.7 + SHARED, 0.44)
+    j = crit(ev(boot(s)), "vs_judge")
+    assert j["comparison_point"] == "c_ops" and j["verdict"] == "met" and j["coverage_match"]["matched"] is True
+
+
+def test_missing_realised_coverage_is_not_computable():
+    s = arm(OPS, "c_star", 0.8, 0.8 + SHARED) | arm(FILTER, "c_star", 0.7, 0.7 + SHARED)
+    s |= {JUDGE + ("matched_precision_c_star",): (0.7, 0.7 + SHARED)}      # no coverage series for the judge
+    j = crit(ev(boot(s)), "vs_judge")
+    assert j["verdict"] == "not_computable" and "coverage not matched" in j["reason"] and "n/a" in j["reason"]
+
+
+def test_match_tolerance_unset_stops_naming_the_key():
+    b = results((0.80, 0.80 + SHARED), (0.70, 0.70 + SHARED), (0.70, 0.70 + SHARED))
+    with pytest.raises(ConfigUnsetError, match=r"coverage\.match_tolerance"):
+        ev(b, coverage={"target": 0.5})
+
+
+def test_lower_bound_of_exactly_0_is_not_met():
+    # 5 points on the original sample, but 10% of the per-resample differences are exactly 0: the 2.5th percentile is 0
+    d = spread(0.05, 0.02, 5)
+    d[: B // 10] = 0.0
+    b = results((0.55, 0.5 + d), (0.50, np.full(B, 0.5)), (0.50, 0.50 + SHARED))
+    j = crit(ev(b), "vs_judge")
+    assert j["difference_points"]["ci_lo"] == 0 and j["verdict"] == "not_met" and "includes 0" in j["reason"]
+
+
 def test_not_computable_when_c_ops_is_undefined_too():
     b = results((0.80, 0.80 + SHARED), (None, np.full(B, np.nan)), (0.70, 0.70 + SHARED),
                 ops_ops=(0.90, 0.90 + SHARED), judge_ops=(None, np.full(B, np.nan)))

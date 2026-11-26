@@ -19,7 +19,18 @@ An arm "cannot reach c*" if its matched precision at `c*` is undefined on the or
 
 The main model and the main judge are read from `[main_study]` (D16 (6)), never chosen by position or by result.
 
-Each criterion gets its own verdict: `met`, `not_met` or `not_computable`, with the numbers (in percentage points), the
+**Coverage match (metrics.md section 6; Adhi's review of #94).** A comparison is only a matched-coverage comparison if
+the two arms' realised coverages at the comparison point (original sample) differ by at most `[coverage]
+match_tolerance` (`curves.check_matched`). This is checked at `c*` and, after the fallback, at `c_ops`. If they differ by
+more, or either is not available, the criterion is `not_computable` at that point, with the reason and both coverages
+stated; it is never compared silently, and a failed match at `c*` does not by itself trigger the fallback (the fallback
+is only for an arm that cannot reach `c*`).
+
+The fallback is decided per arm (D16 (4) as written): if each arm is undefined in at most `max_undefined_fraction` of
+the resamples but their union is above it, the difference has no interval at `c*` and the criterion reads
+`not_computable` rather than falling back to `c_ops`. This is unlikely when every arm judges the same submitted set.
+
+Each criterion gets its own verdict: `met`, `not_met`, `not_computable` or `not_run` (poisoning without results), with the numbers (in percentage points), the
 threshold, the comparison point used and the reason. There is deliberately no overall pass/fail.
 """
 from __future__ import annotations
@@ -31,6 +42,7 @@ import numpy as np
 
 from .bootstrap import BootstrapResult, Estimate, MetricKey
 from .config import EvalConfig
+from .curves import check_matched
 
 MET, NOT_MET, NOT_COMPUTABLE, NOT_RUN = "met", "not_met", "not_computable", "not_run"
 # Floating-point slack when a difference in points is compared with a threshold (0.55 - 0.50 is 4.999999999999996
@@ -79,7 +91,7 @@ def _series(model: str, arm: str, judge: str | None = None):
 
 
 def _precision_criterion(cid: str, title: str, boot: BootstrapResult, ops, ref, ref_label: str,
-                         margin: float, max_undefined: float) -> dict:
+                         margin: float, max_undefined: float, tolerance: float) -> dict:
     out = {"id": cid, "title": title, "threshold_points": margin,
            "rule": f"OpsPilot minus {ref_label} in matched precision >= {margin:g} points and its 95% cluster-bootstrap "
                    "interval excludes 0 (gate1_rules.md section 5; D16 (3))"}
@@ -105,6 +117,19 @@ def _precision_criterion(cid: str, title: str, boot: BootstrapResult, ops, ref, 
     if a not in boot.estimates or b not in boot.estimates:
         return {**base, "verdict": NOT_COMPUTABLE, "difference_points": None,
                 "reason": " ".join(notes + [f"matched precision at {at} not computed for one of the two arms"])}
+    # the coverage match (metrics.md section 6): realised coverages on the original sample, as fractions
+    realised = {}
+    for lbl, k in (("OpsPilot", ops), (ref_label, ref)):
+        e = boot.estimates.get(k(f"matched_coverage_{at}"))
+        realised[lbl] = None if e is None else e.point
+    match = check_matched(realised, tolerance)
+    base["coverage_match"] = {"matched": match.matched, "tolerance_points": _points(tolerance),
+                              "spread_points": _points(match.spread)}
+    if not match.matched:
+        shown = ", ".join(f"{lbl} {'n/a' if v is None else f'{_points(v):.2f}%'}" for lbl, v in realised.items())
+        return {**base, "verdict": NOT_COMPUTABLE, "difference_points": None,
+                "reason": " ".join(notes + [f"coverage not matched at {at}: {shown}; {match.reason} "
+                                            f"(coverage.match_tolerance, metrics.md section 6). Not compared."])}
     d = boot.difference(a, b)
     dp = _est_points(d)
     base["difference_points"] = dp
@@ -150,14 +175,15 @@ def evaluate_success(boot: BootstrapResult, config: EvalConfig, *, poisoning: Po
     """One verdict per success criterion; no overall pass/fail (see the module docstring)."""
     model, judge = config.main_model_key(), config.main_judge_model_key()
     max_undefined = config.bootstrap_settings().max_undefined_fraction
+    tolerance = config.match_tolerance()
     ops = _series(model, "opspilot")
     criteria = [
         _precision_criterion("vs_judge", "OpsPilot minus the main LLM judge", boot, ops,
                              _series(model, "llm_judge", judge), f"the LLM judge ({judge})",
-                             config.success_points("precision_margin_vs_judge_points"), max_undefined),
+                             config.success_points("precision_margin_vs_judge_points"), max_undefined, tolerance),
         _precision_criterion("vs_filter", "OpsPilot minus the BARO-agreement filter", boot, ops,
                              _series(model, "baro_filter"), "the BARO-agreement filter",
-                             config.success_points("precision_margin_vs_filter_points"), max_undefined),
+                             config.success_points("precision_margin_vs_filter_points"), max_undefined, tolerance),
         _poisoning_criterion(poisoning, config.success_points("poisoning_rise_points")),
     ]
     return {"main_model_key": model, "main_judge_model_key": judge, "c_star": config.coverage_target(),
