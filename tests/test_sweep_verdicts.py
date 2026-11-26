@@ -112,13 +112,13 @@ def _all_text(res) -> str:
 
 def test_the_default_config_is_the_pilot_config():
     assert SV.CONFIG == P.PILOT_CONFIG
-    P.check_pilot_config(SV.CONFIG, CONFIG_PATH)
+    P.check_pilot_config(SV.CONFIG)
 
 
 def test_verifier_toml_itself_is_refused(tmp_path):
     env = Env(tmp_path)
     env.fill()
-    with pytest.raises(P.PilotError, match="max_retries must be 0"):
+    with pytest.raises(P.PilotError, match="frozen at 0e7d95f3"):   # the pilot config is frozen (PR #78)
         env.go(config_path=CONFIG_PATH)
     assert env.baro_calls == [] and not env.root.exists()
 
@@ -500,7 +500,7 @@ def test_an_unranked_case_means_nothing_is_written(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- Stage 2 modes (D15 (5)): full_system, baro_filter
 
-from opspilot.verifier.record import configured_checks  # noqa: E402
+from opspilot.verifier.record import configured_checks
 
 FULL = ["check1", "check2", "check3", "check4", "check5", "check7"]
 FULL_CHECKS = {c: _status_check(c) for c in FULL}
@@ -539,13 +539,16 @@ def test_a_drifted_full_system_config_is_refused(tmp_path, old, new, match):
         P.check_full_system_config(bad, CONFIG_PATH)
 
 
-def test_the_pilot_may_differ_only_in_max_retries_and_its_checks_1_3_list(tmp_path):
+def test_the_pilot_stays_frozen_at_0e7d95f3_with_checks_1_3(tmp_path):
+    # The pilot (G1e prototype, D12) is frozen at this exact hash (PR #78), whatever verifier.toml's main arm lists.
+    assert config_hash(P.PILOT_CONFIG) == "0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55"
+    assert config_hash(P.PILOT_CONFIG) not in (config_hash(CONFIG_PATH), config_hash(P.FULL_SYSTEM_CONFIG))
     text = P.PILOT_CONFIG.read_text()
     four = tmp_path / "pilot4.toml"
     four.write_text(text.replace('opspilot = ["check1", "check2", "check3"]',
                                  'opspilot = ["check1", "check2", "check3", "check5"]', 1))
-    with pytest.raises(P.PilotError, match=r"opspilot must be \['check1', 'check2', 'check3'\]"):
-        P.check_pilot_config(four, CONFIG_PATH)
+    with pytest.raises(P.PilotError, match=r"frozen at 0e7d95f3"):
+        P.check_pilot_config(four)
 
 
 @pytest.mark.parametrize("arms, variant, match", [

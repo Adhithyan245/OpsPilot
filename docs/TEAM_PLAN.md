@@ -2,7 +2,7 @@
 
 **Team:** Adhi · Pavani · Rohit · Sonika
 
-This plan follows the revised proposal (Stages 0–5, Gate 1). It assumes a 6-week plan at about 10 hours per person per week. Adjust the week labels once we confirm the deadline: `[NEEDS: deadline]`.
+This plan follows the revised proposal (Stages 0–5, Gate 1). It assumes a 6-week plan at about 10 hours per person per week. Adjust the week labels once we confirm the deadline: ~~`[NEEDS: deadline]`~~ work done by 2026-12-08, presentation 2026-12-09, submission by 2026-12-10 (D15).
 
 Owners are assigned by workstream. If someone is stronger in another area, swap owners. Keep the interfaces in section 3 unchanged, because everyone else's work depends on them.
 
@@ -130,7 +130,7 @@ Owners are assigned by workstream. If someone is stronger in another area, swap 
 
 ## 5. Open items before we start
 
-- [ ] Confirm the deadline and hours per person.
+- [ ] Confirm hours per person. (Deadline decided in D15.)
 - [ ] Confirm the API budget.
 - [ ] Set the success thresholds (coverage target, precision margin, poisoning threshold).
 - [ ] Confirm or swap owners based on skills.

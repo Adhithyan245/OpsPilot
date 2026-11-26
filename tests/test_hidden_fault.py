@@ -220,6 +220,10 @@ def test_refuted_claim_is_unchanged_when_its_type_is_removed():
 
     diag = _cdiag(_claim(), ft="cpu")
     claim_data = {("svc-a", "container-cpu-usage-seconds-total"): QUIET}
-    r = hidden_fault(diag, ["cpu"], lambda cfg: check5(diag, {"cpu": _k("cpu", [50] * 5)}, WIN, cfg, claim_data))
+    import dataclasses
+
+    # the claim rule is unset (off) in the committed config; switch it on for both runs
+    r = hidden_fault(diag, ["cpu"], lambda cfg: check5(diag, {"cpu": _k("cpu", [50] * 5)}, WIN,
+                                                       dataclasses.replace(cfg, verify_claims=True), claim_data))
     assert r.control.status == r.reduced.status == "fail"
     assert r.expected == "unchanged (refuted claim)" and r.ok and r.verdict == "reject"

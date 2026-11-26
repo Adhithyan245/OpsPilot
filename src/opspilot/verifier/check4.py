@@ -23,6 +23,7 @@ pass     every hop of every full path has a directed edge and every service on i
 
 Strengthening rules (after G1a; docs/verifier/CHECK4_STRENGTHEN.md). Each is OFF by default, and its
 value is unset until task 2.9 tunes it on dev; switching one on with its value unset is a config error.
+All their keys are optional: absent = off, so a config without them judges exactly as before.
   A  onset_order             on a full path of >= onset_order_min_hops hops, each service's onset must be
                              <= the next service's (towards the symptom) + onset_order_margin_s; else fail.
   B1 root_before_neighbours  every anomalous call-graph neighbour of the root that is not on the path
@@ -49,6 +50,7 @@ from datetime import timedelta
 from itertools import pairwise
 from pathlib import Path
 
+from .onset import DEFAULT_PERSISTENCE_UNIT
 from .record import CONFIG_PATH, CheckResult, config_hash
 
 _EDGE_TYPES = {"call", "entry_call"}     # shared_host is never allowed
@@ -76,14 +78,14 @@ class Check4Config:
     same_service: str
     config_sha256: str
     # [check4].persistence_unit, resolved (absent = unset -> the detector default "points"); applied in run_check4
-    persistence_unit: str = "points"
+    persistence_unit: str = DEFAULT_PERSISTENCE_UNIT
     # Strengthening rules (all off by default; values None = unset, [NEEDS] until task 2.9).
     specificity_guard: bool = False
     max_anomalous_share: float | None = None
     root_before_neighbours: bool = False
     neighbour_margin_s: float | None = None
     onset_order: bool = False
-    onset_order_min_hops: int = 2
+    onset_order_min_hops: int | None = None    # absent: rule A can't be switched on
     onset_order_margin_s: float | None = None
 
 
@@ -93,10 +95,12 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
     if not isinstance(c, dict):
         raise Check4ConfigError(f"{path}: missing [check4] table")
     keys = {"edge_types", "direction", "require_endpoints", "hop_signals", "root_cause_claimed_signals", "no_traces",
-            "same_service", "specificity_guard", "root_before_neighbours", "onset_order", "onset_order_min_hops"}
-    # Optional keys, absent = unset ([NEEDS]): the three rule values (task 2.9) and #78's persistence_unit
-    # (absent = the detector default "points").
-    optional = set(_RULE_VALUES.values()) | {"persistence_unit"}
+            "same_service"}
+    # Optional keys; absent = unset = off / current behaviour, so a config without them (e.g. a frozen
+    # pilot copy) judges exactly as before: the three rule flags (absent = false), onset_order_min_hops
+    # (needed only when onset_order is on), the three rule values ([NEEDS], task 2.9) and #78's
+    # persistence_unit (absent = the detector default "points").
+    optional = {*_RULE_VALUES, *_RULE_VALUES.values(), "onset_order_min_hops", "persistence_unit"}
     if not keys <= set(c) or not set(c) <= keys | optional:
         raise Check4ConfigError(f"{path}: [check4] must have {sorted(keys)} and may have {sorted(optional)}, "
                                 f"got {sorted(c)}")
@@ -119,27 +123,31 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
     if c["no_traces"] != "abstain":
         errs.append(f"no_traces {c['no_traces']!r} is not implemented (abstain)")
     from .onset import OnsetConfigError, parse_persistence_unit
-    unit = "points"
+    unit = DEFAULT_PERSISTENCE_UNIT
     try:
         unit = parse_persistence_unit(c, "persistence_unit")
     except OnsetConfigError as e:
         errs.append(str(e))
+    flags = {f: c.get(f, False) for f in _RULE_VALUES}          # absent = off
     for flag, value_key in _RULE_VALUES.items():
-        if not isinstance(c[flag], bool):
+        if not isinstance(flags[flag], bool):
             errs.append(f"{flag} must be true or false")
-        elif c[flag] and value_key not in c:
+        elif flags[flag] and value_key not in c:
             errs.append(f"{flag} = true needs {value_key}, which is unset ([NEEDS], task 2.9)")
         if value_key in c:
             v = c[value_key]
             if not _num(v) or v < 0 or (value_key == "max_anomalous_share" and v > 1):
                 errs.append(f"{value_key} must be a number " + ("in [0, 1]" if value_key == "max_anomalous_share"
                                                                 else ">= 0") + f", got {v!r}")
-    mh = c["onset_order_min_hops"]
-    if not (isinstance(mh, int) and not isinstance(mh, bool) and mh >= 1):
+    mh = c.get("onset_order_min_hops")
+    if mh is None:
+        if flags["onset_order"] is True:
+            errs.append("onset_order = true needs onset_order_min_hops, which is absent")
+    elif not (isinstance(mh, int) and not isinstance(mh, bool) and mh >= 1):
         errs.append(f"onset_order_min_hops must be an integer >= 1, got {mh!r}")
     if errs:
         raise Check4ConfigError(f"{path}: [check4]: " + "; ".join(errs))
-    rule = {k: c[k] for k in (*_RULE_VALUES, "onset_order_min_hops")}
+    rule = {**flags, "onset_order_min_hops": mh}
     rule.update({v: (float(c[v]) if v in c else None) for v in _RULE_VALUES.values()})
     return Check4Config(**rule, persistence_unit=unit, edge_types=frozenset(et), direction=c["direction"], require_endpoints=True,
                         hop_signals=tuple(c["hop_signals"]), root_cause_claimed_signals=c["root_cause_claimed_signals"],

@@ -331,8 +331,10 @@ no_signature = "abstain"
 # persistence_unit = <unset, [NEEDS]: task 2.9>    # "points" | "distinct_samples"
 # Claim rule: a fault_signature claim naming a signal fails check 5 when that M signal has a baseline
 # and points on the claimed service and shows no onset (CHECK5_STRENGTHEN.md section 5 (d); Rohit,
-# 2026-11-24). PROVISIONAL, D5 row.
-verify_claims = true
+# 2026-11-24). UNSET ([NEEDS]): the key is absent, which means off (claims not read; current behaviour), so
+# neither this file's hash nor the frozen pilot's moves (Sonika's #78 review, 2026-11-25). Switched on at
+# task 2.9 at the earliest. Provisional D5 row (value `unset`).
+# verify_claims = <unset, [NEEDS]: task 2.9>    # true | false
 
 # Check 7: second source agrees (task 2.2). Code: src/opspilot/verifier/check7.py.
 # PRE-GATE-1 PROTOTYPE: the plan puts task 2.2 after Gate 1 (Stage 2); rule G1c may reorder or

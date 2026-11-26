@@ -15,9 +15,9 @@ Order. Each step refuses (exit 2) if its input is missing or wrong:
      Every case is checked against the reserved IDs; any overlap -> refuse.
   3. The sweep's `manifest.json` must exist, be an agent sweep and list every requested model
      key. Its hash, agent_version and roster_frozen go into the summary.
-  4. The pilot config `configs/verifier_pilot.toml` is verifier.toml with [router]
-     max_retries = 0, so a rejected attempt 1 is final (R3), and [checks].opspilot = checks 1-3 (the
-     Stage 1 prototype, D12). Any other difference -> refuse (`check_pilot_config`).
+  4. The pilot config `configs/verifier_pilot.toml` is frozen at config hash 0e7d95f3… (D12, PR #78):
+     [router] max_retries = 0, so a rejected attempt 1 is final (R3), and [checks].opspilot = checks 1-3
+     (the Stage 1 prototype). Any other hash -> refuse (`check_pilot_config`).
      It is archived with `archive_config`, and its hash is the one hash on every output of
      both arms.
   5. Per model key (a required parameter, never discovered) and per case, in case-ID order:
@@ -66,11 +66,16 @@ from opspilot.verifier.record import (
 ROOT = Path(__file__).resolve().parents[3]
 PILOT_CASES = ROOT / "splits" / "pilot_cases.json"
 PILOT_CONFIG = ROOT / "configs" / "verifier_pilot.toml"
-# The keys the pilot config changes, and their values. max_retries: Sonika's answer on PR #30
+# The one key the pilot config changes, and its value. Sonika's answer on PR #30
 # (https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702); D5 row.
-# [checks].opspilot: the Stage 1 checks 1-3 prototype that the pilot and G1e ran (D12); verifier.toml's
+PILOT_OVERRIDES = {("router", "max_retries"): 0}
+# FROZEN pilot config (Sonika, 2026-11-25): Gate 1 records are validated against this config hash
+# (record.config_hash, the parsed content), recorded in D12 and docs/eval/gate1_rules.md (G1e). The pilot config is
+# no longer kept in step with verifier.toml; keeping in step applies only to the configs derived from verifier.toml
+# (verifier_full_system.toml, check_full_system_config). New verifier.toml keys are optional (absent = unset = off /
+# current behaviour), so this file still loads. Its [checks].opspilot is checks 1-3 (the G1e prototype); verifier.toml's
 # main arm is checks 1, 2, 3 and 5 since D15 (5).
-PILOT_OVERRIDES = {("router", "max_retries"): 0, ("checks", "opspilot"): ["check1", "check2", "check3"]}
+PILOT_CONFIG_SHA256 = "0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55"
 # The full-system variant (D15 (5)): checks 1 to 5 and 7, no retries (the stored first pass only, no
 # model calls). Records carry variant = FULL_SYSTEM. D5 row for max_retries.
 FULL_SYSTEM = "full_system"
@@ -173,9 +178,20 @@ def check_derived_config(path: Path | str, base_path: Path | str, overrides: dic
                          + f". Copy verifier.toml again and set {sets}.")
 
 
-def check_pilot_config(pilot_path: Path | str = PILOT_CONFIG, base_path: Path | str = CONFIG_PATH) -> None:
-    """Refuse unless the pilot config equals the verifier config except PILOT_OVERRIDES."""
-    check_derived_config(pilot_path, base_path, PILOT_OVERRIDES, what="pilot")
+def check_pilot_config(pilot_path: Path | str = PILOT_CONFIG) -> None:
+    """Refuse unless the pilot config is the frozen one: its config hash equals PILOT_CONFIG_SHA256 (and so
+    max_retries = 0, PILOT_OVERRIDES). It is not compared with verifier.toml any more."""
+    pilot_path = Path(pilot_path)
+    got = config_hash(pilot_path)
+    if got != PILOT_CONFIG_SHA256:
+        raise PilotError(f"{pilot_path} has config hash {got}, but the pilot config is frozen at {PILOT_CONFIG_SHA256} "
+                         "(Gate 1 records are validated against it; D12). Restore configs/verifier_pilot.toml from "
+                         "dev; don't edit it.")
+    pilot = _parsed(pilot_path)
+    for (sec, key), want in PILOT_OVERRIDES.items():   # holds for the frozen file; kept as a readable guard
+        got_v = pilot.get(sec, {}).get(key, "<missing>")
+        if got_v != want or isinstance(got_v, bool):
+            raise PilotError(f"[{sec}] {key} must be {want!r} in the pilot config, got {got_v!r}")
 
 
 def check_full_system_config(path: Path | str = FULL_SYSTEM_CONFIG, base_path: Path | str = CONFIG_PATH) -> None:
@@ -428,7 +444,7 @@ def write_audit(run: dict, run_path: Path, results, rec, *, audit_root: Path, re
 
 def run_pilot(*, model_keys: list[str], sweep_dir: Path | str,
               pilot_cases_path: Path | str = PILOT_CASES, config_path: Path | str = PILOT_CONFIG,
-              base_config_path: Path | str = CONFIG_PATH, eval_config_path=None, reserved_path=None,
+              eval_config_path=None, reserved_path=None,
               root: Path | str | None = None, checks: dict[str, CheckFn] | None = None,
               baro: Callable | None = None, store: StoreContext | None = None,
               baro_config=None) -> PilotResult:
@@ -455,7 +471,7 @@ def run_pilot(*, model_keys: list[str], sweep_dir: Path | str,
 
     # 4. The pilot config: checked, archived once, one hash for both arms.
     config_path = Path(config_path)
-    check_pilot_config(config_path, base_config_path)
+    check_pilot_config(config_path)
     sha = archive_config(config_path, root)
     check_ids = configured_checks(config_path)["opspilot"]
     registry = CHECKS if checks is None else checks

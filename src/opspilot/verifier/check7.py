@@ -55,6 +55,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .onset import (
+    DEFAULT_PERSISTENCE_UNIT,
     Baseline,
     OnsetConfig,
     OnsetConfigError,
@@ -88,7 +89,7 @@ class Check7Config:
     none_supporting: str
     config_sha256: str
     # [check7].persistence_unit, resolved (absent = unset -> the detector default "points"); applied in check7()
-    persistence_unit: str = "points"
+    persistence_unit: str = DEFAULT_PERSISTENCE_UNIT
 
 
 def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
@@ -121,7 +122,7 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         errs.append("one_supporting must be 'abstain' or 'fail'")
     if c["none_supporting"] not in {"abstain", "fail"}:
         errs.append("none_supporting must be 'abstain' or 'fail'")
-    unit = "points"
+    unit = DEFAULT_PERSISTENCE_UNIT
     try:
         unit = parse_persistence_unit(c, "persistence_unit")
     except OnsetConfigError as e:

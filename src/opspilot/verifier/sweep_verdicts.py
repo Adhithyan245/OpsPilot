@@ -45,7 +45,7 @@ Choices for Sonika's OK (PR description; docs/verifier/SWEEP_VERDICTS.md):
 
 Order. Each step refuses (exit 2) if its input is missing or wrong:
   1. `load_reserved_case_ids()` (Sonika, rule V4) runs before anything else. Fails closed.
-  2. The config must be the pilot copy of verifier.toml (`pilot.check_pilot_config`).
+  2. The config must be the frozen pilot config, hash 0e7d95f3… (`pilot.check_pilot_config`).
   3. The case list (default splits/dev_sweep60.csv) is read with Sonika's `load_split` (dev only).
      If any case is reserved and the flag is not given -> refuse, naming only the count.
   4. The sweep manifest must be an agent sweep listing every requested model key. Each model folder
@@ -98,7 +98,7 @@ class Mode:
         if self.variant == FULL_SYSTEM:
             P.check_full_system_config(config_path, base_config_path)
         elif self.arms == BOTH:
-            P.check_pilot_config(config_path, base_config_path)               # choice A
+            P.check_pilot_config(config_path)                  # choice A: the frozen pilot config (0e7d95f3…)
         elif config_hash(config_path) != config_hash(base_config_path):       # --arms baro_filter
             raise SweepVerdictsError(f"--arms baro_filter runs with the main config {base_config_path} only, so its "
                                      f"rankers and records carry the main arm's hash; {config_path} has another hash")
@@ -205,7 +205,7 @@ def run_sweep_verdicts(*, model_keys: list[str], sweep_dir: Path | str, include_
     # 1. Reserved groups first (rule V4). Fails closed.
     reserved = P.load_reserved(eval_config_path, reserved_path)
 
-    # 2. The mode and its config: G1e's pilot copy (choice A), the full-system copy, or the main config.
+    # 2. The mode and its config: G1e's frozen pilot config (choice A), the full-system copy, or the main config.
     mode = resolve_mode(arms, variant)
     config_path = Path(config_path if config_path is not None else mode.default_config)
     mode.check_config(config_path, Path(base_config_path))

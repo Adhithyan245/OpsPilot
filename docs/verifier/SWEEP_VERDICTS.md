@@ -9,7 +9,7 @@ needs: one hash per (arm, variant) (#90, `adapters.verifier_group_versions`).
 
 | Mode | Arms | Config (default) | Records | Output folder |
 |---|---|---|---|---|
-| default (G1e, below) | opspilot + baro_filter | `verifier_pilot.toml` (checks 1–3, `max_retries = 0`) | both arms, `variant` null | `<sweep>-<sha12>/` |
+| default (G1e, below) | opspilot + baro_filter | `verifier_pilot.toml` (frozen at `0e7d95f3…`: checks 1–3, `max_retries = 0`) | both arms, `variant` null | `<sweep>-<sha12>/` |
 | `--variant full_system` | opspilot only | `verifier_full_system.toml` (checks 1–5 and 7, `max_retries = 0`) | opspilot, `variant = "full_system"`, always final | `<sweep>-full_system-<sha12>/` |
 | `--arms baro_filter` | baro_filter only, plus BARO ranker output | `verifier.toml` only (the main config; any other is refused) | baro_filter, `variant` null | `<sweep>-baro_filter-<sha12>/` |
 
@@ -24,8 +24,9 @@ needs: one hash per (arm, variant) (#90, `adapters.verifier_group_versions`).
   `<verifier dir>/configs/<hash>.toml`, where the retry loop archives `verifier.toml`. So the harness resolves
   every hash with `OPSPILOT_VERIFIER_DIR=<verifier dir>`.
 - **In step.** `verifier_full_system.toml` must equal `verifier.toml` except `[checks].opspilot` and `[router]
-  max_retries`, both pinned (`pilot.check_derived_config`, `check_full_system_config`). The pilot copy is held the
-  same way, with `[checks].opspilot` pinned at checks 1–3.
+  max_retries`, both pinned (`pilot.check_derived_config`, `check_full_system_config`). After any edit to
+  `verifier.toml`, copy it again and set the two keys. The pilot config is not kept in step: it is frozen at
+  config hash `0e7d95f3…` (D12, PR #78; `check_pilot_config` checks the hash), with checks 1–3.
 - Everything else is as for G1e below: the reserved list first, reserved cases only behind
   `--include-reserved-for-measurement`, stored attempt-1 repeat-1 runs only, no model calls (tests block the
   agent modules and the network), each model's outputs written once, and audit logs that replay
@@ -66,8 +67,9 @@ and this runner judge the same way.
 
 ## Choices that need Sonika's OK
 
-- **A. The config is `configs/verifier_pilot.toml`, not `configs/verifier.toml`.** The two files differ
-  only in `[router] max_retries = 0` (checked by `pilot.check_pilot_config`). With `verifier.toml`
+- **A. The config is `configs/verifier_pilot.toml`, not `configs/verifier.toml`.** When chosen, the two
+  files differed only in `[router] max_retries = 0`; since 2026-11-25 (PR #78) the pilot config is frozen at
+  config hash `0e7d95f3…` and `pilot.check_pilot_config` checks that hash, not equality with `verifier.toml`. With `verifier.toml`
   (`max_retries = 2`), a rejected or Not sure attempt 1 is recorded as `router.action = "sent_back"`. The
   sweep has no attempt 2, so the report's R3 chain check (`adapters._check_chains`) raises `ChainError`.
   `build_sweep` does not catch that error, so the whole report would fail. Recording `"final"` under
@@ -155,7 +157,7 @@ python scripts/replay.py --audit <out>/audit/<model_key>/<case>/<loop_id>.jsonl 
 ## Order and refusals
 
 1. `load_reserved_case_ids()` runs first and fails closed.
-2. The config must be the pilot copy of `verifier.toml` (choice A).
+2. The config must be the frozen pilot config, config hash `0e7d95f3…` (choice A; PR #78).
 3. Case list: a list holding reserved cases without the flag is refused (choice B, count only).
 4. The sweep `manifest.json` must be an agent sweep listing every requested model key. Each model folder
    may hold only `<case_id>.json` files for listed cases. A repeat file (`.rN`), a subfolder or an
