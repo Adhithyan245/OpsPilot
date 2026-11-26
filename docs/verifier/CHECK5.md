@@ -30,8 +30,9 @@ point 4).
 > signature evidence is not independent of the BARO-agreement filter, and renaming K to M would change
 > nothing. Kept on K by decision (Rohit, 2026-11-24).
 
-> **Strengthening (2026-11-24, PR held open until G1a is recorded):** design, measurements and
-> decisions in [CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md). Check 5 is still not in any `[checks]` arm.
+> **Strengthening (2026-11-24, PR #78; G1a is recorded, #81 merged):** design, measurements and
+> decisions in [CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md). Check 5 is in the main arm (checks 1, 2, 3, 5; D15 (5),
+> PR #92) and in the full-system variant; the frozen pilot config keeps checks 1–3.
 
 ## Rule
 

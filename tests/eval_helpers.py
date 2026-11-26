@@ -7,11 +7,12 @@ import json
 from pathlib import Path
 
 from opspilot.eval.io import Record
-from opspilot.verifier.record import config_hash
+from opspilot.verifier.record import config_hash, configured_checks
 
 ROOT = Path(__file__).resolve().parents[1]
 JOINABLE = ROOT / "tests" / "fixtures" / "verifier" / "joinable" / "re2-tt-004"
 HASH = config_hash()      # the committed configs/verifier.toml: records are validated against the config their hash names
+OPSPILOT_CHECKS = configured_checks()["opspilot"]   # the committed config's opspilot list (rule 9), not hard-coded
 
 
 def agent(case="c1", run_id=None, attempt=1, repeat=1, model_key="m1", status="submitted", conf=0.8,
@@ -51,10 +52,18 @@ def judge(run: Record, judge_key="j1", status="submitted", verdict="accept", con
 
 def verdict(run: Record, arm="opspilot", v="accept", checks=("pass", "pass", "abstain"), previous=None,
             action="final", variant=None, ver="0.1.0", sha=HASH, score=None, source=None, model_id=None,
-            schema=None, rv="1.1.0"):
-    ids = ["baro_agreement"] if arm == "baro_filter" else ["check1", "check2", "check3", "check4"]
+            schema=None, rv="1.1.0", fill=True):
+    """`checks` are the statuses of the first configured checks, in order (check1, check2, ...). With fill=True
+    (the default) the rest of the committed config's opspilot list is added as not-applicable abstains, which
+    change neither the verdict nor the score, so a record is complete for the current config whatever its length.
+    fill=False keeps exactly len(checks) checks, e.g. a record for an older, shorter config or one missing a check."""
+    ids = ["baro_agreement"] if arm == "baro_filter" else list(OPSPILOT_CHECKS)
     if arm == "baro_filter":
         checks = checks[:1]
+    if len(checks) > len(ids):
+        raise ValueError(f"{len(checks)} statuses for {len(ids)} configured checks {ids}")
+    if fill and arm != "baro_filter":
+        checks = tuple(checks) + ("abstain",) * (len(ids) - len(checks))
     cr = [{"check_id": cid, "status": st, "reason": "r", "evidence_ids_used": [], "missing_evidence": []}
           for cid, st in zip(ids, checks)]
     a = run.data["attempt"]
