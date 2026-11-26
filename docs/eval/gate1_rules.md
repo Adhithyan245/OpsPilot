@@ -78,10 +78,9 @@ cases in the list including non-submitted runs (§1, §3); `correct_i` is the pr
 (§2); coverage, accepted precision and matched coverage are as in §4 and §6; CIs are group-level
 bootstrap 95% (§7). Gate 1 runs on the **prototype** verifier (checks 1–3, task 1.6), not the final one.
 
-**Which number the rules compare.** Whether a rule compares point estimates or CI bounds is
-`[TBD: team]` (one choice for all rules). With 60 sweep cases in 41 groups the CIs will be wide, so
-this matters. Until decided, each rule is written against the point estimate and the CI is reported next
-to it.
+**Which number the rules compare.** Decided. **For Gate 1's rules (G1a to G1f), point estimates decide, with the
+CIs reported beside them** (D15 point 6; this choice was made after the Gate 1 results were seen). **For the main
+study's success criteria, §5 applies as signed:** a margin of at least 5 points with the 95% CI excluding 0 (D16 (3)).
 
 ## 1. The rules
 
