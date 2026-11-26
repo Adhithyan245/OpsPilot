@@ -1,6 +1,19 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-22 (PR #70, `rohit/replay-no-diagnosis` from `origin/dev` `bd5acc2`: `scripts/replay.py` now exits 0 on a
+**Last updated:** 2026-11-24 (check 5 strengthening, PR #78, `rohit/check5-strengthen` from `origin/dev` `d019334`, PR **held
+open until G1a is recorded**: shared-detector `persistence_unit` (default "points"; checks 2, 3, 4, 5, 7 each
+unset, i.e. absent = "points"), check 5's fault_signature claim rule (`verify_claims`, unset = off), docs stating that check 5 shares BARO's
+input (K equals M point for point), f1–f5 and zero-baseline decisions, the guarded `scripts/check5_measure.py`;
+D5 rows added; design note [CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md)). Follow-up the same day: `persistence_unit`
+now uses the same "unset" convention as #76 and #77 (key absent from the config; D5 value `unset`; unset = off /
+current behaviour, stated in D5's format note), #77's `unset` support in `scripts/check_provisional_values.py` taken
+verbatim, and the ruff findings in `baro_onset.py` and `tests/test_check5_measure.py` fixed. 2026-11-25, Sonika's
+requirement: `configs/verifier_pilot.toml` restored to dev's version and frozen at config hash `0e7d95f3…` (Gate 1
+records are validated against it); `check_pilot_config` checks that hash instead of equality with `verifier.toml`;
+`[check5] verify_claims` is optional too and left unset (absent = off), so neither config hash moves
+(`verifier.toml` stays dev's `bc5ad633…`, fixtures identical to dev); test pins the pilot hash. Smaller review points:
+claims about any service are judged (intended, documented, tested); the no-library abstain cites baseline_ids.
+Before that: 2026-11-22 (PR #70, `rohit/replay-no-diagnosis` from `origin/dev` `bd5acc2`: `scripts/replay.py` now exits 0 on a
 complete audit log whose attempt 1 produced no diagnosis (it used to exit 2 with `FileNotFoundError` on the report);
 found in the real-Ollama test of PR #58. Approved by Adhi at `b3226e4`; `origin/dev` `24b8bdc` merged in after #58,
 #55 and #68, handoff-only conflict; re-approval requested).
@@ -259,6 +272,10 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev,baro]"     # baro extra: RCAEval==1.12.0 + scikit-learn
 OPSPILOT_STORE_DIR=$(mktemp -d) pytest -q   # empty store, as in CI (see "Tests" below)
 
+# Check 5 design measurements (rohit/check5-strengthen; dev cases in the local store minus reserved and pilot;
+# labels only for those cases; ~90 s on 22 cases). Doc: CHECK5_STRENGTHEN.md
+python scripts/check5_measure.py --runs data/runs
+
 # Ingest one dev case (free, ~10 s). Raw zips location is per machine.
 OPSPILOT_RAW_DIR=~/Downloads python -m opspilot.ingest ingest --case-id re2-tt-004 --workers 1
 
@@ -333,6 +350,7 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 | Verdict record v1.1.0 (`schemas/verdict_record.v1.json`, `opspilot.verifier.record`) | On dev. One record per attempt; `checks[]` lists every check configured for the arm (rule 9); `score` = pass count (V3); `versions.verifier_config_sha256` must match the config (rule 10). [VERDICT_RECORD.md](VERDICT_RECORD.md). **v1.2.0 in an open PR:** `score` = passes over the applicable checks (D9 (c)), a number in 0..1, 0.0 when none applies; 1.1.0 records still validate | Sonika |
 | `configs/verifier.toml` | On dev. Sections `[checks]`, `[check1]`(+3 field tables), `[onset]`, `[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`, `[router]`, `[baro]`, `[baro.valid_services]`, `[service_aliases]`. Dev hash `bc5ad633…` since #35 (the Gate 0 run above used `04cbeb00…`). Every value PROVISIONAL (D5). `[checks].opspilot` is still `check1`–`check3` (checks 4, 5, 7 join after Gate 1) | Sonika (via the hash) |
 | `configs/fault_signatures.toml` | On dev. DRAFT library, every entry `source = "hypothesis"`, hash pinned in `[check5]` | — |
+| Detector `persistence_unit` (`onset.py`: `with_unit`, `parse_persistence_unit`) and the `persistence_unit` key in `[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`; `[check5] verify_claims` | `rohit/check5-strengthen` (#78, held by Rohit until G1a). `verify_claims` unset (off). All units unset (key absent) = `"points"`, so no verdict changes; D5 records them as `unset`, the same rule as #76 and #77 | Sonika (config hash) |
 | BARO ranker output (format is Sonika's `ranker_output.v1.json`) | On dev, `opspilot.verifier.baro.to_ranker_output`. `RANKER_VERSION` 0.5.0 on dev (#35: valid services from the store's view); 0.6.1 on `rohit/baro-onset` (#60) adds `variant = "baro_onset"` records (run_id `baro-baro_onset-<case>-<hash12>`, `onset_ts` set when status ok, `no_anomaly` when no symptom onset). The main record's content is unchanged | Sonika |
 | Router API `opspilot.router` | On dev. `run_retry_loop(case_id, diagnose, verify)`, one case. [ROUTER.md](ROUTER.md) | Adhi (feedback), Sonika (records) |
 | Audit/replay layout `data/verifier/{runs,records,audit,configs,replays}/` | On dev. The harness reads `records/` or one replay folder, never both. [AUDIT_REPLAY.md](AUDIT_REPLAY.md) | Sonika |
@@ -530,6 +548,16 @@ to update its table in the same PR.
 
 ## Next step
 
+0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open and **held, not merged, until G1a is
+   recorded** (Rohit's call; since 2026-11-25 no config hash moves, which both reviewers note makes the hold
+   unnecessary; see #78). `verifier_pilot.toml` stays frozen at `0e7d95f3…`. Check 5 is not in
+   `[checks]`. Needs one reviewer's approval, then waits for G1a. At task 2.9: choose `persistence_unit` for
+   checks 2, 3, 4, 5, 7 together (all unset now, i.e. absent from the config, meaning "points"), and decide whether `baro_onset`
+   follows. Team still to confirm the two D5 open choices as proposed (zero baselines → abstain; f1–f5 kept).
+   Run the measurements: `python scripts/check5_measure.py --runs data/runs` (dev only; reserved and pilot
+   cases excluded by its guards). Sonika's change request (2026-11-25) is answered point by point on #78: no
+   config hash moves (verifier.toml stays `bc5ad633…`, the pilot `0e7d95f3…`), the PR body is current. Waiting
+   on her re-review; then Rohit decides whether the G1a hold still applies.
 0. **PR #70 (`rohit/replay-no-diagnosis`):** get Sonika's review and merge. **#58:** merged 2026-11-22 (`24b8bdc`).
 0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** rule confirmed by Sonika (2026-11-22); Pavani approved
    4524f87. Needs one re-approval (Pavani or Sonika) after the docs push, then a reviewer merges. The 3.3 run itself comes after 3.1 (multi-case, so it

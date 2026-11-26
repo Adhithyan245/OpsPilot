@@ -28,7 +28,7 @@ Choices for Sonika's OK (PR description; docs/verifier/SWEEP_VERDICTS.md):
 
 Order. Each step refuses (exit 2) if its input is missing or wrong:
   1. `load_reserved_case_ids()` (Sonika, rule V4) runs before anything else. Fails closed.
-  2. The config must be the pilot copy of verifier.toml (`pilot.check_pilot_config`).
+  2. The config must be the frozen pilot config, hash 0e7d95f3… (`pilot.check_pilot_config`).
   3. The case list (default splits/dev_sweep60.csv) is read with Sonika's `load_split` (dev only).
      If any case is reserved and the flag is not given -> refuse, naming only the count.
   4. The sweep manifest must be an agent sweep listing every requested model key. Each model folder
@@ -55,7 +55,7 @@ from pathlib import Path
 
 from opspilot.audit.paths import to_portable, verifier_dir
 from opspilot.verifier import pilot as P
-from opspilot.verifier.record import CONFIG_PATH, config_hash, configured_checks
+from opspilot.verifier.record import config_hash, configured_checks
 
 ROOT = P.ROOT
 SWEEP_CASES = ROOT / "splits" / "dev_sweep60.csv"
@@ -125,7 +125,7 @@ def check_model_folder(sweep_dir: Path, model_key: str, cases: list[str]) -> Non
 
 def run_sweep_verdicts(*, model_keys: list[str], sweep_dir: Path | str, include_reserved: bool = False,
                        cases_path: Path | str = SWEEP_CASES, config_path: Path | str = CONFIG,
-                       base_config_path: Path | str = CONFIG_PATH, eval_config_path=None, reserved_path=None,
+                       eval_config_path=None, reserved_path=None,
                        root: Path | str | None = None, checks: dict[str, P.CheckFn] | None = None,
                        baro: Callable | None = None, store: P.StoreContext | None = None,
                        baro_config=None) -> SweepVerdictsResult:
@@ -138,9 +138,9 @@ def run_sweep_verdicts(*, model_keys: list[str], sweep_dir: Path | str, include_
     # 1. Reserved groups first (rule V4). Fails closed.
     reserved = P.load_reserved(eval_config_path, reserved_path)
 
-    # 2. The config: the pilot copy of verifier.toml (choice A), so every record is final.
+    # 2. The config: the frozen pilot config (hash 0e7d95f3…, choice A), so every record is final.
     config_path = Path(config_path)
-    P.check_pilot_config(config_path, base_config_path)
+    P.check_pilot_config(config_path)
     sha = config_hash(config_path)
 
     # 3. The case list; reserved cases only behind the flag (choice B).
