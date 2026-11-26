@@ -163,8 +163,9 @@ do-not-merge until G1a is recorded**, and a note to Sonika about the config-hash
 | Not in `[checks]`; PR held until G1a; Sonika told | As stated in the PR. |
 
 **Config hash.** The specificity keys are absent, so this branch's parsed `verifier.toml` and its hash
-equal #78's (`7f13703c…`, at `c01c1ee`), `verifier_pilot.toml`'s equality check passes, and no fixture is
-stale. The hash changes at task 2.9, when the values are set. While they're unset, check 7's outcomes are
+equal #78's and dev's (`bc5ad633…`, #78 at `336cdb3`). `verifier_pilot.toml` is #78's file unchanged, frozen
+at `0e7d95f3…` (the hash D12 and the Gate 1 record cite), and no fixture is stale. No config hash moves on
+this branch. The hash changes only when the values are set. While they're unset, check 7's outcomes are
 the same as before (the #41 (b) wording aside). Check 7 isn't in any `[checks]` arm, so no verdict changes.
 
 **One unset convention:** like #78's `persistence_unit` and #77's check 4 keys, an unset key is absent,

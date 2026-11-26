@@ -217,7 +217,10 @@ argues against them as signatures rather than for them. No entry is changed in t
    their own optional setting, all unset (absent = "points"). `check5.py`: the claim rule (`verify_claims`). Hidden-fault test
    (task 4.2): a refuted claim is expected to be unchanged when its type is removed. Tests:
    `tests/test_persistence_unit.py`, `tests/test_check5.py`, `tests/test_hidden_fault.py`.
-2. `configs/verifier.toml` and `configs/verifier_pilot.toml` (kept equal): the five `persistence_unit`
+2. `configs/verifier.toml` only. `configs/verifier_pilot.toml` stays exactly dev's version, frozen at config
+   hash `0e7d95f3…` (Sonika, 2026-11-25; the pilot check now verifies that hash); every new key is optional
+   (absent = off / current behaviour), so it still loads. `verifier.toml` too gets no new key (all unset, so its
+   hash stays dev's `bc5ad633…`): the five `persistence_unit`
    keys and `[check5] verify_claims = true`; D5 rows in the same PR; `python
    scripts/check_provisional_values.py` passes. Fixture config hashes regenerated.
 3. CHECK5.md: K = M mapping, BARO-shared input stated as a limitation, f1–f5 limitation, zero-baseline
@@ -243,7 +246,9 @@ argues against them as signatures rather than for them. No entry is changed in t
 - **(b)** Keep abstain on zero or missing baselines.
 - **(c)** Keep the f1–f5 entries; document that check 5 can't tell them apart from trusted evidence (the
   stack traces are in untrusted fields).
-- **(d)** Add the narrow fault_signature claim rule, `[check5] verify_claims = true`, a provisional D5 row.
+- **(d)** Add the narrow fault_signature claim rule, `[check5] verify_claims`, a provisional D5 row. *Changed
+  2026-11-25 (Sonika's #78 review):* the key is optional and **unset** (absent = off), like `persistence_unit`, so
+  neither `verifier.toml`'s hash (`bc5ad633…`, dev's) nor the frozen pilot's (`0e7d95f3…`) moves.
 - Library entries stay `source = "hypothesis"`. The measurement scripts are committed as one guarded script.
 - Hold times: Pavani's figures (section 4), not "~15 s".
 - Check 5 stays out of `[checks]`; the PR is held open until G1a is recorded; flagged to Sonika.
