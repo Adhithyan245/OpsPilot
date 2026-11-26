@@ -23,6 +23,7 @@ DOC = """
 | verifier.toml | router | max_retries | `2` | number | dev | retries |
 | verifier.toml | router | send_back | `["reject"]` | behaviour | dev | what goes back |
 | verifier.toml | checkx | rule | `"abstain"` | behaviour | 42 | a rule on an open PR |
+| verifier.toml | checkx | threshold | unset | number | 42 | a [NEEDS] value, tuned later |
 | verifier.toml | checkx.map | (table) | `{ A = "ts" }` | behaviour | 42 | a whole-section row |
 | fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | 42 | cpu |
 <!-- provisional-values:end -->
@@ -76,6 +77,17 @@ def test_ok_with_the_pr_branch_given():
     res = cpv.check(DOC, {"tree": _src(DEV), "42": _src(PR42, LIB)})
     assert res.ok, res.errors
     assert res.absent == []
+
+
+def test_unset_row_needs_the_key_absent():
+    assert cpv.check(DOC, {"tree": _src(DEV), "42": _src(PR42, LIB)}).ok          # absent: fine
+    res = cpv.check(DOC, {"tree": _src(DEV), "42": _src(PR42.replace('pin = "abc"\n', 'pin = "abc"\nthreshold = 0.5\n'), LIB)})
+    assert any("mismatch" in e and "threshold" in e and "unset" in e for e in res.errors)
+
+
+def test_unset_row_absent_is_not_reported_as_absent():
+    res = cpv.check(DOC, {"tree": _src(DEV)})
+    assert not any("threshold" in a for a in res.absent)
 
 
 def test_value_mismatch_fails():

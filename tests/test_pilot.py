@@ -139,22 +139,51 @@ class Env:
 # ---------------------------------------------------------------- the pilot config
 
 
-def test_committed_pilot_config_is_verifier_toml_with_max_retries_0():
-    P.check_pilot_config(P.PILOT_CONFIG, CONFIG_PATH)
+def test_pilot_config_hash_is_frozen():
+    """Gate 1 records are validated against this exact hash (Sonika, 2026-11-25; D12, gate1_rules.md G1e).
+    The literal is written out here on purpose: editing the pilot config or the pinned constant fails this test."""
+    assert config_hash(P.PILOT_CONFIG) == "0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55"
+    assert P.PILOT_CONFIG_SHA256 == "0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55"
+
+
+def test_committed_pilot_config_is_frozen_with_max_retries_0():
+    P.check_pilot_config(P.PILOT_CONFIG)
     with open(P.PILOT_CONFIG, "rb") as fh:
         assert tomllib.load(fh)["router"]["max_retries"] == 0
 
 
-def test_a_drifted_pilot_config_is_refused(tmp_path):
+def test_pilot_config_is_not_kept_in_step_with_verifier_toml():
+    """verifier.toml may move on (new optional keys) while the pilot stays frozen, and every check still loads it."""
+    assert config_hash(CONFIG_PATH) != config_hash(P.PILOT_CONFIG)
+    from opspilot.verifier.check2 import load_check2_config
+    from opspilot.verifier.check3 import load_check3_config
+    from opspilot.verifier.check4 import load_check4_config
+    from opspilot.verifier.check5 import load_check5_config
+    from opspilot.verifier.check7 import load_check7_config
+
+    c5 = load_check5_config(P.PILOT_CONFIG)
+    assert c5.verify_claims is False and c5.onset.persistence_unit == "points"     # absent = off / current
+    assert load_check2_config(P.PILOT_CONFIG).onset.persistence_unit == "points"
+    assert load_check3_config(P.PILOT_CONFIG).persistence_unit == "points"
+    assert load_check4_config(P.PILOT_CONFIG).persistence_unit == "points"
+    assert load_check7_config(P.PILOT_CONFIG).persistence_unit == "points"
+
+
+def test_a_changed_pilot_config_is_refused(tmp_path):
     text = P.PILOT_CONFIG.read_text()
     bad = tmp_path / "drift.toml"
     bad.write_text(text.replace("robust_z_k = 3.5", "robust_z_k = 4.0", 1))
-    with pytest.raises(P.PilotError, match=r"sections differ.*'onset'"):
-        P.check_pilot_config(bad, CONFIG_PATH)
+    with pytest.raises(P.PilotError, match=r"frozen at 0e7d95f3"):
+        P.check_pilot_config(bad)
     retries = tmp_path / "retries.toml"
     retries.write_text(text.replace("\nmax_retries = 0\n", "\nmax_retries = 2\n", 1))
-    with pytest.raises(P.PilotError, match=r"max_retries must be 0"):
-        P.check_pilot_config(retries, CONFIG_PATH)
+    with pytest.raises(P.PilotError, match=r"frozen at 0e7d95f3"):
+        P.check_pilot_config(retries)
+    comments = tmp_path / "comments.toml"            # the hash is of the parsed content: comments don't matter
+    comments.write_text("# a comment\n" + text)
+    P.check_pilot_config(comments)
+    with pytest.raises(P.PilotError, match=r"frozen"):
+        P.check_pilot_config(CONFIG_PATH)            # verifier.toml itself is not the pilot
 
 
 # ---------------------------------------------------------------- refusals before anything runs

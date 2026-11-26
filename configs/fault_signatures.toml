@@ -10,18 +10,22 @@
 # At most two metrics per entry.
 #
 # Known limits and open questions:
-# - f1-f5 share one signature (error up), so check 5 cannot tell those fault types apart.
+# - f1-f5 share one signature (error up), so check 5 cannot tell those fault types apart, and they
+#   can't be told apart from trusted stored evidence either: the stack traces RCAEval names are in
+#   untrusted log fields (message, template, error). Entries kept (Rohit, 2026-11-24;
+#   docs/verifier/CHECK5_STRENGTHEN.md section 5 (c)).
 # - Open for task 2.9 (Adhi's PR #17 review): RCAEval (arXiv 2412.17015, section 3.2) says the RE3
 #   code-level root causes are found from stack traces in the service's logs. That points to logs,
 #   not the K error metric, so the f1-f5 entries may be the wrong kind of signal.
 # - K is BARO's input (simple_metrics.csv). Check 2 avoids K to stay independent of BARO; check 5
 #   reads the same series BARO ranks, which matters when comparing with the BARO-agreement filter
-#   (Gate 1 rule G1a).
+#   (Gate 1 rule G1a). Every K series is a point-for-point copy of one M series (CHECK5_STRENGTHEN.md
+#   section 2), so renaming to M changes nothing. Kept on K (Rohit, 2026-11-24).
 # - K baselines are in the store from v1.2.0 (Pavani, 40c6406; baselines.signal_type =
 #   'simple_metric'). Series with no data in the baseline window have no baseline (185 across
 #   all 360 cases, mostly error), so check 5 abstains on them with "no K baseline". Whether "no
-#   series before the fault" should count as zero is an open behaviour choice (D5), not decided
-#   here. The verifier never computes baselines.
+#   series before the fault" should count as zero: kept as abstain (Rohit, 2026-11-24, proposed in D5;
+#   CHECK5_STRENGTHEN.md section 5 (b)). The verifier never computes baselines.
 # - "unknown" has no entry on purpose: check 5 abstains (missing evidence) on it.
 #
 # configs/verifier.toml [check5] pins this file's parsed-content SHA-256 (library_sha256), so the
