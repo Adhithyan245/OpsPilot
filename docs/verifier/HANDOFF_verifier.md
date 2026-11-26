@@ -1,6 +1,13 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-25 (task 4.2, `rohit/stage3-runs` from `rohit/full-system-variant`, rebased on `f84d385` 2026-11-26, PR stacked on
+**Last updated:** 2026-11-26 (task 3.1 held-out mode for the verifier producers, `rohit/verifier-held-out` from
+`adhi/held-out-mode` (#101, on #89) with `rohit/stage3-runs` (#93, with #92) merged in; PR into `rohit/stage3-runs`;
+**must land before M2**, because #89 freezes the `src/` tree. Each held-out run calls Adhi's `open_held_out`
+(the M2 freeze check first, then the test case IDs), then the reserved list, and passes the `HeldOutPass` to every
+check and BARO. It reads no label, and one held-out folder per producer is allowed. Covered:
+`sweep_verdicts --held-out` (full_system, baro_filter) and the new `opspilot.verifier.held_out_runs` (3.3 baro-onset,
+3.4 path-sanity, 4.2 hidden-fault). The main-arm driver's held-out mode is NOT here: the driver is PR #100, so its
+held-out mode is a follow-up stacked on #100 and #101. Doc: [HELD_OUT.md](HELD_OUT.md)). Before that: 2026-11-25 (task 4.2, `rohit/stage3-runs` from `rohit/full-system-variant`, rebased on `f84d385` 2026-11-26, PR stacked on
 #92: the hidden-fault mechanism now routes the **full main-arm record** (checks 1, 2, 3, 5) with check 5's library
 reduced, instead of check 5 alone; must land before M2. 2026-11-26, from Pavani's and Adhi's reviews: `run_hidden_fault` refuses a reserved case (reserved list loaded first, fail closed), and the f1–f5 grouping reason is corrected (identical signatures, so one condition instead of five; check 5 reads only the claimed type's entry). Later on 2026-11-26: tests for the run-record path (Adhi's point 3), and the M2 record location is agreed (`docs/eval/m2_freeze.json`, #89). Post-M2 run scripts for 3.3, 3.4 and 4.2 are designed and
 agreed with Rohit, not written; see [Next step](#next-step)). Before that: 2026-11-25 (Stage 2 config for the 2026-12-01 dev dry run, PR
@@ -337,6 +344,18 @@ pytest -q tests/test_sweep_verdicts.py
 ```
 Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 
+Held-out runs (task 3.1, after M2 only; doc [HELD_OUT.md](HELD_OUT.md)). Each runs the M2 freeze check first and
+refuses a second held-out folder. Time them first on three non-reserved dev cases with `--cases`:
+```bash
+python -m opspilot.verifier.sweep_verdicts --held-out --variant full_system --sweep-dir <held-out sweep> --model-key <k>
+python -m opspilot.verifier.sweep_verdicts --held-out --arms baro_filter --sweep-dir <held-out sweep> --model-key <k>
+python -m opspilot.verifier.held_out_runs baro-onset --held-out       # 3.3   (dev timing: --cases <dev csv>)
+python -m opspilot.verifier.held_out_runs path-sanity --held-out      # 3.4
+python -m opspilot.verifier.held_out_runs hidden-fault --held-out --sweep-dir <held-out sweep> --model-key <k>   # 4.2
+pytest -q tests/test_verifier_held_out.py     # fixture IDs only; no real test case, label, store or model
+```
+In a worktree, run with `PYTHONPATH=<worktree>/src` and check `python -c "import opspilot; print(opspilot.__file__)"`.
+
 ### Tests
 
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
@@ -371,9 +390,20 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 | BARO ranker output (format is Sonika's `ranker_output.v1.json`) | On dev, `opspilot.verifier.baro.to_ranker_output`. `RANKER_VERSION` 0.5.0 on dev (#35: valid services from the store's view); 0.6.1 on `rohit/baro-onset` (#60) adds `variant = "baro_onset"` records (run_id `baro-baro_onset-<case>-<hash12>`, `onset_ts` set when status ok, `no_anomaly` when no symptom onset). The main record's content is unchanged | Sonika |
 | Router API `opspilot.router` | On dev. `run_retry_loop(case_id, diagnose, verify)`, one case. [ROUTER.md](ROUTER.md). #92 adds `make_record(..., variant=None)` (optional; the loop passes `None`) | Adhi (feedback), Sonika (records) |
 | `configs/verifier_full_system.toml` and the sweep-verdicts modes `--variant full_system` / `--arms baro_filter` | #92 (open). One config hash per output folder; both modes also archive their config at `<verifier dir>/configs/<hash>.toml` | Sonika (harness, one hash per (arm, variant), #90) |
+| Held-out mode `opspilot.verifier.held_out` (`open_pass`, `check_not_reserved`, `claim_folder`, `held_out_sweep`), `held_out=None` on `run_check1`–`7`, `run_baro`, `run_hidden_fault`, `StoreContext(held_out=)`; outputs under `<verifier dir>/heldout/`; markers `<verifier dir>/held_out_<producer>.json` | `rohit/verifier-held-out` (PR into `rohit/stage3-runs`; contains #89 and #101). Uses Adhi's `open_held_out` / `assert_cases_allowed` (#101) unchanged. [HELD_OUT.md](HELD_OUT.md) | Sonika (heldout outputs and summaries' `held_out` block), Adhi (same pass) |
 | Audit/replay layout `data/verifier/{runs,records,audit,configs,replays}/` | On dev. The harness reads `records/` or one replay folder, never both. [AUDIT_REPLAY.md](AUDIT_REPLAY.md) | Sonika |
 
 ## Who's unblocked
+
+- **Sonika and Adhi (2026-11-26, held-out verifier mode):** message: "My verifier held-out mode is up
+  (`rohit/verifier-held-out`, PR into #93; it contains #89 and #101 until they're on dev). It uses Adhi's
+  `open_held_out` unchanged: freeze check first, then test IDs, then the reserved list, and the pass goes to every
+  check and BARO. No labels are read, and there's one held-out folder per producer (the same rule as #101).
+  Outputs are under `data/verifier/heldout/`, and each summary carries a `held_out` block (freeze-record SHA, case
+  count, case-list hash). Sonika: 3.4 now judges every valid service per test case, label-free, so please drop the
+  true root and pick the 'random wrong services' in your sealed read. Team: the 4.2 run refuses until
+  `hidden_fault.CONDITIONS_SIGNED_OFF` is set, and that has to happen before M2 (it's in `src/`). Adhi: my markers
+  copy yours in `data/`. If you move yours to a committed file, I'll follow."
 
 - **Sonika (2026-11-25):** message: "My post-M2 runs (3.3 BARO-onset ablation, 3.4 path-check sanity, 4.2
   hidden-fault) are designed to be label-free; each writes outputs your main-study driver scores in your one sealed
@@ -473,8 +503,12 @@ Messages to send now:
 
 ## Open issues
 
-- **Held-out check runners:** every `run_checkN` asserts a dev case (`assert_dev_cases`). 3.1 and the 4.2
-  run need a held-out path gated on the M2 freeze check. Not built; needed before 2026-12-03.
+- **Held-out check runners: built** on `rohit/verifier-held-out` (checks, BARO, sweep_verdicts, 3.3/3.4/4.2).
+  Still open: (a) the main-arm driver's held-out mode, on top of #100 and #101; (b) the 4.2 conditions'
+  sign-off (`CONDITIONS_SIGNED_OFF`, before M2); (c) whether the held-out markers move from `data/` to committed
+  files (follows Adhi's #101 decision); (d) the worktree/editable-install hazard (the imported `src/` may not be
+  the hashed one), which Rohit is raising with Adhi and Sonika, so no separate check was added; (e) replay's
+  re-run mode has no held-out pass.
 - **M2 record location: agreed.** `docs/eval/m2_freeze.json` (agreed 2026-11-26, Sonika, #89): written once at M2 by `scripts/m2_freeze_record.py` and committed; checked with `opspilot.eval.sealed` (`read_freeze_record()`, `live_config_hashes()`, `assert_frozen()`). It holds five config hashes (agent, judge, verifier main,
   full system, pilot), the `src/` tree hash and versions. The 3.3/3.4/4.2 scripts check it first; #89 must be on
   dev before they can call it.
@@ -604,6 +638,11 @@ dev until M2, never sets a `[NEEDS]` value, and requires any PR that changes a p
 to update its table in the same PR.
 
 ## Next step
+
+000. **Held-out mode (`rohit/verifier-held-out`, PR into `rohit/stage3-runs`):** get it reviewed and land it before
+   M2, after #89, #101, #92 and #93. Then (1) the main-arm driver's held-out mode on #100 (stacked on #100 + #101);
+   (2) time each held-out run on three non-reserved dev cases (`--cases`) and record the runtimes; (3) team
+   sign-off of the 4.2 conditions, then set `CONDITIONS_SIGNED_OFF = True` before M2.
 
 00. **#92 (`rohit/full-system-variant`):** ready for review (Sonika, Adhi); full suite green. It merges after #78
    and #77. The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).

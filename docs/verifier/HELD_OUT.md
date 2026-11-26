@@ -1,0 +1,83 @@
+# Held-out mode for the verifier producers (task 3.1; Stage 3/4 runs)
+
+Owner: Rohit. Code: `src/opspilot/verifier/held_out.py` (shared), `sweep_verdicts.py --held-out`,
+`src/opspilot/verifier/held_out_runs.py` (3.3, 3.4, 4.2). The main-arm driver is PR #100
+(`opspilot.router.main_arm`); its held-out mode uses this module and is not in this PR (see the end).
+Tests: `tests/test_verifier_held_out.py` (fixture IDs only; no real test case, label, store or model).
+
+**This code is in `src/`, so it must be on dev before the M2 freeze record is written.** #89 freezes the
+`src/` tree hash, so any change after M2 fails the freeze check.
+
+## The rule (same as the agent's, #101)
+
+Every held-out run:
+
+1. **Freeze check first.** Adhi's `opspilot.agent.guards.open_held_out` (#101) calls Sonika's
+   `sealed.read_freeze_record` and `sealed.assert_frozen(frozen, sealed.live_config_hashes(root))` (#89),
+   against the committed `docs/eval/m2_freeze.json`. The live side covers the five configs, the `src/` tree
+   and the versions, all computed by `live_config_hashes`. Only after it passes are the test case IDs read
+   (IDs only). It returns a `HeldOutPass`. The verifier never opens the freeze record or the test split itself.
+2. **Reserved list next** (rule V4): no held-out case may be in it (counts only in errors).
+3. **Test cases only with the pass.** Every check (`run_check1`–`7`), BARO (`run_baro`) and
+   `hidden_fault.run_hidden_fault` take `held_out=None`. With `None` they call Adhi's dev guard, as before.
+   With a pass, they accept only the test cases it covers. A pass made any other way is refused.
+4. **No labels.** No held-out producer reads a label. The tests make both label loaders fail if called.
+5. **Run once** (rule 7.5; `held_out.claim_folder`, like `agent.sweep._claim_held_out_folder`). The first
+   held-out run of a producer records its output folder in `<verifier dir>/held_out_<producer>.json`. Any
+   other folder is refused, and so is the same folder under another freeze record, verifier version or case
+   set. The same folder may be completed after an interruption: the write-once producers refuse by themselves
+   if their outputs exist.
+6. **Freeze check again before writing.** A change during the run writes nothing.
+7. **Dev and held-out never mix.** A held-out run accepts only the agent's held-out sweep, under the same
+   freeze record (`manifest.held_out`, #101). A dev run refuses a held-out sweep.
+
+Dev mode is unchanged: every new parameter defaults to `None` or `False`, and the dev paths, configs and
+outputs are as before (the existing fixture hashes and tests are unchanged).
+
+## Producers
+
+| Producer | Held-out command | Output (`<verifier dir>` = `data/verifier` or `OPSPILOT_VERIFIER_DIR`) |
+|---|---|---|
+| Sweep verdicts, full-system variant | `python -m opspilot.verifier.sweep_verdicts --held-out --variant full_system --sweep-dir <held-out sweep> --model-key <k>` | `heldout/sweep_verdicts-full_system-<sha12>/` |
+| Sweep verdicts, BARO filter + rankers | `... --held-out --arms baro_filter ...` (BARO ranks every test case) | `heldout/sweep_verdicts-baro_filter-<sha12>/` |
+| 3.3 BARO-onset | `python -m opspilot.verifier.held_out_runs baro-onset --held-out` | `heldout/baro-onset-<sha12>/` |
+| 3.4 path-check sanity | `python -m opspilot.verifier.held_out_runs path-sanity --held-out` | `heldout/path-sanity-<sha12>/` |
+| 4.2 hidden-fault | `python -m opspilot.verifier.held_out_runs hidden-fault --held-out --sweep-dir <held-out sweep> --model-key <k>` | `heldout/hidden-fault-<sha12>/` |
+
+`<sha12>` is the config hash of the mode's config (`verifier.toml`; `verifier_full_system.toml` for the
+full-system variant). G1e (`sweep_verdicts` with both arms and the pilot config) has no held-out mode: it
+is a Gate 1 input on dev.
+
+Each `held_out_runs` task also has a dev mode, to time it on a few non-reserved dev cases (the agreed step
+before the held-out runs): `--cases <dev csv>`. Dev output goes to `stage34_dev/`. No marker is written in dev
+mode.
+
+### 3.4: label-free
+
+Check 4's pure core runs on **every valid service** of each test case, along the shortest directed call path
+to the symptom service (the same judgement as the dev measurement `scripts/check4_vacuous.py`; the helpers
+moved unchanged to `opspilot.verifier.path_sanity`). The true root cause and the plan's "random wrong
+services" are picked in Sonika's single sealed read, so there is no seed or sample size to decide here.
+Cases without traces are recorded with `services: null`.
+
+### 4.2: conditions
+
+`hidden_fault.CONDITIONS` holds the seven proposed conditions: `cpu`, `mem`, `disk`, `socket`, `delay`,
+`loss`, and `f1`–`f5` together. They live in `src/`, so the `src/` tree hash freezes them. **The held-out
+run refuses while `CONDITIONS_SIGNED_OFF` is `False`.** The team's sign-off, and the change to `True`, must
+land before M2. A caller cannot pass other conditions in held-out mode.
+
+## Not covered here
+
+- **The main-arm driver's held-out mode.** The driver is PR #100 (`rohit/main-arm-driver`, stacked on #92). Its
+  held-out mode follows the same steps: `held_out.open_pass()` first, then the reserved list,
+  `held_out.held_out_sweep`, `held_out.claim_folder("main_arm", ...)`, `make_diagnose(..., held_out=<pass>)`, and
+  `StoreContext(held_out=<pass>)` for the checks and BARO. It needs #100 and #101 on one branch, so it is a
+  separate PR.
+- `scripts/replay.py` replays held-out audit logs from the recorded checks (default mode). Its re-run mode
+  takes an injected `verify` and has no held-out pass yet.
+- The run-once marker lives in `data/` (gitignored), like #101's. A fresh clone or another machine starts
+  without it. Whether to commit it, as `docs/eval/sealed_read.json` is, is open with Adhi, and the verifier
+  will follow his decision.
+- Whether the imported `opspilot` is the `src/` that the freeze check hashed (worktree and editable-install
+  hazard) is being raised with Adhi and Sonika. No separate check was added here.

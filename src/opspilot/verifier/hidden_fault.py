@@ -38,6 +38,17 @@ from .check5 import REFUTED, Check5Config, load_check5_config
 from .record import CONFIG_PATH, PROJECT_ROOT, CheckResult, config_hash
 
 LIBRARY_PATH = PROJECT_ROOT / "configs" / "fault_signatures.toml"
+
+# The Stage 4 conditions, each hidden on its own (docs/verifier/HIDDEN_FAULT.md, "Stage 4 run"). PROPOSED, not
+# decided: the plan does not say which fault types to hide. f1-f5 are one condition because they share one
+# signature. Kept in src/ so the M2 freeze record's src/ tree hash (#89) freezes them. The held-out run
+# (opspilot.verifier.held_out_runs hidden-fault --held-out) refuses while CONDITIONS_SIGNED_OFF is False; the
+# team's sign-off (and the flag) must land BEFORE M2, since any src/ change after M2 fails the freeze check.
+CONDITIONS: dict[str, tuple[str, ...]] = {
+    "cpu": ("cpu",), "mem": ("mem",), "disk": ("disk",), "socket": ("socket",), "delay": ("delay",),
+    "loss": ("loss",), "f1-f5": ("f1", "f2", "f3", "f4", "f5"),
+}
+CONDITIONS_SIGNED_OFF = False
 _HEADER = re.compile(r"^\s*\[")
 
 
@@ -230,8 +241,14 @@ def hidden_fault(diagnosis: dict, remove, run: Callable[[Check5Config], CheckRes
                              arm_verdict_control=arm_control, arm_verdict_reduced=arm_reduced)
 
 
+def _held_out_kw(held_out) -> dict:
+    """`held_out=` only for a held-out run, so a dev call is exactly the call it was before."""
+    return {} if held_out is None else {"held_out": held_out}
+
+
 def other_arm_results(case_id: str, diagnosis: dict, run_record: dict | None, ctx, *,
                       config_path: Path = CONFIG_PATH) -> dict[str, CheckResult]:
+    # ctx.held_out (a HeldOutPass, or None on dev) reaches every check through pilot.CHECKS and below.
     """Every main-arm check except check 5, run once under the REAL config (none of them reads the
     signature library), exactly as the pilot / sweep-verdicts runners call them (`pilot.CHECKS`).
     Check 1 gets the agent run record when there is one (its tool-call log), else none."""
@@ -244,19 +261,21 @@ def other_arm_results(case_id: str, diagnosis: dict, run_record: dict | None, ct
         if c == "check5":
             continue
         if c == "check1" and run_record is None:
-            out[c] = run_check1(case_id, diagnosis, None, tools=ctx.tools, cfg=load_check1_config(config_path))
+            out[c] = run_check1(case_id, diagnosis, None, tools=ctx.tools, cfg=load_check1_config(config_path),
+                                **_held_out_kw(getattr(ctx, "held_out", None)))
         else:
             out[c] = CHECKS[c](case_id, run, Path(config_path), ctx)
     return out
 
 
 def run_hidden_fault(case_id: str, diagnosis: dict, remove, *, tools=None,
-                     run_record: dict | None = None) -> HiddenFaultReport:
+                     run_record: dict | None = None, held_out=None) -> HiddenFaultReport:
     """The hidden-fault test on ONE dev case, reading the store (read-only), routing the full main arm.
 
     The reserved list (D6) is loaded first, before any case data, with Sonika's `load_reserved_case_ids()`
     (via `pilot.load_reserved`, the same loader the pilot and sweep runners use). It fails closed: a missing
-    file or a different hash raises. A reserved case is refused (Adhi's and Pavani's reviews on #93)."""
+    file or a different hash raises. A reserved case is refused (Adhi's and Pavani's reviews on #93).
+    `held_out`: a HeldOutPass (opspilot.agent.guards.open_held_out, #101) for a test case; None = dev only."""
     from .check5 import run_check5
     from .pilot import StoreContext, load_reserved
 
@@ -267,7 +286,8 @@ def run_hidden_fault(case_id: str, diagnosis: dict, remove, *, tools=None,
         raise HiddenFaultError("the case is in the reserved re-measurement list (D6); refusing, no case data read")
     if run_record is not None and run_record.get("diagnosis") != diagnosis:
         raise HiddenFaultError("the run record carries a different diagnosis")
-    ctx = StoreContext(tools)
-    others = other_arm_results(case_id, diagnosis, run_record, ctx)   # each check refuses a non-dev case
-    return hidden_fault(diagnosis, remove, lambda cfg: run_check5(case_id, diagnosis, tools=ctx.tools, cfg=cfg),
+    ctx = StoreContext(tools, **_held_out_kw(held_out))
+    others = other_arm_results(case_id, diagnosis, run_record, ctx)   # each check refuses a case the pass doesn't cover
+    return hidden_fault(diagnosis, remove,
+                        lambda cfg: run_check5(case_id, diagnosis, tools=ctx.tools, cfg=cfg, **_held_out_kw(held_out)),
                         others=others)

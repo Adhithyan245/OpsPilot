@@ -31,8 +31,13 @@ import argparse
 import json
 import random
 import sys
-from collections import Counter, deque
+from collections import Counter
 from pathlib import Path
+
+from opspilot.verifier.path_sanity import (  # moved to src/ unchanged (3.4 reuses them)
+    path_diagnosis,
+    shortest_path,
+)
 
 
 def run_case_ids(traced_store_ids, dev_ids, reserved, pilot) -> list[str]:
@@ -49,35 +54,6 @@ def check_run_list(case_ids, reserved, pilot) -> None:
     hits = guard_cases(case_ids, lambda: reserved, lambda: pilot)
     if hits:   # unreachable after the line above; kept so pilot cases can never slip through
         raise SystemExit("refusing: pilot cases in the run list")
-
-
-def shortest_path(edges: list[dict], edge_types, root: str, symptom: str) -> list[str] | None:
-    """Root first, symptom last; each hop (a, b) has an edge src = b, dst = a (verifier_interfaces.md I1).
-    Breadth-first from the symptom over callees, in name order, so the result is deterministic."""
-    callees: dict[str, set[str]] = {}
-    for e in edges:
-        if e["edge_type"] in edge_types:
-            callees.setdefault(e["src"], set()).add(e["dst"])
-    prev, queue = {symptom: None}, deque([symptom])
-    while queue:
-        u = queue.popleft()
-        for v in sorted(callees.get(u, ())):
-            if v not in prev:
-                prev[v] = u
-                queue.append(v)
-    if root not in prev:
-        return None
-    path, x = [], root
-    while x is not None:
-        path.append(x)
-        x = prev[x]
-    return path
-
-
-def path_diagnosis(case_id: str, claimed: str, path: list[str]) -> dict:
-    """The minimal diagnosis the pure core reads: the claimed root and one full path claim."""
-    return {"case_id": case_id, "root_cause": {"service": claimed},
-            "claims": [{"claim_id": "p1", "type": "propagation_path", "path": path}]}
 
 
 def judge_case(case_id: str, root: str, symptom: str, valid: list[str], edges: list[dict], hop, cfg, rng) -> dict:
