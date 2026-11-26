@@ -608,7 +608,11 @@ def test_router_retry_loop_end_to_end(tmp_path):
     attempt 2 sees the feedback and is accepted. Scripted model turns; no API calls."""
     from opspilot.agent.integration import make_diagnose
     from opspilot.router import run_retry_loop
+    from opspilot.verifier.record import configured_checks
 
+    # Every check the committed config lists for the opspilot arm (rule 9), so the test follows the config.
+    check_ids = configured_checks()["opspilot"]
+    assert "check1" in check_ids
     sessions = []
 
     def factory(spec, system, tools, max_tokens):
@@ -619,7 +623,7 @@ def test_router_retry_loop_end_to_end(tmp_path):
     def verify(run):
         status = "fail" if run["attempt"] == 1 else "pass"
         return [{"check_id": c, "status": status if c == "check1" else "pass", "reason": "scripted",
-                 "evidence_ids_used": [], "missing_evidence": []} for c in ("check1", "check2", "check3")]
+                 "evidence_ids_used": [], "missing_evidence": []} for c in check_ids]
 
     log = CostLog(tmp_path / "c.jsonl")
     diagnose = make_diagnose(CID, spec=SPEC, max_cost_usd=1.0, cost_log=log,

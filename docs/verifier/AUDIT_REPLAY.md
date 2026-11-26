@@ -35,7 +35,7 @@ event. Every line has `seq` (0, 1, ...), `ts` (UTC), `event`, `case_id`, `loop_i
 
 | Event | Extra fields |
 |---|---|
-| `loop_start` | `router_config` (the `[router]` values used); `verifier_root` (the output root the loop used, repo-relative when inside the repo; Sonika's PR #12 point 4) |
+| `loop_start` | `router_config` (the `[router]` values used); `verifier_root` (the output root the loop used, repo-relative when inside the repo; Sonika's PR #12 point 4); `variant` (null for the main arm, `"full_system"` for the D15 (5) variant, PR #92; replay rebuilds records with it, and a log without the field is read as the main arm). `AuditLog.write_record` refuses a record of another variant. |
 | `attempt` | `attempt`, `run_record` (the full agent run record), `previous_run_id`, `feedback_in`, `saved_by` (`loop`, or `sweep` for a sweep-owned attempt 1; R5), `run_record_path` |
 | `checks` | `attempt`, `checks` (every check result, in order) |
 | `verdict` | `attempt`, `key` (R5 key), `record` (the full verdict record), `record_path` (original in `records/`) |

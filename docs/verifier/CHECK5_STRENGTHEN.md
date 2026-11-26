@@ -251,4 +251,4 @@ argues against them as signatures rather than for them. No entry is changed in t
   neither `verifier.toml`'s hash (`bc5ad633…`, dev's) nor the frozen pilot's (`0e7d95f3…`) moves.
 - Library entries stay `source = "hypothesis"`. The measurement scripts are committed as one guarded script.
 - Hold times: Pavani's figures (section 4), not "~15 s".
-- Check 5 stays out of `[checks]`; the PR is held open until G1a is recorded; flagged to Sonika.
+- Check 5 joins the main arm (checks 1, 2, 3, 5) under D15 (5), in PR #92; G1a is recorded (#81 merged), so the PR is no longer held.

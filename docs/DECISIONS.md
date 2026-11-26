@@ -445,7 +445,15 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   records are validated against it). The pilot runner and `tests/test_pilot.py` now check that hash instead of
   equality with `verifier.toml`; keeping in step applies only to configs derived from `verifier.toml`. New
   `verifier.toml` keys are optional, with absent = unset = off / current behaviour, so the frozen file still
-  loads. Its keys stay excluded here (no new rows). Excluded (not provisional
+  loads. Its keys stay excluded here (no new rows).
+  *Amendment (PR #92, D15 (5); adds a fourth file, changes no value of the other three; in force only once the
+  team approves it on that PR):* `verifier_full_system.toml`, the full-system variant (checks 1 to 5 and 7), is
+  a copy of `verifier.toml` with two changes: `[checks].opspilot` (excluded, as every arm list) and `[router]
+  max_retries = 0` (its own row; covered). Every other key is excluded because it must equal `verifier.toml`,
+  which `opspilot.verifier.pilot.check_full_system_config` and `tests/test_sweep_verdicts.py` enforce. The frozen
+  pilot keeps `[checks].opspilot` = checks 1 to 3 (the G1e prototype, D12) while `verifier.toml`'s main arm is
+  checks 1, 2, 3 and 5 (D15 (5)); its hash does not move.
+  Excluded (not provisional
   verifier choices, or owned elsewhere):
   - `[checks]` arm lists, which follow the plan (task 1.6; checks 4, 5, 7 are added after Gate 1);
   - `[baro.valid_services]`, a pinned copy of Sonika's rule in `configs/eval.toml` (D-7, hers);
@@ -569,6 +577,8 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | fault_signatures.toml | signatures.* | source | excluded | provenance label (every entry "hypothesis") |
 | verifier_pilot.toml | * | * | excluded | task 1.7 pilot config, frozen at config hash 0e7d95f3… (D12; PR #78): the pilot runner refuses any other hash |
 | verifier_pilot.toml | router | max_retries | covered | the pilot's one change (Sonika's answer: https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702) |
+| verifier_full_system.toml | * | * | excluded | D15 (5) full-system copy of verifier.toml; the runner refuses any difference other than [checks].opspilot and the router max_retries row |
+| verifier_full_system.toml | router | max_retries | covered | the full-system variant's retry setting (D15 (5)) |
 <!-- provisional-scope:end -->
 
 <!-- provisional-values:begin -->
@@ -582,6 +592,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | router | on_all_pass | `"accept"` | behaviour | dev | Every remaining check passes: accept (rule 4) |
 | verifier.toml | router | accept_requires_pass | `true` | behaviour | dev | Accept needs at least one applicable check (rule 4a, reworded by D9 (c); same verdicts as "at least one passing check"); all not-applicable abstains give not_sure |
 | verifier_pilot.toml | router | max_retries | `0` | number | 30 | Pilot (task 1.7) only: no retries, so a rejected attempt 1 is final and R3 holds (Sonika's answer: https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702) |
+| verifier_full_system.toml | router | max_retries | `0` | number | 92 | Full-system variant (D15 (5)) only: it judges the stored first pass with no model calls, so a rejected attempt 1 is final and R3 holds |
 | verifier.toml | baro | source_table | `"simple_metrics"` | behaviour | dev | Single-source BARO reads the store's simple_metrics (K) table (Q7b) |
 | verifier.toml | baro | package | `"RCAEval"` | behaviour | dev | BARO comes from the RCAEval package on PyPI (Q7c) |
 | verifier.toml | baro | rcaeval_version | `"1.12.0"` | behaviour | dev | Refuses to run with any other installed RCAEval version (Q7c) |
@@ -627,6 +638,13 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | no_traces | `"abstain"` | behaviour | dev | Cases without traces (Sock Shop): not applicable |
 | verifier.toml | check4 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable, as check 3 |
 | verifier.toml | check4 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check4 | specificity_guard | `false` | behaviour | 77 | Rule C (CHECK4_STRENGTHEN.md): off. When on, a would-be pass is a not-applicable abstain if more than max_anomalous_share of the judged call-graph services (on a call/entry_call edge, normal or anomalous) show an onset |
+| verifier.toml | check4 | max_anomalous_share | unset | number | 77 | Rule C's share, [NEEDS]: tuned at task 2.9 with the #26 harness on dev |
+| verifier.toml | check4 | root_before_neighbours | `false` | behaviour | 77 | Rule B1: off. When on, fail if the root's onset is later than an anomalous off-path call-graph neighbour's by more than neighbour_margin_s; a cut-off neighbour is missing evidence |
+| verifier.toml | check4 | neighbour_margin_s | unset | number | 77 | Rule B1's margin in seconds, [NEEDS]: tuned at task 2.9 |
+| verifier.toml | check4 | onset_order | `false` | behaviour | 77 | Rule A: off. When on, on full paths of at least onset_order_min_hops hops, each onset must be no later than the next service's (towards the symptom) + onset_order_margin_s |
+| verifier.toml | check4 | onset_order_min_hops | `2` | behaviour | 77 | Rule A starts at 2 hops: a 1-hop path is exactly check 2's comparison (logic choice, not tuned) |
+| verifier.toml | check4 | onset_order_margin_s | unset | number | 77 | Rule A's margin in seconds, [NEEDS]: tuned at task 2.9 |
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
 | verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
 | verifier.toml | check5 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |

@@ -1,8 +1,10 @@
 """Verdict records are validated with opspilot.verifier.record.validate_verdict_record against the config
 their own hash names (metrics.md §8, §9). Synthetic records; configs are tiny files written to tmp_path."""
+import re
+
 import pytest
 
-from .eval_helpers import HASH, agent, archive_config, verdict
+from .eval_helpers import HASH, OPSPILOT_CHECKS, agent, archive_config, verdict
 from opspilot.eval import adapters as ad
 from opspilot.eval.errors import RecordError, VerifierConfigError
 from opspilot.eval.verifier_config import resolve_verifier_config
@@ -25,9 +27,11 @@ def test_valid_record_against_the_current_config_passes():
 
 def test_a_record_missing_a_configured_check_fails():
     a, runs = setup()
-    # the current config lists check1, check2 and check3 for opspilot; this record has only two (rule 9)
-    with pytest.raises(RecordError, match=r"validate_verdict_record.*missing \['check3'\]"):
-        ad.verdict_rows([verdict(a, checks=("pass", "pass"))], runs, CASES, arms=["opspilot"])
+    # the current config lists more than two checks for opspilot; this record has only the first two (rule 9)
+    missing = OPSPILOT_CHECKS[2:]
+    assert missing
+    with pytest.raises(RecordError, match=r"validate_verdict_record.*" + re.escape(f"missing {missing}")):
+        ad.verdict_rows([verdict(a, checks=("pass", "pass"), fill=False)], runs, CASES, arms=["opspilot"])
 
 
 def test_a_wrong_hash_fails_naming_the_hash(tmp_path):
@@ -40,14 +44,14 @@ def test_a_wrong_hash_fails_naming_the_hash(tmp_path):
 def test_an_older_record_validates_against_its_archived_config(tmp_path):
     a, runs = setup()
     old = archive_config(tmp_path / "configs", OLD_CONFIG)
-    rec = verdict(a, checks=("pass", "pass"), sha=old)              # two checks: right for the old config only
+    rec = verdict(a, checks=("pass", "pass"), sha=old, fill=False)              # two checks: right for the old config only
     rows = ad.verdict_rows([rec], runs, CASES, arms=["opspilot"], config_archive_dir=tmp_path / "configs")
     assert [(r.decision, r.score, r.verifier_config_sha256) for r in rows] == [("accept", 2.0, old)]
     # without the archive the hash cannot be resolved: an error, not a fall back to the current config
     with pytest.raises(VerifierConfigError, match=old):
         ad.verdict_rows([rec], runs, CASES, arms=["opspilot"], config_archive_dir=tmp_path / "empty")
-    # and the old record does not pass against the current config's three checks
-    cur = verdict(a, checks=("pass", "pass"))
+    # and the old record does not pass against the current config's longer list
+    cur = verdict(a, checks=("pass", "pass"), fill=False)
     with pytest.raises(RecordError, match="validate_verdict_record"):
         ad.verdict_rows([cur], runs, CASES, arms=["opspilot"], config_archive_dir=tmp_path / "configs")
 
@@ -87,7 +91,7 @@ def test_the_archive_directory_comes_from_opspilot_verifier_dir(tmp_path, monkey
     monkeypatch.setenv("OPSPILOT_VERIFIER_DIR", str(root))
     assert archive_dir() == archive
     a, runs = setup()
-    rec = verdict(a, checks=("pass", "pass"), sha=old)
+    rec = verdict(a, checks=("pass", "pass"), sha=old, fill=False)
     # no explicit archive argument: the environment variable decides
     rows = ad.verdict_rows([rec], runs, CASES, arms=["opspilot"])
     assert [r.verifier_config_sha256 for r in rows] == [old]
