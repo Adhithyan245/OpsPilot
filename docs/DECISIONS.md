@@ -23,6 +23,9 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   4. **An arm that cannot reach `c* = 0.5`** is reported as **"not matched at c\*"**, and matched precision is
      compared at **`c_ops`** instead. Evidence from the dress rehearsal (#88): gpt-oss-20b submits on 46.7% of cases,
      so matched precision at `c*` was undefined in most resamples.
+     An arm ‘cannot reach c*’ if its matched precision at c* is undefined on the original sample, or undefined in
+     more than the configured max_undefined_fraction (5%) of the bootstrap resamples, the same rule the CIs use;
+     implemented in src/opspilot/eval/success.py (#94).
   5. **The test runs once.** No agent or judge run is re-run. Every run counts as recorded: `api_error` and guard
      stops as non-submitted, judge failures as abstains (D14), and the report flags them. A **verifier crash** is
      fixed and re-run per metrics.md §9 R5, since the verifier is deterministic and a re-run cannot be selected by
