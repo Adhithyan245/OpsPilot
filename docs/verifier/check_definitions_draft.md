@@ -220,7 +220,7 @@ for task 3.4 (see "Check 4 as built"; Adhi's PR #18 point 5); not tuned.
   services, by onset rank and/or metrics magnitude rank, each at most a fraction of the number of
   valid services.
 - **All four new `[check7]` keys are unset (absent):** unset means specificity is off, which is check 7's
-  current behaviour. They're provisional D5 rows; 2.9 turns specificity on with real values.
+  current behaviour. They're provisional D5 rows. Specificity stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2.
 - **#41 follow-up:** a family with a source but no baselined series is listed as missing on every
   status.
 - **Persistence unchanged:** it stays in the shared detector, for 2.9.

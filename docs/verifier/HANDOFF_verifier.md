@@ -566,7 +566,7 @@ to update its table in the same PR.
      specific to the root cause by onset rank and/or metrics magnitude rank, each as a fraction of the case's valid
      services.
    - **New keys:** the four new `[check7]` keys are **unset** (absent; D5 value `unset`), the same convention as
-     #77 and #78. **Unset = specificity off = current check 7 behaviour**; 2.9 turns it on with real values.
+     #77 and #78. **Unset = specificity off = current check 7 behaviour**; it stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2.
    - **Based on #78** (`rohit/check5-strengthen` merged in, up to `336cdb3`; the PR targets it, so it merges after
      #78). It reuses `[check7] persistence_unit` (unset = "points") in check 7, its peer profiles and the script,
      with no persistence key of its own. No config hash moves: `verifier.toml` stays `bc5ad633…` (= dev) and `verifier_pilot.toml` is #78's,
