@@ -21,10 +21,12 @@ The main model and the main judge are read from `[main_study]` (D16 (6)), never 
 
 **Coverage match (metrics.md section 6; Adhi's review of #94).** A comparison is only a matched-coverage comparison if
 the two arms' realised coverages at the comparison point (original sample) differ by at most `[coverage]
-match_tolerance` (`curves.check_matched`). This is checked at `c*` and, after the fallback, at `c_ops`. If they differ by
-more, or either is not available, the criterion is `not_computable` at that point, with the reason and both coverages
-stated; it is never compared silently, and a failed match at `c*` does not by itself trigger the fallback (the fallback
-is only for an arm that cannot reach `c*`).
+match_tolerance` (`curves.check_matched`). This is checked at `c*` and, after the fallback, at `c_ops`. An arm that
+reaches `c*` but whose realised coverage is outside the tolerance of the other arm's there also counts as "not matched
+at c*" (D16 (4), #94; tied scores such as the BARO filter's can reach `c*` without matching it), and the criterion falls
+back to `c_ops`, where the check applies again. Only if the match fails at `c_ops` too (or a coverage is not available
+there) is the criterion `not_computable`, with the reason and both points' coverages stated; it is never compared
+silently.
 
 The fallback is decided per arm (D16 (4) as written): if each arm is undefined in at most `max_undefined_fraction` of
 the resamples but their union is above it, the difference has no interval at `c*` and the criterion reads
@@ -90,6 +92,17 @@ def _series(model: str, arm: str, judge: str | None = None):
     return lambda metric: MetricKey(model, arm, None, judge, metric)
 
 
+def _match(boot: BootstrapResult, ops, ref, ref_label: str, at: str, tolerance: float) -> dict:
+    """The coverage match check at `at`, on the realised coverages of the original sample (fractions), with the
+    coverages written out for the reason."""
+    realised = {}
+    for lbl, k in (("OpsPilot", ops), (ref_label, ref)):
+        e = boot.estimates.get(k(f"matched_coverage_{at}"))
+        realised[lbl] = None if e is None else e.point
+    shown = ", ".join(f"{lbl} {'n/a' if v is None else f'{_points(v):.2f}%'}" for lbl, v in realised.items())
+    return {"check": check_matched(realised, tolerance), "shown": f"{shown} at {at}"}
+
+
 def _precision_criterion(cid: str, title: str, boot: BootstrapResult, ops, ref, ref_label: str,
                          margin: float, max_undefined: float, tolerance: float) -> dict:
     out = {"id": cid, "title": title, "threshold_points": margin,
@@ -105,11 +118,18 @@ def _precision_criterion(cid: str, title: str, boot: BootstrapResult, ops, ref, 
     why_not = {lbl: _reaches(boot, k("matched_precision_c_star"), max_undefined)
                for lbl, k in (("OpsPilot (main arm)", ops), (ref_label, ref))}
     not_reached = {lbl: why for lbl, (ok, why) in why_not.items() if not ok}
-    at = "c_star" if not not_reached else "c_ops"
     notes = []
+    if not not_reached:
+        # both arms reach c*: they must also be matched there (metrics.md section 6); if not, that is "not matched
+        # at c*" too (D16 (4), #94), because tied scores (the BARO filter) can reach c* without matching it
+        match = _match(boot, ops, ref, ref_label, "c_star", tolerance)
+        if not match["check"].matched:
+            not_reached = {"coverage": f"{match['shown']} ({match['check'].reason})"}
+    at = "c_star" if not not_reached else "c_ops"
     if not_reached:
-        notes.append("not matched at c*: " + "; ".join(f"{lbl} {why}" for lbl, why in not_reached.items())
-                     + ". Evaluated on matched precision at c_ops instead (D16 (4)).")
+        notes.append("not matched at c*: " + "; ".join(
+            (f"{why}" if lbl == "coverage" else f"{lbl} {why}") for lbl, why in not_reached.items())
+            + ". Evaluated on matched precision at c_ops instead (D16 (4)).")
     a, b = ops(f"matched_precision_{at}"), ref(f"matched_precision_{at}")
     cov = {"opspilot": _est_points(boot.estimates.get(ops(f"matched_coverage_{at}"))),
            "reference": _est_points(boot.estimates.get(ref(f"matched_coverage_{at}")))}
@@ -117,19 +137,14 @@ def _precision_criterion(cid: str, title: str, boot: BootstrapResult, ops, ref, 
     if a not in boot.estimates or b not in boot.estimates:
         return {**base, "verdict": NOT_COMPUTABLE, "difference_points": None,
                 "reason": " ".join(notes + [f"matched precision at {at} not computed for one of the two arms"])}
-    # the coverage match (metrics.md section 6): realised coverages on the original sample, as fractions
-    realised = {}
-    for lbl, k in (("OpsPilot", ops), (ref_label, ref)):
-        e = boot.estimates.get(k(f"matched_coverage_{at}"))
-        realised[lbl] = None if e is None else e.point
-    match = check_matched(realised, tolerance)
-    base["coverage_match"] = {"matched": match.matched, "tolerance_points": _points(tolerance),
-                              "spread_points": _points(match.spread)}
-    if not match.matched:
-        shown = ", ".join(f"{lbl} {'n/a' if v is None else f'{_points(v):.2f}%'}" for lbl, v in realised.items())
+    match = _match(boot, ops, ref, ref_label, at, tolerance)
+    base["coverage_match"] = {"matched": match["check"].matched, "tolerance_points": _points(tolerance),
+                              "spread_points": _points(match["check"].spread)}
+    if not match["check"].matched:
         return {**base, "verdict": NOT_COMPUTABLE, "difference_points": None,
-                "reason": " ".join(notes + [f"coverage not matched at {at}: {shown}; {match.reason} "
-                                            f"(coverage.match_tolerance, metrics.md section 6). Not compared."])}
+                "reason": " ".join(notes + [f"coverage not matched at {at}: {match['shown']}; "
+                                            f"{match['check'].reason} (coverage.match_tolerance, metrics.md section 6). "
+                                            "Not compared."])}
     d = boot.difference(a, b)
     dp = _est_points(d)
     base["difference_points"] = dp

@@ -150,17 +150,37 @@ def test_exactly_the_tolerance_is_matched():
     assert crit(ev(boot(s)), "vs_judge")["verdict"] == "met"
 
 
-def test_coverage_outside_the_tolerance_is_not_computable_at_c_star():
-    # 50% vs 58%: 8 points apart; the precision gap would be met, but it is not a matched comparison
+def test_coverage_outside_the_tolerance_at_c_star_falls_back_to_c_ops():
+    # both reach c*, but 50% vs 58% is 8 points apart: "not matched at c*", evaluated at c_ops (40% vs 42%) instead
     s = arm(OPS, "c_star", 0.8, 0.8 + SHARED) | arm_cov(JUDGE, "c_star", 0.6, 0.6 + SHARED, 0.58) \
-        | arm(FILTER, "c_star", 0.7, 0.7 + SHARED)
+        | arm(FILTER, "c_star", 0.7, 0.7 + SHARED) \
+        | arm_cov(OPS, "c_ops", 0.9, 0.9 + SHARED, 0.40) | arm_cov(JUDGE, "c_ops", 0.7, 0.7 + SHARED, 0.42)
     rep = ev(boot(s))
     j = crit(rep, "vs_judge")
-    assert j["verdict"] == "not_computable" and j["difference_points"] is None and j["comparison_point"] == "c_star"
-    assert "coverage not matched at c_star" in j["reason"] and "OpsPilot 50.00%" in j["reason"]
-    assert "58.00%" in j["reason"] and "tolerance" in j["reason"] and "Not compared" in j["reason"]
-    assert j["coverage_match"]["matched"] is False and j["coverage_match"]["spread_points"] == A(8.0)
-    assert crit(rep, "vs_filter")["verdict"] == "met"          # the other comparison is matched and unaffected
+    assert j["comparison_point"] == "c_ops" and j["matched_at_c_star"] is False and j["verdict"] == "met"
+    assert j["difference_points"]["point"] == A(20.0) and j["coverage_match"]["matched"] is True
+    assert j["reason"].startswith("not matched at c*") and "OpsPilot 50.00%" in j["reason"]
+    assert "58.00%" in j["reason"] and "c_ops instead (D16 (4))" in j["reason"]
+    f = crit(rep, "vs_filter")                                  # the filter matches at c*: stays there
+    assert f["comparison_point"] == "c_star" and f["verdict"] == "met"
+
+
+def test_coverage_outside_the_tolerance_at_both_points_is_not_computable():
+    s = arm(OPS, "c_star", 0.8, 0.8 + SHARED) | arm_cov(JUDGE, "c_star", 0.6, 0.6 + SHARED, 0.58) \
+        | arm(FILTER, "c_star", 0.7, 0.7 + SHARED) \
+        | arm_cov(OPS, "c_ops", 0.9, 0.9 + SHARED, 0.40) | arm_cov(JUDGE, "c_ops", 0.7, 0.7 + SHARED, 0.47)
+    j = crit(ev(boot(s)), "vs_judge")
+    assert j["verdict"] == "not_computable" and j["comparison_point"] == "c_ops" and j["difference_points"] is None
+    r = j["reason"]
+    assert r.startswith("not matched at c*") and "coverage not matched at c_ops" in r and "Not compared" in r
+    assert "OpsPilot 50.00%" in r and "58.00%" in r and "OpsPilot 40.00%" in r and "47.00%" in r
+
+
+def test_coverage_outside_the_tolerance_at_c_star_without_c_ops_series_is_not_computable():
+    s = arm(OPS, "c_star", 0.8, 0.8 + SHARED) | arm_cov(JUDGE, "c_star", 0.6, 0.6 + SHARED, 0.58) \
+        | arm(FILTER, "c_star", 0.7, 0.7 + SHARED)
+    j = crit(ev(boot(s)), "vs_judge")
+    assert j["verdict"] == "not_computable" and j["comparison_point"] == "c_ops"
 
 
 def test_coverage_outside_the_tolerance_is_not_computable_at_c_ops_after_the_fallback():
@@ -186,7 +206,8 @@ def test_missing_realised_coverage_is_not_computable():
     s = arm(OPS, "c_star", 0.8, 0.8 + SHARED) | arm(FILTER, "c_star", 0.7, 0.7 + SHARED)
     s |= {JUDGE + ("matched_precision_c_star",): (0.7, 0.7 + SHARED)}      # no coverage series for the judge
     j = crit(ev(boot(s)), "vs_judge")
-    assert j["verdict"] == "not_computable" and "coverage not matched" in j["reason"] and "n/a" in j["reason"]
+    # a missing coverage is "not matched at c*" too; there is no c_ops series either, so it is not computable
+    assert j["verdict"] == "not_computable" and j["reason"].startswith("not matched at c*") and "n/a" in j["reason"]
 
 
 def test_match_tolerance_unset_stops_naming_the_key():
