@@ -220,7 +220,6 @@ def test_default_b_is_the_signed_off_value(env):
     (main_study.load_sealed_inputs, "sealed test loader"),
     (main_study.config_hashes_per_arm_variant, "config hashes"),
     (main_study.retry_analysis, "retry analysis"),
-    (main_study.evaluate_success, "success evaluator"),
 ])
 def test_hooks_raise_not_implemented_yet(hook, text):
     with pytest.raises(NotImplementedError, match="not implemented yet") as e:
@@ -242,3 +241,15 @@ def test_cli_exit_codes(env, capsys):
     assert main(argv) == 0 and (env.root / "cli" / "main_study_report.md").is_file()
     assert main(["--sweep", str(env.root / "nope"), "--out", str(env.root / "cli2")] + argv[4:]) == 2
     assert "REFUSED" in capsys.readouterr().err
+
+
+def test_report_carries_the_success_verdicts(env):
+    _, out = env.go()
+    s = env.report(out)["success"]
+    # the test config names m2 and j1 as the main model and judge ([main_study]); one verdict per criterion
+    assert (s["main_model_key"], s["main_judge_model_key"]) == ("m2", "j1")
+    assert [c["id"] for c in s["criteria"]] == ["vs_judge", "vs_filter", "poisoning"]
+    assert all(c["verdict"] in ("met", "not_met", "not_computable", "not_run") for c in s["criteria"])
+    assert next(c for c in s["criteria"] if c["id"] == "poisoning")["verdict"] == "not_run"
+    md = (out / "main_study_report.md").read_text()
+    assert "## Success criteria" in md and "not run" in md and "no overall pass/fail" in md

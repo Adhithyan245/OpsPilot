@@ -19,8 +19,12 @@ Written into `--out`: main_study_report.md, main_study_report.json, main_study_a
 main_study_differences.csv, main_study_curves.csv.
 
 **Dev data only for now.** `final_test` is always False here. The pieces the held-out run needs are hooks that
-raise "not implemented yet" (`load_sealed_inputs`, `config_hashes_per_arm_variant`, `retry_analysis`,
-`evaluate_success`); nothing guesses in their place.
+raise "not implemented yet" (`load_sealed_inputs`, `config_hashes_per_arm_variant`, `retry_analysis`); nothing
+guesses in their place.
+
+**Success criteria (audit row 12).** `success.evaluate_success` applies gate1_rules.md section 5 (D16 (3), (4), (6)) to
+the bootstrap results: one verdict per criterion (met / not met / not computable / not run), never a single pass/fail.
+The driver has no poisoning results, so the poisoning criterion reads "not run".
 
 **Reserved cases (D6, D12).** They count normally in every number, as in the Gate 1 report. Only aggregates are
 written: the number of reserved cases in the case list, never their IDs, and the provenance hashes fold the
@@ -50,6 +54,7 @@ from .cost import arm_costs
 from .guards import PROJECT_ROOT, SealedPaths
 from .io import DEV_LABELS
 from .services import valid_services_by_case
+from .success import evaluate_success
 
 REPORT_SCHEMA = "main_study_report.v1"
 DEFAULT_CASES = PROJECT_ROOT / "splits" / "dev_sweep60.csv"
@@ -91,11 +96,6 @@ def config_hashes_per_arm_variant(*args, **kwargs):
 def retry_analysis(*args, **kwargs):
     """Audit row 4: the retry-loop (final attempt) analysis, separate from the primary attempt-1 analysis."""
     raise NotImplementedError("not implemented yet: the retry analysis (harness audit row 4).")
-
-
-def evaluate_success(*args, **kwargs):
-    """Audit row 12: the success evaluator (the thresholds in CLAUDE.md §1, still [NEEDS])."""
-    raise NotImplementedError("not implemented yet: the success evaluator (harness audit row 12).")
 
 
 # ---------------------------------------------------------------------------------------------- results
@@ -241,6 +241,7 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     keys = series_keys(ri.table)
     arms = arm_summaries(keys, boot, cost_boot, cost_reason)
     diffs = paired_differences(keys, boot)
+    success = evaluate_success(boot, config, poisoning=None)        # audit row 12; no poisoning results here
     curves = curve_rows(comparisons)
     reserved: ReservedInfo = load_reserved(config, inputs.cases, reserved_file)
     n_reserved = len(reserved.ids & set(cases)) if reserved.available else None
@@ -260,7 +261,7 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
                      "note": "reserved cases count normally in every number; aggregates only, never listed (D6, D12)"
                              + ("" if reserved.available else f"; reserved file unavailable: {reserved.reason}")},
         "input_checks": [{"id": c.id, "title": c.title, "status": c.status, "detail": c.detail} for c in checks],
-        "arms": arms, "paired_differences": diffs, "time_note": cost_reason,
+        "arms": arms, "paired_differences": diffs, "success": success, "time_note": cost_reason,
     }
     check_ids = {"cases": len(cases), "models": list(inputs.model_keys), "judge_models": list(inputs.judge_keys)}
     report["inputs"] = check_ids
@@ -338,11 +339,34 @@ def render_markdown(rep: dict) -> str:
         ref = d["reference_arm"] + (f" ({d['reference_judge_model_key']})" if d["reference_judge_model_key"] else "")
         L.append(f"| {d['model_key']} | {d['opspilot_variant'] or ''} | {ref} | "
                  + " | ".join(_fmt(d["metrics"][c]) for c in dcols) + " |")
+    L += render_success(rep["success"])
     L += ["", "Curve data: `main_study_curves.csv`. Full numbers, case-level intervals and provenance hashes: "
           "`main_study_report.json`, `main_study_arms.csv`, `main_study_differences.csv`.", ""]
     if rep.get("time_note"):
         L += [f"Time per case not computed: {rep['time_note']}", ""]
     return "\n".join(L)
+
+
+def _fmt_points(m: dict | None) -> str:
+    if not m or m["point"] is None:
+        return "n/a"
+    ci = f" [{m['ci_lo']:.2f}, {m['ci_hi']:.2f}]" if m.get("ci_lo") is not None else " (no CI)"
+    return f"{m['point']:.2f}{ci}"
+
+
+def render_success(s: dict) -> list[str]:
+    L = ["", "## Success criteria (gate1_rules.md §5; D16)", "",
+         f"Main model `{s['main_model_key']}`, main judge `{s['main_judge_model_key']}` (`configs/eval.toml "
+         f"[main_study]`, D16 (6)); c* = {s['c_star']:g}. Differences in percentage points, 95% cluster-bootstrap "
+         "intervals. One verdict per criterion; there is no overall pass/fail. On dev data these are a rehearsal, "
+         "not results.", "",
+         "| criterion | verdict | compared at | value (points) | threshold | reason |", "|---|---|---|---|---|---|"]
+    for c in s["criteria"]:
+        at = {"c_star": "c*", "c_ops": "c_ops (not matched at c*)", None: ""}[c["comparison_point"]]
+        val = _fmt_points(c.get("difference_points") if "difference_points" in c else c.get("rise_points"))
+        L.append(f"| {c['title']} | **{c['verdict'].replace('_', ' ')}** | {at} | {val} | "
+                 f"{c['threshold_points']:g} | {c['reason']} |")
+    return L
 
 
 def main(argv: list[str] | None = None) -> int:
