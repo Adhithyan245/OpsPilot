@@ -441,7 +441,12 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   once the team approves it on that PR, as D5's own PR #19 was approved):* `verifier_pilot.toml` is
   a copy of `verifier.toml` whose only covered key is `[router] max_retries` (its own row). Every
   other key is excluded because it must equal `verifier.toml`, which the pilot runner and
-  `tests/test_pilot.py` enforce. Excluded (not provisional
+  `tests/test_pilot.py` enforce. *Amendment (PR #78, 2026-11-25, Sonika's requirement):* `verifier_pilot.toml`
+  is **frozen** at config hash `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55` (D12; Gate 1
+  records are validated against it). The pilot runner and `tests/test_pilot.py` now check that hash instead of
+  equality with `verifier.toml`; keeping in step applies only to configs derived from `verifier.toml`. New
+  `verifier.toml` keys are optional, with absent = unset = off / current behaviour, so the frozen file still
+  loads. Its keys stay excluded here (no new rows). Excluded (not provisional
   verifier choices, or owned elsewhere):
   - `[checks]` arm lists, which follow the plan (task 1.6; checks 4, 5, 7 are added after Gate 1);
   - `[baro.valid_services]`, a pinned copy of Sonika's rule in `configs/eval.toml` (D-7, hers);
@@ -495,6 +500,25 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   never accepts it (rule 4a gives `not_sure`), and 0.0 ranks it last in its tier. Kind:
   `behaviour`, PROVISIONAL until M2 like every value here. It is a code rule, not a config key,
   so it has no row in the `provisional-values` table and does not change the config hash.
+  *Added by the check 5 strengthening PR #78 (`rohit/check5-strengthen`, task 2.2; Rohit, 2026-11-24; in force once
+  the team approves that PR, as above). Design and measurements: `docs/verifier/CHECK5_STRENGTHEN.md` (dev cases
+  only, reserved and pilot cases excluded):*
+  - **`persistence_unit`** (`[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`): what "consecutive" counts
+    in the shared detector, `"points"` or `"distinct_samples"` (consecutive equal values collapsed first). Every
+    row is `unset`: the choice is **not made** (condition 1 is kept: this records an open choice, it doesn't
+    set one), and the key is absent from the config. **Unset means off / current behaviour**, the same rule as
+    the unset keys of #76 and #77: here the detector default `"points"`, the behaviour since #15, so no
+    verdict changes. Chosen at task 2.9 for all five checks together. The `baro_onset` case-onset rule (above)
+    has no setting of its own and stays on `"points"` until the team decides otherwise.
+  - **`[check5] verify_claims`**: the narrow fault_signature claim rule (design note section 5 (d)). An optional
+    key, **unset** (absent = off, current behaviour; Sonika's #78 review, 2026-11-25), so neither `verifier.toml`'s
+    hash nor the frozen pilot's (`0e7d95f3…`) moves. Switched on at task 2.9 at the earliest. When on, a
+    refuted claim fails check 5 whatever the library says, so the hidden-fault test (task 4.2) expects
+    "unchanged" for it.
+  - **Proposed answers to the two open choices below** (Rohit; measured on 22 cases; the team decides): keep
+    abstain on K series with no baseline (counting them as zero would turn 5 of 22 correct diagnoses into
+    fails), and keep the f1–f5 entries as they are: f1 and f4 can't be told apart from trusted stored evidence,
+    f2, f3 and f5 had no allowed case, and the stack traces RCAEval names are in untrusted log fields.
 - **Open behaviour choices, not decided by this entry** (each needs a team decision before it can
   become a value):
   - whether a K series with no data before the fault (so no K baseline; 185 series across the 360
@@ -505,7 +529,11 @@ Newest first. Each entry says who decided, what, why, and what happens next.
     causes are found from stack traces in the service's logs, which points to logs instead. Kept
     open for task 2.9 (Adhi's PR #17 review).
 - **Format for the harness:** the table between the `provisional-values` markers is one row per
-  value, with a fixed header. `value` is the TOML literal in backticks, `kind` is `number` or
+  value, with a fixed header. `value` is the TOML literal in backticks, or the bare word `unset` for a
+  provisional value that is still `[NEEDS]` (its key must then be absent from the config). **Unset always
+  means off / current behaviour:** an unset key never changes a verdict; a rule that needs an unset value
+  stays off (switching it on with the value unset is a config error). Used by the strengthening PRs #78
+  (`persistence_unit`), #77 (check 4) and #76 (check 7); `kind` is `number` or
   `behaviour` (a string rule such as `"alert_ts - 15 s"` is `behaviour`), and `pr` is `dev` or
   the PR number. `file` + `section` + `key` is unique; `(top)` is a file's top level and
   `(table)` a row whose value is the whole section. The `provisional-scope` table is one row per
@@ -540,7 +568,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | fault_signatures.toml | signatures.* | * | covered | one signature per fault type |
 | fault_signatures.toml | signatures.* | reason | excluded | free text |
 | fault_signatures.toml | signatures.* | source | excluded | provenance label (every entry "hypothesis") |
-| verifier_pilot.toml | * | * | excluded | task 1.7 pilot copy of verifier.toml; the pilot runner refuses any difference other than the router max_retries row |
+| verifier_pilot.toml | * | * | excluded | task 1.7 pilot config, frozen at config hash 0e7d95f3… (D12; PR #78): the pilot runner refuses any other hash |
 | verifier_pilot.toml | router | max_retries | covered | the pilot's one change (Sonika's answer: https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702) |
 <!-- provisional-scope:end -->
 
@@ -587,9 +615,11 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | onset | search_end_after_alert_s | `600` | number | dev | Where the onset search ends, seconds after alert_ts |
 | verifier.toml | check2 | signals | `"claimed"` | behaviour | dev | Check 2 scans only the signals named in anomaly claims about the root cause |
 | verifier.toml | check2 | signal_type | `"metric"` | behaviour | dev | Metric baselines and series only, never simple_metrics (BARO's input) |
+| verifier.toml | check2 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
 | verifier.toml | check3 | symptom_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | Symptom onset = earliest onset over these metrics of the symptom service |
 | verifier.toml | check3 | clock_skew_margin_s | `15` | number | dev | Pass if the root-cause onset is no later than the symptom onset plus this |
 | verifier.toml | check3 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable (abstain, no missing evidence) |
+| verifier.toml | check3 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (both sides of check 3) |
 | verifier.toml | check4 | edge_types | `["call", "entry_call"]` | behaviour | dev | Edge types that count for a hop; shared_host never counts |
 | verifier.toml | check4 | direction | `"dst_to_src"` | behaviour | dev | Path runs root cause to symptom, so hop (a, b) needs an edge from b to a |
 | verifier.toml | check4 | require_endpoints | `true` | behaviour | dev | The path must start at the root cause and end at the symptom service |
@@ -597,8 +627,11 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | dev | The root-cause hop may also use the signals in its anomaly claims |
 | verifier.toml | check4 | no_traces | `"abstain"` | behaviour | dev | Cases without traces (Sock Shop): not applicable |
 | verifier.toml | check4 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable, as check 3 |
+| verifier.toml | check4 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
 | verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
+| verifier.toml | check5 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |
+| verifier.toml | check5 | verify_claims | unset | behaviour | 78 | Claim rule (off while unset: claims not read, current behaviour). When on, a fault_signature claim naming a signal fails check 5 when that M signal has a baseline and points on the claimed service and no onset; unjudgeable claims are missing evidence only. [NEEDS], decided at task 2.9 |
 | fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | dev | Signatures are read from simple_metrics (K), the same series BARO ranks |
 | fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | dev | cpu fault: CPU usage up on the root cause |
 | fault_signatures.toml | signatures.mem | metrics | `[{ signal = "mem", direction = "up" }]` | behaviour | dev | mem fault: memory up on the root cause |
@@ -618,6 +651,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check7 | min_families | `2` | number | dev | Families that must support the root cause for a pass |
 | verifier.toml | check7 | one_supporting | `"abstain"` | behaviour | dev | Only one family supports: abstain, not fail |
 | verifier.toml | check7 | none_supporting | `"fail"` | behaviour | dev | Enough families exist but none supports: fail |
+| verifier.toml | check7 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
 <!-- provisional-values:end -->
 
 ---

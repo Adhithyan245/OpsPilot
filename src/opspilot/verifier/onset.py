@@ -23,6 +23,14 @@ as an onset. Not a tuned value: a logic rule, adopted from review.
 
 A baseline row with a NULL or non-finite statistic is unusable and is recorded as missing evidence
 (point 5). Points are read in (ts, seq) order, so ties at one timestamp are deterministic (point 4).
+Persistence unit (task 2.2, check 5 design note docs/verifier/CHECK5_STRENGTHEN.md section 4): what
+"consecutive" counts. "points" (the detector default, and the behaviour since #15): every stored point.
+"distinct_samples": consecutive points with the same value are first collapsed into one sample, so a
+value that is stored at 1 s points but held for several seconds counts once. Each check chooses its
+own unit with an optional `persistence_unit` in its own section. Unset (the key absent, as for every check
+until task 2.9; D5 rows say `unset`) means the detector default "points", i.e. current behaviour
+(Rohit, 2026-11-24). The unit is not an [onset] key: OnsetConfig carries it, set per check with with_unit().
+
 Only trusted/derived store fields
 are read (M ts/entity/metric/value, B statistics), so no untrusted text can count as proof.
 """
@@ -31,7 +39,7 @@ from __future__ import annotations
 import math
 import re
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -39,6 +47,12 @@ from .record import CONFIG_PATH
 
 ONSET_KEYS = ("mad_scale", "robust_z_k", "band_margin", "constant_min_abs_delta",
               "persistence_points", "onset_search_start", "search_end_after_alert_s")
+# What "consecutive" counts (module docstring). DEFAULT_PERSISTENCE_UNIT is the detector's behaviour
+# since #15; a check whose persistence_unit is unset (key absent, [NEEDS] until task 2.9) uses it.
+PERSISTENCE_UNITS = ("points", "distinct_samples")
+DEFAULT_PERSISTENCE_UNIT = "points"
+# The optional per-check key. Absent = unset = DEFAULT_PERSISTENCE_UNIT (current behaviour).
+PERSISTENCE_KEY = "persistence_unit"
 # "alert_ts - 15 s", "alert_ts + 0 s": the only form accepted (fail closed).
 _START = re.compile(r"^alert_ts ([+-]) ([0-9]+(?:\.[0-9]+)?) s$")
 
@@ -56,6 +70,13 @@ class OnsetConfig:
     persistence_points: int
     onset_search_start: str
     search_end_after_alert_s: float
+    # Not an [onset] key: set per check from its own persistence_unit (with_unit), default "points".
+    persistence_unit: str = DEFAULT_PERSISTENCE_UNIT
+
+    def __post_init__(self):
+        if self.persistence_unit not in PERSISTENCE_UNITS:
+            raise OnsetConfigError(f"persistence_unit must be one of {list(PERSISTENCE_UNITS)}, "
+                                   f"got {self.persistence_unit!r}")
 
     @property
     def search_start_offset_s(self) -> float:
@@ -97,6 +118,27 @@ def parse_onset_config(section: object, path: Path | str = CONFIG_PATH) -> Onset
     if errs:
         raise OnsetConfigError(f"{path}: " + "; ".join(errs))
     return OnsetConfig(**{k: section[k] for k in ONSET_KEYS})
+
+
+def parse_persistence_unit(section: dict, where: str) -> str:
+    """A check's section -> the unit the detector uses. Key absent (unset) -> the default "points", current
+    behaviour; a value present must be one of PERSISTENCE_UNITS (fail closed). `where` names the key."""
+    if PERSISTENCE_KEY not in section:
+        return DEFAULT_PERSISTENCE_UNIT
+    value = section[PERSISTENCE_KEY]
+    if value not in PERSISTENCE_UNITS:
+        raise OnsetConfigError(f"{where} must be one of {list(PERSISTENCE_UNITS)} or absent (unset), got {value!r}")
+    return value
+
+
+def with_unit(cfg: OnsetConfig, unit: str) -> OnsetConfig:
+    """cfg with persistence_unit set (a check's resolved setting, from parse_persistence_unit)."""
+    return replace(cfg, persistence_unit=unit)
+
+
+def unit_name(cfg: OnsetConfig) -> str:
+    """How reasons name the persistence unit: "points" or "distinct samples"."""
+    return cfg.persistence_unit.replace("_", " ")
 
 
 def load_onset_config(path: Path | str = CONFIG_PATH) -> OnsetConfig:
@@ -194,12 +236,15 @@ def on_side(x: float | None, b: Baseline, direction: str | None) -> bool:
 
 def detect_onset(points: tuple[Point, ...] | list[Point], baseline: Baseline, window: Window,
                  cfg: OnsetConfig, direction: str | None = None) -> Onset | None:
-    """First run of persistence_points consecutive anomalous points inside the window. With a
+    """First run of persistence_points consecutive anomalous points inside the window ("distinct_samples":
+    consecutive equal values are collapsed into one sample first, keeping the first point of each). With a
     direction ("up"/"down"), a point counts only if it is also on that side of the median
     (check 5's signatures); checks 2 and 3 pass none. cut_off is True when that run starts at the
     window's first point. The sort is stable, so points with the same ts keep the order they were
     read in (ts, seq)."""
     pts = sorted((p for p in points if window.start <= p.ts <= window.end), key=lambda p: p.ts)
+    if cfg.persistence_unit == "distinct_samples":
+        pts = collapse_repeats(pts)
     run: list[Point] = []
     for p in pts:
         if is_anomalous(p.value, baseline, cfg) and on_side(p.value, baseline, direction):
@@ -211,6 +256,16 @@ def detect_onset(points: tuple[Point, ...] | list[Point], baseline: Baseline, wi
         else:
             run = []
     return None
+
+
+def collapse_repeats(pts: list[Point]) -> list[Point]:
+    """Consecutive points with the same value become one sample (its first point). None never equals a
+    number, and consecutive Nones collapse too (they break a run either way)."""
+    out: list[Point] = []
+    for p in pts:
+        if not out or p.value != out[-1].value:
+            out.append(p)
+    return out
 
 
 @dataclass

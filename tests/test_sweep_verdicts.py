@@ -112,13 +112,13 @@ def _all_text(res) -> str:
 
 def test_the_default_config_is_the_pilot_config():
     assert SV.CONFIG == P.PILOT_CONFIG
-    P.check_pilot_config(SV.CONFIG, CONFIG_PATH)
+    P.check_pilot_config(SV.CONFIG)
 
 
 def test_verifier_toml_itself_is_refused(tmp_path):
     env = Env(tmp_path)
     env.fill()
-    with pytest.raises(P.PilotError, match="max_retries must be 0"):
+    with pytest.raises(P.PilotError, match="frozen at 0e7d95f3"):   # the pilot config is frozen (PR #78)
         env.go(config_path=CONFIG_PATH)
     assert env.baro_calls == [] and not env.root.exists()
 
