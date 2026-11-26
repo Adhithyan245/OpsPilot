@@ -62,8 +62,9 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   2026-11-23, after Rohit's post-judge check). **Agreed on #37 by all four:** items 4 and 5 by Sonika, Pavani
   and Rohit; the judge setup failures by Pavani and Rohit, and by Sonika on 2026-11-24, who withdrew her earlier
   suggestion to rerun the 8 gpt-oss 500s. Recorded by Adhi.
-- **The judge pass (task 1.5):** on `sweep-20261120T015320Z-a09b6f`, judge 0.2.0, run from dev `42cc73c` (`45e1baf`
-  plus #71, which changed only failure-mode files in `eval/`), Ollama 0.40.11, on Rohit's Mac. Every submitted
+- **The judge pass (task 1.5):** on `sweep-20261120T015320Z-a09b6f`, judge 0.2.0, run from dev `45e1baf` (agent 0.8.0;
+  corrected by Rohit on #81: `42cc73c`, which adds only #71's failure-mode files in `eval/`, is where he later ran
+  the latency table), Ollama 0.40.11, on Rohit's Mac. Every submitted
   attempt-1 diagnosis (87) × the three roster models = 261 judge runs, reserved cases included (D12). Statuses, from
   Rohit's setup check on #37 (read-only; no verdict read): gpt-oss-20b 77 submitted, 8 api_error, 2
   invalid_submission; qwen3-14b 70 submitted, 15 api_error, 1 no_submission, 1 max_tokens; qwen3-8b 83 submitted,
