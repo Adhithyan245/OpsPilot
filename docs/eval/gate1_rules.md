@@ -330,7 +330,7 @@ success thresholds are written and dated before Stage 1 runs). Plan §1 gives on
 **D16 (3), (4), 2026-11-25 (before the held-out run).** The main-study criteria above stay as signed on 2026-11-15:
 at least 5 points with the 95% interval excluding 0, against each baseline. D15's "point estimates decide" applies to
 Gate 1's rules G1a to G1f only. An arm that cannot reach `c* = 0.5` is reported as "not matched at c\*", and matched
-precision is compared at `c_ops` instead (metrics.md §6).
+precision is compared at `c_ops` instead (metrics.md §6). When an arm cannot reach `c* = 0.5`, the §5 success test (a margin of at least 5 points with the 95% CI excluding 0) is applied at `c_ops` instead, and the report says so ("not matched at c\*"); it is not reported as "not evaluable".
 
 These are not tuned after sign-off. If the plan's `[NEEDS]` is filled, this section and the plan change in
 the same PR (CLAUDE.md §10).

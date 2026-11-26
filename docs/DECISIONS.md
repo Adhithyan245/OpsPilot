@@ -26,11 +26,12 @@ Newest first. Each entry says who decided, what, why, and what happens next.
      An arm ‘cannot reach c*’ if its matched precision at c* is undefined on the original sample, or undefined in
      more than the configured max_undefined_fraction (5%) of the bootstrap resamples, the same rule the CIs use;
      implemented in src/opspilot/eval/success.py (#94).
+     When an arm cannot reach `c* = 0.5`, the §5 success test (a margin of at least 5 points with the 95% CI excluding 0) is applied at `c_ops` instead, and the report says so ("not matched at c\*"); it is not reported as "not evaluable".
   5. **The test runs once.** No agent or judge run is re-run. Every run counts as recorded: `api_error` and guard
-     stops as non-submitted, judge failures as abstains (D14), and the report flags them. A **verifier crash** is
-     fixed and re-run per metrics.md §9 R5, since the verifier is deterministic and a re-run cannot be selected by
-     outcome.
-     A case with no saved run record, because the process was interrupted by an infrastructure fault (a crash, a kill, a machine restart), may be completed from scratch with the same seed: completing an unfinished case is not re-running a recorded one. The trigger must be infrastructure only, never anything about the case's content or result. The interrupted partial output is moved to `abandoned/`, kept and never read by any analysis, and every abandonment is counted and reported.
+     stops as non-submitted, judge failures as abstains (D14), and the report flags them. There are **two
+     exceptions** to "no re-runs", both outcome-blind: (a) a **verifier crash** is fixed and re-run, since the
+     verifier is deterministic and gives the same verdict for the same evidence (metrics.md §9 R5); (b) a case with
+     no saved run record, because the process was interrupted by an infrastructure fault (a crash, a kill, a machine restart), is completed from scratch with the same seed: completing an unfinished case is not re-running a recorded one. The trigger must be infrastructure only, never anything about the case's content or result. The interrupted partial output is moved to `abandoned/`, kept and never read by any analysis, and every abandonment is counted and reported.
   6. **Main model and judge.** gpt-oss-20b is the main model (D13 (c)) and the main judge (D14), **named by a config
      key** (`gpt-oss-20b`, `configs/agent.toml`), not by position or by result. **Task 3.3's metric** is the AC@1 and
      AC@3 of the BARO-onset ranking **minus** those of main BARO, with **paired cluster-bootstrap CIs**.
