@@ -39,8 +39,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DECISIONS = ROOT / "docs" / "DECISIONS.md"
 CONFIG_FILES = {"verifier.toml": "configs/verifier.toml",
                 "fault_signatures.toml": "configs/fault_signatures.toml",
-                # The task 1.7 pilot copy of verifier.toml (max_retries = 0); the pilot runner refuses
-                # any other difference (opspilot.verifier.pilot.check_pilot_config).
+                # The task 1.7 pilot config (max_retries = 0), frozen at config hash 0e7d95f3… (D12, PR #78);
+                # the pilot runner refuses any other hash (opspilot.verifier.pilot.check_pilot_config).
                 "verifier_pilot.toml": "configs/verifier_pilot.toml"}
 VALUES_HEADER = ["file", "section", "key", "value", "kind", "pr", "what it does"]
 SCOPE_HEADER = ["file", "section", "key", "scope", "why"]

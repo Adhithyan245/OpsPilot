@@ -59,7 +59,10 @@ from .onset import (
 )
 from .record import CONFIG_PATH, PROJECT_ROOT, CheckResult, config_hash
 
-_KEYS = ("library", "library_sha256", "baseline_signal_type", "no_signature", "verify_claims")  # + optional persistence_unit
+_KEYS = ("library", "library_sha256", "baseline_signal_type", "no_signature")
+# Optional keys (2026-11-25: absent = unset = off / current behaviour, so the frozen pilot config still loads):
+# persistence_unit (absent: the detector default "points") and verify_claims (absent: false, claims not read).
+_OPTIONAL = ("persistence_unit", "verify_claims")
 # Prefix of a refuted-claim reason (the hidden-fault test, task 4.2, tells claim fails from signature ones).
 REFUTED = "fault_signature claim refuted"
 _ENTRY_KEYS = ("metrics", "reason", "source")
@@ -93,7 +96,7 @@ class Check5Config:
     no_signature: str
     signatures: dict[str, Signature]
     onset: OnsetConfig  # [onset], with [check5].persistence_unit applied (with_unit)
-    verify_claims: bool = False  # the committed config sets it ([check5].verify_claims); False only for hand-built configs
+    verify_claims: bool = False  # [check5].verify_claims; absent = False (off, current behaviour)
 
 
 def _fault_types() -> tuple[str, ...]:
@@ -151,13 +154,14 @@ def parse_library(data: dict, path: Path | str) -> dict[str, Signature]:
 
 def parse_check5_config(data: dict, path: Path | str = CONFIG_PATH, root: Path = PROJECT_ROOT) -> Check5Config:
     section = data.get("check5")
-    if not isinstance(section, dict) or set(section) - {"persistence_unit"} != set(_KEYS):
-        raise Check5ConfigError(f"{path}: [check5] must have exactly {list(_KEYS)} (and may have persistence_unit)")
+    if not isinstance(section, dict) or set(section) - set(_OPTIONAL) != set(_KEYS):
+        raise Check5ConfigError(f"{path}: [check5] must have exactly {list(_KEYS)} (and may have {list(_OPTIONAL)})")
     if section["no_signature"] != "abstain":
         raise Check5ConfigError(f"{path}: [check5].no_signature: only 'abstain' is implemented")
     if not (isinstance(section["baseline_signal_type"], str) and section["baseline_signal_type"]):
         raise Check5ConfigError(f"{path}: [check5].baseline_signal_type must be a non-empty string")
-    if not isinstance(section["verify_claims"], bool):
+    verify_claims = section.get("verify_claims", False)    # absent = off (current behaviour)
+    if not isinstance(verify_claims, bool):
         raise Check5ConfigError(f"{path}: [check5].verify_claims must be true or false")
     try:
         unit = parse_persistence_unit(section, "[check5].persistence_unit")
@@ -174,7 +178,7 @@ def parse_check5_config(data: dict, path: Path | str = CONFIG_PATH, root: Path =
         signatures = parse_library(tomllib.load(fh), lib)
     return Check5Config(lib, section["library_sha256"], section["baseline_signal_type"],
                         section["no_signature"], signatures,
-                        with_unit(parse_onset_config(data.get("onset"), path), unit), section["verify_claims"])
+                        with_unit(parse_onset_config(data.get("onset"), path), unit), verify_claims)
 
 
 def load_check5_config(path: Path | str = CONFIG_PATH, root: Path = PROJECT_ROOT) -> Check5Config:
@@ -235,7 +239,7 @@ def check5(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Ch
     if sig is None:
         return CheckResult(check_id="check5", status="abstain",
                            reason=f"fault type {ft!r} has no entry in the signature library",
-                           evidence_ids_used=claims.supported_ids,
+                           evidence_ids_used=list(dict.fromkeys(claims.baseline_ids + claims.supported_ids)),
                            missing_evidence=[f"fault signature for {ft}", *claims.missing])
     missing = [f"no K baseline for {rc} {s}" for s, _ in sig.metrics if data.get(s, SignalData(None)).baseline is None]
     present = {s: data[s] for s, _ in sig.metrics if data.get(s, SignalData(None)).baseline is not None}

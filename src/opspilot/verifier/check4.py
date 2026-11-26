@@ -50,6 +50,7 @@ from datetime import timedelta
 from itertools import pairwise
 from pathlib import Path
 
+from .onset import DEFAULT_PERSISTENCE_UNIT
 from .record import CONFIG_PATH, CheckResult, config_hash
 
 _EDGE_TYPES = {"call", "entry_call"}     # shared_host is never allowed
@@ -77,7 +78,7 @@ class Check4Config:
     same_service: str
     config_sha256: str
     # [check4].persistence_unit, resolved (absent = unset -> the detector default "points"); applied in run_check4
-    persistence_unit: str = "points"
+    persistence_unit: str = DEFAULT_PERSISTENCE_UNIT
     # Strengthening rules (all off by default; values None = unset, [NEEDS] until task 2.9).
     specificity_guard: bool = False
     max_anomalous_share: float | None = None
@@ -122,7 +123,7 @@ def load_check4_config(path: Path = CONFIG_PATH) -> Check4Config:
     if c["no_traces"] != "abstain":
         errs.append(f"no_traces {c['no_traces']!r} is not implemented (abstain)")
     from .onset import OnsetConfigError, parse_persistence_unit
-    unit = "points"
+    unit = DEFAULT_PERSISTENCE_UNIT
     try:
         unit = parse_persistence_unit(c, "persistence_unit")
     except OnsetConfigError as e:

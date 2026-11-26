@@ -1,7 +1,8 @@
 # Evaluation metric definitions (task 0.7)
 
 Owner: Sonika. Consumers: Adhi, Rohit, Pavani (so they know what the harness reads), and the report.
-Status: **DRAFT for team sign-off.** Every threshold, target and seed value is `[TBD: team]`.
+Status: **DRAFT for team sign-off, except the values signed off 2026-11-15 (#22)** (coverage target, matching
+tolerance, bootstrap settings and seeds; `configs/eval.toml`). Values not signed off are `[TBD: team]`.
 Q10 (the verifier score) is **decided, pending team sign-off** (§8). The BARO ranker-output format is
 **defined** (§10; owner Rohit).
 Nothing in this file has been run; no numbers here are results.
@@ -314,14 +315,15 @@ as matched precision below, so the two agree.
 the precision of the smallest set `S(κ)` with `coverage(κ) ≥ c`. Because of ties the realised coverage
 can exceed `c`; it is printed with the result. Two targets:
 
-1. `c*` = coverage target from plan §1, **`[TBD: team]`**. (The "e.g. 50%" in the plan is an example,
-   not a decision, and is not used here.) It is fixed in every bootstrap resample.
+1. `c*` = coverage target from plan §1, **`c* = 0.5`**, signed off 2026-11-15 (#22)
+   (`configs/eval.toml [coverage] target`). (The "e.g. 50%" in the plan was an example, not a decision; the
+   team separately signed off the same number.) It is fixed in every bootstrap resample.
 2. `c_ops` = OpsPilot's own accept coverage (§4), so baselines are compared at OpsPilot's operating
    point. In a bootstrap resample, `c_ops` is recomputed on that resample.
 
 **Not-matched flag.** If the realised coverages of two compared arms differ by more than
-`coverage.match_tolerance` (`configs/eval.toml`; the value is `[TBD: team]`, sync agenda item 16 proposes
-±5 coverage points), the comparison is marked "not matched". The harness (`curves.match_flags`) compares
+`coverage.match_tolerance` (`configs/eval.toml`; **0.05, i.e. ±5 coverage points**, signed off 2026-11-15
+(#22), sync agenda item 16's recommended default), the comparison is marked "not matched". The harness (`curves.match_flags`) compares
 each arm with OpsPilot's realised coverage at `c*` and at `c_ops`, on the original sample only (it is not
 recomputed in bootstrap resamples). An arm that never reaches the target is also "not matched". If the
 tolerance is unset the harness stops, naming the key.
@@ -350,14 +352,13 @@ precision, AURC).
   (sizes 1 to 3). The harness prints `G` and the group-size distribution with every result.
 - **Sensitivity: case-level resampling.** Draw `N` case IDs with replacement. Reported next to the
   primary result, labelled as a sensitivity check. The headline CI is the cluster one.
-- **Resamples:** `B = 10,000`, for both. **Proposal**, `[TBD: team sign-off]`; the key is
-  `bootstrap.n_resamples` in `configs/eval.toml` and stays unset until signed off (the harness stops,
-  naming it).
+- **Resamples:** `B = 10,000`, for both. **Signed off 2026-11-15 (#22)**; the key is
+  `bootstrap.n_resamples` in `configs/eval.toml`.
 - **Interval:** 95% percentile interval: the 2.5th and 97.5th percentiles of the `B` resampled
-  values (linear interpolation, numpy's default). **The interpolation choice is a proposal**, `[TBD: team sign-off]`; key `bootstrap.percentile_interpolation`, unset likewise.
-- **Seed:** one fixed seed, a non-negative integer. Value `[PENDING: team sign-off]` (proposed `20261112`, arbitrary and fixed before any results are seen), key `bootstrap.seed` in
+  values (linear interpolation, numpy's default). **The interpolation choice, `"linear"`, is signed off 2026-11-15 (#22)**; key `bootstrap.percentile_interpolation`.
+- **Seed:** one fixed seed, a non-negative integer. Value `20261112`, **signed off 2026-11-15 (#22)** (arbitrary, fixed before any results are seen), key `bootstrap.seed` in
   `configs/eval.toml` with a comment saying where it came from (CLAUDE.md §0.3); not hard-coded. The
-  chance arm's seed is a separate key, `chance.seed`, also `[PENDING: team sign-off]` (proposed `20261113`). One seed gives two independent
+  chance arm's seed is a separate key, `chance.seed`, value `20261113`, also **signed off 2026-11-15 (#22)**. One seed gives two independent
   streams, one for the cluster draws and one for the case-level draws.
 - **Shared resamples:** the group draws (and the case draws for the sensitivity run) are generated once
   from the seed and reused for every arm, model and metric. So arms are compared on the same resampled
@@ -370,9 +371,9 @@ precision, AURC).
   fixed `c_cmp` (§6), or a matched point is not reached. Such resamples are left out of the percentile
   calculation, and their number is printed beside the interval. If **more than** the fraction
   `bootstrap.max_undefined_fraction` of the `B` resamples are undefined (a fraction of `B`, not a count;
-  `[TBD: team]`, sync agenda item 17 proposes 5%), no CI is reported for that metric and the point
+  `0.05`, i.e. 5%, **signed off 2026-11-15 (#22)**), no CI is reported for that metric and the point
   estimate stays.
-- **Too few groups.** With fewer than `bootstrap.min_groups_for_cluster_ci` groups (`[TBD: team]`; for
+- **Too few groups.** With fewer than `bootstrap.min_groups_for_cluster_ci` groups (`10`, **signed off 2026-11-15 (#22)**; for
   the whole evaluation set or for a subset such as one system or RE3 only), no resampling is done: only
   the point estimates and the group count are reported. **The case-level sensitivity interval is dropped
   as well**, because it is read next to the primary cluster interval and would otherwise stand alone.
@@ -621,19 +622,19 @@ strict variants do not apply). For a record with `status = ok`, `s*` = `label.ro
   through these per-case credits; no random tie-break is drawn.
 - The reference implementation used by the tests is `ac_credit` in `src/opspilot/eval/ranker.py` (tested in `tests/test_ranker_output.py`).
 
-## 11. Open items (all `[TBD: team]` unless an owner is named)
+## 11. Open items (`[TBD: team]` unless an owner is named or the row says signed off)
 
 | Item | Used in |
 |---|---|
 | Team sign-off on the Q10 decision | §8 |
 | ~~Fixed check set per record, or a normalised score~~ done in verdict_record v1.1.0 (rule 9) | §8, §9 |
 | ~~Location of replay records (owner: Rohit)~~ answered in his PR #12: `replays/<replay_id>/`, report beside it (not merged yet) | §9 R4 |
-| Coverage target `c*` (plan §1) | §6 |
-| Coverage-matching tolerance (`coverage.match_tolerance`, unset; the flag is built) | §6 |
-| Bootstrap seed, chance seed, `B` and the percentile interpolation: keys in `configs/eval.toml`, unset until decided (the proposals are `B = 10,000` and numpy's linear) | §7 |
+| ~~Coverage target `c*` (plan §1)~~ signed off 2026-11-15 (#22): `c* = 0.5` | §6 |
+| ~~Coverage-matching tolerance (`coverage.match_tolerance`)~~ signed off 2026-11-15 (#22): `0.05` (±5 points) | §6 |
+| ~~Bootstrap seed, chance seed, `B` and the percentile interpolation~~ signed off 2026-11-15 (#22): `bootstrap.seed = 20261112`, `chance.seed = 20261113`, `B = 10000`, `"linear"` | §7 |
 | Sign-off on the §12 definitions (unsupported-diagnosis rate, claim consistency, injection false-accept rate, cost and latency) | §12 |
-| Cut-off for undefined resamples (`bootstrap.max_undefined_fraction`, a fraction of `B`) | §7 |
-| Minimum number of groups for a cluster CI (`bootstrap.min_groups_for_cluster_ci`) | §7 |
+| ~~Cut-off for undefined resamples (`bootstrap.max_undefined_fraction`)~~ signed off 2026-11-15 (#22): `0.05` of `B` | §7 |
+| ~~Minimum number of groups for a cluster CI (`bootstrap.min_groups_for_cluster_ci`)~~ signed off 2026-11-15 (#22): `10` | §7 |
 | Re-run policy for `api_error`, `cost_limit` and ranker `error` | §3, §10 |
 | Summary of repeated runs | §1 |
 | Judge ranked by verdict tier first, as the verifiers are, or by confidence alone (`ranking.judge_order`; proposal `tier_first`) | §5 |
@@ -642,7 +643,7 @@ strict variants do not apply). For a record with `status = ok`, `s*` = `label.ro
 | Where BARO comes from (owner of the ranker output: Rohit); team sign-off on the `no_anomaly` / `error` rule | §10 |
 | D-7: Pavani's per-system store rule (sync agenda item 50) is now the `valid_services` view in store v1.3.0 (PR #20), which the harness now reads; whether to accept the small BARO/agent asymmetry that remains | §2 |
 | Sign-off on service-only as the primary AC match | §2 |
-| Success thresholds: precision margin and RQ3 margin (the poisoning threshold is now a paired rise, D9 (a)) | plan §1 |
+| Success thresholds: the precision margins (5 points over the judge and over the BARO-agreement filter, each with the interval excluding 0) and the poisoned false-accept limit (a rise of at most 5 points, paired; D9 (a)) are signed off 2026-11-15 (#22). **Still open: the RQ3 cost-precision margin** | plan §1 |
 
 Reminder: success thresholds and Gate 1 rules are written and dated before Stage 1 runs, with team
 sign-off (CLAUDE.md §7.2).

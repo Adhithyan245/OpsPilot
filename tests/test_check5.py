@@ -4,8 +4,10 @@ hand-made diagnosis fixtures and skip unless it is ingested. Their outcomes are 
 recorded in docs/verifier/CHECK5.md, not expected outputs, so they assert invariants only."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -255,59 +257,110 @@ ONSET = _k("m", [50] * 5)                    # an M series with a real onset
 QUIET = _k("m", [10] * 8)                    # baseline and points, no onset
 
 
-def test_committed_config_verifies_claims_and_names_k_as_baros_input():
-    assert C5.verify_claims is True and C5.onset.persistence_unit == "points"
+C5ON = dataclasses.replace(C5, verify_claims=True)   # the rule switched on (unset = off in the committed config)
+KEY = ("svc-a", "container-cpu-usage-seconds-total")
+
+
+def _with_check5_key(line: str):
+    """cfg_edit for _copy: add one line to [check5] (its optional keys are absent in the committed config)."""
+    return lambda t: t.replace("\n[check5]\n", f"\n[check5]\n{line}\n", 1)
+
+
+def test_committed_config_leaves_the_claim_rule_unset_and_names_k_as_baros_input():
+    """unset = off / current behaviour (Sonika's #78 review): no config hash moves."""
+    assert C5.verify_claims is False and C5.onset.persistence_unit == "points"
+    assert "verify_claims" not in tomllib.loads(CONFIG_PATH.read_text())["check5"]
     import opspilot.verifier.check5 as mod
     assert "BARO's input" in mod.__doc__
 
 
+def test_unset_claim_rule_ignores_claims():
+    assert check5(_cdiag(_claim()), SIG, WIN, C5, {KEY: QUIET}).status == "pass"
+
+
 def test_refuted_claim_fails_even_when_the_signature_passes():
-    key = ("svc-a", "container-cpu-usage-seconds-total")
-    r = check5(_cdiag(_claim()), SIG, WIN, C5, {key: QUIET})
+    r = check5(_cdiag(_claim()), SIG, WIN, C5ON, {KEY: QUIET})
     assert r.status == "fail" and r.reason.startswith(REFUTED) and "svc-a container-cpu-usage-seconds-total" in r.reason
     assert r.evidence_ids_used == ["x-001/B/1"]
 
 
 def test_supported_claim_adds_its_evidence_and_keeps_pass():
-    key = ("svc-a", "container-cpu-usage-seconds-total")
-    r = check5(_cdiag(_claim()), SIG, WIN, C5, {key: ONSET})
+    r = check5(_cdiag(_claim()), SIG, WIN, C5ON, {KEY: ONSET})
     assert r.status == "pass" and r.missing_evidence == []
     assert "x-001/M/10" in r.evidence_ids_used
 
 
 def test_unjudgeable_claim_is_missing_evidence_but_does_not_change_pass():
-    r = check5(_cdiag(_claim(svc="svc-b")), SIG, WIN, C5, {})   # no data for that claim
+    r = check5(_cdiag(_claim(svc="svc-b")), SIG, WIN, C5ON, {})   # no data for that claim
     assert r.status == "pass"
     assert r.missing_evidence == [("fault_signature claim on svc-b container-cpu-usage-seconds-total: "
                                    "metric baseline for svc-b container-cpu-usage-seconds-total")]
 
 
+def test_cut_off_claim_is_missing_evidence_not_a_refutation():
+    cut = SignalData(b(signal="m"), tuple(pts([50] * 6)))         # anomalous from the window's first point
+    r = check5(_cdiag(_claim()), SIG, WIN, C5ON, {KEY: cut})
+    assert r.status == "pass"
+    assert len(r.missing_evidence) == 1 and "cut off at window start" in r.missing_evidence[0]
+
+
+def test_refuted_claim_about_another_service_fails_too():
+    """Intended (Sonika's and Adhi's #78 question): a false claim about stored evidence is wrong wherever it
+    points. Check 2 limits its claims to the root cause because it tests the root cause's own anomaly."""
+    other = ("svc-b", "container-cpu-usage-seconds-total")
+    r = check5(_cdiag(_claim(svc="svc-b")), SIG, WIN, C5ON, {other: QUIET})
+    assert r.status == "fail" and "svc-b container-cpu-usage-seconds-total" in r.reason
+
+
 def test_claim_without_signal_is_not_judged():
-    r = check5(_cdiag(_claim(signal=None)), SIG, WIN, C5, {})
+    r = check5(_cdiag(_claim(signal=None)), SIG, WIN, C5ON, {})
     assert r.status == "pass" and r.missing_evidence == []
 
 
-def test_claim_rule_off_ignores_claims():
-    import dataclasses
-    off = dataclasses.replace(C5, verify_claims=False)
-    key = ("svc-a", "container-cpu-usage-seconds-total")
-    assert check5(_cdiag(_claim()), SIG, WIN, off, {key: QUIET}).status == "pass"
-
-
 def test_refuted_claim_fails_without_a_library_entry():
-    key = ("svc-a", "s")
-    r = check5(_cdiag(_claim(signal="s"), ft="unknown"), {}, WIN, C5, {key: QUIET})
+    r = check5(_cdiag(_claim(signal="s"), ft="unknown"), {}, WIN, C5ON, {("svc-a", "s"): QUIET})
     assert r.status == "fail" and r.reason.startswith(REFUTED)
+
+
+def test_no_library_entry_abstain_cites_the_claims_baselines():
+    """Audit trail on every status (Sonika's and Adhi's #78 point): judged claim baselines are cited here too."""
+    r = check5(_cdiag(_claim(), ft="unknown"), {}, WIN, C5ON, {KEY: ONSET})
+    assert r.status == "abstain" and r.missing_evidence == ["fault signature for unknown"]
+    assert r.evidence_ids_used[0] == "x-001/B/1" and "x-001/M/10" in r.evidence_ids_used
 
 
 def test_other_claim_types_are_not_judged():
     anomaly = dict(_claim(), type="anomaly")
-    r = check5(_cdiag(anomaly), SIG, WIN, C5, {("svc-a", "container-cpu-usage-seconds-total"): QUIET})
-    assert r.status == "pass"
+    assert check5(_cdiag(anomaly), SIG, WIN, C5ON, {KEY: QUIET}).status == "pass"
 
 
-def test_verify_claims_must_be_a_bool(tmp_path):
+def test_verify_claims_config(tmp_path):
+    assert load_check5_config(_copy(tmp_path, cfg_edit=_with_check5_key("verify_claims = true"))).verify_claims is True
     with pytest.raises(Check5ConfigError, match="verify_claims"):
-        load_check5_config(_copy(tmp_path, cfg_edit=lambda t: t.replace("verify_claims = true", 'verify_claims = "yes"')))
-    with pytest.raises(Check5ConfigError, match="must have exactly"):
-        load_check5_config(_copy(tmp_path, cfg_edit=lambda t: t.replace("verify_claims = true\n", "")))
+        load_check5_config(_copy(tmp_path, cfg_edit=_with_check5_key('verify_claims = "yes"')))
+    with pytest.raises(Check5ConfigError, match="may have"):
+        load_check5_config(_copy(tmp_path, cfg_edit=_with_check5_key("verify_claim = true")))   # a typo is refused
+
+
+def test_run_check5_loads_claim_data_from_m_only_when_on(monkeypatch):
+    """run_check5's store path: the claimed (service, signal) is read from metrics (M) with a metric baseline."""
+    import opspilot.verifier.check2 as c2
+    import opspilot.verifier.check5 as mod
+
+    calls = []
+
+    def fake_load(con, case_id, ent, sig, window, signal_type="metric", table="metrics"):
+        calls.append((ent, sig, signal_type, table))
+        return QUIET if table == "metrics" else _k(sig, [50] * 5)
+
+    monkeypatch.setattr(c2, "_validate", lambda d, c: None)
+    monkeypatch.setattr(c2, "_con", lambda tools: None)
+    monkeypatch.setattr(mod, "load_case_times", lambda con, c: {"alert_ts": WIN.start + (WIN.end - WIN.start) / 4})
+    monkeypatch.setattr(mod, "load_signal", fake_load)
+    diag = dict(_cdiag(_claim()), case_id=CASE)
+    r = mod.run_check5(CASE, diag, cfg=C5ON)
+    assert ("svc-a", "container-cpu-usage-seconds-total", "metric", "metrics") in calls
+    assert r.status == "fail" and r.reason.startswith(REFUTED)
+    calls.clear()
+    assert mod.run_check5(CASE, diag, cfg=C5).status == "pass"
+    assert all(t == "simple_metrics" for *_, t in calls)          # off: claims are never read
