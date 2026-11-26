@@ -152,3 +152,10 @@ precision_margin_vs_filter_points = 5  # the same rule against the BARO-agreemen
 # plausible-error); per-family results and the 95% CI are reported alongside (gate1_rules.md section 5).
 # Not set, open: the RQ3 cost-precision margin (the plan names no formula; D8: every model costs $0, so it is
 # open: to be decided, proposal not decided: time per accepted diagnosis).
+
+[main_study]
+# docs/DECISIONS.md D16 (6), 2026-11-25 (before the held-out run): gpt-oss-20b is the main model (D13 (c), G1d) and the
+# main judge (D14 (1), G1e). The main-study success evaluator (src/opspilot/eval/success.py) reads these keys instead
+# of choosing a model by position or by result. Both are model keys of configs/agent.toml [roster] frozen_keys.
+model_key = "gpt-oss-20b"         # the agent model whose diagnoses the main OpsPilot arm, the judge and the filter judge
+judge_model_key = "gpt-oss-20b"   # the LLM judge the "OpsPilot minus judge" criterion uses (gate1_rules.md section 5)
