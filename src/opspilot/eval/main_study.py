@@ -1,7 +1,8 @@
 """The main-study driver (harness audit row 14): a thin layer over what `gate1_report` already assembles.
 
     python scripts/main_study.py --sweep data/runs/<sweep_id> --out <folder> \\
-        [--judge-dir DIR] [--sweep-verdicts DIR] [--ranker-dir DIR] [--n-resamples B] [--cases ...] [--labels ...]
+        [--judge-dir DIR] [--sweep-verdicts DIR ...] [--retry-runs DIR --retry-cost-log FILE ...] [--ranker-dir DIR] \\
+        [--n-resamples B] [--cases ...] [--labels ...]
 
 It reuses the Gate 1 loaders (`load_sweep_inputs`), the run table (`build_sweep`), the cluster bootstrap
 (`bootstrap_metrics`, `bootstrap_costs`), the risk-coverage curves (`risk_coverage`) and the file-hash provenance
@@ -17,6 +18,18 @@ points go to a CSV.
 
 Written into `--out`: main_study_report.md, main_study_report.json, main_study_arms.csv,
 main_study_differences.csv, main_study_curves.csv.
+
+**Several verdict folders.** `--sweep-verdicts` can be repeated (the main-arm records, the full-system records, ...).
+The records of all folders are read together and grouped by their own (arm, variant), so the coverage checks apply
+across them. A repeated (arm, variant, case, model, attempt) in two folders is refused (counts only). Provenance
+lists each folder's hash. One `--sweep-verdicts` works exactly as before.
+
+**Retry input.** The main-arm driver (`opspilot.router.main_arm`, docs/verifier/MAIN_ARM.md) leaves attempt 1 in the
+sweep (`<sweep>/<model>/<case>.json`) and attempts 2+ in `<out>/runs/<case>/<run_id>.json`, with its own
+`<out>/cost_log.jsonl`. `--retry-runs <out>/runs --retry-cost-log <out>/cost_log.jsonl` (a pair per driver output;
+repeatable) loads them so the chain rules (R3) find every attempt, and adds a `retry_chains` section with the time
+per case summed over each chain. `abandoned/` is never read, and an input inside it, a folder holding it, or a chain
+linking into it is refused. Without a retry input nothing changes: the primary analysis is attempt 1 only.
 
 **Dev data only for now.** `final_test` is always False here. The pieces the held-out run needs are hooks that
 raise "not implemented yet" (`load_sealed_inputs`, `config_hashes_per_arm_variant`, `retry_analysis`,
@@ -35,6 +48,7 @@ import argparse
 import csv
 import json
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,7 +60,7 @@ from .errors import ConfigError, HarnessError, JoinError, CostError
 from .gate1.inputs import ReservedInfo, SweepInputs, SweepLayoutError, check_output_dir, load_reserved, load_sweep_inputs
 from .gate1.render import dumps_json, provenance
 from .gate1.validity import AGENT_TOML, build_sweep, run_validity
-from .cost import arm_costs
+from .cost import arm_costs, chain_time_per_case
 from .guards import PROJECT_ROOT, SealedPaths
 from .io import DEV_LABELS
 from .services import valid_services_by_case
@@ -185,6 +199,24 @@ def curve_rows(comparisons) -> list[dict]:
     return sorted(rows, key=lambda r: (r["model_key"], r["arm"], r["variant"] or "", r["judge_model_key"] or "", r["point"]))
 
 
+def retry_chain_summary(ri, inputs: SweepInputs, cases) -> list[dict]:
+    """Per model, the main OpsPilot arm's retry chains and the time per case summed over each chain (#90's
+    `chain_time_per_case`, attempts = the chain's length). Counts and times only; the retry-loop metrics themselves
+    are `retry_analysis` (not implemented yet). None where a latency or an attempt is missing (never 0)."""
+    n_retry_runs = Counter(r.data.get("model_key") for r in inputs.retry_records)
+    out = []
+    for m in inputs.model_keys:
+        length = {c: 1 for c in cases}
+        for row in ri.table.rows(model_key=m, arm="opspilot", variant=None, repeat=1):
+            length[row.case_id] = max(length.get(row.case_id, 1), row.attempt)
+        out.append({"model_key": m, "arm": "opspilot", "variant": None, "n_cases": len(cases),
+                    "n_retry_runs_loaded": n_retry_runs.get(m, 0),
+                    "n_cases_retried": sum(v > 1 for v in length.values()),
+                    "time_per_case_attempt_1_s": chain_time_per_case(ri.runs, cases, m, attempts=1),
+                    "time_per_case_chain_s": chain_time_per_case(ri.runs, cases, m, attempts=length)})
+    return out
+
+
 def with_resamples(config: EvalConfig, n_resamples: int | None) -> EvalConfig:
     """The config with B replaced (a smoke-test run). Everything else, the seed included, is the signed-off value."""
     if n_resamples is None:
@@ -199,7 +231,7 @@ def with_resamples(config: EvalConfig, n_resamples: int | None) -> EvalConfig:
 
 def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, config_path=EVAL_CONFIG,
                    judge_dir=None, cost_log=None, judge_cost_log=None, ranker_dir=None, sweep_verdicts=None,
-                   n_resamples=None, store=None, con=None, agent_toml=AGENT_TOML, reserved_file=None,
+                   retry_runs=None, retry_cost_log=None, n_resamples=None, store=None, con=None, agent_toml=AGENT_TOML, reserved_file=None,
                    sealed: SealedPaths | None = None, commit: str | None = None, now: str | None = None,
                    config_archive_dir=None, final_test: bool = False) -> int:
     if final_test is not False:
@@ -209,7 +241,8 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     config = with_resamples(base_config, n_resamples)
     inputs: SweepInputs = load_sweep_inputs(sweep, cases_file=cases_file, labels_file=labels_file,
                                             judge_dir=judge_dir, cost_log=cost_log, judge_cost_log=judge_cost_log,
-                                            verdicts_dir=sweep_verdicts, ranker_dir=ranker_dir, sealed=sealed)
+                                            verdicts_dir=sweep_verdicts, ranker_dir=ranker_dir,
+                                            retry_runs=retry_runs, retry_cost_log=retry_cost_log, sealed=sealed)
     own = con is None
     if own:
         from opspilot.ingest.store import connect
@@ -262,6 +295,8 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
         "input_checks": [{"id": c.id, "title": c.title, "status": c.status, "detail": c.detail} for c in checks],
         "arms": arms, "paired_differences": diffs, "time_note": cost_reason,
     }
+    if inputs.retry_records:
+        report["retry_chains"] = retry_chain_summary(ri, inputs, cases)
     check_ids = {"cases": len(cases), "models": list(inputs.model_keys), "judge_models": list(inputs.judge_keys)}
     report["inputs"] = check_ids
 
@@ -340,6 +375,15 @@ def render_markdown(rep: dict) -> str:
                  + " | ".join(_fmt(d["metrics"][c]) for c in dcols) + " |")
     L += ["", "Curve data: `main_study_curves.csv`. Full numbers, case-level intervals and provenance hashes: "
           "`main_study_report.json`, `main_study_arms.csv`, `main_study_differences.csv`.", ""]
+    if rep.get("retry_chains"):
+        L += ["## Retry chains (main OpsPilot arm; attempts 2+ from the main-arm driver)", "",
+              "| model | cases | cases retried | retry runs | time/case, attempt 1 (s) | time/case, whole chain (s) |",
+              "|---|---|---|---|---|---|"]
+        for r in rep["retry_chains"]:
+            f = lambda x: "n/a" if x is None else f"{x:.3f}"   # noqa: E731
+            L.append(f"| {r['model_key']} | {r['n_cases']} | {r['n_cases_retried']} | {r['n_retry_runs_loaded']} | "
+                     f"{f(r['time_per_case_attempt_1_s'])} | {f(r['time_per_case_chain_s'])} |")
+        L += ["", "The primary analysis above is attempt 1 only; the retry-loop analysis is not implemented yet.", ""]
     if rep.get("time_note"):
         L += [f"Time per case not computed: {rep['time_note']}", ""]
     return "\n".join(L)
@@ -353,7 +397,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cost-log", help="default: <sweep>/cost_log.jsonl")
     ap.add_argument("--judge-cost-log", help="default: <judge-dir>/cost_log.jsonl")
     ap.add_argument("--ranker-dir", help="BARO / multi-source BARO ranker output (optional)")
-    ap.add_argument("--sweep-verdicts", help="OpsPilot and BARO-filter verdict records on the sweep cases")
+    ap.add_argument("--sweep-verdicts", action="append",
+                    help="OpsPilot and BARO-filter verdict records on the sweep cases; repeat for several folders "
+                         "(main arm, full system, ...), grouped by each record's (arm, variant)")
+    ap.add_argument("--retry-runs", action="append",
+                    help="the main-arm driver's <out>/runs (attempts 2+); repeat per driver output, with --retry-cost-log")
+    ap.add_argument("--retry-cost-log", action="append", help="the main-arm driver's <out>/cost_log.jsonl (one per --retry-runs)")
     ap.add_argument("--n-resamples", type=int, help="replace bootstrap.n_resamples (smoke test only; the seed stays)")
     ap.add_argument("--cases", default=str(DEFAULT_CASES), help="default: splits/dev_sweep60.csv")
     ap.add_argument("--labels", default=str(DEV_LABELS), help="dev labels (default: labels/dev_labels.csv)")
@@ -365,7 +414,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         code = run_main_study(sweep=a.sweep, out=a.out, cases_file=a.cases, labels_file=a.labels, config_path=a.config,
                               judge_dir=a.judge_dir, cost_log=a.cost_log, judge_cost_log=a.judge_cost_log,
-                              ranker_dir=a.ranker_dir, sweep_verdicts=a.sweep_verdicts, n_resamples=a.n_resamples,
+                              ranker_dir=a.ranker_dir, sweep_verdicts=a.sweep_verdicts,
+                              retry_runs=a.retry_runs, retry_cost_log=a.retry_cost_log, n_resamples=a.n_resamples,
                               store=a.store, agent_toml=Path(a.agent_toml), reserved_file=a.reserved_file)
     except HarnessError as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
