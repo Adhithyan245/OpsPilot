@@ -543,6 +543,27 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
                                              f"(case {r.case_id}, {r.source}); a verifier crash is fixed and "
                                              "re-run, never an abstain.")
 
+    # Variants present in the input (e.g. full_system) and the arms each carries. Same diagnoses for every arm and
+    # variant (D16 (1)): every submitted first pass that has a main-arm verdict needs one in each variant that is
+    # present. The message gives counts only (a reserved case is never named).
+    variant_arms: dict[str, set[str]] = defaultdict(set)
+    for v in verdicts:
+        if v.variant is not None:
+            variant_arms[v.variant].add(v.arm)
+    have_v = {(v.arm, v.variant, v.run_id, v.attempt) for v in verdicts}
+    for variant, varms in sorted(variant_arms.items()):
+        n_main = n_miss = 0
+        for r in runs:
+            if r.attempt == 1 and r.repeat == 1 and r.status == "submitted":
+                for arm in varms:
+                    if (arm, r.run_id, 1) in have:
+                        n_main += 1
+                        n_miss += (arm, variant, r.run_id, 1) not in have_v
+        if n_miss:
+            raise MissingRecordError(f"{n_miss} of {n_main} submitted first-pass diagnosis(es) with a main-variant "
+                                     f"verdict record have no verdict record in variant {variant!r} (verdict "
+                                     "record for every diagnosis of every variant present).")
+
     rows = []
     for v in verdicts:
         run = by_run_id[v.run_id]
@@ -550,12 +571,13 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
                            run.status, v.verdict, float(v.score), run.agent_confidence, v.router_action,
                            v.verifier_version, v.config_sha256, source=v.source))
     by_slot, missing = _first_pass(runs, cases, keys)
-    for r in runs:
+    series = [(arm, None) for arm in arms] + [(a, v) for v, va in sorted(variant_arms.items()) for a in sorted(va)]
+    for r in runs:                      # every (arm, variant) gets the same abstain rows, so one row per case and model
         if r.attempt == 1 and r.status != "submitted":
-            rows += [RunRow(r.case_id, r.model_key, r.repeat, arm, None, None, r.run_id, 1, r.status, "abstain",
-                            source=r.source) for arm in arms]
+            rows += [RunRow(r.case_id, r.model_key, r.repeat, arm, variant, None, r.run_id, 1, r.status, "abstain",
+                            source=r.source) for arm, variant in series]
     for c, m in missing:
-        rows += [RunRow(c, m, 1, arm, None, None, None, 1, MISSING, "abstain") for arm in arms]
+        rows += [RunRow(c, m, 1, arm, variant, None, None, 1, MISSING, "abstain") for arm, variant in series]
     for (case, arm, variant, model_key, repeat), nxt in ended:
         # a sent_back record whose retry did not submit: the chain ends as an abstain carrying the agent's
         # status. router_action 'final' marks it as the row of record for the retry-loop analysis (§10 notes).
@@ -606,6 +628,11 @@ def check_ranker_config_hashes(ranker_records: Iterable[Record], verdict_rows: I
                     f"records of arm {arm!r}, variant {gvariant!r} carry verifier_config_sha256 {[vsha]}; they must "
                     f"be the same single value (first ranker file for each: "
                     f"{[v[0] for _, v in sorted(hashes.items())]}).")
+        if len(hashes) > 1:          # one config_sha256 per ranker variant, also with no verdict group (review #90)
+            raise MixedVersionError(
+                f"ranker records of variant {variant!r} carry more than one config_sha256 {sorted(hashes)} (first "
+                f"ranker file for each: {[v[0] for _, v in sorted(hashes.items())]}); a variant's records are "
+                "made from one verifier config (metrics.md §10).")
 
 
 def ranker_rows(ranker_records: Iterable[Record], case_ids: Iterable[str],

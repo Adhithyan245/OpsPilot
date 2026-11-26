@@ -445,6 +445,10 @@ are not used.
   `max_retries = 0`, D15) are separate groups over the same diagnoses, each made with its own config. Each group's
   hash is recorded in the run table's provenance (`RunTable.verifier_provenance()`). Adding checks 4, 5 and 7
   changes the hash, so Stage 1 and later records of one group are never mixed.
+  Every (arm, variant) has one row per case and model: a non-submitted or missing first pass gets an `abstain` row
+  in each variant present, so coverage and curves share one denominator. Every submitted first-pass diagnosis with a
+  main-arm verdict record must have one in each variant present, else the verdict input check fails (counts only,
+  no case named). With no full-system records the variant is reported as absent, as information, not a failure.
 - Requirements on the verifier that follow are in §9, R1–R2.
 
 ## 9. Input requirements on the verifier's records

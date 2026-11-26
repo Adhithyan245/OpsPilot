@@ -372,9 +372,10 @@ def test_r3_chains_are_separate_per_arm_variant_model_and_repeat():
     b1, b2 = agent("c1", model_key="m2"), agent("c1", repeat=2)
     runs = ad.parse_agent_runs([a1, a2, b1, b2])
     recs = [v1, v2, verdict(b1), verdict(b2), verdict(a1, "baro_filter"), verdict(b1, "baro_filter"),
-            verdict(b2, "baro_filter"), verdict(a1, variant="baro_onset", v="reject", action="final")]
+            verdict(b2, "baro_filter"), verdict(a1, variant="baro_onset", v="reject", action="final"),
+            verdict(b1, variant="baro_onset", v="reject", action="final")]   # the variant covers every diagnosis
     rows = ad.verdict_rows(recs, runs, ["c1"])
-    assert len(rows) == 8
+    assert len(rows) == 9
 
 
 def test_mixed_versions_stop_the_harness_listing_values(tmp_path):

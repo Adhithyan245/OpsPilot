@@ -206,6 +206,20 @@ def run_validity(inputs: SweepInputs, built: BuiltSweep, config: EvalConfig, *,
                             "No judge records were found, so the judge arm is left out and G1e cannot be computed. "
                             "This is not a failure: run the judge pass (task 1.5) and re-run the report to get G1e."))
 
+    # 3c. verifier variants (the full-system variant). Coverage itself is enforced when the table is built
+    # ('verdicts_complete' fails, counts only); with no variant records the variant is simply absent: information.
+    if built.verdict_included:
+        variants = sorted({r.variant for r in table.primary() if r.arm in ad.VERIFIER_ARMS and r.variant is not None})
+        if not variants:
+            checks.append(Check("verdict_variants", "Verifier variants (full system)", "info",
+                                "variant absent: no full-system verdict records were found, so only the main "
+                                "OpsPilot arm is reported. This is not a failure."))
+        else:
+            checks.append(Check("verdict_variants", "Verifier variants (full system)", "pass",
+                                f"variant(s) {', '.join(variants)}: every submitted first-pass diagnosis with a "
+                                "main-arm verdict has a verdict in each, and each has one row per case and model, "
+                                "the same denominator as the main arm."))
+
     # 4. pilot size (reported; the minimum is [TBD: team])
     if n_pilot_submitted is not None:
         checks.append(Check("pilot_size", "Usable pilot diagnoses", "info",
