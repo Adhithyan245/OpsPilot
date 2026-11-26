@@ -339,7 +339,7 @@ Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
-Last full run (2026-11-25, `rohit/full-system-variant` at `1907c39`, #92, `PYTHONPATH=<worktree>/src`): 1383 passed, 58 skipped, **63 failed**, all in Sonika's `test_eval_*`/`test_gate1_report` (62) and Adhi's `test_agent` (1); each builds three opspilot check results, which fail rule 9 now that the main arm lists check 5 (see Open issues). `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`. `tests/test_sweep_verdicts.py` with #90's adapters copied in: 59 passed (the combined harness test included).
+Last full run (2026-11-26, `rohit/full-system-variant` at `db7eea1`, #92, `PYTHONPATH=<worktree>/src`): 1384 passed, 58 skipped, **62 failed**, all in Sonika's `test_eval_*`/`test_gate1_report`; they build three opspilot check results, which fail rule 9 now that the main arm lists check 5 (see Open issues). Adhi's `test_agent` passes after `db7eea1`. `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`. `tests/test_sweep_verdicts.py` with #90's adapters copied in: 59 passed (the combined harness test included).
 
 Before that (2026-11-22, `rohit/baro-onset` after merging `origin/dev` `3fd98ba` (#69); docs-only D5/handoff edits): empty store → 1275 passed, 57 skipped, 0 failed; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale.
 
@@ -381,9 +381,8 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
   three opspilot checks, so with checks 1, 2, 3, 5 in verifier.toml ~62 eval tests fail; could the helper take the
   list from configured_checks()['opspilot']? (2) main_study --sweep-verdicts takes one folder; the main arm's
   records, the baro_filter records and the full-system records are in three. Could it take the option more than once?"
-- **Adhi, message:** "#92 puts check 5 into verifier.toml's main arm. tests/test_agent.py::test_router_retry_loop_end_to_end
-  builds three check results, so it fails until it uses configured_checks()['opspilot']. Also: who writes the
-  multi-case dry-run driver for the main arm (run_retry_loop + make_diagnose + sweep_run=, reserved list first)?"
+- **Adhi, message:** "As agreed, #92 changes tests/test_agent.py::test_router_retry_loop_end_to_end to build its check
+  results from configured_checks()['opspilot'] (commit db7eea1); nothing else in your file. Could you review it on #92?"
 
 - **Sonika and Pavani (review):** message: "PR `rohit/sweep-verdicts-rank-all` fixes the sweep-verdicts runner
   (#64): it now runs BARO on every case in the sweep list, not only on cases some model submitted for. The first real
@@ -463,9 +462,10 @@ Messages to send now:
 
 ## Open issues
 
-- **Other workstreams' tests hard-code three opspilot checks (2026-11-25, #92).** With `verifier.toml`'s main arm at
-  checks 1, 2, 3, 5, records built by `tests/eval_helpers.py` (Sonika) and `tests/test_agent.py` (Adhi) fail rule 9.
-  Not edited here (not my files); messages under "Who's unblocked". My own tests and fixtures are updated (check 5
+- **Sonika's tests hard-code three opspilot checks (2026-11-25, #92).** With `verifier.toml`'s main arm at checks 1, 2,
+  3, 5, records built by `tests/eval_helpers.py` fail rule 9 (62 tests). Not edited until she answers; message under
+  "Who's unblocked". Adhi's `tests/test_agent.py` had the same problem and was changed on #92 with his agreement
+  (2026-11-26, `db7eea1`), pending his review. My own tests and fixtures are updated (check 5
   as a not-applicable abstain; fixture hashes regenerated).
 - **Main-arm dry-run driver not built (#92).** Nothing runs the retry loop over many cases yet. Whoever writes it
   must call `load_reserved_case_ids()` first, use `configs/verifier.toml`, pass `sweep_run=` (first-pass
