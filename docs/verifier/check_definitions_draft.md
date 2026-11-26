@@ -163,7 +163,7 @@ observation, not a rate. Also noted: both services on the correct path have thei
 **Strengthening after G1a (2026-11-24, branch `rohit/check4-strengthen`, PR held until G1a is
 recorded).** Measured on the 15 traced dev cases in the store that are neither reserved nor pilot: the
 correct root passes 12/15 (RE3-TT 3 abstain) and 151 of 207 wrong services with a path also pass.
-Three rules added, each **off**, with values **unset** until task 2.9: A onset order (paths of ≥ 2
+Three rules added, each **off**, with values **unset**; per D15 each stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2: A onset order (paths of ≥ 2
 hops), B1 root before its off-path neighbours, C specificity guard (abstain, not applicable, when most
 call-graph services are anomalous). B2 (root first overall) was not built: it mirrors BARO's ranking.
 RE3-TT keeps abstaining (ts-ui-dashboard has `entry_call` edges but no metrics). Details, numbers and
