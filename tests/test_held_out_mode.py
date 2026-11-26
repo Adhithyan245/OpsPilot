@@ -16,7 +16,7 @@ from opspilot.eval import sealed
 from tests.test_agent import CID, FakeBackend, ScriptedSession, good_diag, turn
 
 DEV_ONLY = "re2-ss-001"
-HASHES = {k: f"h-{k}" for k in sealed.REQUIRED_CONFIGS}
+HASHES = {k: f"h-{k}" for k in sealed.FROZEN_KEYS}   # configs, src/ tree hash and versions (#89)
 
 
 def _write_split(path, ids):
@@ -68,6 +68,14 @@ def test_a_changed_config_refuses_and_never_reads_the_test_split(splits, frozen,
     _no_test_read(monkeypatch)
     frozen["live"]["agent"] = "edited-after-M2"
     with pytest.raises(SplitGuardError, match="held-out run refused.*agent"):
+        open_held_out()
+
+
+def test_a_code_edit_after_m2_refuses(splits, frozen, monkeypatch):
+    """#89 freezes code too: a changed src/ tree (for example a prompt edit) blocks every held-out path."""
+    _no_test_read(monkeypatch)
+    frozen["live"][sealed.SRC_TREE_KEY] = "prompts.py-edited-after-M2"
+    with pytest.raises(SplitGuardError, match="held-out run refused.*src_tree"):
         open_held_out()
 
 
