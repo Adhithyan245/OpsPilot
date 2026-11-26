@@ -1,0 +1,98 @@
+# Task 2.9 tuning run: design (approved by Rohit 2026-11-25, with two adjustments; no real run yet)
+
+**Adjustments at approval (2026-11-25):**
+1. The case list is fixed on **2026-11-27**, not before. If the `[pilot] g1a_result` keys are set by then (after #81
+   merges), the pilot's sweep cases are included (53 cases); otherwise the 21. The commit that fixes the grid records which.
+2. `rohit/tuning-2-9` is rebased onto `rohit/full-system-variant` once that session has pushed it. Check 5 in the
+   main arm comes from there, not from a duplicate change here. `dev` is not merged into the stack here.
+
+The real sweep is not run until Rohit says so. Harness v2 is built (see TUNING.md, "Re-check mode").
+
+Owner: Rohit. Branch `rohit/tuning-2-9`, cut from `rohit/full-system-variant` at `c3499eb` (= #77 head, which
+contains #78). Written 2026-11-25. Scope from D15 (5) and #81: tune the **main arm** (checks 1, 2, 3, 5).
+Checks 4 and 7 are not tuned (exploratory secondary variant, D15 (5)).
+
+## 0. State of the base (read before implementing)
+
+- `rohit/full-system-variant` is 8 commits ahead of and 37 behind `origin/dev`; `git merge-tree` shows a clean
+  merge. It is local only (not pushed).
+- The worktree `stage2-config-dry-run-d65737` has **uncommitted** work on that branch (`configs/verifier_full_system.toml`,
+  router, audit, pilot changes). This branch does **not** have it. Anything the tuning run needs from it must be
+  committed there first.
+- `[checks].opspilot` is still `["check1", "check2", "check3"]`. D15 (5) says check 5 joins the main arm before M2.
+  That change comes from `rohit/full-system-variant` (adjustment 2); it changes the config hash (tell Sonika).
+- #77 and #78 are held until G1a is recorded; Gate 1 sign-off (#81) is planned for 2026-11-26. The PR for this
+  work can only reach `dev` after them.
+
+## 1. Does the #26 harness cover check parameters? No.
+
+`src/opspilot/verifier/tuning.py` (v1) re-decides stored attempt-1 verdicts from the check results already in
+each record. It refuses every check-level key (`parse_sweep`: "only [router] verdict rules are sweepable in v1").
+So it covers the D5 router rules, not `persistence_unit` or `[check5]`.
+
+**Smallest extension (v2): a re-check mode, same guards, same metrics, same report.**
+- Input: the stored agent runs of `a09b6f` (attempt 1, repeat 1, `submitted`) instead of verdict records.
+- Per setting: the existing `config_with` temp copy of `verifier.toml` (only swept keys change, checked by
+  parsing; real file hashed before and after) → run the configured checks with the existing
+  `pilot` check registry (`_c1`, `_c2`, `_c3`, `_c5`; each already takes `cfg_path`) and a read-only
+  `StoreContext` → `make_record` / router → the existing `SettingResult` metrics. No model calls, nothing
+  written except the report.
+- Allow-list, not a refuse-list: `[check2|check3|check5] persistence_unit` and `[check5] verify_claims`.
+  Still refused: `[check4]`, `[check7]`, `[onset]`, `[baro]`, `max_retries`, `send_back`, non-D5 keys.
+- "Unset" is swept as its own value (key absent), distinct from the literal `"points"`.
+- Regression guard: the reference setting (current config, checks 1-3) must reproduce the check statuses in the
+  stored `sweep_verdicts/…a09b6f…` records for the same cases, or the run stops.
+- Tests: fixtures only, in `tests/test_tuning_recheck.py` (built 2026-11-25).
+- Results are also pooled over the three models (the selection rule needs all 27 diagnoses); per-model results
+  stay in the report. v1 never pools; this is a v2 choice for review.
+- "A one-diagnosis difference is a tie" is implemented as: a setting must change at least two verdicts from the
+  reference's to replace it.
+
+## 2. Cases and objective
+
+**Cases (counted from case IDs only, 2026-11-25, nothing run):** dev 144 − reserved 32 − pilot 32 = 80 allowed
+dev cases. Of `dev_sweep60.csv`, 7 are reserved and 32 are pilot, leaving **21 sweep cases** (re2-ss 7, re2-tt 6,
+re2-ob 4, re3-tt 3, re3-ob 1). `a09b6f` attempt-1 submitted diagnoses on them: gpt-oss-20b 8, qwen3-14b 11,
+qwen3-8b 8, so **27 diagnoses**. The correct/wrong split has not been looked at.
+
+- Guards, in order (already in the harness): `assert_dev_cases`, `load_reserved_case_ids` (stop on any reserved
+  case or helper error), `load_pilot_case_ids` with `g1a_result_unlock` (pilot cases refused while the
+  `[pilot] g1a_result` keys are unset).
+- The case list is fixed and hashed in the pre-registration commit on 2026-11-27 (adjustment 1): the 53 sweep cases
+  if `g1a_result` is set by then, otherwise the 21. The commit says which. After it, the list does not change.
+- **Objective:** separate correct from wrong root causes. `correct` = AC@1 (`correctness.agent_credit`).
+  Per setting: accepts / rejects / not_sure split by correct vs wrong, false-rejection rate (rejected among correct),
+  not-sure rate among correct, accepted precision (`n/a` when nothing accepted).
+- **Selection rule (proposed, to fix before any run):** among settings whose false-rejection count is no higher than
+  the reference setting's, choose the one with the largest (accept rate on correct − accept rate on wrong). Ties,
+  including any difference of one diagnosis, keep the reference (current) value. No `[NEEDS]` threshold is used
+  (the "checks too strict" trigger stays open, D5 (1)).
+- Known risk, reported either way: on `re2-tt-077` `distinct_samples` removes the symptom onset (CHECK4_STRENGTHEN.md).
+  Check 3 reads the same istio symptom signals, so there it would show as an abstain with missing evidence
+  (not_sure), not a reject. Counted in not-sure among correct.
+- 27 diagnoses is small: report counts, not just rates; the report says the values are weakly determined.
+
+## 3. What is swept
+
+| Stage | Keys | Values | Settings |
+|---|---|---|---|
+| A (re-check) | `[check2]`, `[check3]`, `[check5]` `persistence_unit` | unset, `"distinct_samples"` each | 8 |
+| A (re-check) | `[check5] verify_claims` | `true`, `false` | ×2 = 16 |
+| B (router, v1 path) | `on_fail`, `on_abstain_missing`, `on_abstain_not_applicable`, `on_all_pass`, `accept_requires_pass` | values the router accepts | on stage A's winner |
+
+Confirmed as is (not swept; recorded as "confirmed" D5 rows at M2): `max_retries`, `send_back` (need new agent
+attempts), `[check1]`, `[onset]` numbers, `[check2] signals/signal_type`, `[check3]` margin and symptom list,
+`[check5] baseline_signal_type`, `no_signature`, the 11 signature entries (tuning per fault type on 27
+diagnoses would overfit). `[check4]`/`[check7]`: unset = `"points"`, rules off, untuned (D15).
+Still open, needs a team decision, not tuned: K series with no baseline; f1-f5 via logs (D5 open choices).
+
+## 4. Plan to 2026-11-30
+
+| Date | Step |
+|---|---|
+| 11-25 | Design approved. Harness v2 + fixture tests built (`PYTHONPATH=<worktree>/src`). Sonika reviews the selection rule. |
+| 11-26 | Rebase onto `rohit/full-system-variant` once pushed (check 5 in the main arm comes from there). |
+| 11-27 | Pre-registration commit: grid, selection rule, case list (53 or 21, stated) and its hash, config hash. |
+| 11-27/28 | Stage A then stage B on Rohit's Mac, **only when Rohit says so** (store reads only, $0). |
+| 11-29 | PR into `dev`: chosen values in `verifier.toml`, a D5 row per value (value, cases used = list hash + count, date), report committed, HANDOFF updated. Still PROVISIONAL. |
+| 11-30 | Buffer and review. M2 (12-02) removes the PROVISIONAL markers; no change after (rule 7.4). |

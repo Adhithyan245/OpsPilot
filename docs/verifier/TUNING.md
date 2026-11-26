@@ -120,6 +120,48 @@ from the current one. The printed table marks the current hash.
 It prints one table per group and writes a JSON report to `data/verifier/tuning/<utc>.json` (git-ignored).
 Exit 0 when done, 2 when refused or unable to run (including whenever either list loader fails).
 
+## Re-check mode (v2, task 2.9; design: [TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md))
+
+`--recheck` re-runs the checks instead of re-deciding stored verdicts, so check keys can be swept.
+Code: `recheck()`, `load_case_list()`, `selection_rule()` in `tuning.py`; tests
+`tests/test_tuning_recheck.py` (fixtures and stand-in checks only, no store).
+
+```bash
+python scripts/tune_provisional.py --recheck --cases <case list> \
+    --runs data/runs/sweep-20261120T015320Z-a09b6f \
+    --records <the a09b6f sweep-verdicts records folder> \
+    --sweep check2.persistence_unit unset '"distinct_samples"' \
+    --sweep check3.persistence_unit unset '"distinct_samples"' \
+    --sweep check5.persistence_unit unset '"distinct_samples"' \
+    --sweep check5.verify_claims true false
+```
+
+- **Sweepable:** the `[router]` verdict rules (as v1) plus the allow-list `RECHECK_SWEEPABLE`:
+  `persistence_unit` of checks 2, 3 and 5, and `[check5] verify_claims`. Refused: checks 4 and 7
+  (untuned, D15 (5)), `[onset]`, `[baro]`, every other check key, `max_retries`, `send_back`.
+  `unset` is a value of its own (the key absent, as D5 records it); it is not the same config, or
+  hash, as the literal `"points"`, though it behaves the same.
+- **Cases:** `--cases` is the fixed case list, one case ID per line (`#` comments allowed). Its
+  SHA-256 goes in the report. It is guarded (dev, reserved, pilot with the G1a lock) before any run
+  or record is opened; `--records` folders outside the list are refused unopened.
+- **Per setting** (the current config first, as the reference): a temporary copy of `verifier.toml`
+  (a missing key is inserted after its section header; `unset` removes it; checked by parsing), then
+  each `[checks].opspilot` check through the pilot's check registry (`pilot.CHECKS`, each check
+  loading its config from the temporary copy) on a read-only `StoreContext`, then the router.
+  No model calls. Only submitted attempt-1 runs (repeat 1 by default) are re-checked; the rest
+  are counted in `meta.skipped_runs`.
+- **Regression guard:** with `--records`, the reference setting must reproduce the stored check
+  statuses for every run that has a stored record (common checks only), or the run stops.
+- **Results:** per `model_key` and, with repeat 1, also pooled over models (`(all models)`), since
+  the task 2.9 objective is set on all of a09b6f's attempt-1 diagnoses together. Extra fields:
+  accepted wrong, rejected correct, not-sure among correct, accept rates on correct and wrong, their
+  difference (`separation`), per-check status counts, and verdict changes against the reference
+  setting (not against stored records).
+- **Selection rule** (`selection_rule`, on the pooled group): a setting can replace the reference
+  only if it rejects no more correct diagnoses, has a higher separation, and changes at least two
+  verdicts (a one-diagnosis difference is a tie, and ties keep the reference); then highest
+  separation, fewest changes, sweep order. The report shows its output as a **candidate only**.
+
 ## Freezing a value (after tuning; a manual, reviewed step)
 
 The harness never writes `configs/verifier.toml`. To freeze a tuned value, one PR:
@@ -134,8 +176,9 @@ The harness never writes `configs/verifier.toml`. To freeze a tuned value, one P
 
 - Attempt 1 only: retries aren't simulated, so a setting that would send a run back is scored on
   attempt 1's verdict.
-- One verdict record per (case, run). Models are never pooled; repeats are left out unless
-  `--all-repeats`, and then reported apart.
+- One verdict record per (case, run). In router mode models are never pooled (re-check mode adds a
+  pooled group next to the per-model ones); repeats are left out unless `--all-repeats`, and then
+  reported apart.
 - Attempts after 1 are never re-decided: whether a retry happens at all depends on the swept
   setting, so its stored verdict can't be scored in isolation.
 - The metrics module is Sonika's; this file only imports it.
