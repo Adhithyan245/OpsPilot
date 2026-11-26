@@ -1,18 +1,22 @@
-# PILOT CONFIG (task 1.7, the 30-case BARO-agreement pilot). Owner: Rohit.
+# PILOT CONFIG (task 1.7, the 30-case BARO-agreement pilot; also the G1e prototype, D12). Owner: Rohit.
 #
-# A copy of configs/verifier.toml with ONE change: [router] max_retries = 0. Sonika's written answer,
-# review on PR #30 (2026-11-13): https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702
-# The pilot judges the sweep's stored attempt-1 diagnoses and makes no model calls, so there is
-# no attempt 2. With max_retries = 0 a rejected attempt 1 is final (router.action = "final"), so
-# Sonika's harness rule R3 (docs/eval/metrics.md §9) holds for every pilot record.
+# A copy of configs/verifier.toml with TWO changes:
+#   [router] max_retries = 0. Sonika's written answer, review on PR #30 (2026-11-13):
+#     https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702
+#     The pilot judges the sweep's stored attempt-1 diagnoses and makes no model calls, so there is
+#     no attempt 2. With max_retries = 0 a rejected attempt 1 is final (router.action = "final"), so
+#     Sonika's harness rule R3 (docs/eval/metrics.md §9) holds for every pilot record.
+#   [checks] opspilot = checks 1-3: the Stage 1 prototype that the pilot and G1e ran (D12). It stays
+#     at checks 1-3 after verifier.toml's main arm gained check 5 (D15 (5)).
 # Both pilot arms (opspilot and baro_filter) run with this file and share its hash.
 #
 # KEEP IN SYNC: every other key must equal configs/verifier.toml. The pilot runner
 # (opspilot.verifier.pilot.check_pilot_config) refuses to run otherwise, and
 # tests/test_pilot.py::test_committed_pilot_config_is_verifier_toml_with_max_retries_0 fails.
-# After an edit to configs/verifier.toml, copy it here again and set max_retries = 0.
+# After an edit to configs/verifier.toml, copy it here again and set the two keys above.
 # D5 (docs/DECISIONS.md) lists max_retries = 0 as its own row; the rest of this file is in D5's
-# scope table as an excluded copy.
+# scope table as an excluded copy. The hash of this file moved with the unset keys of #76-#78, not
+# with these two keys; the Gate 1 records resolve from their archived configs.
 #
 # ------------------------------------------------------------------ copy of configs/verifier.toml
 # Verifier and router settings (owner: Rohit). CLAUDE.md rule 0.3: no hidden numbers.
@@ -29,8 +33,8 @@
 # sonika/week1: a pass count is only comparable across records that list the same checks).
 # Changing a list changes the config hash, so records made with different lists are told apart.
 [checks]
-# Stage 1: the "Checks 1-3 prototype" (docs/PROJECT_PLAN.md §3, task 1.6). Checks 4, 5 and 7
-# are added after Gate 1 (tasks 2.1-2.2), in the order rule G1c sets.
+# PILOT: the "Checks 1-3 prototype" (docs/PROJECT_PLAN.md §3, task 1.6), the G1e prototype (D12).
+# verifier.toml's main arm is checks 1, 2, 3 and 5 (D15 (5)); this list stays at checks 1-3.
 opspilot = ["check1", "check2", "check3"]
 # The BARO-agreement filter has one check (verdict record rule 6).
 baro_filter = ["baro_agreement"]
