@@ -51,7 +51,12 @@ python scripts/hidden_fault.py --case re2-tt-004 --remove disk \
 
 It prints a JSON report (control, reduced, the verdict on check 5 alone, an `arm` block with the arm's
 checks, the other checks' results and the control and reduced arm verdicts, expected, ok). `--diagnosis`
-may be an agent run record; check 1 then reads its tool-call log. Exit codes:
+may be an agent run record; check 1 then reads its tool-call log.
+
+**Reserved cases (D6).** `run_hidden_fault` (and so the CLI) loads the reserved list first, with Sonika's
+`load_reserved_case_ids()` (via `pilot.load_reserved`), before any case data. A reserved case is refused
+(exit 2, no data read); a missing or changed reserved file stops the run (fail closed). Added 2026-11-26
+from Adhi's and Pavani's reviews on #93. Exit codes:
 0 the expectation holds, 1 it doesn't, 2 it could not run (unknown type, a run without a diagnosis).
 
 ## Observed on `re2-tt-004` (one dev case, read-only; store v1.2.0 on 2026-11-11, rerun on v1.3.0 on 2026-11-12 with the same result)
@@ -65,7 +70,7 @@ may be an agent run record; check 1 then reads its tool-call log. Exit codes:
 
 ## Observed on `re2-tt-004`, full main arm (2026-11-25, store v1.3.0, read-only)
 
-`rohit/stage3-runs` on #92's tip (`a6abc62`), `PYTHONPATH=<worktree>/src`.
+`rohit/stage3-runs` on #92's tip (`a6abc62`; rechecked on `f84d385` 2026-11-26, same results), `PYTHONPATH=<worktree>/src`.
 
 | Fixture | Removed | Check 5 control | Check 5 reduced | Check 5 alone | Arm control | Arm reduced | Other checks | Expected | ok |
 |---|---|---|---|---|---|---|---|---|---|
@@ -87,10 +92,16 @@ Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev and the 
   diagnosis's own fault type. Whether a run "accepted a wrong cause when its true fault was hidden" is
   scored in Sonika's single sealed read, so the run must finish before she opens the labels.
 - **Conditions (proposed, needs team sign-off):** 7, each hidden on its own: `cpu`, `mem`, `disk`,
-  `socket`, `delay`, `loss`, and **`f1`–`f5` together as one group** (they share one signature, so hiding
-  one leaves identical entries in place for the others).
+  `socket`, `delay`, `loss`, and **`f1`–`f5` together as one group**. Why the group: f1–f5 have one
+  identical signature (the same metric entry, `error` up; only the `reason` text differs), so hiding them
+  one at a time would give five conditions that test the same thing; one grouped condition covers every
+  f-claim at once. Hiding one f type alone *would* hide it: check 5 reads only the claimed fault type's
+  entry (`cfg.signatures.get(ft)`), so the others' entries play no part. For the same reason `loss`,
+  whose entry is also `error` up, stays its own condition: hiding `loss` doesn't touch an f-claim, and the
+  f1–f5 group doesn't touch a `loss` claim.
 - **Config:** the frozen main arm, `configs/verifier.toml` (`verifier_main` hash), checked against the M2
-  record before any case is read; the reserved list is loaded first and any reserved case refuses the run.
+  record before any case is read; the reserved list is loaded first and any reserved case refuses the run
+  (`run_hidden_fault` already refuses a reserved case for one-case runs; see Usage).
 - **Output:** `data/verifier/heldout/4.2-hidden-fault-<sha12>/<condition>/<case>/<run_id>.json` plus a
   summary of the label-free fields. Runtime: not measured yet; to be timed on three non-reserved dev cases.
 - **Known gap for the held-out run:** every `run_checkN` asserts a dev case (`assert_dev_cases`). A held-out
@@ -101,6 +112,9 @@ Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev and the 
 1. The real test is Stage 4, after M2 (plan task 4.2), on many cases; the mechanism runs one.
 2. Which fault types to hide isn't decided by the plan. Proposed: the 7 conditions above, with f1–f5 as
    one group. **Needs team sign-off.**
-3. f1–f5 share one signature, so hiding one alone leaves the others' identical entries in place (a test
-   checks that). Hiding them together as one group is what the proposed condition does (tests check every
-   f type abstains, and other types are unchanged).
+3. Hiding one f type alone hides only that type, because check 5 reads only the claimed type's entry (a
+   test checks it: hiding `f2` makes an f2 claim abstain and leaves an f3 claim unchanged). The f1–f5
+   group is chosen because their entries are identical, so one grouped condition replaces five that would
+   test the same thing (tests check every f type abstains under the group and other types are unchanged).
+   Corrected 2026-11-26 after Pavani's review on #93: an earlier version of this page gave the wrong reason
+   ("hiding one leaves the others in place").

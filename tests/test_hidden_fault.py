@@ -167,7 +167,11 @@ def test_arm_refuted_claim_is_unchanged():
 
     diag = _cdiag(_claim(), ft="cpu")
     claim_data = {("svc-a", "container-cpu-usage-seconds-total"): QUIET}
-    r = hidden_fault(diag, ["cpu"], lambda cfg: check5(diag, {"cpu": _k("cpu", [50] * 5)}, WIN, cfg, claim_data),
+    import dataclasses
+
+    # the claim rule is unset (off) in the committed config (#78); switch it on for both runs, as #78's test does
+    r = hidden_fault(diag, ["cpu"], lambda cfg: check5(diag, {"cpu": _k("cpu", [50] * 5)}, WIN,
+                                                       dataclasses.replace(cfg, verify_claims=True), claim_data),
                      others=_others())
     assert r.expected == "unchanged (refuted claim)" and r.ok
     assert r.arm_verdict_control == r.arm_verdict_reduced == "reject"
@@ -195,7 +199,8 @@ def test_arm_needs_check5_in_the_arm(tmp_path):
 
 @pytest.mark.parametrize("ft", ["f1", "f2", "f3", "f4", "f5"])
 def test_f1_to_f5_hidden_together_as_one_group(ft):
-    """The f1-f5 group (one shared signature) hidden as one condition: every f type abstains."""
+    """The f1-f5 group (identical entries, so one condition instead of five) hidden together: every f type
+    abstains. Hiding one alone would also hide it; check 5 reads only the claimed type's entry."""
     group = ["f1", "f2", "f3", "f4", "f5"]
     data = {"error": _k("error", [50] * 5)}
     diag = _diag(ft=ft)
@@ -233,6 +238,37 @@ def test_store_backed_unrelated_removal_is_unchanged():
     r = run_hidden_fault(CASE, diag, ["cpu"])
     assert r.expected == "unchanged" and r.reduced == r.control and r.ok
     assert r.arm_verdict_reduced == r.arm_verdict_control
+
+
+def test_run_hidden_fault_refuses_a_reserved_case_before_reading_data(monkeypatch):
+    """D6: the reserved list is loaded first; a reserved case is refused before any check runs."""
+    from opspilot.verifier import hidden_fault as hf
+    from opspilot.verifier import pilot
+
+    monkeypatch.setattr(pilot, "load_reserved", lambda *a, **k: frozenset({CASE}))
+    monkeypatch.setattr(hf, "other_arm_results", lambda *a, **k: pytest.fail("case data read for a reserved case"))
+    diag = json.loads((FIX / f"{CASE}.correct.json").read_text())
+    with pytest.raises(HiddenFaultError, match="reserved re-measurement list"):
+        run_hidden_fault(CASE, diag, ["disk"])
+
+
+def test_run_hidden_fault_fails_closed_when_the_reserved_list_cannot_load(monkeypatch):
+    from opspilot.eval.errors import ReservedFileError
+    from opspilot.verifier import pilot
+
+    def boom(*a, **k):
+        raise ReservedFileError("hash differs")
+    monkeypatch.setattr(pilot, "load_reserved", boom)
+    diag = json.loads((FIX / f"{CASE}.correct.json").read_text())
+    with pytest.raises(ReservedFileError):
+        run_hidden_fault(CASE, diag, ["disk"])
+
+
+def test_the_real_reserved_list_loads_and_does_not_hold_the_test_case():
+    """The real loader runs (hash-checked) and re2-tt-004's group is never reserved (D6 (3))."""
+    from opspilot.verifier.pilot import load_reserved
+    reserved = load_reserved()
+    assert reserved and CASE not in reserved
 
 
 def test_run_hidden_fault_is_dev_only():

@@ -1,8 +1,8 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-25 (task 4.2, `rohit/stage3-runs` from `rohit/full-system-variant` `a6abc62`, PR stacked on
+**Last updated:** 2026-11-25 (task 4.2, `rohit/stage3-runs` from `rohit/full-system-variant`, rebased on `f84d385` 2026-11-26, PR stacked on
 #92: the hidden-fault mechanism now routes the **full main-arm record** (checks 1, 2, 3, 5) with check 5's library
-reduced, instead of check 5 alone; must land before M2. Post-M2 run scripts for 3.3, 3.4 and 4.2 are designed and
+reduced, instead of check 5 alone; must land before M2. 2026-11-26, from Pavani's and Adhi's reviews: `run_hidden_fault` refuses a reserved case (reserved list loaded first, fail closed), and the f1–f5 grouping reason is corrected (identical signatures, so one condition instead of five; check 5 reads only the claimed type's entry). Post-M2 run scripts for 3.3, 3.4 and 4.2 are designed and
 agreed with Rohit, not written; see [Next step](#next-step)). Before that: 2026-11-25 (Stage 2 config for the 2026-12-01 dev dry run, PR
 [#92](https://github.com/Adhithyan245/OpsPilot/pull/92), `rohit/full-system-variant`, **stacked on #77** (which holds #78 and
 #76), per Sonika's notes on #90 and D15 (5): `verifier.toml` main arm = checks 1, 2, 3, 5; new
@@ -477,7 +477,8 @@ Messages to send now:
   run need a held-out path gated on the M2 freeze check. Not built; needed before 2026-12-03.
 - **M2 record location:** no file or decision says where the frozen config hashes live. The 3.3/3.4/4.2
   scripts read it; Sonika's `assert_frozen` takes it as an argument.
-- **4.2 conditions** (7, f1–f5 as one group): needs team sign-off.
+- **4.2 conditions** (7, f1–f5 as one group because their signatures are identical, so one condition covers
+  every f-claim instead of five that test the same thing; `loss` stays separate): needs team sign-off.
 - **Test helpers that hard-coded three opspilot checks (fixed on #92, 2026-11-26).** With agreement from both owners,
   Adhi's `tests/test_agent.py` (`db7eea1`) and Sonika's `tests/eval_helpers.py` and `tests/test_eval_verdict_validation.py`
   now read `configured_checks()["opspilot"]`. `eval_helpers.verdict()` fills the configured checks beyond the given

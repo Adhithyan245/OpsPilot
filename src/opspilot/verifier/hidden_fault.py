@@ -252,12 +252,19 @@ def other_arm_results(case_id: str, diagnosis: dict, run_record: dict | None, ct
 
 def run_hidden_fault(case_id: str, diagnosis: dict, remove, *, tools=None,
                      run_record: dict | None = None) -> HiddenFaultReport:
-    """The hidden-fault test on ONE dev case, reading the store (read-only), routing the full main arm."""
-    from .check5 import run_check5
-    from .pilot import StoreContext
+    """The hidden-fault test on ONE dev case, reading the store (read-only), routing the full main arm.
 
+    The reserved list (D6) is loaded first, before any case data, with Sonika's `load_reserved_case_ids()`
+    (via `pilot.load_reserved`, the same loader the pilot and sweep runners use). It fails closed: a missing
+    file or a different hash raises. A reserved case is refused (Adhi's and Pavani's reviews on #93)."""
+    from .check5 import run_check5
+    from .pilot import StoreContext, load_reserved
+
+    reserved = load_reserved()
     if not isinstance(case_id, str):
         raise TypeError("run_hidden_fault takes one case_id")
+    if case_id in reserved:
+        raise HiddenFaultError("the case is in the reserved re-measurement list (D6); refusing, no case data read")
     if run_record is not None and run_record.get("diagnosis") != diagnosis:
         raise HiddenFaultError("the run record carries a different diagnosis")
     ctx = StoreContext(tools)
