@@ -1,54 +1,101 @@
-"""Sealed loader, run-once ledger and M2 freeze check (src/opspilot/eval/sealed.py).
+"""Sealed loader, run-once ledger and marker, M2 freeze check (src/opspilot/eval/sealed.py), and the guard's
+refusal of sealed paths in every other entry point.
 
-Fake labels and manifests in temporary folders only; the real sealed files are never opened."""
+Fake labels, configs, manifests and git repos in temporary folders only; the real sealed files are never opened."""
+import builtins
 import hashlib
 import json
+import os
+import pathlib
+import subprocess
 
 import pytest
 
-from opspilot.eval import io, sealed
+from opspilot.eval import guards, io, sealed
 from opspilot.eval.errors import SealedAccessError
+from opspilot.eval.guards import SealedPaths
 
 HEADER = "case_id,dataset,system,root_cause_service,fault_type\n"
 DEV = HEADER + "d1,RE2,OB,svc-a,cpu\nd2,RE2,OB,svc-a,cpu\n"
 TEST = HEADER + "t1,RE2,OB,svc-b,mem\nt2,RE2,TT,svc-c,disk\n"
-CFG = {k: k[0] * 64 for k in sealed.REQUIRED_CONFIGS}
+CONFIGS = {
+    "configs/agent.toml": '[agent]\nx = 1\n[judge]\nmax_turns = 20\n',
+    "configs/verifier.toml": '[router]\nmax_retries = 2\n[checks]\nmain = ["c1", "c2", "c3", "c5"]\n',
+    "configs/verifier_full_system.toml": '[router]\nmax_retries = 2\n[checks]\nmain = ["c1", "c2", "c3", "c4", "c5", "c7"]\n',
+    "configs/verifier_pilot.toml": '[router]\nmax_retries = 0\n[checks]\nmain = ["c1", "c2", "c3", "c5"]\n',
+}
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null",
+       "-c", "commit.gpgsign=false"]
 
 
-def _make(tmp_path, test_csv=TEST, dev_csv=DEV, manifest_hash=None, n_test=2):
-    labels = tmp_path / "sealed" / "test_labels.csv"
+def _git(root, *args):
+    subprocess.run([*GIT, "-C", str(root), *args], check=True, capture_output=True)
+
+
+def _rewrite(path, text):
+    """Rewrite and move the mtime on, so mtime-keyed hash caches can never serve the old value."""
+    old = path.stat().st_mtime_ns
+    path.write_text(text)
+    os.utime(path, ns=(old + 10**9, old + 10**9))
+
+
+def _make(tmp_path, test_csv=TEST, dev_csv=DEV, manifest_hash=None, n_test=2, freeze=True):
+    root = tmp_path
+    (root / "splits").mkdir(parents=True, exist_ok=True)
+    for rel, text in CONFIGS.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    labels = root / "data" / "sealed" / "test_labels.csv"
     labels.parent.mkdir(parents=True, exist_ok=True)
     labels.write_text(test_csv, newline="")
-    dev = tmp_path / "dev_labels.csv"
+    dev = root / "labels" / "dev_labels.csv"
+    dev.parent.mkdir(parents=True, exist_ok=True)
     dev.write_text(dev_csv, newline="")
     h = manifest_hash or hashlib.sha256(labels.read_bytes()).hexdigest()
-    man = tmp_path / "manifest.json"
+    man = root / "splits" / "split_manifest.json"
     man.write_text(json.dumps({"sealed_test_labels_sha256": h, "n_test": n_test,
                                "group_key": ["dataset", "system", "root_cause_service", "fault_type"]}))
-    return dict(labels_path=labels, manifest_path=man, dev_labels_path=dev,
-                ledger_path=tmp_path / "ledger" / "sealed_ledger.json", commit="abc123")
+    _git(root, "init", "-q")
+    if freeze:
+        sealed.write_freeze_record(root, commit="freeze0")
+        _git(root, "add", "configs", "docs")
+        _git(root, "commit", "-q", "-m", "m2 freeze")
+    return dict(root=root, labels_path=labels, manifest_path=man, dev_labels_path=dev,
+                ledger_path=root / "data" / "sealed_ledger.json", commit="abc123")
 
 
-def _load(paths, live=CFG, frozen=CFG, **kw):
-    return io.load_dev_labels(final_test=True, frozen_config_hashes=frozen, live_config_hashes=live, **paths, **kw)
+def _load(paths, **kw):
+    return io.load_dev_labels(final_test=True, **{k: v for k, v in paths.items()}, **kw)
 
 
-def test_correct_hash_passes_and_ledger_records_the_read(tmp_path):
+def _marker(paths):
+    return paths["root"] / sealed.READ_MARKER_REL
+
+
+def test_correct_hash_passes_and_ledger_and_marker_record_the_read(tmp_path):
     paths = _make(tmp_path)
     labels = _load(paths)
     assert set(labels) == {"t1", "t2"} and labels["t1"].root_cause_service == "svc-b"
     (entry,) = json.loads(paths["ledger_path"].read_text())["reads"]
-    assert entry["harness_commit"] == "abc123" and entry["config_hashes"] == CFG
-    assert entry["labels_sha256"] == hashlib.sha256(paths["labels_path"].read_bytes()).hexdigest()
-    assert entry["timestamp_utc"] and entry["reread_reason"] is None
+    frozen, freeze_sha = sealed.read_freeze_record(paths["root"])
+    assert entry["harness_commit"] == "abc123" and entry["config_hashes"] == frozen
+    assert set(frozen) == set(sealed.REQUIRED_CONFIGS) and entry["m2_freeze_record_sha256"] == freeze_sha
+    want = hashlib.sha256(paths["labels_path"].read_bytes()).hexdigest()
+    assert entry["labels_sha256"] == want and entry["timestamp_utc"] and entry["reread_reason"] is None
+    marker_text = _marker(paths).read_text()
+    marker = json.loads(marker_text)
+    assert marker["labels_sha256"] == want and marker["first_read_utc"] == entry["timestamp_utc"]
+    for secret in ("t1", "t2", "svc-b", "svc-c"):                  # label-free
+        assert secret not in marker_text
+    assert not paths["ledger_path"].with_name("sealed_ledger.json.lock").exists()
 
 
 def test_requires_the_final_test_flag(tmp_path):
     paths = _make(tmp_path)
     for flag in (False, "yes", 1):
         with pytest.raises(SealedAccessError):
-            sealed.load_sealed_test_labels(final_test=flag, frozen_config_hashes=CFG, live_config_hashes=CFG, **paths)
-    assert not paths["ledger_path"].exists()
+            sealed.load_sealed_test_labels(final_test=flag, **paths)
+    assert not paths["ledger_path"].exists() and not _marker(paths).exists()
 
 
 def test_wrong_hash_refuses_and_nothing_is_recorded_or_parsed(tmp_path, monkeypatch):
@@ -57,7 +104,7 @@ def test_wrong_hash_refuses_and_nothing_is_recorded_or_parsed(tmp_path, monkeypa
     monkeypatch.setattr(io, "_read_labels", lambda *a, **k: parsed.append(1))
     with pytest.raises(sealed.HashMismatchError):
         _load(paths)
-    assert not parsed and not paths["ledger_path"].exists()
+    assert not parsed and not paths["ledger_path"].exists() and not _marker(paths).exists()
 
 
 def test_a_changed_labels_file_refuses(tmp_path):
@@ -71,7 +118,7 @@ def test_dev_test_case_overlap_refuses(tmp_path):
     paths = _make(tmp_path, dev_csv=DEV + "t1,RE2,OB,svc-q,io\n")
     with pytest.raises(sealed.SplitOverlapError, match="case"):
         _load(paths)
-    assert not paths["ledger_path"].exists()
+    assert not paths["ledger_path"].exists() and not _marker(paths).exists()
 
 
 def test_dev_test_group_overlap_refuses(tmp_path):
@@ -101,52 +148,249 @@ def test_second_read_is_refused_before_the_sealed_file_is_touched(tmp_path):
         _load(paths)
 
 
-def test_corrupt_ledger_refuses(tmp_path):
+def test_a_missing_ledger_does_not_reset_the_run_once_rule(tmp_path):
     paths = _make(tmp_path)
-    paths["ledger_path"].parent.mkdir()
+    _load(paths)
+    paths["ledger_path"].unlink()                      # fresh clone / other worktree / deleted file
+    with pytest.raises(sealed.AlreadyReadError, match="marker"):
+        _load(paths)
+    _load(paths, allow_reread_reason="ledger lost; re-render the same frozen results")
+    (entry,) = json.loads(paths["ledger_path"].read_text())["reads"]
+    assert entry["ledger_was_empty_but_marker_present"] is True
+
+
+def test_corrupt_ledger_or_marker_refuses(tmp_path):
+    paths = _make(tmp_path)
     paths["ledger_path"].write_text("{")
+    with pytest.raises(sealed.AlreadyReadError):
+        _load(paths)
+    paths["ledger_path"].unlink()
+    _marker(paths).write_text("{")
     with pytest.raises(sealed.AlreadyReadError):
         _load(paths)
 
 
-@pytest.mark.parametrize("name", sealed.REQUIRED_CONFIGS)
-def test_a_changed_config_refuses(tmp_path, name):
+def test_an_existing_lock_refuses_and_a_failed_read_releases_its_own_lock(tmp_path):
     paths = _make(tmp_path)
+    lock = paths["ledger_path"].with_name("sealed_ledger.json.lock")
+    lock.write_text("123 other process\n")
+    with pytest.raises(sealed.AlreadyReadError, match="lock"):
+        _load(paths)
+    assert lock.exists()                               # someone else's lock is left alone
+    lock.unlink()
+    paths["labels_path"].write_text("changed")
+    with pytest.raises(sealed.HashMismatchError):
+        _load(paths)
+    assert not lock.exists()
+
+
+# ---- M2 freeze check
+@pytest.mark.parametrize("name,rel,text", [
+    ("agent", "configs/agent.toml", '[agent]\nx = 2\n[judge]\nmax_turns = 20\n'),
+    ("judge", "configs/agent.toml", '[agent]\nx = 1\n[judge]\nmax_turns = 21\n'),
+    ("verifier_main", "configs/verifier.toml", '[router]\nmax_retries = 1\n'),
+    ("verifier_full", "configs/verifier_full_system.toml", '[router]\nmax_retries = 1\n[checks]\nmain = ["c1"]\n'),
+    ("verifier_pilot", "configs/verifier_pilot.toml", '[router]\nmax_retries = 0\n[checks]\nmain = ["c1"]\n'),
+])
+def test_a_changed_config_refuses(tmp_path, name, rel, text):
+    paths = _make(tmp_path)
+    _rewrite(paths["root"] / rel, text)
     with pytest.raises(sealed.FreezeError, match=name):
-        _load(paths, live={**CFG, name: "f" * 64})
+        _load(paths)
+    assert not paths["ledger_path"].exists() and not _marker(paths).exists()
+
+
+def test_comment_only_edits_keep_every_hash(tmp_path):
+    paths = _make(tmp_path)
+    for rel, text in CONFIGS.items():
+        _rewrite(paths["root"] / rel, "# a comment\n" + text)
+    assert set(_load(paths)) == {"t1", "t2"}
+
+
+def test_missing_uncommitted_or_modified_freeze_record_refuses(tmp_path):
+    paths = _make(tmp_path / "a", freeze=False)
+    with pytest.raises(sealed.FreezeError, match="does not exist"):
+        _load(paths)
+    sealed.write_freeze_record(paths["root"])
+    with pytest.raises(sealed.FreezeError, match="not tracked"):
+        _load(paths)
+    paths = _make(tmp_path / "b")
+    rec = paths["root"] / sealed.FREEZE_RECORD_REL
+    data = json.loads(rec.read_text())
+    data["config_hashes"]["judge"] = "f" * 64
+    rec.write_text(json.dumps(data))
+    with pytest.raises(sealed.FreezeError, match="differs from the committed"):
+        _load(paths)
     assert not paths["ledger_path"].exists()
 
 
+def test_the_freeze_record_is_written_once(tmp_path):
+    paths = _make(tmp_path)
+    with pytest.raises(sealed.FreezeError, match="already exists"):
+        sealed.write_freeze_record(paths["root"])
+
+
+def test_missing_full_system_or_pilot_config_refuses(tmp_path):
+    for rel in ("configs/verifier_full_system.toml", "configs/verifier_pilot.toml"):
+        root = tmp_path / rel.replace("/", "_")
+        for r, text in CONFIGS.items():
+            (root / r).parent.mkdir(parents=True, exist_ok=True)
+            (root / r).write_text(text)
+        (root / rel).unlink()
+        with pytest.raises(sealed.FreezeError, match="missing"):
+            sealed.live_config_hashes(root=root)
+
+
+def test_full_system_config_identical_to_main_refuses(tmp_path):
+    for r, text in CONFIGS.items():
+        (tmp_path / r).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / r).write_text(text)
+    (tmp_path / "configs" / "verifier_full_system.toml").write_text("# same settings\n" + CONFIGS["configs/verifier.toml"])
+    with pytest.raises(sealed.FreezeError, match="same hash"):
+        sealed.live_config_hashes(root=tmp_path)
+    with pytest.raises(sealed.FreezeError, match="same hash"):        # passing verifier.toml for both
+        sealed.live_config_hashes(root=tmp_path, verifier_full=tmp_path / "configs" / "verifier.toml")
+
+
+def test_verifier_files_use_the_verifier_config_hash_each_separately(tmp_path):
+    from opspilot.verifier.record import config_hash
+    for r, text in CONFIGS.items():
+        (tmp_path / r).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / r).write_text(text)
+    h = sealed.live_config_hashes(root=tmp_path)
+    assert set(h) == set(sealed.REQUIRED_CONFIGS) == {"agent", "judge", "verifier_main", "verifier_full", "verifier_pilot"}
+    for key, rel in (("verifier_main", "verifier.toml"), ("verifier_full", "verifier_full_system.toml"),
+                     ("verifier_pilot", "verifier_pilot.toml")):
+        assert h[key] == config_hash(tmp_path / "configs" / rel)
+    assert len({h["verifier_main"], h["verifier_full"], h["verifier_pilot"]}) == 3
+
+
+def test_default_full_system_path_is_verifier_full_system_toml():
+    assert sealed.CONFIG_FILES["verifier_full"].as_posix() == "configs/verifier_full_system.toml"
+    assert sealed.CONFIG_FILES["verifier_pilot"].as_posix() == "configs/verifier_pilot.toml"
+
+
 def test_missing_or_extra_config_key_refuses():
-    live = dict(CFG)
-    live.pop("judge")
+    cfg = {k: k[0] * 64 for k in sealed.REQUIRED_CONFIGS}
+    live = dict(cfg)
+    live.pop("verifier_pilot")
     with pytest.raises(sealed.FreezeError):
-        sealed.assert_frozen(CFG, live)
+        sealed.assert_frozen(cfg, live)
     with pytest.raises(sealed.FreezeError):
-        sealed.assert_frozen({**CFG, "extra": "e" * 64}, {**CFG, "extra": "e" * 64})
-    sealed.assert_frozen(CFG, dict(CFG))
+        sealed.assert_frozen({**cfg, "extra": "e" * 64}, {**cfg, "extra": "e" * 64})
+    sealed.assert_frozen(cfg, dict(cfg))
 
 
-def test_live_config_hashes_ignore_comments_and_track_values(tmp_path):
-    (tmp_path / "configs").mkdir()
-    (tmp_path / "configs" / "agent.toml").write_text('[agent]\nx = 1\n[judge]\nmax_turns = 20\n')
-    (tmp_path / "configs" / "verifier.toml").write_text('[a]\nb = 1\n')
-    full = tmp_path / "full.toml"
-    full.write_text('[a]\nb = 2\n')
-    h1 = sealed.live_config_hashes(verifier_full=full, root=tmp_path)
-    assert set(h1) == set(sealed.REQUIRED_CONFIGS)
-    (tmp_path / "configs" / "agent.toml").write_text('# note\n[agent]\nx = 1\n[judge]\nmax_turns = 20\n')
-    assert sealed.live_config_hashes(verifier_full=full, root=tmp_path) == h1
-    (tmp_path / "configs" / "agent.toml").write_text('[agent]\nx = 1\n[judge]\nmax_turns = 21\n')
-    h2 = sealed.live_config_hashes(verifier_full=full, root=tmp_path)
-    assert h2["judge"] != h1["judge"] and h2["agent"] == h1["agent"] and h2["verifier_main"] == h1["verifier_main"]
+def test_freeze_record_script(tmp_path, capsys):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("m2_freeze_record", sealed.PROJECT_ROOT / "scripts" / "m2_freeze_record.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for r, text in CONFIGS.items():
+        (tmp_path / r).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / r).write_text(text)
+    assert mod.main(["--root", str(tmp_path)]) == 0
+    rec = json.loads((tmp_path / sealed.FREEZE_RECORD_REL).read_text())
+    assert set(rec["config_hashes"]) == set(sealed.REQUIRED_CONFIGS)
+    with pytest.raises(sealed.FreezeError):
+        mod.main(["--root", str(tmp_path)])
 
 
 def test_load_dev_labels_without_the_flag_still_refuses_sealed_args_and_the_real_file():
     with pytest.raises(TypeError):
-        io.load_dev_labels(frozen_config_hashes=CFG)
+        io.load_dev_labels(allow_reread_reason="x")
     with pytest.raises(SealedAccessError):
         io.load_dev_labels(sealed.PROJECT_ROOT / "splits" / "test.csv")        # classified only, never opened
+
+
+# ---- no bypass: every other entry point refuses a (fake) sealed file, even with final_test=True
+SECRET = "SECRET-LABEL-ROW"
+
+
+@pytest.fixture
+def fake_tree(tmp_path, monkeypatch):
+    root = tmp_path
+    (root / "splits").mkdir()
+    (root / "data" / "sealed").mkdir(parents=True)
+    (root / "splits" / "test.csv").write_text(f"case_id\n{SECRET}\n")
+    (root / "splits" / "test_records.json").write_text(json.dumps({"record_type": "agent_run", "x": SECRET}))
+    (root / "data" / "sealed" / "test_labels.csv").write_text(HEADER + f"{SECRET},RE2,OB,svc-b,mem\n")
+    (root / "data" / "sealed" / "rec.json").write_text(json.dumps({"record_type": "agent_run", "x": SECRET}))
+    opened = []
+    real_open = builtins.open
+
+    def spy(file, *a, **k):
+        opened.append(os.path.realpath(os.fspath(file)) if isinstance(file, (str, os.PathLike)) else file)
+        return real_open(file, *a, **k)
+    monkeypatch.setattr(builtins, "open", spy)
+    real_read_bytes = pathlib.Path.read_bytes
+
+    def spy_bytes(self):
+        opened.append(os.path.realpath(self))
+        return real_read_bytes(self)
+    monkeypatch.setattr(pathlib.Path, "read_bytes", spy_bytes)
+    return root, SealedPaths(root), opened
+
+
+def _sealed_targets(root):
+    return [root / "splits" / "test.csv", root / "data" / "sealed" / "test_labels.csv"]
+
+
+def _nothing_sealed_opened(root, opened):
+    bad = {os.path.realpath(p) for p in (*_sealed_targets(root), root / "splits" / "test_records.json",
+                                         root / "data" / "sealed" / "rec.json")}
+    assert not bad & set(opened), "a sealed file was opened"
+
+
+def test_open_text_and_assert_not_sealed_refuse_sealed_paths_even_with_final_test(fake_tree):
+    root, sp, opened = fake_tree
+    for p in _sealed_targets(root):
+        with pytest.raises(SealedAccessError, match="load_sealed_test_labels"):
+            guards.assert_not_sealed(p, final_test=True, sealed=sp)
+        with pytest.raises(SealedAccessError, match="load_sealed_test_labels"):
+            guards.open_text(p, final_test=True, sealed=sp)
+    _nothing_sealed_opened(root, opened)
+
+
+def test_load_split_refuses_sealed_paths_even_with_final_test(fake_tree):
+    root, sp, opened = fake_tree
+    for p in _sealed_targets(root):
+        with pytest.raises(SealedAccessError, match="load_sealed_test_labels"):
+            io.load_split(p, final_test=True, sealed=sp)
+    _nothing_sealed_opened(root, opened)
+
+
+def test_load_records_refuses_sealed_paths_even_with_final_test(fake_tree):
+    root, sp, opened = fake_tree
+    for p in (root / "splits" / "test_records.json", root / "data" / "sealed" / "rec.json", root / "data" / "sealed"):
+        with pytest.raises(SealedAccessError, match="load_sealed_test_labels"):
+            io.load_records(p, final_test=True, sealed=sp)
+    _nothing_sealed_opened(root, opened)
+
+
+def test_iter_json_files_refuses_sealed_paths_even_with_final_test(fake_tree):
+    root, sp, opened = fake_tree
+    for p in (root / "splits" / "test_records.json", root / "data" / "sealed"):
+        with pytest.raises(SealedAccessError, match="load_sealed_test_labels"):
+            io.iter_json_files(p, final_test=True, sealed=sp)
+    d = root / "recs"                                  # a sealed file linked into an ordinary folder
+    d.mkdir()
+    (d / "ok.json").symlink_to(root / "data" / "sealed" / "rec.json")
+    with pytest.raises(SealedAccessError):
+        io.iter_json_files(d, final_test=True, sealed=sp)
+    _nothing_sealed_opened(root, opened)
+
+
+def test_load_dev_labels_cannot_read_sealed_labels_without_the_loader(fake_tree):
+    root, sp, opened = fake_tree
+    p = root / "data" / "sealed" / "test_labels.csv"
+    with pytest.raises(SealedAccessError):                      # without the flag: the guard
+        io.load_dev_labels(p, sealed=sp)
+    # with the flag: only the loader, which refuses here (no committed freeze record) before the file is read
+    with pytest.raises(sealed.FreezeError):
+        io.load_dev_labels(p, final_test=True, sealed=sp, root=root, ledger_path=root / "data" / "ledger.json")
+    _nothing_sealed_opened(root, opened)
+    assert not (root / "data" / "ledger.json").exists()
 
 
 # ---- preflight

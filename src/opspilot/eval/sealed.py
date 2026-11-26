@@ -1,34 +1,49 @@
 """Hash-verified sealed-label loader, run-once ledger and M2 freeze check (owner: Sonika; audit row 13).
 
-This is the only code that may read the sealed test labels. `load_sealed_test_labels` does, in order:
+This is the only code that may read the sealed test labels. The guard (`guards.assert_not_sealed`, and so
+`open_text`, `io.load_split`, `io.load_records`, `io.iter_json_files`) refuses sealed paths even with
+`final_test=True`; this module reads the sealed bytes itself and accepts them only if their hash matches.
+`load_sealed_test_labels` does, in order:
 
 1. refuses unless `final_test is True`;
-2. M2 freeze check: every live config hash must equal its frozen hash (`assert_frozen`);
-3. run-once ledger: refuses if the ledger already holds a sealed read, unless `allow_reread_reason` is a
-   non-empty string (then the reason is recorded). This is checked BEFORE the sealed file is touched;
-4. reads the sealed file's bytes once, computes their SHA-256, and refuses unless it equals
+2. takes a lock file beside the ledger (O_CREAT|O_EXCL), so two processes cannot both pass the run-once
+   check; a lock that already exists refuses (a stale lock is removed by hand, after checking);
+3. M2 freeze check: the frozen hashes come from the committed freeze record `docs/eval/m2_freeze.json`
+   (it must be tracked by git and unmodified), the live hashes are computed here from the config files,
+   and every one must match (`assert_frozen`). Neither side is supplied by the caller;
+4. run-once: refuses if the ledger already holds a read, or if the committed read marker
+   `docs/eval/sealed_read.json` exists (so a fresh clone, another worktree or a deleted ledger does not
+   reset the rule), unless `allow_reread_reason` is a non-empty string (then the reason is recorded).
+   This is checked BEFORE the sealed file is touched;
+5. reads the sealed file's bytes once, computes their SHA-256, and refuses unless it equals
    `sealed_test_labels_sha256` in the split manifest. Nothing is parsed from a file that fails the hash;
    the labels are parsed from the very bytes that were hashed (no second read, so no swap between
    check and use);
-5. checks that no test case, and no test group (manifest `group_key`), also appears in dev;
-6. appends the read to the ledger (timestamp, harness commit, config hashes, labels hash, reason) and
-   only then returns the labels. If the ledger cannot be written, nothing is returned.
+6. checks that no test case, and no test group (manifest `group_key`), also appears in dev;
+7. writes the read marker (first read only; label-free: timestamp, labels hash, harness commit, freeze
+   record hash; commit it), appends the read to the ledger (timestamp, harness commit, config hashes, freeze
+   record hash, labels hash, reason) and only then returns the labels. If either cannot be written, nothing
+   is returned.
+
+Scope: the ledger and marker gate reads of the sealed LABELS. They do not gate the 3.1 test-set runs (the
+arms running on test cases); that run-once rule is not enforced by this module (see data/README.md).
 
 `preflight_hash_check` (script: scripts/sealed_preflight.py --final-test) is a dry hash check, meant to be
 run once on 2026-12-02 before the held-out analysis: it hashes the sealed file and compares it with the
 manifest, and parses nothing, returns no labels and writes no ledger entry.
 
-Ledger location: `data/sealed_ledger.json` (override with `ledger_path`). `data/*` is gitignored, so the
-ledger stays on the machine of whoever opened the labels (Sonika); it is never committed. Sealed labels
-default to `data/sealed/test_labels.csv` (docs/data/DATA_SETUP.md); the manifest to
-`splits/split_manifest.json`. Dev labels for the overlap check default to `labels/dev_labels.csv`.
+Locations (all under `root`, default the checkout): ledger `data/sealed_ledger.json` (gitignored, stays on
+Sonika's machine); sealed labels `data/sealed/test_labels.csv` (docs/data/DATA_SETUP.md); manifest
+`splits/split_manifest.json`; dev labels `labels/dev_labels.csv`; freeze record `docs/eval/m2_freeze.json`
+and read marker `docs/eval/sealed_read.json` (both committed, neither holds labels).
 
-Which configs, and how they are hashed (`live_config_hashes`): the canonical-TOML hash that
-`opspilot.verifier.record.config_hash` uses (sorted compact JSON of the parsed TOML, so comment-only edits
-keep the hash). `agent` is configs/agent.toml without its `[judge]` table; `judge` is the `[judge]` table
-alone; `verifier_main` is configs/verifier.toml. The full-system variant (checks 1-5 and 7, D15) has no
-committed file yet, so its path must be passed explicitly. If the team defines another hash for any of
-these at M2, pass those values as `live_config_hashes` instead; the freeze check compares whatever it is given.
+Which configs, and how they are hashed (`live_config_hashes`, REQUIRED_CONFIGS): `agent` is configs/agent.toml
+without its `[judge]` table and `judge` is the `[judge]` table alone, both as sorted compact JSON of the parsed
+TOML (`toml_hash`); `verifier_main` (configs/verifier.toml), `verifier_full` (configs/verifier_full_system.toml,
+the full-system variant, checks 1-5 and 7, D15) and `verifier_pilot` (configs/verifier_pilot.toml, the
+single-pass config of the sweep verdicts and the G1e prototype, D12) are each hashed separately with
+`opspilot.verifier.record.config_hash` (parsed TOML, so comment-only edits keep the hash). A missing file
+refuses, and so does a full-system file with the same hash as the main one.
 """
 from __future__ import annotations
 
@@ -40,21 +55,39 @@ import subprocess
 import tempfile
 import tomllib
 from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from opspilot.verifier.record import config_hash as verifier_config_hash
+
 from .errors import SealedAccessError
-from .guards import PROJECT_ROOT, SealedPaths, assert_not_sealed, open_text
+from .guards import PROJECT_ROOT, SealedPaths, open_text
 
-SEALED_LABELS = PROJECT_ROOT / "data" / "sealed" / "test_labels.csv"
-MANIFEST = PROJECT_ROOT / "splits" / "split_manifest.json"
-DEFAULT_LEDGER = PROJECT_ROOT / "data" / "sealed_ledger.json"
-DEV_LABELS_FILE = PROJECT_ROOT / "labels" / "dev_labels.csv"
+SEALED_LABELS_REL = Path("data") / "sealed" / "test_labels.csv"
+MANIFEST_REL = Path("splits") / "split_manifest.json"
+LEDGER_REL = Path("data") / "sealed_ledger.json"
+DEV_LABELS_REL = Path("labels") / "dev_labels.csv"
+FREEZE_RECORD_REL = Path("docs") / "eval" / "m2_freeze.json"
+READ_MARKER_REL = Path("docs") / "eval" / "sealed_read.json"
 
-# The four configs frozen at M2 (CLAUDE.md section 2, D15): agent, verifier main arm, verifier
-# full-system variant, judge.
-REQUIRED_CONFIGS = ("agent", "verifier_main", "verifier_full", "judge")
+SEALED_LABELS = PROJECT_ROOT / SEALED_LABELS_REL
+MANIFEST = PROJECT_ROOT / MANIFEST_REL
+DEFAULT_LEDGER = PROJECT_ROOT / LEDGER_REL
+DEV_LABELS_FILE = PROJECT_ROOT / DEV_LABELS_REL
+FREEZE_RECORD = PROJECT_ROOT / FREEZE_RECORD_REL
+READ_MARKER = PROJECT_ROOT / READ_MARKER_REL
+
+# The configs frozen at M2 (CLAUDE.md section 2, D12, D15) and their paths relative to the root.
+CONFIG_FILES = {
+    "agent": Path("configs") / "agent.toml",               # agent.toml without [judge]
+    "judge": Path("configs") / "agent.toml",               # the [judge] table of agent.toml
+    "verifier_main": Path("configs") / "verifier.toml",
+    "verifier_full": Path("configs") / "verifier_full_system.toml",
+    "verifier_pilot": Path("configs") / "verifier_pilot.toml",
+}
+REQUIRED_CONFIGS = tuple(CONFIG_FILES)
 
 
 class SealedLoaderError(SealedAccessError):
@@ -89,20 +122,35 @@ def _parse_toml(path) -> dict:
         return tomllib.load(fh)
 
 
-def live_config_hashes(*, verifier_full: Path | str, root: Path | str = PROJECT_ROOT,
-                       agent: Path | str | None = None, verifier_main: Path | str | None = None) -> dict[str, str]:
-    """Hashes of the live configs, keyed by REQUIRED_CONFIGS (see the module docstring)."""
+def live_config_hashes(*, root: Path | str = PROJECT_ROOT, agent: Path | str | None = None,
+                       verifier_main: Path | str | None = None, verifier_full: Path | str | None = None,
+                       verifier_pilot: Path | str | None = None) -> dict[str, str]:
+    """Hashes of the live configs, keyed by REQUIRED_CONFIGS (see the module docstring). Each path
+    defaults to CONFIG_FILES under `root`. A missing file, or a full-system config whose hash equals the
+    main config's, raises FreezeError."""
     root = Path(root)
-    agent_cfg = _parse_toml(agent or root / "configs" / "agent.toml")
+    paths = {k: Path(v) if v is not None else root / CONFIG_FILES[k]
+             for k, v in (("agent", agent), ("verifier_main", verifier_main),
+                          ("verifier_full", verifier_full), ("verifier_pilot", verifier_pilot))}
+    missing = [f"{k}: {p}" for k, p in paths.items() if not p.is_file()]
+    if missing:
+        raise FreezeError(f"config file(s) missing: {missing}; every frozen config must exist (refusing).")
+    agent_cfg = _parse_toml(paths["agent"])
     judge = agent_cfg.pop("judge", None)
     if judge is None:
         raise FreezeError("agent config has no [judge] table; cannot hash the judge config.")
-    return {
+    out = {
         "agent": toml_hash(agent_cfg),
-        "verifier_main": toml_hash(_parse_toml(verifier_main or root / "configs" / "verifier.toml")),
-        "verifier_full": toml_hash(_parse_toml(verifier_full)),
         "judge": toml_hash(judge),
+        "verifier_main": verifier_config_hash(paths["verifier_main"]),
+        "verifier_full": verifier_config_hash(paths["verifier_full"]),
+        "verifier_pilot": verifier_config_hash(paths["verifier_pilot"]),
     }
+    if out["verifier_full"] == out["verifier_main"]:
+        raise FreezeError(
+            f"the full-system config {paths['verifier_full']} has the same hash as the main config "
+            f"{paths['verifier_main']}; the two variants must be different files with different settings.")
+    return out
 
 
 def assert_frozen(frozen: Mapping[str, str], live: Mapping[str, str]) -> None:
@@ -118,6 +166,61 @@ def assert_frozen(frozen: Mapping[str, str], live: Mapping[str, str]) -> None:
             f"{changed}. Nothing may change after M2 (CLAUDE.md rule 7.4); refusing.")
 
 
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+
+
+def _assert_committed(root: Path, rel: Path) -> None:
+    """`rel` must be tracked by git in `root` and identical to HEAD (no staged or unstaged change)."""
+    try:
+        tracked = _git(root, "ls-files", "--error-unmatch", "--", rel.as_posix())
+        clean = _git(root, "diff", "--quiet", "HEAD", "--", rel.as_posix())
+    except OSError as e:
+        raise FreezeError(f"cannot run git to check {rel} is committed ({e}); refusing.") from e
+    if tracked.returncode != 0:
+        raise FreezeError(f"{rel} is not tracked by git in {root}; the M2 freeze record must be committed.")
+    if clean.returncode != 0:
+        raise FreezeError(f"{rel} differs from the committed version; refusing.")
+
+
+def read_freeze_record(root: Path | str = PROJECT_ROOT) -> tuple[dict[str, str], str]:
+    """The frozen config hashes from the committed M2 freeze record under `root`, and the record file's
+    SHA-256. The file must be tracked by git and unmodified."""
+    root = Path(root)
+    path = root / FREEZE_RECORD_REL
+    if not path.is_file():
+        raise FreezeError(f"M2 freeze record {path} does not exist; it is written and committed at M2 "
+                          "(write_freeze_record / scripts/m2_freeze_record.py).")
+    _assert_committed(root, FREEZE_RECORD_REL)
+    raw = path.read_bytes()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise FreezeError(f"M2 freeze record {path} is not valid JSON ({e}).") from e
+    hashes = data.get("config_hashes") if isinstance(data, dict) else None
+    if not isinstance(hashes, dict) or not all(isinstance(v, str) and v for v in hashes.values()):
+        raise FreezeError(f"M2 freeze record {path} has no valid 'config_hashes' object.")
+    return dict(hashes), hashlib.sha256(raw).hexdigest()
+
+
+def write_freeze_record(root: Path | str = PROJECT_ROOT, *, commit: str | None = None) -> Path:
+    """Write the M2 freeze record (live config hashes, paths, timestamp, harness commit) under `root`.
+    Refuses if it already exists (the freeze happens once). Commit the file afterwards."""
+    root = Path(root)
+    path = root / FREEZE_RECORD_REL
+    if path.exists():
+        raise FreezeError(f"{path} already exists; the M2 freeze record is written once.")
+    record = {
+        "frozen_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "harness_commit": commit if commit is not None else harness_commit(root),
+        "config_files": {k: v.as_posix() for k, v in CONFIG_FILES.items()},
+        "config_hashes": live_config_hashes(root=root),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return path
+
+
 # ---------------------------------------------------------------- ledger
 def _read_ledger(path: Path) -> dict:
     if not path.exists():
@@ -131,9 +234,9 @@ def _read_ledger(path: Path) -> dict:
     return data
 
 
-def _write_ledger(path: Path, data: dict) -> None:
+def _write_json_atomic(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".sealed_ledger.", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2, sort_keys=True)
@@ -145,6 +248,45 @@ def _write_ledger(path: Path, data: dict) -> None:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+
+
+def _write_ledger(path: Path, data: dict) -> None:
+    _write_json_atomic(path, data)
+
+
+def _read_marker(path: Path) -> dict | None:
+    """The committed read marker, or None if there is none. An unreadable marker refuses (fail closed)."""
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise AlreadyReadError(f"sealed read marker {path} is unreadable ({e}); refusing (fail closed).") from e
+    if not isinstance(data, dict):
+        raise AlreadyReadError(f"sealed read marker {path} is not a JSON object; refusing (fail closed).")
+    return data
+
+
+@contextmanager
+def _lock(path: Path):
+    """Exclusive lock file created with O_CREAT|O_EXCL (works on POSIX and Windows). An existing lock
+    refuses: another process is reading, or a crash left it behind (check, then delete it by hand)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError as e:
+        raise AlreadyReadError(
+            f"lock {path} exists: another sealed read is in progress, or a crashed one left it. Check, then "
+            "delete it by hand; refusing.") from e
+    try:
+        os.write(fd, f"{os.getpid()} {datetime.now(timezone.utc).isoformat(timespec='seconds')}\n".encode())
+        os.close(fd)
+        yield
+    finally:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
 
 
 def harness_commit(root: Path | str = PROJECT_ROOT) -> str:
@@ -192,6 +334,7 @@ class PreflightResult:
 
 def preflight_hash_check(*, final_test: bool = False, labels_path: Path | str = SEALED_LABELS,
                          manifest_path: Path | str = MANIFEST, sealed: SealedPaths | None = None) -> PreflightResult:
+    # `sealed` is accepted for call compatibility and unused: this function reads `labels_path` itself.
     """Dry check that the sealed file is the one the manifest names. Meant to be run ONCE on 2026-12-02,
     before the held-out analysis, so a changed or missing file is found early.
 
@@ -210,7 +353,7 @@ def preflight_hash_check(*, final_test: bool = False, labels_path: Path | str = 
         manifest_ok = isinstance(expected, str) and bool(expected)
     except (OSError, ValueError):
         pass
-    path = assert_not_sealed(labels_path, final_test=True, sealed=sealed)
+    path = Path(labels_path)       # read here, for the hash only; the guard refuses sealed paths everywhere else
     exists = path.is_file()
     actual = None
     if exists:
@@ -230,12 +373,15 @@ def preflight_hash_check(*, final_test: bool = False, labels_path: Path | str = 
 
 
 # ---------------------------------------------------------------- the loader
-def load_sealed_test_labels(*, final_test: bool = False, frozen_config_hashes: Mapping[str, str],
-                            live_config_hashes: Mapping[str, str], allow_reread_reason: str | None = None,
-                            labels_path: Path | str = SEALED_LABELS, manifest_path: Path | str = MANIFEST,
-                            dev_labels_path: Path | str = DEV_LABELS_FILE, ledger_path: Path | str = DEFAULT_LEDGER,
-                            commit: str | None = None, sealed: SealedPaths | None = None) -> dict:
-    """Return the sealed test labels as {case_id: io.Label}, or raise (see the module docstring)."""
+def load_sealed_test_labels(*, final_test: bool = False, root: Path | str = PROJECT_ROOT,
+                            allow_reread_reason: str | None = None, labels_path: Path | str | None = None,
+                            manifest_path: Path | str | None = None, dev_labels_path: Path | str | None = None,
+                            ledger_path: Path | str | None = None, commit: str | None = None,
+                            sealed: SealedPaths | None = None) -> dict:
+    """Return the sealed test labels as {case_id: io.Label}, or raise (see the module docstring).
+
+    The freeze record, the read marker and the config files are always taken from `root` (no override), so
+    the frozen and live hashes are not caller-supplied. `sealed` is accepted for call compatibility and unused."""
     from . import io   # late: io imports this module lazily too
 
     if final_test is not True:
@@ -243,43 +389,68 @@ def load_sealed_test_labels(*, final_test: bool = False, frozen_config_hashes: M
     if allow_reread_reason is not None and (not isinstance(allow_reread_reason, str) or not allow_reread_reason.strip()):
         raise AlreadyReadError("allow_reread_reason must be a non-empty string when given.")
 
-    assert_frozen(frozen_config_hashes, live_config_hashes)
+    root = Path(root)
+    labels_path = Path(labels_path) if labels_path is not None else root / SEALED_LABELS_REL
+    manifest_path = Path(manifest_path) if manifest_path is not None else root / MANIFEST_REL
+    dev_labels_path = Path(dev_labels_path) if dev_labels_path is not None else root / DEV_LABELS_REL
+    ledger_path = Path(ledger_path) if ledger_path is not None else root / LEDGER_REL
+    marker_path = root / READ_MARKER_REL
 
-    ledger_path = Path(ledger_path)
-    ledger = _read_ledger(ledger_path)
-    if ledger["reads"] and allow_reread_reason is None:
-        first = ledger["reads"][0].get("timestamp_utc")
-        raise AlreadyReadError(
-            f"the sealed labels were already read ({first}); the test is analysed once (CLAUDE.md rule 7.5). "
-            "Pass allow_reread_reason (recorded in the ledger) only to re-render the same frozen results.")
+    with _lock(ledger_path.with_name(ledger_path.name + ".lock")):
+        frozen, freeze_sha = read_freeze_record(root)
+        live = live_config_hashes(root=root)
+        assert_frozen(frozen, live)
 
-    manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-    want = manifest.get("sealed_test_labels_sha256")
-    group_key = manifest.get("group_key")
-    if not isinstance(want, str) or not group_key:
-        raise HashMismatchError(f"{manifest_path} lacks sealed_test_labels_sha256 or group_key; refusing.")
+        ledger = _read_ledger(ledger_path)
+        marker = _read_marker(marker_path)
+        if (ledger["reads"] or marker is not None) and allow_reread_reason is None:
+            first = (ledger["reads"][0].get("timestamp_utc") if ledger["reads"]
+                     else marker.get("first_read_utc"))
+            where = "the ledger" if ledger["reads"] else f"the committed marker {READ_MARKER_REL} (the ledger is missing or empty)"
+            raise AlreadyReadError(
+                f"the sealed labels were already read ({first}, per {where}); the test is analysed once "
+                "(CLAUDE.md rule 7.5). Pass allow_reread_reason (recorded in the ledger) only to re-render the "
+                "same frozen results.")
 
-    path = assert_not_sealed(labels_path, final_test=True, sealed=sealed)
-    raw = path.read_bytes()                       # the only read of the sealed file
-    got = hashlib.sha256(raw).hexdigest()
-    if got != want:
-        raise HashMismatchError(
-            f"sealed labels hash {got} != manifest sealed_test_labels_sha256 {want}; refusing, nothing parsed.")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        want = manifest.get("sealed_test_labels_sha256")
+        group_key = manifest.get("group_key")
+        if not isinstance(want, str) or not group_key:
+            raise HashMismatchError(f"{manifest_path} lacks sealed_test_labels_sha256 or group_key; refusing.")
 
-    test_labels = io._read_labels(_io.StringIO(raw.decode("utf-8"), newline=""), path)
-    n_test = manifest.get("n_test")
-    if n_test is not None and len(test_labels) != n_test:
-        raise SplitOverlapError(f"sealed labels have {len(test_labels)} cases, manifest n_test is {n_test}; refusing.")
-    with open_text(dev_labels_path, newline="") as fh:     # dev labels, not sealed
-        dev_labels = io._read_labels(fh, dev_labels_path)
-    check_no_overlap(test_labels, dev_labels, group_key)
+        raw = labels_path.read_bytes()                # the only read of the sealed file
+        got = hashlib.sha256(raw).hexdigest()
+        if got != want:
+            raise HashMismatchError(
+                f"sealed labels hash {got} != manifest sealed_test_labels_sha256 {want}; refusing, nothing parsed.")
+        if marker is not None and marker.get("labels_sha256") not in (None, got):
+            raise HashMismatchError(
+                f"sealed labels hash {got} != the hash in the read marker {marker.get('labels_sha256')}; refusing.")
 
-    ledger["reads"].append({
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "harness_commit": commit if commit is not None else harness_commit(),
-        "config_hashes": dict(live_config_hashes),
-        "labels_sha256": got,
-        "reread_reason": allow_reread_reason,
-    })
-    _write_ledger(ledger_path, ledger)
+        test_labels = io._read_labels(_io.StringIO(raw.decode("utf-8"), newline=""), labels_path)
+        n_test = manifest.get("n_test")
+        if n_test is not None and len(test_labels) != n_test:
+            raise SplitOverlapError(f"sealed labels have {len(test_labels)} cases, manifest n_test is {n_test}; refusing.")
+        with open_text(dev_labels_path, newline="") as fh:     # dev labels, not sealed
+            dev_labels = io._read_labels(fh, dev_labels_path)
+        check_no_overlap(test_labels, dev_labels, group_key)
+
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        head = commit if commit is not None else harness_commit(root)
+        if marker is None:                            # first read: label-free, meant to be committed
+            _write_json_atomic(marker_path, {
+                "first_read_utc": now, "labels_sha256": got, "harness_commit": head,
+                "m2_freeze_record_sha256": freeze_sha,
+                "note": "Label-free record of the first sealed-label read (src/opspilot/eval/sealed.py). Commit it.",
+            })
+        ledger["reads"].append({
+            "timestamp_utc": now,
+            "harness_commit": head,
+            "config_hashes": dict(live),
+            "m2_freeze_record_sha256": freeze_sha,
+            "labels_sha256": got,
+            "reread_reason": allow_reread_reason,
+            "ledger_was_empty_but_marker_present": bool(marker is not None and len(ledger["reads"]) == 0),
+        })
+        _write_ledger(ledger_path, ledger)
     return test_labels

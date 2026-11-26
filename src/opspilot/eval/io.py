@@ -43,7 +43,8 @@ def schema_problems(name: str, data) -> list[str]:
 
 
 def iter_json_files(path, *, final_test: bool = False, sealed: SealedPaths | None = None) -> list[Path]:
-    """A file, or every *.json under a directory (sorted). The directory and each file are guarded."""
+    """A file, or every *.json under a directory (sorted). The directory and each file are guarded; a sealed
+    path is refused even with final_test=True."""
     p = assert_not_sealed(path, final_test=final_test, sealed=sealed)
     if p.is_dir():
         files = sorted(f for f in p.rglob("*.json") if f.is_file())
@@ -67,7 +68,8 @@ def looks_like_record(data: dict) -> bool:
 
 
 def load_records(paths, *, final_test: bool = False, sealed: SealedPaths | None = None) -> list[Record]:
-    """Read JSON object records from explicit files or directories, behind the guard."""
+    """Read JSON object records from explicit files or directories, behind the guard. A sealed path is
+    refused even with final_test=True (the flag only matters for non-sealed Stage 3 records)."""
     if isinstance(paths, (str, Path)):
         paths = [paths]
     out: list[Record] = []
@@ -115,7 +117,11 @@ def assert_dev_cases(case_ids, *, final_test: bool = False) -> None:
 
 
 def load_split(path, *, final_test: bool = False, sealed: SealedPaths | None = None) -> list[str]:
-    """Case IDs of a split file, in file order. Guarded by path and by content (dev ids only)."""
+    """Case IDs of a split file, in file order. Guarded by path and by content (dev ids only).
+
+    splits/test* is refused even with final_test=True; the harness gets the test case IDs as the keys of
+    `sealed.load_sealed_test_labels`. With final_test=True the dev-only content check is lifted for a
+    non-sealed case list."""
     with open_text(path, final_test=final_test, sealed=sealed, newline="") as fh:
         reader = csv.DictReader(fh)
         if reader.fieldnames is None or "case_id" not in reader.fieldnames:
@@ -158,14 +164,14 @@ def _read_labels(fh, path) -> dict[str, Label]:
 
 def load_dev_labels(path=DEV_LABELS, *, final_test: bool = False,
                     sealed: SealedPaths | None = None, cases=None, **sealed_args) -> dict[str, Label]:
-    """Dev labels by case_id. Sealed labels are refused by the guard unless final_test=True, and
-    outside the final test every case must be a dev case.
+    """Dev labels by case_id. Sealed paths are refused by the guard, and outside the final test every
+    case must be a dev case.
 
-    final_test=True is the held-out read and goes through `sealed.load_sealed_test_labels` (hash check,
-    dev/test overlap check, M2 freeze check, run-once ledger). `path` is then ignored in favour of
-    `sealed_args["labels_path"]` (default data/sealed/test_labels.csv), and `sealed_args` must carry
-    `frozen_config_hashes` and `live_config_hashes` (optionally allow_reread_reason, manifest_path,
-    dev_labels_path, ledger_path, commit). Without final_test, extra arguments are an error.
+    final_test=True is the held-out read and goes only through `sealed.load_sealed_test_labels` (M2 freeze
+    check against the committed freeze record, run-once ledger and marker, hash check, dev/test overlap
+    check). `path` is then ignored; `sealed_args` are passed to the loader (root, allow_reread_reason,
+    labels_path, manifest_path, dev_labels_path, ledger_path, commit). Without final_test, extra arguments
+    are an error.
 
     `cases` (optional): return only the labels for these case IDs. Outside the final test, any
     requested case that is not a dev case is refused (SealedAccessError) before the file is
