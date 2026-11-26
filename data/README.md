@@ -11,3 +11,7 @@ is gitignored with the rest of `data/`, and is what makes the held-out test run 
 refused unless a reason is passed). Sealed labels themselves live in `data/sealed/` (never committed).
 The router's multi-case driver does not exist on dev yet; when it is written it must get test labels only
 through `io.load_dev_labels(final_test=True, frozen_config_hashes=..., live_config_hashes=...)`.
+
+Preflight: `python scripts/sealed_preflight.py --final-test` (`opspilot.eval.sealed.preflight_hash_check`) hashes
+the sealed file and compares it with the manifest, without parsing labels, returning content or writing a
+ledger entry. Run it once on 2026-12-02, before the held-out analysis.

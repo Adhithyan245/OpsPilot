@@ -147,3 +147,58 @@ def test_load_dev_labels_without_the_flag_still_refuses_sealed_args_and_the_real
         io.load_dev_labels(frozen_config_hashes=CFG)
     with pytest.raises(SealedAccessError):
         io.load_dev_labels(sealed.PROJECT_ROOT / "splits" / "test.csv")        # classified only, never opened
+
+
+# ---- preflight
+def _preflight(paths, **kw):
+    return sealed.preflight_hash_check(final_test=True, labels_path=paths["labels_path"],
+                                       manifest_path=paths["manifest_path"], **kw)
+
+
+def test_preflight_match_reports_hashes_only_and_writes_no_ledger(tmp_path, monkeypatch):
+    paths = _make(tmp_path)
+    monkeypatch.setattr(io, "_read_labels", lambda *a, **k: pytest.fail("preflight must not parse labels"))
+    res = _preflight(paths)
+    assert res.ok and res.path_exists and res.manifest_readable and res.actual_sha256 == res.expected_sha256
+    assert "svc-b" not in res.message and "t1" not in res.message
+    assert not paths["ledger_path"].exists()
+
+
+def test_preflight_does_not_use_up_the_once_only_read(tmp_path):
+    paths = _make(tmp_path)
+    _preflight(paths)
+    _preflight(paths)
+    assert set(_load(paths)) == {"t1", "t2"}
+
+
+def test_preflight_mismatch_missing_file_and_bad_manifest_are_reported(tmp_path):
+    res = _preflight(_make(tmp_path, manifest_hash="0" * 64))
+    assert not res.ok and "MISMATCH" in res.message
+    paths = _make(tmp_path / "b")
+    paths["labels_path"].unlink()
+    res = _preflight(paths)
+    assert not res.ok and not res.path_exists
+    paths = _make(tmp_path / "c")
+    paths["manifest_path"].write_text("{")
+    res = _preflight(paths)
+    assert not res.ok and not res.manifest_readable
+
+
+def test_preflight_requires_final_test():
+    for flag in (False, "yes"):
+        with pytest.raises(SealedAccessError):
+            sealed.preflight_hash_check(final_test=flag)
+
+
+def test_preflight_script_needs_the_flag_and_exit_codes(tmp_path, capsys):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sealed_preflight", sealed.PROJECT_ROOT / "scripts" / "sealed_preflight.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    paths = _make(tmp_path)
+    args = ["--labels", str(paths["labels_path"]), "--manifest", str(paths["manifest_path"])]
+    with pytest.raises(SystemExit):
+        mod.main(args)
+    assert mod.main(args + ["--final-test"]) == 0
+    paths["labels_path"].write_text("changed")
+    assert mod.main(args + ["--final-test"]) == 1

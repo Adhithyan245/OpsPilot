@@ -14,6 +14,10 @@ This is the only code that may read the sealed test labels. `load_sealed_test_la
 6. appends the read to the ledger (timestamp, harness commit, config hashes, labels hash, reason) and
    only then returns the labels. If the ledger cannot be written, nothing is returned.
 
+`preflight_hash_check` (script: scripts/sealed_preflight.py --final-test) is a dry hash check, meant to be
+run once on 2026-12-02 before the held-out analysis: it hashes the sealed file and compares it with the
+manifest, and parses nothing, returns no labels and writes no ledger entry.
+
 Ledger location: `data/sealed_ledger.json` (override with `ledger_path`). `data/*` is gitignored, so the
 ledger stays on the machine of whoever opened the labels (Sonika); it is never committed. Sealed labels
 default to `data/sealed/test_labels.csv` (docs/data/DATA_SETUP.md); the manifest to
@@ -36,6 +40,7 @@ import subprocess
 import tempfile
 import tomllib
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -170,6 +175,58 @@ def check_no_overlap(test_labels: Mapping, dev_labels: Mapping, group_key) -> No
     if shared_groups:
         raise SplitOverlapError(
             f"{len(shared_groups)} group(s) {list(group_key)} are in both dev and test (e.g. {shared_groups[:3]}).")
+
+
+# ---------------------------------------------------------------- preflight
+@dataclass(frozen=True)
+class PreflightResult:
+    """Outcome of `preflight_hash_check`. Carries hashes and flags only, never label content."""
+
+    ok: bool
+    path_exists: bool
+    manifest_readable: bool
+    actual_sha256: str | None
+    expected_sha256: str | None
+    message: str
+
+
+def preflight_hash_check(*, final_test: bool = False, labels_path: Path | str = SEALED_LABELS,
+                         manifest_path: Path | str = MANIFEST, sealed: SealedPaths | None = None) -> PreflightResult:
+    """Dry check that the sealed file is the one the manifest names. Meant to be run ONCE on 2026-12-02,
+    before the held-out analysis, so a changed or missing file is found early.
+
+    With final_test=True it reads the sealed file's bytes only to compute their SHA-256 and compares that
+    with the manifest's `sealed_test_labels_sha256`. It checks that the path exists and the manifest is
+    readable. It does not parse the labels, return any label content, check the freeze, or touch the ledger
+    (so it does not count as the once-only read). A missing file, unreadable manifest or mismatch is
+    reported in the result (ok=False), not raised; final_test not True raises SealedAccessError."""
+    if final_test is not True:
+        raise SealedAccessError("the sealed preflight needs final_test=True (CLAUDE.md rule 7.1).")
+    expected = None
+    manifest_ok = False
+    try:
+        m = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        expected = m.get("sealed_test_labels_sha256") if isinstance(m, dict) else None
+        manifest_ok = isinstance(expected, str) and bool(expected)
+    except (OSError, ValueError):
+        pass
+    path = assert_not_sealed(labels_path, final_test=True, sealed=sealed)
+    exists = path.is_file()
+    actual = None
+    if exists:
+        try:
+            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            exists = False
+    if not manifest_ok:
+        msg = f"manifest {manifest_path} is unreadable or has no sealed_test_labels_sha256."
+    elif not exists:
+        msg = f"sealed labels file {path} does not exist or cannot be read."
+    elif actual != expected:
+        msg = f"MISMATCH: file hash {actual} != manifest {expected}."
+    else:
+        msg = f"MATCH: file hash equals the manifest's sealed_test_labels_sha256 ({actual})."
+    return PreflightResult(manifest_ok and exists and actual == expected, exists, manifest_ok, actual, expected, msg)
 
 
 # ---------------------------------------------------------------- the loader
