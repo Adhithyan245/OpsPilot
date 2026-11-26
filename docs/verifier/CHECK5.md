@@ -16,9 +16,10 @@ the optional `direction` and the `simple_metrics` table to it.
 > `diskio`, 2 `workload`), because they have no data in the baseline window. Check 5 abstains on
 > those with `no K baseline for <service> <metric>`. The verifier never computes baselines itself.
 
-**What check 5 reads:** `root_cause.fault_type` and `root_cause.service`, and, since the strengthening
-PR (2026-11-24, `[check5] verify_claims = true`), the `service` and `signal` of the diagnosis's
-`fault_signature` claims (claim rule below; Adhi's PR #17 review, point 4).
+**What check 5 reads:** `root_cause.fault_type` and `root_cause.service`. With the claim rule on
+(`[check5] verify_claims = true`; built in the strengthening PR #78, **unset = off** until task 2.9), also the
+`service` and `signal` of the diagnosis's `fault_signature` claims (claim rule below; Adhi's PR #17 review,
+point 4).
 
 > **Check 5 shares BARO's input (relevant for Gate 1 G1a).** Every K (`simple_metrics`) series is a
 > point-for-point copy of one M series (`cpu` = `container-cpu-usage-seconds-total`, `mem` =
@@ -34,13 +35,16 @@ PR (2026-11-24, `[check5] verify_claims = true`), the `service` and `signal` of 
 
 ## Rule
 
-**Claim rule** (`verify_claims = true`, provisional D5 row), checked first and independent of the
+**Claim rule** (`verify_claims`, provisional D5 row; **unset = off**, the committed config leaves it out so no
+config hash moves; switched on at task 2.9 at the earliest). When on, it is checked first and independent of the
 library: a `fault_signature` claim that names a `signal` is judged on the claimed service's M series
 (`metrics`, metric baseline), with the shared detector and no direction. If the series has a baseline
 and points in the window and shows **no** onset, the claim is refuted and check 5 **fails**
 (`fault_signature claim refuted: ...`). A claim that can't be judged (no baseline, no points, cut-off
 onset) is added to `missing_evidence` but doesn't change the status by itself. Claims without a
-`signal` are not judged. The hidden-fault test (task 4.2) expects a refuted-claim fail to be unchanged
+`signal` are not judged. Claims about **any** service are judged, not only the root cause's (intended: a false
+claim about stored evidence is wrong wherever it points; check 2, which tests the root cause's own anomaly,
+limits its claims to the root cause). The hidden-fault test (task 4.2) expects a refuted-claim fail to be unchanged
 when the fault type is removed.
 
 **Persistence unit:** `[check5] persistence_unit` is unset (key absent; not chosen; means the detector default

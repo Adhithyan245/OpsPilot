@@ -344,7 +344,12 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   once the team approves it on that PR, as D5's own PR #19 was approved):* `verifier_pilot.toml` is
   a copy of `verifier.toml` whose only covered key is `[router] max_retries` (its own row). Every
   other key is excluded because it must equal `verifier.toml`, which the pilot runner and
-  `tests/test_pilot.py` enforce. Excluded (not provisional
+  `tests/test_pilot.py` enforce. *Amendment (PR #78, 2026-11-25, Sonika's requirement):* `verifier_pilot.toml`
+  is **frozen** at config hash `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55` (D12; Gate 1
+  records are validated against it). The pilot runner and `tests/test_pilot.py` now check that hash instead of
+  equality with `verifier.toml`; keeping in step applies only to configs derived from `verifier.toml`. New
+  `verifier.toml` keys are optional, with absent = unset = off / current behaviour, so the frozen file still
+  loads. Its keys stay excluded here (no new rows). Excluded (not provisional
   verifier choices, or owned elsewhere):
   - `[checks]` arm lists, which follow the plan (task 1.6; checks 4, 5, 7 are added after Gate 1);
   - `[baro.valid_services]`, a pinned copy of Sonika's rule in `configs/eval.toml` (D-7, hers);
@@ -408,7 +413,9 @@ Newest first. Each entry says who decided, what, why, and what happens next.
     the unset keys of #76 and #77: here the detector default `"points"`, the behaviour since #15, so no
     verdict changes. Chosen at task 2.9 for all five checks together. The `baro_onset` case-onset rule (above)
     has no setting of its own and stays on `"points"` until the team decides otherwise.
-  - **`[check5] verify_claims = true`**: the narrow fault_signature claim rule (design note section 5 (d)). A
+  - **`[check5] verify_claims`**: the narrow fault_signature claim rule (design note section 5 (d)). An optional
+    key, **unset** (absent = off, current behaviour; Sonika's #78 review, 2026-11-25), so neither `verifier.toml`'s
+    hash nor the frozen pilot's (`0e7d95f3…`) moves. Switched on at task 2.9 at the earliest. When on, a
     refuted claim fails check 5 whatever the library says, so the hidden-fault test (task 4.2) expects
     "unchanged" for it.
   - **Proposed answers to the two open choices below** (Rohit; measured on 22 cases; the team decides): keep
@@ -464,7 +471,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | fault_signatures.toml | signatures.* | * | covered | one signature per fault type |
 | fault_signatures.toml | signatures.* | reason | excluded | free text |
 | fault_signatures.toml | signatures.* | source | excluded | provenance label (every entry "hypothesis") |
-| verifier_pilot.toml | * | * | excluded | task 1.7 pilot copy of verifier.toml; the pilot runner refuses any difference other than the router max_retries row |
+| verifier_pilot.toml | * | * | excluded | task 1.7 pilot config, frozen at config hash 0e7d95f3… (D12; PR #78): the pilot runner refuses any other hash |
 | verifier_pilot.toml | router | max_retries | covered | the pilot's one change (Sonika's answer: https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702) |
 <!-- provisional-scope:end -->
 
@@ -527,7 +534,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
 | verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
 | verifier.toml | check5 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |
-| verifier.toml | check5 | verify_claims | `true` | behaviour | 78 | A fault_signature claim naming a signal fails check 5 when that M signal has a baseline and points on the claimed service and no onset; unjudgeable claims are missing evidence only |
+| verifier.toml | check5 | verify_claims | unset | behaviour | 78 | Claim rule (off while unset: claims not read, current behaviour). When on, a fault_signature claim naming a signal fails check 5 when that M signal has a baseline and points on the claimed service and no onset; unjudgeable claims are missing evidence only. [NEEDS], decided at task 2.9 |
 | fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | dev | Signatures are read from simple_metrics (K), the same series BARO ranks |
 | fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | dev | cpu fault: CPU usage up on the root cause |
 | fault_signatures.toml | signatures.mem | metrics | `[{ signal = "mem", direction = "up" }]` | behaviour | dev | mem fault: memory up on the root cause |
