@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-11-25 (task 4.2, `rohit/stage3-runs` from `rohit/full-system-variant`, rebased on `f84d385` 2026-11-26, PR stacked on
 #92: the hidden-fault mechanism now routes the **full main-arm record** (checks 1, 2, 3, 5) with check 5's library
-reduced, instead of check 5 alone; must land before M2. 2026-11-26, from Pavani's and Adhi's reviews: `run_hidden_fault` refuses a reserved case (reserved list loaded first, fail closed), and the f1–f5 grouping reason is corrected (identical signatures, so one condition instead of five; check 5 reads only the claimed type's entry). Post-M2 run scripts for 3.3, 3.4 and 4.2 are designed and
+reduced, instead of check 5 alone; must land before M2. 2026-11-26, from Pavani's and Adhi's reviews: `run_hidden_fault` refuses a reserved case (reserved list loaded first, fail closed), and the f1–f5 grouping reason is corrected (identical signatures, so one condition instead of five; check 5 reads only the claimed type's entry). Later on 2026-11-26: tests for the run-record path (Adhi's point 3), and the M2 record location is agreed (`docs/eval/m2_freeze.json`, #89). Post-M2 run scripts for 3.3, 3.4 and 4.2 are designed and
 agreed with Rohit, not written; see [Next step](#next-step)). Before that: 2026-11-25 (Stage 2 config for the 2026-12-01 dev dry run, PR
 [#92](https://github.com/Adhithyan245/OpsPilot/pull/92), `rohit/full-system-variant`, **stacked on #77** (which holds #78 and
 #76), per Sonika's notes on #90 and D15 (5): `verifier.toml` main arm = checks 1, 2, 3, 5; new
@@ -377,9 +377,9 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 - **Sonika (2026-11-25):** message: "My post-M2 runs (3.3 BARO-onset ablation, 3.4 path-check sanity, 4.2
   hidden-fault) are designed to be label-free; each writes outputs your main-study driver scores in your one sealed
-  read. So they must finish before you open the test labels. I need three things from you: #88/#89 on dev
-  (I'll call `assert_frozen` / `live_config_hashes` and take scoring hooks from the driver), an agreed location for
-  the M2 frozen-hash record, and for the driver to accept `baro_onset` ranker rows, a 3.4 per-service table and a
+  read. So they must finish before you open the test labels. I need two things from you: #88/#89 on dev
+  (I'll call `read_freeze_record` / `live_config_hashes` / `assert_frozen` against docs/eval/m2_freeze.json and take
+  scoring hooks from the driver), and for the driver to accept `baro_onset` ranker rows, a 3.4 per-service table and a
   4.2 per-condition table. Details: docs/verifier/HIDDEN_FAULT.md and the 3.3/3.4 rows of my handoff."
 - **Sonika (#90 / main study), message:** "#92 (stacked on #77) gives the dry run two producers besides the main-arm
   retry loop: `sweep_verdicts --variant full_system` (opspilot only, variant full_system, its own config and hash, no
@@ -475,8 +475,9 @@ Messages to send now:
 
 - **Held-out check runners:** every `run_checkN` asserts a dev case (`assert_dev_cases`). 3.1 and the 4.2
   run need a held-out path gated on the M2 freeze check. Not built; needed before 2026-12-03.
-- **M2 record location:** no file or decision says where the frozen config hashes live. The 3.3/3.4/4.2
-  scripts read it; Sonika's `assert_frozen` takes it as an argument.
+- **M2 record location: agreed.** `docs/eval/m2_freeze.json` (agreed 2026-11-26, Sonika, #89): written once at M2 by `scripts/m2_freeze_record.py` and committed; checked with `opspilot.eval.sealed` (`read_freeze_record()`, `live_config_hashes()`, `assert_frozen()`). It holds five config hashes (agent, judge, verifier main,
+  full system, pilot), the `src/` tree hash and versions. The 3.3/3.4/4.2 scripts check it first; #89 must be on
+  dev before they can call it.
 - **4.2 conditions** (7, f1–f5 as one group because their signatures are identical, so one condition covers
   every f-claim instead of five that test the same thing; `loss` stays separate): needs team sign-off.
 - **Test helpers that hard-coded three opspilot checks (fixed on #92, 2026-11-26).** With agreement from both owners,
@@ -607,8 +608,8 @@ to update its table in the same PR.
 00. **#92 (`rohit/full-system-variant`):** ready for review (Sonika, Adhi); full suite green. It merges after #78
    and #77. The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
 - **Post-M2 runs (agreed with Rohit 2026-11-25), in order:** (1) the 4.2 full-arm routing PR (stacked on #92;
-  lands before M2). (2) After #88/#89 are on dev and the M2 record location is agreed: the three run scripts
-  (shared preflight: reserved loader, then `assert_frozen`, then `load_split(test, final_test=True)`, never a
+  lands before M2). (2) After #88/#89 are on dev (M2 record agreed: `docs/eval/m2_freeze.json`): the three run scripts
+  (shared preflight: reserved loader, then `read_freeze_record` + `assert_frozen`, then `load_split(test, final_test=True)`, never a
   label loader, output folder must not exist, write once at the end). (3) Time each on three non-reserved dev
   cases and report. Runtimes are not measured yet.
 

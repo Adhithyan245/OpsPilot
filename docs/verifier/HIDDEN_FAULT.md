@@ -7,7 +7,7 @@ Tests: `tests/test_hidden_fault.py`. Uses check 5 (PR #17, merged).
 > frozen verifier. Since 2026-11-25 (`rohit/stage3-runs`, stacked on #92) it routes the **full main-arm
 > record** (checks 1, 2, 3 and 5, D15 (5)) with check 5's library reduced, so the Stage 4 run tests what the
 > main arm would say. The multi-case run script is designed but not written: it waits for Sonika's #88/#89
-> on dev and an agreed M2 record location (see [Stage 4 run](#stage-4-run-designed-not-written)).
+> on dev; the M2 record is `docs/eval/m2_freeze.json` (agreed 2026-11-26; see [Stage 4 run](#stage-4-run-designed-not-written)).
 
 ## What it does
 
@@ -86,7 +86,7 @@ data. One case, not a result.
 
 ## Stage 4 run (designed, not written)
 
-Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev and the M2 record location is agreed.
+Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev. The M2 record is `docs/eval/m2_freeze.json` (agreed 2026-11-26, Sonika, #89): written once at M2 by `scripts/m2_freeze_record.py` and committed; checked with `opspilot.eval.sealed` (`read_freeze_record()`, `live_config_hashes()`, `assert_frozen()`).
 
 - **Inputs:** the held-out (3.1) submitted attempt-1 diagnoses. Label-free: the expectation uses the
   diagnosis's own fault type. Whether a run "accepted a wrong cause when its true fault was hidden" is
@@ -100,7 +100,8 @@ Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev and the 
   whose entry is also `error` up, stays its own condition: hiding `loss` doesn't touch an f-claim, and the
   f1–f5 group doesn't touch a `loss` claim.
 - **Config:** the frozen main arm, `configs/verifier.toml` (`verifier_main` hash), checked against the M2
-  record before any case is read; the reserved list is loaded first and any reserved case refuses the run
+  record (`docs/eval/m2_freeze.json`, via `read_freeze_record()` and `assert_frozen()`) before any case is
+  read; the reserved list is loaded first and any reserved case refuses the run
   (`run_hidden_fault` already refuses a reserved case for one-case runs; see Usage).
 - **Output:** `data/verifier/heldout/4.2-hidden-fault-<sha12>/<condition>/<case>/<run_id>.json` plus a
   summary of the label-free fields. Runtime: not measured yet; to be timed on three non-reserved dev cases.
