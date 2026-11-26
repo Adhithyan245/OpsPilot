@@ -196,7 +196,7 @@ Rules:
    that needs no decision; an `api_error` run **is saved** and a resume skips it, so re-running it means
    deleting its record first. **Decided by D16 (5), 2026-11-25, before the held-out run: no agent or judge run is
    re-run. Every run counts as recorded** (`api_error` and guard stops as non-submitted, judge failures as
-   abstains per D14) and the report flags them. There are two exceptions, both outcome-blind: (a) a verifier crash is fixed and re-run, since the verifier is deterministic and gives the same verdict for the same evidence (§9 R5); (b) **interrupted cases (D16 (5)):** a case with no saved run record, because the process was interrupted by an infrastructure fault (a crash, a kill, a machine restart), is completed from scratch with the same seed: completing an unfinished case is not re-running a recorded one. The trigger must be infrastructure only, never anything about the case's content or result. The interrupted partial output is moved to `abandoned/`, kept and never read by any analysis, and every abandonment is counted and reported.
+   abstains per D14) and the report flags them. There are two exceptions, both outcome-blind: (a) a crash of a deterministic component, the verifier or the ranker (BARO), is fixed and re-run, since it gives the same verdict or ranking for the same evidence (§9 R5, §10); (b) **interrupted cases (D16 (5)):** a case with no saved run record, because the process was interrupted by an infrastructure fault (a crash, a kill, a machine restart), is completed from scratch with the same seed: completing an unfinished case is not re-running a recorded one. The trigger must be infrastructure only, never anything about the case's content or result. The interrupted partial output is moved to `abandoned/`, kept and never read by any analysis, and every abandonment is counted and reported.
 6. **Judge runs.** `judge_run.status` uses the same list. If the agent did not submit, there is nothing
    to judge and the case is already non-submitted for every arm. If the agent submitted but the judge
    did not (`judge_run.status ≠ "submitted"`), the judge arm **abstains** on that case: not accepted,
@@ -569,8 +569,11 @@ uniqueness).
   allowed only with `status = error`.
 - `no_anomaly` and `error` are treated like a non-submitted agent run (§3): AC@1 = AC@3 = 0, abstain
   for coverage (never ranked, not on the curve), still in `N`. Reported as separate counts, never
-  folded into each other or dropped. `error` follows the same policy as `api_error`
-  (no re-run, D16 (5), §3 rule 5). A ranker's curve ends at `c_max = n_ok / N`.
+  folded into each other or dropped. `error` is a recorded outcome (the ranker ran but could not rank
+  the case) and counts as recorded (no re-run, D16 (5), §3 rule 5). A ranker **crash** (the ranker fails
+  and writes no record) is fixed and re-run under D16 (5) exception (a), like a verifier crash: the ranker
+  is deterministic and gives the same ranking for the same evidence, so a re-run cannot be selected by
+  outcome. A ranker's curve ends at `c_max = n_ok / N`.
 - `onset_ts` and `produced_at` carry a UTC offset. **`baro` (variant null or absent) never sets
   `onset_ts`**: it is null or absent. Another ranker or variant (e.g. `baro_onset`) may set it.
 - `config_sha256` is the SHA-256 of `configs/verifier.toml` after parsing (sorted, compact JSON), the same
@@ -642,7 +645,7 @@ strict variants do not apply). For a record with `status = ok`, `s*` = `label.ro
 | Sign-off on the §12 definitions (unsupported-diagnosis rate, claim consistency, injection false-accept rate, cost and latency) | §12 |
 | ~~Cut-off for undefined resamples (`bootstrap.max_undefined_fraction`)~~ signed off 2026-11-15 (#22): `0.05` of `B` | §7 |
 | ~~Minimum number of groups for a cluster CI (`bootstrap.min_groups_for_cluster_ci`)~~ signed off 2026-11-15 (#22): `10` | §7 |
-| ~~Re-run policy for `api_error`, `cost_limit` and ranker `error`~~ decided by D16 (5), 2026-11-25: no re-run of agent or judge runs; verifier crashes are fixed and re-run (R5) | §3, §10 |
+| ~~Re-run policy for `api_error`, `cost_limit` and ranker `error`~~ decided by D16 (5), 2026-11-25: no re-run of agent or judge runs; verifier and ranker crashes are fixed and re-run (R5, §10); a ranker `error` record counts as recorded | §3, §10 |
 | Summary of repeated runs | §1 |
 | Judge ranked by verdict tier first, as the verifiers are, or by confidence alone (`ranking.judge_order`; proposal `tier_first`) | §5 |
 | Whether to keep the (tier, score)-only sensitivity curve (my addition) | §6 |
