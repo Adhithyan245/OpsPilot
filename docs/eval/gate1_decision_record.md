@@ -1,10 +1,10 @@
 # Gate 1 decision record
 
-> **Status: final.** Gate 1 is signed off by each team member's approval of PR #81 (a written sign-off, with no meeting: a deviation; see D14 and section 6a).
+> **Status: final.** Gate 1 is signed off by each team member's approval of PR #81 (a written sign-off, with no meeting: a deviation; see D15 and section 6a).
 > The figures below come from the Gate 1 report (`data/reports/gate1-20261124b/`, not committed; it replaces the earlier
 > `gate1-20261123` figures).
 
-- Gate 1 sign-off: in writing, by each team member's approval of PR #81; no meeting was held (deviation, section 6 and 6a; D14).
+- Gate 1 sign-off: in writing, by each team member's approval of PR #81; no meeting was held (deviation, section 6 and 6a; D15).
 - Rules and precedence: [`gate1_rules.md`](gate1_rules.md), signed off 2026-11-15 (#22); §2 below follows the rules'
   §3 precedence order.
 - Report commit: `efd3df2a50d82f3ac263256ddd3b93c822bef3a6` (tool `python -m opspilot.eval.gate1_report`, schema
@@ -275,7 +275,7 @@ Agreed on #81.
 - **Point estimates decide; CIs are reported prominently.** This is a choice made **after the results were seen**,
   and it is stated as such here. Where a CI spans zero or the rule's margin, the record says so next to the point
   reading.
-- **Both arms.** Main-study arm: checks 1, 2, 3 and 5. Secondary variant: the full system (checks 1–5 and 7, with 4 and 7 untuned and their guards off) on the same diagnoses: no model calls, reported as exploratory, fixed now and frozen at M2 before any held-out run (proposed by Pavani; Rohit said he was fine either way and Adhi supported it; agreed on #81). Checks 4 and 7 are reported as negative findings, not reworked.
+- **Both arms.** Main-study arm: checks 1, 2, 3 and 5. Secondary variant: the full system (checks 1–5 and 7, with 4 and 7 untuned and their guards off) on the same diagnoses: no model calls, reported as exploratory, fixed now and frozen at M2 before any held-out run (proposed by Pavani; Rohit said he was fine either way and Adhi supported it; agreed on #81; recorded in D15). Checks 4 and 7 are reported as negative findings, not reworked.
 - **Exploratory evidence for those negative findings** (from #76 and #77, which are open and held until G1a, not merged; a dev sample of 15–22 cases measured during the Gate 1 review, untuned, not pre-registered): check 4 passes 73% of wrong services with a path to the symptom (correct paths are one hop, and most services are anomalous); check 7's two sources are mostly istio and span latency from the same requests, so not independent.
 - **Gate 1 is signed off in writing on #81 instead of in a meeting.** This is a deviation from the plan's shared
   meeting duty (all four attend the Gate 1 meeting).
