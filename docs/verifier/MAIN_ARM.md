@@ -119,6 +119,30 @@ window, `invalid_submission`, `turn_limit`, ...) is an outcome and is kept, as i
 **Open (Sonika, R5):** the abandon-and-rerun path needs her OK. The abandoned outputs sit outside every folder
 the harness reads.
 
+## Held-out mode (task 3.1, after M2)
+
+`python -m opspilot.router.main_arm --held-out --sweep-dir <the agent's held-out sweep> --model-key <k>` follows
+#104's pattern (`opspilot.verifier.held_out`, [HELD_OUT.md](HELD_OUT.md)). Dev mode is unchanged.
+
+1. `ticket = held_out.open_pass()` runs **first**. This is Adhi's `open_held_out` (#101): the M2 freeze check, and
+   only after it the test case IDs (IDs only). `--cases`, `--case`, `--include-reserved-for-measurement` and
+   `--allow-agent-mismatch` are refused.
+2. The reserved list is loaded next (`held_out.check_not_reserved`), and any overlap is refused. The per-case reload
+   uses the same loader.
+3. Attempt 1 must come from the agent's held-out sweep: its manifest's `held_out.freeze_record_sha256` must equal
+   the ticket's (`held_out.held_out_sweep`). A dev run refuses a held-out sweep.
+4. One held-out folder per producer: `<verifier dir>/heldout/main_arm-<model_key>-<sha12>/`, claimed with
+   `held_out.claim_folder("main_arm-<model_key>", ...)` (run once, rule 7.5). The same folder may be resumed to
+   complete an interrupted run; any other folder is refused.
+5. Retries use `make_diagnose(..., held_out=ticket)`. Every check and BARO get the ticket (`StoreContext.held_out`).
+6. **The freeze is checked again before writing:** before claiming the folder, before each case, after each agent
+   run returns (before the loop saves or logs it), before each attempt's checks and verdict record, before the case's
+   done marker, and before the summary. If the check fails mid-case, that case is marked `error` and never re-run.
+7. **No label is read** anywhere. The tests make the label loaders fail if called.
+
+The manifest and `summary.json` carry `held_out` (freeze record, case-set hash, start time, the sweep's block).
+Fixture tests only (`tests/test_main_arm_held_out.py`, on #104's fixture world); never real test cases.
+
 ## Output layout
 
 ```

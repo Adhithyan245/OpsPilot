@@ -1,6 +1,14 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-26, later (Sonika's three requests on #100: retry run records must carry `repeat = 1`
+**Last updated:** 2026-11-26, evening (task 3.1: the main-arm driver's held-out mode, `rohit/main-arm-held-out`,
+a new PR on #100 with #104 merged in (so it holds #104, #101 and #89 until they reach dev); **must land before
+M2**. `--held-out`: `held_out.open_pass()` first (the M2 freeze check, then test IDs), then the reserved list,
+attempt 1 from the agent's held-out sweep under the same freeze record, one folder
+`heldout/main_arm-<model_key>-<sha12>/` claimed once, `make_diagnose(..., held_out=ticket)`, every check and BARO
+get the ticket, the freeze is checked again before every write, no label is read. Dev mode unchanged (it now refuses
+a held-out sweep). Fixture tests only (`tests/test_main_arm_held_out.py`). Docs: MAIN_ARM.md "Held-out mode",
+HELD_OUT.md producer row.)
+Before that: 2026-11-26, later (Sonika's three requests on #100: retry run records must carry `repeat = 1`
 (checked); every abandonment is logged with its cause, `ollama_unreachable` / `sigint` / `sigterm` / `hard_kill`,
 and counted in `summary.json`, still the only re-run path (D16 (5) (b)); `splits/dryrun_cases.csv` committed, 53
 cases = `dev_sweep60` minus the 7 reserved, pilot included (32), SHA-256 `e2f05d81…`, one list for the sweep, the
@@ -723,6 +731,10 @@ dev until M2, never sets a `[NEEDS]` value, and requires any PR that changes a p
 to update its table in the same PR.
 
 ## Next step
+
+0000. **Main-arm held-out mode (`rohit/main-arm-held-out`, PR on #100 + #104):** review by Adhi (agent side:
+   `make_diagnose(..., held_out=)`) and Sonika (freeze and run-once); land before M2 (2026-12-02), after #89, #101,
+   #104 and #100. Adhi's blocking point on #100 (Ollama down under a pinned digest) is still open there.
 
 000. **Main-arm driver PR (`rohit/main-arm-driver`, stacked on #92):** reviews from Adhi (agent side) and Sonika.
    Before the 2026-12-01 dry run: a fresh attempt-1 sweep on agent 0.8.1 (Adhi), a dev case list with the reserved

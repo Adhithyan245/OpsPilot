@@ -48,6 +48,14 @@ Order. Each step refuses (exit 2) if its input is missing or wrong; nothing is r
      Any other agent status (api_error from the server, invalid_submission, turn_limit, ...) is an outcome
      and kept, as in the sweep. [NEEDS Sonika's OK under R5.]
 
+Held-out mode (--held-out; task 3.1, after M2; #104's pattern, opspilot.verifier.held_out): ticket =
+held_out.open_pass() FIRST (Adhi's open_held_out, #101: the M2 freeze check, then the test case IDs only), then the
+reserved list (held_out.check_not_reserved); attempt 1 must come from the agent's held-out sweep under the same
+freeze record (held_out.held_out_sweep); one folder, <verifier dir>/heldout/main_arm-<model_key>-<sha12>/, claimed
+once (held_out.claim_folder); retries use make_diagnose(..., held_out=ticket); every check and BARO get the ticket;
+the freeze is checked again before every write; no label is ever read. --cases, --case, the reserved flag and
+--allow-agent-mismatch are refused. Dev mode is unchanged, except that it refuses a held-out sweep.
+
 Layout (one tree; the harness inputs are marked):
   <out>/driver_manifest.json  resumes.jsonl  summary.json  cost_log.jsonl (agent spend of attempts 2+)
   <out>/records/<case>/<run_id>.a<k>.{opspilot,baro_filter}.json     -> main_study --sweep-verdicts
@@ -230,7 +238,7 @@ def verifier_block(config_path: Path, sha: str, check_ids: list[str], router_cfg
 
 # Manifest keys that must be identical on --resume (everything except when/where it was made).
 FROZEN_MANIFEST_KEYS = ("format", "driver_version", "model_key", "agent", "agent_mismatch", "verifier", "sweep",
-                        "cases", "reserved", "pilot", "flags")
+                        "cases", "reserved", "pilot", "flags", "held_out")
 
 
 def ollama_preflight(spec) -> dict:
@@ -420,10 +428,11 @@ class MainArmResult:
 DiagnoseFactory = Callable[[str, object, object], Callable]
 
 
-def _real_diagnose_factory(case_id: str, spec, cost_log):
+def _real_diagnose_factory(case_id: str, spec, cost_log, held_out=None):
     from opspilot.agent.integration import make_diagnose
     # max_cost_usd None: $0 budget, Ollama (D8). A cap of 0.0 would make make_diagnose raise before attempt 2.
-    return make_diagnose(case_id, spec=spec, max_cost_usd=None, cost_log=cost_log)
+    # held_out: the HeldOutPass (#101); None in dev runs, so run_agent keeps the dev-only guard.
+    return make_diagnose(case_id, spec=spec, max_cost_usd=None, cost_log=cost_log, held_out=held_out)
 
 
 def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | str | None = None,
@@ -434,20 +443,41 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
                  checks: dict[str, P.CheckFn] | None = None, baro: Callable | None = None,
                  store: P.StoreContext | None = None, baro_config=None,
                  diagnose_factory: DiagnoseFactory | None = None, preflight: Callable | None = None,
-                 spec=None, log: Callable[[str], None] = lambda s: None) -> MainArmResult:
+                 spec=None, log: Callable[[str], None] = lambda s: None, held_out: bool = False) -> MainArmResult:
     """The whole run. checks, baro, store, baro_config, diagnose_factory, preflight and spec are injectable
-    for tests only (the real ones read the store, run BARO, and call Ollama through make_diagnose)."""
+    for tests only (the real ones read the store, run BARO, and call Ollama through make_diagnose).
+    held_out=True: the held-out mode (task 3.1, after M2; module docstring, "Held-out mode")."""
     from opspilot.agent import config as acfg
     from opspilot.agent.cost import CostLog
     from opspilot.audit.config_archive import archive_config
     from opspilot.audit.log import AuditLog, parse_audit
     from opspilot.audit.records import write_records
     from opspilot.router.router import load_router_config, run_retry_loop
+    from opspilot.verifier import held_out as H
     from opspilot.verifier.baro import load_baro_config
     from opspilot.verifier.sweep_verdicts import _Judge
 
-    # 1. Reserved groups first (rule V4). Fails closed.
-    reserved = P.load_reserved(eval_config_path, reserved_path)
+    ticket = None
+    if held_out is not True and held_out is not False:
+        raise MainArmError(f"held_out must be True or False, got {held_out!r}")
+    if held_out:
+        if cases_path is not None or case_ids:
+            raise MainArmError("--held-out runs every test case (the case IDs come from open_held_out); "
+                               "--cases and --case are not allowed.")
+        if include_reserved or allow_agent_mismatch:
+            raise MainArmError(f"{INCLUDE_FLAG} and {MISMATCH_FLAG} are never allowed with --held-out.")
+        # 0. Held-out: the M2 freeze check FIRST (Adhi's open_held_out, #101), then the test case IDs only.
+        ticket = H.open_pass()
+        # 1. Reserved groups next (rule V4); no held-out case may be reserved.
+        reserved = H.check_not_reserved(ticket, eval_config_path, reserved_path)
+    else:
+        # 1. Reserved groups first (rule V4). Fails closed.
+        reserved = P.load_reserved(eval_config_path, reserved_path)
+
+    def recheck_freeze(when: str) -> None:
+        """#104's pattern: the freeze check again before writing (held-out only)."""
+        if ticket is not None and H.open_pass(ticket.case_ids).freeze_record_sha256 != ticket.freeze_record_sha256:
+            raise H.HeldOutError(f"the M2 freeze record changed during the held-out run ({when}); refusing to write")
 
     # 2. The config: configs/verifier.toml itself (main arm).
     config_path = Path(config_path)
@@ -464,8 +494,13 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
     if bcfg.config_sha256 != sha:
         raise MainArmError(f"the BARO config hash {bcfg.config_sha256[:12]} differs from {sha[:12]}; refusing")
 
-    # 3. Cases, model key, sweep.
-    cases, cases_prov = load_case_ids(cases_path, case_ids)
+    # 3. Cases, model key, sweep. Held-out: the pass's test cases (no case-list file).
+    if ticket is None:
+        cases, cases_prov = load_case_ids(cases_path, case_ids)
+    else:
+        cases = sorted(ticket.case_ids)
+        cases_prov = {"path": None, "source": "opspilot.agent.guards.open_held_out",
+                      "ids_sha256": H.cases_sha256(cases)}
     n_res = len(set(cases) & reserved)
     if n_res and not include_reserved:
         raise MainArmError(f"{n_res} of the {len(cases)} cases are in the reserved re-measurement groups (D6). "
@@ -480,6 +515,11 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
     if not sweep_dir.is_dir():
         raise MainArmError(f"sweep directory {sweep_dir} does not exist")
     manifest = P.load_sweep_manifest(sweep_dir, [model_key])
+    if ticket is not None:     # attempt 1 must be Adhi's held-out sweep, under the same freeze record
+        held_sweep = H.held_out_sweep(sweep_dir, ticket)
+    elif H.is_held_out_sweep(sweep_dir):
+        raise MainArmError(f"{sweep_dir} is a held-out sweep; run it with --held-out only (dev and held-out runs "
+                           "never mix).")
     check_model_folder(sweep_dir, model_key)
     # Pilot cases (G1a's 30) are allowed; the manifest records whether any are in the list (Adhi, 2026-11-26).
     pilot_ids, pilot_sha = P.load_pilot_cases(pilot_path or P.PILOT_CASES, P.load_eval_config(eval_config_path))
@@ -502,8 +542,12 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
                                    f"{_redact(e, cid)}") from None
             raise
 
-    # 5. Output folder and manifest.
-    out = verifier_dir(root) / "main_arm" / f"{sweep_dir.name}-{model_key}-{sha[:12]}"
+    # 5. Output folder and manifest. Held-out: one folder per producer, derived, not chosen (#104).
+    producer = f"main_arm-{model_key}"
+    if ticket is None:
+        out = verifier_dir(root) / "main_arm" / f"{sweep_dir.name}-{model_key}-{sha[:12]}"
+    else:
+        out = H.held_out_root(root) / f"{producer}-{sha[:12]}"
     reserved_file = Path(reserved_path) if reserved_path is not None else ROOT / "splits" / "reserved_remeasure.json"
     new_manifest = {
         "format": MANIFEST_FORMAT, "driver_version": DRIVER_VERSION, "model_key": model_key,
@@ -514,12 +558,18 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
         "cases": {**cases_prov, "n": len(cases), "n_reserved": n_res},
         "reserved": {"file_sha256": _sha256_file(reserved_file)},
         "pilot": {"file_sha256": pilot_sha, "n_in_cases": n_pilot, "included": n_pilot > 0},
-        "flags": {"include_reserved": include_reserved, "allow_agent_mismatch": allow_agent_mismatch},
+        "flags": {"include_reserved": include_reserved, "allow_agent_mismatch": allow_agent_mismatch,
+                  "held_out": held_out},
+        "held_out": None,
     }
     # 6. Ollama preflight, only if a case is left; before anything is written, so a refusal leaves nothing.
     todo = [c for c in cases if not done_marker(out, c).is_file()]
     served = (preflight or ollama_preflight)(spec) if todo else None
 
+    if ticket is not None:
+        recheck_freeze("before claiming the folder")
+        entry = H.claim_folder(producer, out, ticket, root=root)     # run once (rule 7.5)
+        new_manifest["held_out"] = {**H.provenance(ticket, entry), "sweep": held_sweep}
     new_manifest = json.loads(json.dumps(new_manifest))     # as it reads back (tuples become lists)
     mpath = out / "driver_manifest.json"
     if mpath.exists():
@@ -550,6 +600,8 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
             fh.write(json.dumps({"preflight": served}) + "\n")
 
     ctx = store or P.StoreContext()
+    if ticket is not None:
+        ctx.held_out = ticket             # every check and BARO accept the test cases with this pass only
     judge = _Judge(sha=sha, bcfg=bcfg, config_path=config_path, registry=registry, check_ids=[], ctx=ctx,
                    baro_fn=baro or P._real_baro, rankers_dir=out / "rankers", what="main-arm")
     cost_log = CostLog(out / "cost_log.jsonl")
@@ -557,13 +609,27 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
     res = MainArmResult(out_dir=out, summary={})
 
     def verify_for(cid):
-        return lambda run: [registry[c](cid, run, config_path, ctx) for c in check_ids]
+        def verify(run):
+            recheck_freeze("before an attempt's checks and verdict record")
+            return [registry[c](cid, run, config_path, ctx) for c in check_ids]
+        return verify
+
+    def guarded(diagnose):
+        """Held-out: the freeze is checked again after each agent run returns, before the loop saves its run
+        record or logs it, so nothing the loop writes postdates a failed freeze check."""
+        def wrapped(attempt, feedback, previous_diagnosis):
+            run = diagnose(attempt, feedback, previous_diagnosis)
+            recheck_freeze("before a retry's run record")
+            return run
+        return wrapped
 
     # 7. Per case.
     for i, cid in enumerate(cases, start=1):
         is_res = cid in reserved
         name = "<reserved case>" if is_res else cid
-        if P.load_reserved(eval_config_path, reserved_path) != reserved:
+        again = (P.load_reserved(eval_config_path, reserved_path) if ticket is None
+                 else H.check_not_reserved(ticket, eval_config_path, reserved_path))   # the same loader as at the start
+        if again != reserved:
             raise MainArmError("the reserved list changed during the run; refusing")
         if done_marker(out, cid).is_file():
             verify_done(out, cid)
@@ -585,7 +651,10 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
             bf = judge.judge_baro_filter(cid, run1) if run1.get("status") == "submitted" and run1.get("diagnosis") \
                 else None
             audit = AuditLog(cid, root=out, config_path=config_path)
-            records = run_retry_loop(cid, factory(cid, spec, cost_log), verify_for(cid), config_path=config_path,
+            recheck_freeze("before the case")
+            diagnose = (factory(cid, spec, cost_log) if ticket is None
+                        else guarded(factory(cid, spec, cost_log, held_out=ticket)))
+            records = run_retry_loop(cid, diagnose, verify_for(cid), config_path=config_path,
                                      audit=audit, root=out, repeat=1, sweep_run=p)
             events = parse_audit(audit.path).events
             runs = [e["run_record"] for e in events if e["event"] == "attempt"]
@@ -605,6 +674,7 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
                 if old is not None and old != (r.get("ollama") or {}).get("seed"):
                     raise MainArmError(f"the re-run's attempt {r.get('attempt')} seed differs from the abandoned "
                                        f"run's ({old}); D16 (5) needs the same seed")
+            recheck_freeze("before the case's records and done marker")
             if bf is not None:
                 write_records([bf], out / "records")
             judge.write_rankers()
@@ -636,11 +706,14 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
                 raise MainArmError(f"a reserved case (case {i} of {len(cases)}) failed: {_redact(e, cid)}") from None
             raise
 
-    res.summary = write_summary(out, cases, reserved, model_key, sha)
+    recheck_freeze("before the summary")
+    res.summary = write_summary(out, cases, reserved, model_key, sha,
+                                held_out=None if ticket is None else new_manifest["held_out"])
     return res
 
 
-def write_summary(out: Path, cases: list[str], reserved: frozenset[str], model_key: str, sha: str) -> dict:
+def write_summary(out: Path, cases: list[str], reserved: frozenset[str], model_key: str, sha: str,
+                  held_out: dict | None = None) -> dict:
     """Counts over every done case; rows for non-reserved cases only. Rewritten after every run."""
     c = Counter()
     rows, n_res_done = [], 0
@@ -677,7 +750,7 @@ def write_summary(out: Path, cases: list[str], reserved: frozenset[str], model_k
                                   "ranker_dir": to_portable(out / "rankers" / "ranker_output"),
                                   "retry_runs": to_portable(out / "runs"),
                                   "retry_cost_log": to_portable(out / "cost_log.jsonl")},
-               "rows": rows, "written_at": _now()}
+               "held_out": held_out, "rows": rows, "written_at": _now()}
     _write_atomic(summary, out / "summary.json")
     return summary
 
@@ -692,6 +765,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", help="verifier output root (default data/verifier or OPSPILOT_VERIFIER_DIR)")
     ap.add_argument("--resume", action="store_true", help="continue an existing output folder")
     ap.add_argument(INCLUDE_FLAG, action="store_true", dest="include_reserved")
+    ap.add_argument("--held-out", action="store_true", dest="held_out",
+                    help="task 3.1, after M2 only: the agent's held-out sweep, every test case, after the M2 freeze "
+                         "check (open_held_out); no --cases/--case")
     ap.add_argument(MISMATCH_FLAG, action="store_true", dest="allow_agent_mismatch",
                     help=f"allow sweep agent {ALLOWED_AGENT_MISMATCH[0]} + retries on {ALLOWED_AGENT_MISMATCH[1]} "
                          "only (D10 test)")
@@ -707,7 +783,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         res = run_main_arm(model_key=a.model_key, sweep_dir=a.sweep_dir, cases_path=a.cases, case_ids=a.case_ids,
                            root=a.root, resume=a.resume, include_reserved=a.include_reserved,
-                           allow_agent_mismatch=a.allow_agent_mismatch,
+                           allow_agent_mismatch=a.allow_agent_mismatch, held_out=a.held_out,
                            log=lambda s: print(s, file=sys.stderr, flush=True))
     except OllamaUnreachable as e:
         print(f"STOPPED: {e}", file=sys.stderr)

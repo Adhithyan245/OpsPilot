@@ -43,6 +43,7 @@ outputs are as before (the existing fixture hashes and tests are unchanged).
 | 3.3 BARO-onset | `python -m opspilot.verifier.held_out_runs baro-onset --held-out` | `heldout/baro-onset-<sha12>/` |
 | 3.4 path-check sanity | `python -m opspilot.verifier.held_out_runs path-sanity --held-out` | `heldout/path-sanity-<sha12>/` |
 | 4.2 hidden-fault | `python -m opspilot.verifier.held_out_runs hidden-fault --held-out --sweep-dir <held-out sweep> --model-key <k>` | `heldout/hidden-fault-<sha12>/` |
+| Main-arm driver (opspilot main arm with retries, BARO filter, rankers) | `python -m opspilot.router.main_arm --held-out --sweep-dir <held-out sweep> --model-key <k>` (PR on #100 + #104; [MAIN_ARM.md](MAIN_ARM.md#held-out-mode-task-31-after-m2)) | `heldout/main_arm-<model_key>-<sha12>/` |
 
 `<sha12>` is the config hash of the mode's config (`verifier.toml`; `verifier_full_system.toml` for the
 full-system variant). G1e (`sweep_verdicts` with both arms and the pilot config) has no held-out mode: it
@@ -69,11 +70,8 @@ land before M2. A caller cannot pass other conditions in held-out mode.
 
 ## Not covered here
 
-- **The main-arm driver's held-out mode.** The driver is PR #100 (`rohit/main-arm-driver`, stacked on #92). Its
-  held-out mode follows the same steps: `held_out.open_pass()` first, then the reserved list,
-  `held_out.held_out_sweep`, `held_out.claim_folder("main_arm", ...)`, `make_diagnose(..., held_out=<pass>)`, and
-  `StoreContext(held_out=<pass>)` for the checks and BARO. It needs #100 and #101 on one branch, so it is a
-  separate PR.
+- ~~The main-arm driver's held-out mode.~~ Now covered (`rohit/main-arm-held-out`, a PR on #100 with this PR merged
+  in): the producer is `main_arm-<model_key>` (table above).
 - `scripts/replay.py` replays held-out audit logs from the recorded checks (default mode). Its re-run mode
   takes an injected `verify` and has no held-out pass yet.
 - The run-once marker lives in `data/` (gitignored), like #101's. A fresh clone or another machine starts
