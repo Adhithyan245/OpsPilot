@@ -341,3 +341,169 @@ def test_case_missing_from_store_abstains(cfg, mem_con):
     mem_con.execute("CREATE TABLE cases (case_id VARCHAR, has_traces BOOLEAN, symptom_service VARCHAR, alert_ts TIMESTAMPTZ)")
     r = run_check4(CASE, _load("correct"), con=mem_con, cfg=cfg)
     assert r.status == "abstain" and r.missing_evidence == [f"case {CASE} in the evidence store"]
+
+
+# ---------------------------------------------------------------- strengthening rules A, B1, C
+# (docs/verifier/CHECK4_STRENGTHEN.md). Values below are test inputs, not project values: the
+# committed values are unset until task 2.9.
+
+
+def _eid(s):
+    return f"{CASE}/M/{sum(map(ord, s))}"
+
+
+def _timed_hop(spec):
+    """spec: service -> seconds after T0 (anomalous), or "normal", "no_data", "cut_off". Unlisted: normal."""
+    def hop(s):
+        v = spec.get(s, "normal")
+        if isinstance(v, int | float):
+            return {"status": "anomalous", "onset": T0 + timedelta(seconds=v), "signal": "istio-latency-99",
+                    "evidence_ids": [_eid(s)], "n_signals": 5, "missing": [], "cut_off": []}
+        return {"status": "no_data" if v != "normal" else "normal", "onset": None, "signal": None,
+                "evidence_ids": [], "n_signals": 5 if v == "normal" else 4,
+                "missing": ["x cut off"] if v == "cut_off" else ([] if v == "normal" else ["no series"]),
+                "cut_off": ["istio-latency-99"] if v == "cut_off" else []}
+    return hop
+
+
+def _on(cfg, **kw):
+    return dataclasses.replace(cfg, **kw)
+
+
+def test_strengthening_rules_are_off_and_unset_in_the_committed_config(cfg):
+    assert (cfg.specificity_guard, cfg.root_before_neighbours, cfg.onset_order) == (False, False, False)
+    assert (cfg.max_anomalous_share, cfg.neighbour_margin_s, cfg.onset_order_margin_s) == (None, None, None)
+    assert cfg.onset_order_min_hops == 2
+
+
+@pytest.mark.parametrize("flag, value_line, fragment", [
+    ("specificity_guard", None, "needs max_anomalous_share, which is unset"),
+    ("root_before_neighbours", None, "needs neighbour_margin_s, which is unset"),
+    ("onset_order", None, "needs onset_order_margin_s, which is unset"),
+    ("specificity_guard", "max_anomalous_share = 1.5", "in [0, 1]"),
+    ("onset_order", "onset_order_margin_s = -1", ">= 0"),
+])
+def test_rule_on_with_bad_or_unset_value_is_refused(tmp_path, flag, value_line, fragment):
+    text = CONFIG_PATH.read_text(encoding="utf-8").replace(f"{flag} = false", f"{flag} = true", 1)
+    if value_line:
+        text = text.replace("[check4]\n", f"[check4]\n{value_line}\n", 1)
+    p = tmp_path / "v.toml"
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(Check4ConfigError, match=fragment.replace("[", r"\[")):
+        load_check4_config(p)
+
+
+def test_rule_values_load_when_set(tmp_path):
+    text = CONFIG_PATH.read_text(encoding="utf-8")
+    for f in ("specificity_guard", "root_before_neighbours", "onset_order"):
+        text = text.replace(f"{f} = false", f"{f} = true", 1)
+    text = text.replace("[check4]\n", "[check4]\nmax_anomalous_share = 0.5\nneighbour_margin_s = 10\n"
+                                      "onset_order_margin_s = 0\n", 1)
+    p = tmp_path / "v.toml"
+    p.write_text(text, encoding="utf-8")
+    c = load_check4_config(p)
+    assert (c.max_anomalous_share, c.neighbour_margin_s, c.onset_order_margin_s) == (0.5, 10.0, 0.0)
+
+
+def test_new_keys_are_optional_and_absent_means_off(tmp_path, cfg):
+    """A [check4] without any strengthening key (e.g. a frozen pilot copy) loads with every rule off."""
+    import re
+    text = CONFIG_PATH.read_text(encoding="utf-8")
+    for k in ("specificity_guard", "root_before_neighbours", "onset_order", "onset_order_min_hops"):
+        text, n = re.subn(rf"^{k} = .*\n", "", text, flags=re.MULTILINE)
+        assert n == 1
+    p = tmp_path / "v.toml"
+    p.write_text(text, encoding="utf-8")
+    c = load_check4_config(p)
+    assert (c.specificity_guard, c.root_before_neighbours, c.onset_order) == (False, False, False)
+    assert c.onset_order_min_hops is None and c.max_anomalous_share is None
+    hop = _timed_hop({"root": 30, "mid": 0, "front": 5, "nb": 0})
+    assert check4(_diag(PATH3), CASE_OK, EDGES3 + _edges(("nb", "root")), hop, c).status == "pass"
+
+
+def test_onset_order_on_needs_min_hops(tmp_path):
+    text = (CONFIG_PATH.read_text(encoding="utf-8").replace("onset_order = false", "onset_order = true", 1)
+            .replace("onset_order_min_hops = 2\n", "", 1)
+            .replace("[check4]\n", "[check4]\nonset_order_margin_s = 0\n", 1))
+    p = tmp_path / "v.toml"
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(Check4ConfigError, match="needs onset_order_min_hops"):
+        load_check4_config(p)
+
+
+def test_unknown_check4_key_is_refused(tmp_path):
+    text = CONFIG_PATH.read_text(encoding="utf-8").replace("[check4]\n", "[check4]\nsome_threshold = 1\n", 1)
+    p = tmp_path / "v.toml"
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(Check4ConfigError, match="may have"):
+        load_check4_config(p)
+
+
+PATH3 = ["root", "mid", "front"]
+EDGES3 = _edges(("mid", "root"), ("front", "mid"))
+
+
+def test_rules_off_change_nothing(cfg):
+    # out of order, an earlier neighbour, and every service anomalous: still a pass with the rules off
+    hop = _timed_hop({"root": 30, "mid": 0, "front": 5, "nb": 0})
+    r = check4(_diag(PATH3), CASE_OK, EDGES3 + _edges(("nb", "root")), hop, cfg)
+    assert r.status == "pass"
+
+
+def test_onset_order_fails_out_of_order_path(cfg):
+    a = _on(cfg, onset_order=True, onset_order_margin_s=10.0)
+    hop = _timed_hop({"root": 30, "mid": 0, "front": 40})
+    r = check4(_diag(PATH3), CASE_OK, EDGES3, hop, a)
+    assert r.status == "fail" and "root onset" in r.reason and "(onset order)" in r.reason
+    within = _timed_hop({"root": 8, "mid": 0, "front": 40})          # 8 s late, margin 10 s
+    assert check4(_diag(PATH3), CASE_OK, EDGES3, within, a).status == "pass"
+
+
+def test_onset_order_skips_paths_below_min_hops(cfg):
+    a = _on(cfg, onset_order=True, onset_order_margin_s=0.0)
+    hop = _timed_hop({"root": 30, "front": 0})                         # 1 hop: check 2's job
+    assert check4(_diag(["root", "front"]), CASE_OK, _edges(("front", "root")), hop, a).status == "pass"
+
+
+def test_root_before_neighbours(cfg):
+    b = _on(cfg, root_before_neighbours=True, neighbour_margin_s=5.0)
+    edges = EDGES3 + _edges(("nb", "root"), ("root", "db"))
+    early = _timed_hop({"root": 30, "mid": 31, "front": 32, "nb": 0, "db": 40})
+    r = check4(_diag(PATH3), CASE_OK, edges, early, b)
+    assert r.status == "fail" and "off-path neighbour nb" in r.reason and _eid("nb") in r.evidence_ids_used
+    ok = _timed_hop({"root": 30, "mid": 31, "front": 32, "nb": 26, "db": 40})   # 4 s earlier, margin 5 s
+    r = check4(_diag(PATH3), CASE_OK, edges, ok, b)
+    assert r.status == "pass" and "precedes its 2 anomalous off-path neighbour(s)" in r.reason
+
+
+def test_root_before_neighbours_ignores_path_services_and_quiet_neighbours(cfg):
+    b = _on(cfg, root_before_neighbours=True, neighbour_margin_s=0.0)
+    # mid is a neighbour but on the path; nb is quiet; nd has no data (not cut off)
+    hop = _timed_hop({"root": 30, "mid": 0, "front": 40, "nb": "normal", "nd": "no_data"})
+    r = check4(_diag(PATH3), CASE_OK, EDGES3 + _edges(("nb", "root"), ("nd", "root")), hop, b)
+    assert r.status == "pass" and "no anomalous off-path neighbour" in r.reason
+
+
+def test_root_before_neighbours_cut_off_neighbour_is_missing_evidence(cfg):
+    b = _on(cfg, root_before_neighbours=True, neighbour_margin_s=0.0)
+    hop = _timed_hop({"root": 30, "mid": 31, "front": 32, "nb": "cut_off"})
+    r = check4(_diag(PATH3), CASE_OK, EDGES3 + _edges(("nb", "root")), hop, b)
+    assert r.status == "abstain" and any("neighbour nb" in m and "cut off" in m for m in r.missing_evidence)
+
+
+def test_specificity_guard(cfg):
+    c = _on(cfg, specificity_guard=True, max_anomalous_share=0.6)
+    edges = EDGES3 + _edges(("front", "x"), ("front", "y"), ("front", "z"))
+    busy = _timed_hop({"root": 0, "mid": 1, "front": 2, "x": 3, "y": 4})            # 5 of 6 anomalous
+    r = check4(_diag(PATH3), CASE_OK, edges, busy, c)
+    assert r.status == "abstain" and r.missing_evidence == [] and "5 of 6" in r.reason
+    quiet = _timed_hop({"root": 0, "mid": 1, "front": 2})                            # 3 of 6
+    assert check4(_diag(PATH3), CASE_OK, edges, quiet, c).status == "pass"
+    unjudged = _timed_hop({"root": 0, "mid": 1, "front": 2, "x": "no_data", "y": "no_data", "z": "no_data"})
+    assert check4(_diag(PATH3), CASE_OK, edges, unjudged, c).status == "abstain"   # 3 of 3 judged
+
+
+def test_specificity_guard_never_turns_a_fail_into_an_abstain(cfg):
+    c = _on(cfg, specificity_guard=True, max_anomalous_share=0.0)
+    r = check4(_diag(["root", "front"]), CASE_OK, _edges(("root", "front")), _timed_hop({"root": 0, "front": 1}), c)
+    assert r.status == "fail"
