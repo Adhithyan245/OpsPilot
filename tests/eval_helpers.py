@@ -52,12 +52,15 @@ def judge(run: Record, judge_key="j1", status="submitted", verdict="accept", con
 
 def verdict(run: Record, arm="opspilot", v="accept", checks=("pass", "pass", "abstain"), previous=None,
             action="final", variant=None, ver="0.1.0", sha=HASH, score=None, source=None, model_id=None,
-            schema=None, rv="1.1.0", fill=True):
-    """`checks` are the statuses of the first configured checks, in order (check1, check2, ...). With fill=True
-    (the default) the rest of the committed config's opspilot list is added as not-applicable abstains, which
-    change neither the verdict nor the score, so a record is complete for the current config whatever its length.
+            schema=None, rv="1.1.0", fill=True, check_ids=None):
+    """`checks` are the statuses of the first configured checks, in order (check1, check2, ...). `check_ids` is the
+    opspilot check list of the config the record is meant for (the one `sha` names); default: the committed
+    config's list. With fill=True (the default) the rest of that list is added as not-applicable abstains, which
+    change neither the verdict nor the score, so a record is complete for its config whatever its length.
     fill=False keeps exactly len(checks) checks, e.g. a record for an older, shorter config or one missing a check."""
-    ids = ["baro_agreement"] if arm == "baro_filter" else list(OPSPILOT_CHECKS)
+    if arm == "baro_filter" and check_ids is not None:
+        raise ValueError("check_ids is for opspilot records; the BARO filter has one check")
+    ids = ["baro_agreement"] if arm == "baro_filter" else list(OPSPILOT_CHECKS if check_ids is None else check_ids)
     if arm == "baro_filter":
         checks = checks[:1]
     if len(checks) > len(ids):

@@ -1,6 +1,11 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-25 (Stage 2 config for the 2026-12-01 dev dry run, PR
+**Last updated:** 2026-11-27 (#92 unblocked: #77 and #78 merged, so #92 now targets `dev`; `origin/dev` merged in
+(handoff conflict only; no config hash moves: main `0298a608…`, full system `c4ba1092…`, pilot `0e7d95f3…`
+byte-identical to dev). Sonika's review on #92: her three #90 tests in `tests/test_eval_adapters.py` fixed with her OK
+(`_second_config` builds from the live main config; `eval_helpers.verdict(check_ids=)` takes the record's own config's
+list), `gate1_helpers.write_verdicts` docstring fixed. **Open for the team: check 5's "no library entry" (see Open
+issues).**) Before that: 2026-11-25 (Stage 2 config for the 2026-12-01 dev dry run, PR
 [#92](https://github.com/Adhithyan245/OpsPilot/pull/92), `rohit/full-system-variant`, **stacked on #77** (which holds #78 and
 #76), per Sonika's notes on #90 and D15 (5): `verifier.toml` main arm = checks 1, 2, 3, 5; new
 `verifier_full_system.toml` (checks 1–5 and 7, `max_retries = 0`, held in step by `pilot.check_derived_config`);
@@ -140,7 +145,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#57](https://github.com/Adhithyan245/OpsPilot/pull/57) | `rohit/score-applicable-checks` | 0.4 / D9 (c) | Merged (`65197d9`), after Sonika's #61 |
 | [#60](https://github.com/Adhithyan245/OpsPilot/pull/60) | `rohit/baro-onset` | 3.3 prep | Merged (`bd5acc2`), 2026-11-22 |
 | [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | Merged 2026-11-22 (`24b8bdc`); real-Ollama test (D10) passed, result posted on #58 |
-| [#92](https://github.com/Adhithyan245/OpsPilot/pull/92) | `rohit/full-system-variant` | 2.2 / D15 (5) | **Open, ready for review** (Sonika, Adhi) 2026-11-26, base `rohit/check4-strengthen` (#77) |
+| [#92](https://github.com/Adhithyan245/OpsPilot/pull/92) | `rohit/full-system-variant` | 2.2 / D15 (5) | **Open**, base `dev` since 2026-11-27 (#77 merged). Adhi approved at `f84d385`; Sonika requested changes (her #90 tests after the dev merge: fixed; check 5 no-library-entry: team decision, below) |
 | [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; approved by Adhi at `b3226e4`; caught up with dev (handoff-only conflict), re-approval requested |
 | [#76](https://github.com/Adhithyan245/OpsPilot/pull/76) | `rohit/check7-strengthen` | 2.2 | Open, **held until G1a is recorded** (do not merge); review requested from Sonika |
 
@@ -340,7 +345,9 @@ Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
-Last full run (2026-11-26, `rohit/full-system-variant`, #92, after Sonika's helper change, `PYTHONPATH=<worktree>/src`): **1446 passed, 58 skipped, 0 failed**; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`.
+Last full run (2026-11-27, `rohit/full-system-variant`, #92, after merging `origin/dev` and fixing Sonika's #90 tests, `PYTHONPATH=<worktree>/src`): **1535 passed, 58 skipped, 0 failed**; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`; no new ruff findings in changed files.
+
+Before that (2026-11-26, `rohit/full-system-variant`, #92, after Sonika's helper change, `PYTHONPATH=<worktree>/src`): **1446 passed, 58 skipped, 0 failed**; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`.
 
 Before that (2026-11-22, `rohit/baro-onset` after merging `origin/dev` `3fd98ba` (#69); docs-only D5/handoff edits): empty store → 1275 passed, 57 skipped, 0 failed; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale.
 
@@ -373,6 +380,11 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 ## Who's unblocked
 
+- **Sonika (#92 re-review, 2026-11-27), message:** "#92 now targets dev with origin/dev merged in. Your three #90 tests
+  pass: _second_config builds its list from the live main config (main list plus one check) and returns it, and
+  verdict() takes check_ids= for the config the record is meant for (default: the main config). gate1_helpers'
+  docstring no longer says 3 checks. Full suite 1535 passed, 58 skipped. The check 5 no-library-entry question I've
+  left as is for the team; it's in the PR description and my handoff."
 - **Sonika (#90 / main study), message:** "#92 (stacked on #77) gives the dry run two producers besides the main-arm
   retry loop: `sweep_verdicts --variant full_system` (opspilot only, variant full_system, its own config and hash, no
   rankers) and `sweep_verdicts --arms baro_filter` (rankers + baro_filter records under verifier.toml's hash, so
@@ -465,6 +477,16 @@ Messages to send now:
 
 ## Open issues
 
+- **TEAM DECISION before M2: check 5 when the fault type has no library entry (raised by Adhi and Sonika on #92,
+  2026-11-26; Sonika raises it on #37).** `check5.py:240–243` abstains with missing evidence
+  (`fault signature for <type>`), and the router turns any abstain with missing evidence into `on_abstain_missing` =
+  Not sure (`router.py:146`). With check 5 in the main arm (D15 (5)), the main arm can never accept a diagnosis whose
+  fault type has no entry: the RE3 code-level faults (f1–f5) and `unknown`. With checks 1–3 alone it could. Options:
+  (a) keep it and say so in the report (check 5 can't judge RE3 code-level faults, so OpsPilot never accepts them);
+  (b) treat a missing entry as **not applicable** (abstain with no missing evidence, as check 4 does on Sock Shop),
+  which is a design change and gets a D5 row (`[check5] no_signature`, today only `"abstain"` is implemented).
+  To weigh: the hidden-fault test (task 4.2) removes fault types from the library and today expects exactly this
+  Not sure (CHECK5.md); under (b) that test would measure something else. **Not decided; nothing changed on #92.**
 - **Test helpers that hard-coded three opspilot checks (fixed on #92, 2026-11-26).** With agreement from both owners,
   Adhi's `tests/test_agent.py` (`db7eea1`) and Sonika's `tests/eval_helpers.py` and `tests/test_eval_verdict_validation.py`
   now read `configured_checks()["opspilot"]`. `eval_helpers.verdict()` fills the configured checks beyond the given
@@ -590,8 +612,8 @@ to update its table in the same PR.
 
 ## Next step
 
-00. **#92 (`rohit/full-system-variant`):** ready for review (Sonika, Adhi); full suite green. It merges after #78
-   and #77. The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
+00. **#92 (`rohit/full-system-variant`):** targets `dev` (#77, #78 merged); Adhi approved; Sonika's #90-test fixes pushed,
+   re-review requested. The check 5 no-library-entry question (Open issues) is for the team before M2. The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
 
 0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open (G1a is recorded, #81 merged; since 2026-11-25
    no config hash moves; see #78). Merged up through #77 into #92 (`96dfb02`). `verifier_pilot.toml` stays frozen at `0e7d95f3…`. Check 5 joins the main arm in
