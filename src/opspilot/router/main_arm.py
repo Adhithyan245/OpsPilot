@@ -72,6 +72,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -90,7 +91,8 @@ from opspilot.verifier.record import CONFIG_PATH, config_hash, configured_checks
 ROOT = P.ROOT
 DEFAULT_CASES = ROOT / "splits" / "dev_sweep60.csv"
 AGENT_TOML = ROOT / "configs" / "agent.toml"
-DRIVER_VERSION = "1.1.0"   # 1.1.0: repeat required on retries; abandonment causes (#100, Sonika)
+DRIVER_VERSION = "1.2.0"   # 1.1.0: repeat required on retries; abandonment causes (#100, Sonika). 1.2.0: Ollama
+#   unreachable matched anywhere in the error (pinned-digest path); a missing attempt-1 run refused up front (#100, Adhi)
 MANIFEST_FORMAT = "main_arm_manifest.v1"
 SUMMARY_FORMAT = "main_arm_summary.v2"   # v2: abandonments by cause
 INCLUDE_FLAG = "--include-reserved-for-measurement"
@@ -99,9 +101,17 @@ MISMATCH_FLAG = "--allow-agent-mismatch"
 # 2026-11-25: the a09b6f sweep ran agent 0.7.1, the code is 0.8.1 (per-model reply caps, Ollama error body).
 # For the D10 test only; not a tunable value.
 ALLOWED_AGENT_MISMATCH = ("0.7.1", "0.8.1")
-# api_error messages that mean Ollama could not be reached (httpx exception names, loop.py writes
-# "<ExceptionName>: <message>"): the run stops instead of recording an outcome.
+# api_error messages that mean Ollama could not be reached (httpx exception names): the run stops instead of
+# recording an outcome. loop.py writes "<ExceptionName>: <message>", and the exception can be wrapped: with a pinned
+# roster digest, OllamaSession._served_digest raises "RuntimeError: Could not read the digest of ... (ConnectError:
+# ...)" at the start of a retry (Adhi's #100 review). So the name is matched anywhere, as "<Name>:" on a word boundary.
 CONNECTION_ERRORS = ("ConnectError", "ConnectTimeout")
+_CONNECTION_RE = re.compile(r"(?<![A-Za-z0-9_])(?:" + "|".join(CONNECTION_ERRORS) + r"):")
+
+
+def is_connection_error(error) -> bool:
+    """True if a run's api_error message says Ollama could not be reached (directly or wrapped)."""
+    return bool(_CONNECTION_RE.search(str(error or "")))
 CASE_DIRS = ("audit", "records", "runs")
 
 
@@ -528,9 +538,11 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
     # 4. Agent versions, then every stored attempt-1 run (before any output is written).
     agent = agent_block(spec)
     mismatch = check_agent_versions(manifest["agent_version"], agent["agent_version"], allow_agent_mismatch)
+    missing: list[str] = []
     for i, cid in enumerate(cases, start=1):
         p = P.run_path(sweep_dir, model_key, cid)
         if not p.is_file():
+            missing.append(cid)
             continue
         try:
             run1 = P._check_run(json.loads(p.read_text(encoding="utf-8")), p, cid, model_key, manifest["agent_version"])
@@ -541,6 +553,15 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
                 raise MainArmError(f"the stored run of a reserved case (case {i} of {len(cases)}) is refused: "
                                    f"{_redact(e, cid)}") from None
             raise
+    # A case with no stored attempt-1 run is refused up front, never marked done (Adhi's #100 point C): the
+    # sweep is incomplete, so complete it (the agent's sweep command) and run the driver again.
+    if missing:
+        named = sorted(c for c in missing if c not in reserved)
+        n_res_missing = len(missing) - len(named)
+        raise MainArmError(
+            f"{len(missing)} of the {len(cases)} cases have no stored attempt-1 run in {sweep_dir / model_key}"
+            + (f": {named}" if named else "") + (f" ({n_res_missing} reserved, not named)" if n_res_missing else "")
+            + ". Complete the sweep first; refusing.")
 
     # 5. Output folder and manifest. Held-out: one folder per producer, derived, not chosen (#104).
     producer = f"main_arm-{model_key}"
@@ -641,11 +662,8 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
             log(f"[{i}/{len(cases)}] {name}: infrastructure-interrupted outputs moved to abandoned/; run again")
         try:
             p = P.run_path(sweep_dir, model_key, cid)
-            if not p.is_file():
-                _write_atomic({"case_id": cid, "end_reason": "no_stored_run", "attempts": [], "files": {},
-                               "completed_at": _now()}, done_marker(out, cid))
-                res.done_now.append(cid)
-                continue
+            if not p.is_file():                               # checked in step 4; the sweep changed since
+                raise MainArmError(f"the stored attempt-1 run {p} disappeared during the run")
             run1 = json.loads(p.read_text(encoding="utf-8"))     # checked in step 4
             judge.rank(cid)
             bf = judge.judge_baro_filter(cid, run1) if run1.get("status") == "submitted" and run1.get("diagnosis") \
@@ -665,7 +683,7 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
             seed1 = (run1.get("ollama") or {}).get("seed")
             entries = cost_log.entries()
             for r in runs[1:]:
-                if r.get("status") == "api_error" and str(r.get("error") or "").startswith(CONNECTION_ERRORS):
+                if r.get("status") == "api_error" and is_connection_error(r.get("error")):
                     raise OllamaUnreachable(f"attempt {r['attempt']} could not reach Ollama ({r['error']}). The run "
                                             "stopped; start Ollama and run again with --resume (this case is redone).")
                 if errs := check_retry_run(r, case_id=cid, agent=agent, cost_lines=entries, attempt1_seed=seed1):

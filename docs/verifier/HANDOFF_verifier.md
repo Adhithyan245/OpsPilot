@@ -1,6 +1,14 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-26, evening (task 3.1: the main-arm driver's held-out mode, `rohit/main-arm-held-out`,
+**Last updated:** 2026-11-26, latest (Adhi's #100 review, driver 1.2.0 on `rohit/main-arm-driver`: (blocker) Ollama
+unreachable is now matched anywhere in the `api_error` message as `ConnectError:` / `ConnectTimeout:`, so the
+pinned-digest form `RuntimeError: Could not read the digest … (ConnectError: …)` at the start of a retry stops the run
+as an infrastructure interruption (cause `ollama_unreachable`, no done marker, `--resume` redoes the case with the same
+seeds); tested through the real `make_diagnose` / `run_agent` / `OllamaSession` with a pinned digest and a refusing
+HTTP client. (C) a case with no stored attempt-1 run is refused up front, before anything is written, never marked
+done. (B) documented in MAIN_ARM.md: mid-reply crashes, hangs and a digest mismatch stay `api_error` outcomes.
+Sonika's three requests were checked and are in (98c584d). Merged up into #106, which also has the held-out mode below.)
+Before that: 2026-11-26, evening (task 3.1: the main-arm driver's held-out mode, `rohit/main-arm-held-out`,
 PR [#106](https://github.com/Adhithyan245/OpsPilot/pull/106) on #100 with #104 merged in (so it holds #104, #101 and #89 until they reach dev); **must land before
 M2**. `--held-out`: `held_out.open_pass()` first (the M2 freeze check, then test IDs), then the reserved list,
 attempt 1 from the agent's held-out sweep under the same freeze record, one folder
@@ -600,7 +608,7 @@ Messages to send now:
   statuses with not-applicable abstains (verdict and score unchanged); `fill=False` keeps a deliberately short record.
   Both owners review their files on #92. My own tests and fixtures are updated (check 5
   as a not-applicable abstain; fixture hashes regenerated).
-- **#100: Adhi requested changes (2026-11-26, on `bdea33a`), not yet addressed.** Blocking: with a pinned digest,
+- **#100: Adhi requested changes (2026-11-26, on `bdea33a`). Blocker, C and B fixed in driver 1.2.0 (see Last updated); still open: a short real run on a fresh 0.8.1 sweep, and D, E, F (H is done in #106).** His points as written: Blocking: with a pinned digest,
   Ollama down at the start of a retry raises `RuntimeError: Could not read the digest … (ConnectError: …)`, which
   doesn't *start with* `ConnectError`, so the case is marked `error` and `--resume` refuses. Fix: match the names
   anywhere in the message (or walk the chain), and test it through a real `OllamaSession` with a pinned digest.

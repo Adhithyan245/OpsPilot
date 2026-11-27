@@ -209,3 +209,13 @@ def test_freeze_broken_mid_run_writes_no_record_or_marker(ho):
 def test_no_label_is_read(ho):
     # world patches every label loader to fail the test; a full run must not touch one
     ho.go()
+
+
+def test_a_missing_held_out_attempt_1_run_is_refused_before_the_folder_is_claimed(ho):
+    """Adhi's #100 point C in held-out mode: refused up front, never marked done, and the run-once folder is not
+    claimed, so the completed sweep can still be run."""
+    (ho.sweep / MK / f"{FIRST}.json").unlink()
+    with pytest.raises(M.MainArmError, match="no stored attempt-1 run"):
+        ho.go()
+    assert not H.held_out_root().exists() and not H.marker_path(f"main_arm-{MK}").exists()
+    assert ho.seen == {"checks": [], "baro": [], "agent": []}

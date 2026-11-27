@@ -308,6 +308,8 @@ def test_resume_refuses_a_changed_case_list(tmp_path):
     env = Env(tmp_path)
     env.go()
     env.cases.write_text("case_id\n" + "".join(f"{c}\n" for c in [*CASES, EXTRA]))
+    env.add_run(_run(EXTRA, model_key=MK, agent_version=CUR, interface_version=INTERFACE_VERSION,
+                     ollama=_ollama(EXTRA, 1)))
     with pytest.raises(M.MainArmError, match="cases"):
         env.go(resume=True)
 
@@ -606,3 +608,124 @@ def test_committed_dryrun_case_list():
     sweep = set(eval_io.load_split(DRYRUN.parent / "dev_sweep60.csv"))
     assert len(ids) == 53 and not set(ids) & reserved
     assert set(ids) == sweep - reserved
+
+
+# ---------------------------------------------------------------- Adhi's #100 review: blocker and point C
+
+
+class _DownHTTP:
+    """Ollama is not running: every request raises httpx.ConnectError, as a real httpx.Client does."""
+    def __init__(self):
+        self.calls = []
+
+    def get(self, url, **kw):
+        import httpx
+        self.calls.append(("GET", url))
+        raise httpx.ConnectError("[Errno 61] Connection refused")
+
+    def post(self, url, **kw):
+        import httpx
+        self.calls.append(("POST", url))
+        raise httpx.ConnectError("[Errno 61] Connection refused")
+
+
+def test_ollama_down_under_a_pinned_digest_is_infrastructure_through_a_real_session(tmp_path, monkeypatch):
+    """Adhi's blocker: with a pinned roster digest, Ollama down at the start of a retry ends the run as
+    "RuntimeError: Could not read the digest ... (ConnectError: ...)". Through the real make_diagnose, run_agent and
+    OllamaSession (only the HTTP client and the evidence backend are fakes), it must stop the run as an
+    infrastructure interruption, not mark the case error, and --resume must redo it with the same seeds."""
+    from dataclasses import replace
+
+    from opspilot.agent import guards
+    from opspilot.agent.integration import make_diagnose
+    from opspilot.agent.models import OllamaSession
+
+    from .test_agent import FakeBackend
+    monkeypatch.setattr(guards, "dev_case_ids", eval_io.dev_case_ids)    # run_agent's own dev guard, same ids
+    pinned = replace(SPEC, digest="ab" * 32)
+    env = Env(tmp_path)
+    http = _DownHTTP()
+    errors = []
+
+    def real_factory(cid, spec, cost_log):
+        d = make_diagnose(cid, spec=spec, max_cost_usd=None, cost_log=cost_log,
+                          backend_factory=lambda rid: FakeBackend(),
+                          session_factory=lambda sp, system, tools, mt: OllamaSession(sp, system, tools, mt,
+                                                                                      client=http))
+
+        def diagnose(attempt, feedback, prev):
+            rec = d(attempt, feedback, prev)
+            errors.append(rec.get("error"))
+            return rec
+        return diagnose
+    with pytest.raises(M.OllamaUnreachable):
+        env.go(spec=pinned, diagnose_factory=real_factory)
+    # the real error is the wrapped one, and it is not at the start of the message
+    assert errors and errors[0].startswith("RuntimeError: Could not read the digest") and "ConnectError:" in errors[0]
+    assert http.calls and all(u.endswith("/api/tags") for _, u in http.calls)      # no chat request was made
+    out = next((env.root / "main_arm").iterdir())
+    mark = json.loads((out / "interrupted" / f"{A}.json").read_text())
+    assert mark["kind"] == "infrastructure" and mark["cause"] == "ollama_unreachable"
+    assert not (out / "cases" / f"{A}.json").exists()                               # no done marker
+    # Ollama back: --resume abandons the partial case and completes it from attempt 1 with the same seeds
+    res = env.go(spec=pinned, resume=True)
+    assert A in res.abandoned and A in res.done_now
+    m = json.loads((out / "cases" / f"{A}.json").read_text())
+    assert m["attempts"][1]["seed"] == run_seed("agent", A, 1, 2)
+    idx = json.loads((out / "abandoned" / "index.jsonl").read_text().splitlines()[0])
+    assert idx["cause"] == "ollama_unreachable" and res.summary["abandonments"]["by_cause"]["ollama_unreachable"] == 1
+
+
+@pytest.mark.parametrize("error, down", [
+    ("ConnectError: [Errno 61] Connection refused", True),
+    ("ConnectTimeout: timed out", True),
+    (("RuntimeError: Could not read the digest of 'gpt-oss:20b' from Ollama (ConnectError: [Errno 61] Connection "
+      "refused); the roster pins f38aa0c53da5"), True),
+    ("RuntimeError: Could not read the digest of 'x' from Ollama (ConnectTimeout: timed out); the roster pins ab", True),
+    ("ContextLimitError: the prompt fills the context window", False),
+    ("ReadError: connection reset mid-reply", False),            # mid-reply: an outcome (Adhi's point B)
+    ("RuntimeError: Ollama serves 'x' with digest 000000000000, but the frozen roster pins ab", False),
+    ("HTTPStatusError: 500 MyConnectError: x", False),
+    (None, False),
+])
+def test_connection_error_is_matched_anywhere_in_the_message(error, down):
+    assert M.is_connection_error(error) is down
+
+
+def test_a_missing_attempt_1_run_is_refused_up_front_and_never_marked_done(tmp_path):
+    """Adhi's point C: a case with no stored attempt-1 run must not get a done marker (it would be skipped for
+    good). The driver refuses before writing anything and names the case."""
+    env = Env(tmp_path)
+    (env.sweep / MK / f"{B_}.json").unlink()
+    with pytest.raises(M.MainArmError, match=rf"no stored attempt-1 run.*{B_}.*Complete the sweep"):
+        env.go()
+    assert not env.root.exists() and env.baro_calls == [] and env.preflights == 0
+    # once the sweep is complete the run goes through, and B is a normal case
+    env.add_run(_run(B_, model_key=MK, agent_version=CUR, interface_version=INTERFACE_VERSION,
+                     ollama=_ollama(B_, 1)))
+    res = env.go()
+    assert B_ in res.done_now
+    assert json.loads((res.out_dir / "cases" / f"{B_}.json").read_text())["end_reason"] != "no_stored_run"
+
+
+def test_a_missing_reserved_attempt_1_run_is_refused_without_its_name(tmp_path):
+    env = Env(tmp_path)
+    (env.sweep / MK / f"{R}.json").unlink()
+    with pytest.raises(M.MainArmError, match="1 reserved, not named") as e:
+        env.go()
+    assert R not in str(e.value) and not env.root.exists()
+
+
+def test_a_run_that_disappears_mid_run_is_an_error_not_done(tmp_path):
+    env = Env(tmp_path)
+    real = env.baro
+
+    def baro(case_id, cfg, ctx):              # B's file goes away after the up-front check
+        if case_id == A:
+            (env.sweep / MK / f"{B_}.json").unlink()
+        return real(case_id, cfg, ctx)
+    with pytest.raises(M.MainArmError, match="disappeared"):
+        env.go(baro=baro)
+    out = next((env.root / "main_arm").iterdir())
+    assert not (out / "cases" / f"{B_}.json").exists()
+    assert json.loads((out / "interrupted" / f"{B_}.json").read_text())["kind"] == "error"

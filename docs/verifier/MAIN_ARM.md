@@ -64,6 +64,10 @@ that it is exactly `dev_sweep60.csv` minus the reserved cases.
    Then every stored attempt-1 run in the list is checked: `interface_version`, plus the ollama block
    (`digest`, `seed`, `temperature`, and `num_predict` unless the 0.7.1 pair is allowed, since 0.7.1 didn't
    record it).
+   **A case with no stored attempt-1 run is refused here**, before anything is written, and named (a reserved
+   one only counted). It is never marked done, which would skip it for good (Adhi's #100 point C). Complete the
+   sweep with the agent's sweep command, then run the driver again. A file that disappears after this check
+   marks its case `error`.
 5. **Output folder and manifest.** `driver_manifest.json` is written once. `--resume` continues the folder only
    if all of these are unchanged; otherwise it refuses:
    - agent: version, interface, diagnosis schema, model spec, caps, `[ollama]`, parsed `agent.toml` hash
@@ -98,7 +102,10 @@ before attempt 2.
 The only re-run is a case **interrupted by infrastructure**:
 
 - A retry that ends in `api_error` from a connection failure (`ConnectError` / `ConnectTimeout`: Ollama down).
-  The run stops with exit 3.
+  The run stops with exit 3. The exception name is matched anywhere in the error message, as `<Name>:`, so
+  the wrapped form also counts: with a pinned roster digest, Ollama down at the start of a retry ends the run
+  as `RuntimeError: Could not read the digest ... (ConnectError: ...)` (Adhi's #100 blocker; tested through a
+  real `OllamaSession` with a pinned digest).
 - Ctrl-C (SIGINT) or SIGTERM (exit 130).
 - A hard kill, which leaves no marker.
 
@@ -115,6 +122,11 @@ the seeds match. The abandoned runs' cost-log lines stay in `cost_log.jsonl`, be
 A case stopped by anything else (a bug, a failed check) is marked `interrupted/<case>.json` with kind
 `error`, and `--resume` refuses it. Any other agent status (`api_error` from the server, e.g. a full context
 window, `invalid_submission`, `turn_limit`, ...) is an outcome and is kept, as in the sweep.
+
+Not infrastructure, so kept as an outcome: Ollama crashing or hanging **mid-reply** (`ReadError`,
+`RemoteProtocolError`, the whole-response `TimeoutError` from `[ollama] timeout_s`), and a pinned-digest
+**mismatch** (Ollama serves other weights). Only "could not connect" counts as an interruption (Adhi's #100 point
+B, documented here).
 
 **Open (Sonika, R5):** the abandon-and-rerun path needs her OK. The abandoned outputs sit outside every folder
 the harness reads.
