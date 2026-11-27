@@ -111,3 +111,75 @@ def test_verdict_checks_can_be_limited_to_some_models():
     out = build_run_table(["c1"], runs, CFG, verdict_records=vs, verdict_model_keys=["m1"])
     series = {(r.model_key, r.arm) for r in out.table}
     assert series == {("m1", "agent_alone"), ("m2", "agent_alone"), ("m1", "opspilot"), ("m1", "baro_filter")}
+
+
+# ------------------------------------------------------------------ the full-system variant (PR #90, review point 1, 2)
+
+FOUR = ("pass", "pass", "pass", "fail")
+
+
+def _full_system_config(tmp_path):
+    from .eval_helpers import archive_config
+    from opspilot.verifier.record import CONFIG_PATH
+    text = CONFIG_PATH.read_text().replace('opspilot = ["check1", "check2", "check3"]',
+                                           'opspilot = ["check1", "check2", "check3", "check4"]')
+    return archive_config(tmp_path / "configs", text)
+
+
+def _variant_records(tmp_path, *, full_for=("c1",)):
+    """c1 submitted, c2 not submitted. Verdict records for the main variant on c1, and the full-system variant for
+    the cases in `full_for`."""
+    h2 = _full_system_config(tmp_path)
+    runs = [agent("c1"), agent("c2", status="turn_limit")]
+    a = runs[0]
+    vs = [verdict(a, "opspilot", "accept")]
+    if "c1" in full_for:
+        vs.append(verdict(a, "opspilot", "reject", variant="full_system", sha=h2, checks=FOUR))
+    return runs, vs, tmp_path / "configs"
+
+
+def _by_series(table):
+    out = {}
+    for r in table.primary():
+        out.setdefault((r.arm, r.variant), []).append((r.case_id, r.model_key))
+    return out
+
+
+def test_a_non_submitted_first_pass_gets_an_abstain_row_in_both_variants(tmp_path):
+    runs, vs, arch = _variant_records(tmp_path)
+    out = build_run_table(CASES, runs, CFG, verdict_records=vs, verifier_arms=["opspilot"], config_archive_dir=arch)
+    series = _by_series(out.table)
+    assert sorted(series[("opspilot", None)]) == sorted(series[("opspilot", "full_system")])
+    assert sorted(c for c, _ in series[("opspilot", "full_system")]) == ["c1", "c2"]     # one row per case and model
+    c2 = [r for r in out.table.primary() if r.case_id == "c2" and r.arm == "opspilot"]
+    assert {(r.variant, r.decision, r.status) for r in c2} == {(None, "abstain", "turn_limit"),
+                                                               ("full_system", "abstain", "turn_limit")}
+    out.table.check_primary_complete(CASES)
+
+
+def test_a_case_with_no_first_pass_run_is_an_abstain_row_in_both_variants(tmp_path):
+    runs, vs, arch = _variant_records(tmp_path)
+    out = build_run_table(CASES, runs[:1], CFG, verdict_records=vs, verifier_arms=["opspilot"],
+                          config_archive_dir=arch)
+    c2 = [r for r in out.table.primary() if r.case_id == "c2" and r.arm == "opspilot"]
+    assert {(r.variant, r.status) for r in c2} == {(None, "missing"), ("full_system", "missing")}
+
+
+def test_a_missing_full_system_verdict_fails_the_coverage_check_with_counts_only(tmp_path):
+    from opspilot.eval.errors import MissingRecordError
+    runs = [agent("c1"), agent("c2")]
+    h2 = _full_system_config(tmp_path)
+    vs = [verdict(runs[0], "opspilot"), verdict(runs[1], "opspilot"),
+          verdict(runs[0], "opspilot", variant="full_system", sha=h2, checks=FOUR)]     # c2 has no full-system verdict
+    with pytest.raises(MissingRecordError, match=r"1 of 2 .*variant 'full_system'") as e:
+        build_run_table(CASES, runs, CFG, verdict_records=vs, verifier_arms=["opspilot"],
+                        config_archive_dir=tmp_path / "configs")
+    assert "c2" not in str(e.value) and "ar-c2" not in str(e.value)       # counts, never a case
+
+
+def test_ranker_records_of_one_variant_carry_one_hash_even_with_no_verdict_group():
+    from opspilot.eval import adapters as ad
+    rk = [ranker("c1", variant="baro_onset"),
+          clone(ranker("c2", variant="baro_onset"), versions__config_sha256="e" * 64)]
+    with pytest.raises(MixedVersionError, match="more than one config_sha256"):
+        ad.check_ranker_config_hashes(rk, [])
