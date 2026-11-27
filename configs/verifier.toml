@@ -370,3 +370,16 @@ none_supporting = "fail"
 # for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24; docs/verifier/CHECK5_STRENGTHEN.md section 4).
 # Provisional D5 row (value `unset`).
 # persistence_unit = <unset, [NEEDS]: task 2.9>    # "points" | "distinct_samples"
+# Specificity (task 2.2 strengthening; docs/verifier/CHECK7_STRENGTHEN.md; Rohit, 2026-11-24). A pass can
+# also require the root cause to be specific among the case's valid services: its onset rank (when its
+# min_families-th family confirms) and/or its metrics magnitude rank (largest anomalous share after
+# alert_ts) must be at most ceil(fraction * number of valid services), so the rule scales from Online
+# Boutique (11) to Train Ticket (68).
+# UNSET ([NEEDS]): the keys are absent, which means the condition is OFF, i.e. check 7's current behaviour
+# (unset = off = current behaviour, as #77 and #78; no starting values, Rohit, 2026-11-24). Task 2.9 turns
+# it on with real values, tuned on dev with the #26 harness, frozen at M2. Provisional D5 rows (value
+# `unset`). A rule without the keys it needs, or values without a rule, is refused at load.
+# specificity_rule = <unset, [NEEDS]: task 2.9>                  # "either" | "both" | "onset" | "magnitude"
+# specificity_onset_fraction = <unset, [NEEDS]: task 2.9>        # 0 < f <= 1
+# specificity_magnitude_fraction = <unset, [NEEDS]: task 2.9>    # 0 < f <= 1
+# not_specific = <unset, [NEEDS]: task 2.9>                      # "abstain" | "fail"

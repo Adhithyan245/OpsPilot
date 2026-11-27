@@ -76,7 +76,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 1.6 | BARO-agreement filter (single case) | **On dev** (#11). Provisional `[baro]`. [baro_filter_plan.md](baro_filter_plan.md) |
 | 1.6 / D-7 | BARO wrapper reads the store's `valid_services` view | **On dev** (#35, `RANKER_VERSION` 0.5.0). The pair is complete: Sonika's harness (#34) and Adhi's agent (#28) read the same view |
 | 2.1 (prototype) | Check 4: directed propagation path | **On dev** (#16; #29 moved it to the shared `onset.py` and deleted the stand-in `check4_onset_standin.py`) |
-| 2.1 (strengthen, G1a) | Check 4 vacuous-path fix: rules A (onset order, ≥ 2 hops), B1 (root before off-path neighbours), C (specificity guard), all **off**, values **unset** until 2.9; guarded script `scripts/check4_vacuous.py` | **Open PR #77** (G1a recorded, #81 merged; `rohit/check4-strengthen`; changes the `verifier.toml` hash). [CHECK4_STRENGTHEN.md](CHECK4_STRENGTHEN.md). Measured on the 15 allowed traced dev cases: correct root passes 12/15, and 151 of 207 path-reachable wrong services pass too. RE3-TT keeps abstaining (option (a), documented). Not B2 (mirrors BARO). **Based on #78** (`rohit/check5-strengthen` merged in; PR base is that branch, so #77 merges after #78); reuses #78's `[check4] persistence_unit` (unset, key absent = points). With `distinct_samples`, wrong passes 151/207 → 115/181 but re2-tt-077's correct root fails (symptom loses its onset): input for 2.9. Check 4 not in `[checks]` |
+| 2.1 (strengthen, G1a) | Check 4 vacuous-path fix: rules A (onset order, ≥ 2 hops), B1 (root before off-path neighbours), C (specificity guard), all **off**, values **unset**; per D15 they stay off (unset) this term and check 4 runs untuned with the guards off in the full-system variant through M2; guarded script `scripts/check4_vacuous.py` | **On dev** (#77, merged 2026-11-27, after #78). [CHECK4_STRENGTHEN.md](CHECK4_STRENGTHEN.md). Measured on the 15 allowed traced dev cases: correct root passes 12/15, and 151 of 207 path-reachable wrong services pass too. RE3-TT keeps abstaining (option (a), documented). Not B2 (mirrors BARO). Reuses #78's `[check4] persistence_unit` (unset, key absent = points). With `distinct_samples`, wrong passes 151/207 → 115/181 but re2-tt-077's correct root fails (symptom loses its onset): input for 2.9. Check 4 is in the full-system `[checks]` only (#92) |
 | 2.2 (prototype) | Check 5 and the DRAFT fault signature library | **On dev** (#17). [CHECK5.md](CHECK5.md) |
 | 2.2 (prototype) | Check 7: second source | **On dev** (#18) |
 | 1.6 / 2.2 | Checks 2 and 7 list quiet signals/families as `(negative finding)` items in `missing_evidence` (for #39's coding) | **Open, PR #41** (`rohit/negative-findings`). Adhi approved; Sonika's changes (B1, NB1, NB2) pushed 2026-11-15, re-review requested. Verdicts, router actions and retry feedback unchanged on `re2-tt-004` vs dev |
@@ -142,6 +142,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | Merged 2026-11-22 (`24b8bdc`); real-Ollama test (D10) passed, result posted on #58 |
 | [#92](https://github.com/Adhithyan245/OpsPilot/pull/92) | `rohit/full-system-variant` | 2.2 / D15 (5) | **Open, ready for review** (Sonika, Adhi) 2026-11-26, base `rohit/check4-strengthen` (#77) |
 | [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; approved by Adhi at `b3226e4`; caught up with dev (handoff-only conflict), re-approval requested |
+| [#76](https://github.com/Adhithyan245/OpsPilot/pull/76) | `rohit/check7-strengthen` | 2.2 | Open, **held until G1a is recorded** (do not merge); review requested from Sonika |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
@@ -601,6 +602,24 @@ to update its table in the same PR.
    cases excluded by its guards). Sonika's change request (2026-11-25) is answered point by point on #78: no
    config hash moves (verifier.toml stays `bc5ad633…`, the pilot `0e7d95f3…`), the PR body is current. Waiting
    on her re-review; then Rohit decides whether the G1a hold still applies.
+0. **Check 7 strengthening (task 2.2, `rohit/check7-strengthen`, 2026-11-24): built; the PR into dev stays OPEN
+   until G1a is recorded.** Design, measurements and decisions are in [CHECK7_STRENGTHEN.md](CHECK7_STRENGTHEN.md)
+   (§8 has what was built).
+   - **What changed:** the #41 follow-up (b), wording only, and a specificity condition. A would-be pass must be
+     specific to the root cause by onset rank and/or metrics magnitude rank, each as a fraction of the case's valid
+     services.
+   - **New keys:** the four new `[check7]` keys are **unset** (absent; D5 value `unset`), the same convention as
+     #77 and #78. **Unset = specificity off = current check 7 behaviour**; it stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2.
+   - **Based on #78** (`rohit/check5-strengthen` merged in, up to `336cdb3`; the PR targets it, so it merges after
+     #78). It reuses `[check7] persistence_unit` (unset = "points") in check 7, its peer profiles and the script,
+     with no persistence key of its own. No config hash moves: `verifier.toml` stays `bc5ad633…` (= dev) and `verifier_pilot.toml` is #78's,
+     frozen at `0e7d95f3…`. Check 7 is not in `[checks]`.
+   - **How to run:** `python scripts/check7_separation.py [--json out.json]` (reserved and pilot guards built in,
+     counts only).
+   - **Sonika:** flagged on the PR. The not-specific item counts as a gap, and `m6_candidate` would read that
+     outcome as single-source, so her classifier needs a look before 2.9.
+   - **Open team question (Q6):** whether istio latency and span latency count as one source.
+   - **Nobody is blocked on this.**
 0. **PR #70 (`rohit/replay-no-diagnosis`):** get Sonika's review and merge. **#58:** merged 2026-11-22 (`24b8bdc`).
 0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** rule confirmed by Sonika (2026-11-22); Pavani approved
    4524f87. Needs one re-approval (Pavani or Sonika) after the docs push, then a reviewer merges. The 3.3 run itself comes after 3.1 (multi-case, so it
@@ -627,9 +646,8 @@ to update its table in the same PR.
 4. **#39:** confirm Sonika's mode → check mapping for G1c.
 4a. **Check 4 strengthening** (`rohit/check4-strengthen`, PR #77 open; G1a recorded, #81 merged):
    after G1a and after #78, update, regenerate fixture hashes (`python -m opspilot.verifier.fixture_hashes`; the
-   `baro_main_v0.5.0.synthetic.json` golden carries the hash too) and get review. At task 2.9, tune
-   `max_anomalous_share`, `neighbour_margin_s`, `onset_order_margin_s` with the #26 harness (D5 rows, value
-   `unset` today), then decide which rules to switch on. #77 is based on #78: merge #78 first, then
+   `baro_main_v0.5.0.synthetic.json` golden carries the hash too) and get review. `max_anomalous_share`,
+   `neighbour_margin_s` and `onset_order_margin_s` are not tuned: per D15 they stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2. #77 is based on #78: merge #78 first, then
    retarget #77 to dev (GitHub does this when #78's branch is deleted on merge), rebase if needed and
    regenerate fixture hashes. Sonika was asked on
    the PR about the hold and about B2/BARO (G1a).
