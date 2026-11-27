@@ -5,6 +5,48 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D16: Main-study analysis rules, fixed before the held-out run
+
+- **Date:** 2026-11-25 (before M2 and before any held-out run)
+- **Proposed by:** Sonika (#37, 2026-11-25, comment 7181365542). **Agreed by Pavani on #37.** **Pending:** Adhi's and
+  Rohit's approval of this PR. Recorded by Sonika.
+- **Decision:**
+  1. **Headline = attempt 1** (metrics.md §1, as signed). Every arm (OpsPilot with checks 1, 2, 3 and 5; the LLM
+     judge; the BARO filter) judges the **same diagnoses** with the **same denominators**. The retry loop is a
+     **separate, labelled analysis** of the full system, not part of the headline.
+  2. **Full-system variant.** The full system (checks 1 to 5 and 7, D15 (5)) is a **second verifier config** with
+     `max_retries = 0`, its own config hash, **frozen at M2**, and reported as **exploratory** (D15). The harness
+     accepts **one config hash per (arm, variant)**.
+  3. **Success criteria stay as signed** in gate1_rules.md §5 (2026-11-15, before any results): a precision margin of
+     **at least 5 points with the 95% interval excluding 0**, against the judge and against the BARO-agreement filter.
+     D15's "point estimates decide" covers **Gate 1's rules only**, not these criteria.
+  4. **An arm that cannot reach `c* = 0.5`** is reported as **"not matched at c\*"**, and matched precision is
+     compared at **`c_ops`** instead. Evidence from the dress rehearsal (#88): gpt-oss-20b submits on 46.7% of cases,
+     so matched precision at `c*` was undefined in most resamples.
+     An arm ‘cannot reach c*’ if its matched precision at c* is undefined on the original sample, or undefined in
+     more than the configured max_undefined_fraction (5%) of the bootstrap resamples, the same rule the CIs use;
+     implemented in src/opspilot/eval/success.py (#94).
+     ‘Not matched at c*’ also covers an arm that reaches c* but whose realised coverage is outside the match tolerance (coverage.match_tolerance, 5 points) of the other arm’s there; such a comparison also falls back to c_ops, where the tolerance applies again, and is ‘not computable’ only if it fails there too (#94).
+     When an arm cannot reach `c* = 0.5`, the §5 success test (a margin of at least 5 points with the 95% CI excluding 0) is applied at `c_ops` instead, and the report says so ("not matched at c\*"); it is not reported as "not evaluable".
+  5. **The test runs once.** No agent or judge run is re-run. Every run counts as recorded: `api_error` and guard
+     stops as non-submitted, judge failures as abstains (D14), and the report flags them. There are **two
+     exceptions** to "no re-runs", both outcome-blind: (a) a **crash of a deterministic component**, the verifier
+     or the ranker (BARO), is fixed and re-run, since it gives the same verdict or ranking for the same evidence
+     (metrics.md §9 R5, §10); a ranker `error` record (the ranker ran but could not rank the case) counts as recorded; (b) a case with
+     no saved run record, because the process was interrupted by an infrastructure fault (a crash, a kill, a machine restart), is completed from scratch with the same seed: completing an unfinished case is not re-running a recorded one. The trigger must be infrastructure only, never anything about the case's content or result. The interrupted partial output is moved to `abandoned/`, kept and never read by any analysis, and every abandonment is counted and reported.
+  6. **Main model and judge.** gpt-oss-20b is the main model (D13 (c)) and the main judge (D14), **named by a config
+     key** (`gpt-oss-20b`, `configs/agent.toml`), not by position or by result. **Task 3.3's metric** is the AC@1 and
+     AC@3 of the BARO-onset ranking **minus** those of main BARO, with **paired cluster-bootstrap CIs**.
+- **Why:** these rules are written before the held-out run so that none is chosen after seeing it (CLAUDE.md rules
+  7.2, 7.4, 7.5). Point 3 keeps D15's after-the-results choice from loosening the thresholds signed before Stage 1.
+  Point 4 comes from the rehearsal showing that a fixed `c*` is undefined for an arm that submits on fewer than half
+  the cases. Point 5 separates agent and judge runs, which are not deterministic and not re-run, from the verifier,
+  which is.
+- **What changes:** metrics.md (§3 rule 5, §6, §9 R5, §10, §11) and gate1_rules.md (§4, §5) are updated in this PR to
+  cite D16. No threshold value changes.
+
+---
+
 ## D15: Deadline Dec 8; scope cuts; checks 4 and 7 in a secondary variant; Gate 1 signed off in writing
 
 - **Date:** 2026-11-25
@@ -627,6 +669,13 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | no_traces | `"abstain"` | behaviour | dev | Cases without traces (Sock Shop): not applicable |
 | verifier.toml | check4 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable, as check 3 |
 | verifier.toml | check4 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check4 | specificity_guard | `false` | behaviour | 77 | Rule C (CHECK4_STRENGTHEN.md): off. When on, a would-be pass is a not-applicable abstain if more than max_anomalous_share of the judged call-graph services (on a call/entry_call edge, normal or anomalous) show an onset |
+| verifier.toml | check4 | max_anomalous_share | unset | number | 77 | Rule C's share, [NEEDS]: stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2 |
+| verifier.toml | check4 | root_before_neighbours | `false` | behaviour | 77 | Rule B1: off. When on, fail if the root's onset is later than an anomalous off-path call-graph neighbour's by more than neighbour_margin_s; a cut-off neighbour is missing evidence |
+| verifier.toml | check4 | neighbour_margin_s | unset | number | 77 | Rule B1's margin in seconds, [NEEDS]: stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2 |
+| verifier.toml | check4 | onset_order | `false` | behaviour | 77 | Rule A: off. When on, on full paths of at least onset_order_min_hops hops, each onset must be no later than the next service's (towards the symptom) + onset_order_margin_s |
+| verifier.toml | check4 | onset_order_min_hops | `2` | behaviour | 77 | Rule A starts at 2 hops: a 1-hop path is exactly check 2's comparison (logic choice, not tuned) |
+| verifier.toml | check4 | onset_order_margin_s | unset | number | 77 | Rule A's margin in seconds, [NEEDS]: stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2 |
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
 | verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
 | verifier.toml | check5 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |

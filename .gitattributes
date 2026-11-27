@@ -2,3 +2,13 @@
 *.sh text eol=lf
 *.yml text eol=lf
 splits/*.json -text
+# Files whose SHA-256 is pinned or checked byte for byte: never convert line endings, so the hash is the
+# same on every OS. (splits/*.json above covers pilot_cases.json, reserved_remeasure.json, split_manifest.json.)
+# configs/eval.toml [pilot] g1a_result_sha256:
+docs/eval/gate1_decision_record.md -text
+# Raw-bytes hash taken by opspilot.eval.sealed (PR #89) into the ledger and read marker:
+docs/eval/m2_freeze.json -text
+# Pinned in the Gate 1 decision record's input table:
+splits/dev_sweep60.csv -text
+labels/dev_labels.csv -text
+docs/eval/flags/*.json -text
