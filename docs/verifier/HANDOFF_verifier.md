@@ -1,6 +1,11 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-26, night (task 2.9 grid **fixed** before any run, `rohit/tuning-2-9` rebased onto
+**Last updated:** 2026-11-27 UTC (task 2.9 Stage A **run**, local, not pushed: `origin/dev` merged into
+`rohit/tuning-2-9` only (#99's pilot unlock; not into the stack), merge `5339a30`. Case list still `a685cc7a…`, config
+hash still `0298a608…`, guard accepts the 32 pilot cases and refuses reserved ones. Regression guard 75/75. **No
+candidate**: no setting beats the reference under the selection rule, so every tuned value stays unset. Report
+`data/verifier/tuning/20261127T021726Z.json` (local). Config and D5 rows unchanged.)
+Before that: 2026-11-26, night (task 2.9 grid **fixed** before any run, `rohit/tuning-2-9` rebased onto
 `rohit/full-system-variant` `f84d385`, local, not pushed: case list `configs/tuning_2_9_cases.txt` (53 cases, pilot
 included, SHA-256 `a685cc7a…`), config hash `0298a608…`, 92 Stage A settings, no Stage B (router values confirmed),
 selection rule; [TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md) section 5. The run waits for Rohit's go and for #99 (pilot
@@ -606,11 +611,23 @@ to update its table in the same PR.
 00. **#92 (`rohit/full-system-variant`):** ready for review (Sonika, Adhi); full suite green. It merges after #78
    and #77. The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
 
-0a. **Task 2.9 tuning (`rohit/tuning-2-9`, local):** grid fixed 2026-11-26 (TUNING_2_9_PLAN.md section 5): 53 cases
-   (`configs/tuning_2_9_cases.txt`), 92 settings, selection rule, T candidates 30 s / 60 s with their sources, no
-   Stage B. Next: #99 onto the base (pilot unlock; this checkout still refuses pilot cases), Rohit's go, the run
-   (command in section 5), then a PR with the chosen values and D5 rows (value, cases used, date); replace pr `TODO`
-   in the `persistence_duration_s` rows with that PR's number.
+0a. **Task 2.9 tuning (`rohit/tuning-2-9`, local):** grid fixed 2026-11-26 (TUNING_2_9_PLAN.md section 5). `origin/dev`
+   merged into this branch only (#99, merge `5339a30`). Stage A run 2026-11-27 UTC with the committed command
+   (`OPSPILOT_STORE_DIR` set to the main checkout's `data/store`, because a worktree has no `data/`). Regression guard
+   75/75. 75 diagnoses on 43 cases, including 25 pilot cases in 18 groups. Runs not re-checked: 27 api_error,
+   37 invalid_submission, 18 max_tokens, 2 no_submission. 70 unit × T mixes skipped as designed.
+   Pooled reference: 13 accepted / 45 rejected / 17 not sure, 3 correct rejected, separation 0.377.
+   **No candidate.**
+   - Checks 2 and 5 on `distinct_samples` or `samples_or_duration` only turn not-sure verdicts into rejects.
+     Separation stays at 0.377 and no correct diagnosis is rejected (rule (b) fails).
+   - Check 3 on `distinct_samples`, or on `samples_or_duration` with T = 60, drops accepts. Separation falls to 0.192.
+   - Check 3 on `samples_or_duration` with T = 30 drops accepts too. Separation falls to 0.292.
+   - `verify_claims = true` turns some check 5 passes into fails on 92 of 184 pairs but changes no verdict.
+   So every value stays unset ("points"; verify_claims off). Rohit decides how D5 records that (rows not changed
+   here). Then a PR, where the pr `TODO` in the `persistence_duration_s` rows gets its number.
+   Open: 3 tests in Sonika's `tests/test_eval_adapters.py` (from #90) fail on this branch. Their
+   `_second_config` helper expects dev's main-arm line `["check1", "check2", "check3"]`, and the stack's main arm
+   is 1, 2, 3, 5 (D15). Raise with Sonika before #92 merges into dev.
 0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open (G1a is recorded, #81 merged; since 2026-11-25
    no config hash moves; see #78). Merged up through #77 into #92 (`96dfb02`). `verifier_pilot.toml` stays frozen at `0e7d95f3…`. Check 5 joins the main arm in
    #92 (D15 (5)). Needs one reviewer's approval. At task 2.9: choose `persistence_unit` for
