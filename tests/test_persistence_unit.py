@@ -170,7 +170,7 @@ def test_check7_applies_its_own_unit():
     from tests.test_check7 import ALL, _diag, _series
     from tests.test_check7 import WIN as W7
 
-    cfg, ocfg = load_check7_config(), CFG
+    cfg, ocfg = load_check7_config(), CFG     # specificity unset = off (#76), so no peers are needed
     series = [_series("metrics", True), _series("spans", True)]   # held anomalous values
     assert C7.check7(_diag(), series, ALL, W7, ocfg, cfg).status == "pass"
     r = C7.check7(_diag(), series, ALL, W7, ocfg, dataclasses.replace(cfg, persistence_unit="distinct_samples"))

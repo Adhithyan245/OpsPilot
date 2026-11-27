@@ -177,9 +177,15 @@ def test_the_full_system_copy_is_checked_and_its_max_retries_is_a_row():
     assert not res.ok and any("verifier_full_system.toml" in e and "max_retries" in e for e in res.errors), res.errors
 
 
-def test_a_todo_pr_is_accepted_and_listed(capsys):
-    """A row whose change isn't in a PR yet says pr TODO (task 2.9, 2026-11-26); every run lists it."""
-    rows = [r for r in cpv.parse_values(cpv.DECISIONS.read_text(encoding="utf-8")) if r.pr == cpv.PR_TODO]
-    assert rows and all(r.key == "persistence_duration_s" for r in rows)
-    assert cpv.main([]) == 0
+def test_a_todo_pr_is_accepted_and_listed(tmp_path, capsys):
+    """A row whose change isn't in a PR yet says pr TODO (task 2.9, 2026-11-26); every run lists it.
+    On a copy of D5: the real rows now carry their PR number (#107)."""
+    text = cpv.DECISIONS.read_text(encoding="utf-8")
+    real = "| verifier.toml | check2 | persistence_duration_s | unset | number | 107 |"
+    assert real in text
+    d = tmp_path / "D.md"
+    d.write_text(text.replace(real, real.replace("| 107 |", f"| {cpv.PR_TODO} |")), encoding="utf-8")
+    rows = [r for r in cpv.parse_values(d.read_text(encoding="utf-8")) if r.pr == cpv.PR_TODO]
+    assert [(r.section, r.key) for r in rows] == [("check2", "persistence_duration_s")]
+    assert cpv.main(["--decisions", str(d)]) == 0
     assert "(TODO: pr not yet known" in capsys.readouterr().out
