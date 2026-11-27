@@ -1,7 +1,7 @@
 """Sealed-data guard for the evaluation harness (CLAUDE.md rule 7.1; owner Sonika).
 
 The harness refuses **any `splits/test*` file or folder** (every name under `splits/` that starts with
-"test", whatever follows, case-insensitively) and anything under `data/sealed/` unless the caller passes
+"test", whatever follows, case-insensitively) and anything under `data/sealed/`, with or without
 `final_test=True`. The prefix rule is deliberately wide: it also refuses names such as `test.csv.txt` or
 `test_labels.csv`, because a copy or a variant of the sealed split is as sealed as the original. It fails closed, like src/opspilot/agent/guards.py:
 
@@ -12,8 +12,10 @@ The harness refuses **any `splits/test*` file or folder** (every name under `spl
 * if the project root cannot be located (no `splits/` directory beside the sealed locations), every
   check refuses.
 
-The flag is the only switch. This module does not know whether M2 has passed; opening the sealed
-labels once, at Stage 3, is Sonika's decision (CLAUDE.md rule 7.1).
+No flag opens sealed material here. `final_test=True` only lifts the dev-only content checks for
+non-sealed inputs at Stage 3; the sealed labels are read only by `opspilot.eval.sealed.load_sealed_test_labels`,
+which reads the bytes itself and accepts them only if their hash matches the split manifest (after the M2
+freeze check and the run-once ledger).
 """
 from __future__ import annotations
 
@@ -99,18 +101,29 @@ def is_sealed(path: str | os.PathLike, sealed: SealedPaths | None = None) -> boo
 
 def assert_not_sealed(path: str | os.PathLike, *, final_test: bool = False,
                       sealed: SealedPaths | None = None) -> Path:
-    """Return `path` as a Path if it may be read; raise SealedAccessError otherwise."""
+    """Return `path` as a Path if it may be read; raise SealedAccessError otherwise.
+
+    A sealed path is refused whatever the flag says. `final_test=True` no longer unlocks it: the only way
+    to the sealed labels is `opspilot.eval.sealed.load_sealed_test_labels` (hash check, M2 freeze check,
+    run-once ledger). The flag is still accepted (it must be a bool) because, at Stage 3, it lifts the
+    dev-cases-only content checks for non-sealed inputs such as test-run records."""
     if final_test is not True and final_test is not False:
         raise SealedAccessError(f"final_test must be the boolean True or False, got {final_test!r}.")
-    if is_sealed(path, sealed) and final_test is not True:
+    if is_sealed(path, sealed):
+        if final_test is True:
+            raise SealedAccessError(
+                f"{path} is sealed (a splits/test* file or data/sealed/) and cannot be opened directly, even "
+                "with final_test=True. The only way in is opspilot.eval.sealed.load_sealed_test_labels "
+                "(hash check, M2 freeze check, run-once ledger); test case IDs are the keys it returns.")
         raise SealedAccessError(
-            f"{path} is sealed (a splits/test* file or data/sealed/). It may only be read with the "
-            "explicit final-test flag, once, at Stage 3 (CLAUDE.md rule 7.1).")
+            f"{path} is sealed (a splits/test* file or data/sealed/). It is read only through "
+            "opspilot.eval.sealed.load_sealed_test_labels, once, at Stage 3 (CLAUDE.md rule 7.1).")
     return Path(path)
 
 
 def open_text(path: str | os.PathLike, *, final_test: bool = False,
               sealed: SealedPaths | None = None, encoding: str = "utf-8", newline: str | None = None):
-    """open() for reading text, behind the guard. The only way harness code opens an input file."""
+    """open() for reading text, behind the guard. The only way harness code opens an input file. Sealed
+    paths are always refused (see `assert_not_sealed`)."""
     p = assert_not_sealed(path, final_test=final_test, sealed=sealed)
     return open(p, "r", encoding=encoding, newline=newline)

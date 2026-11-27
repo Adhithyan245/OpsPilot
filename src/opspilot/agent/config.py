@@ -14,6 +14,8 @@ CONFIG_FILE = Path(os.environ.get("OPSPILOT_AGENT_CONFIG", PROJECT_ROOT / "confi
 SCHEMAS_DIR = PROJECT_ROOT / "schemas"
 SPLITS_DIR = PROJECT_ROOT / "splits"
 DEV_SPLIT = SPLITS_DIR / "dev.csv"
+# Test case IDs (no labels). Read only by guards.open_held_out, and only after the M2 freeze check passes.
+TEST_SPLIT = SPLITS_DIR / "test.csv"
 
 
 @dataclass(frozen=True)

@@ -1,12 +1,14 @@
-"""Hidden-fault test, prototype (task 4.2): remove fault types from a TEMPORARY copy of the signature
-library and check that check 5 abstains and the router gives not_sure. One dev case per run.
+"""Hidden-fault test (task 4.2): remove fault types from a TEMPORARY copy of the signature library and
+check that check 5 abstains and the FULL main-arm record ([checks].opspilot: checks 1, 2, 3, 5) is not
+accepted: not_sure, or reject when another arm check fails. One dev case per run.
 
     python scripts/hidden_fault.py --case re2-tt-004 --remove disk \
         --diagnosis tests/fixtures/verifier/re2-tt-004.correct.json
 
 The real configs/fault_signatures.toml and configs/verifier.toml are never written (their SHA-256 is
-checked before and after). Prints a JSON report. Exit codes: 0 the expectation holds (abstain +
-not_sure when the diagnosis's fault type was removed, otherwise an unchanged result); 1 it doesn't;
+checked before and after). Prints a JSON report. Exit codes: 0 the expectation holds (check 5
+abstains and the arm gives not_sure, or reject if another check fails, when the diagnosis's fault type
+was removed; otherwise check 5 and the arm verdict are unchanged); 1 it doesn't;
 2 the test could not run (bad input; a record for another case; a run that isn't submitted).
 For an agent run record it prints the run's store_schema_version (stderr and the report's input block). See docs/verifier/HIDDEN_FAULT.md.
 """
@@ -47,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     remove = [t.strip() for t in args.remove.split(",") if t.strip()]
     try:
-        report = run_hidden_fault(args.case, diag, remove)
+        report = run_hidden_fault(args.case, diag, remove, run_record=doc if is_run else None)
     except HiddenFaultError as e:
         print(f"hidden-fault test could not run: {e}", file=sys.stderr)
         return 2

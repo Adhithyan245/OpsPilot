@@ -203,10 +203,13 @@ def check_full_system_config(path: Path | str = FULL_SYSTEM_CONFIG, base_path: P
 
 
 class StoreContext:
-    """One read-only store connection for a whole pilot run, opened on first use."""
+    """One read-only store connection for a whole pilot run, opened on first use. `held_out` is the
+    HeldOutPass of a held-out run (opspilot.agent.guards.open_held_out, #101), passed to every check and
+    to BARO; None (every dev run) keeps the dev-only guard."""
 
-    def __init__(self, tools=None):
+    def __init__(self, tools=None, held_out=None):
         self._tools = tools
+        self.held_out = held_out
 
     @property
     def tools(self):
@@ -225,36 +228,40 @@ CheckFn = Callable[[str, dict, Path, StoreContext], CheckResult]
 
 def _c1(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check1 import load_check1_config, run_check1
-    return run_check1(case_id, run["diagnosis"], run, tools=ctx.tools, cfg=load_check1_config(cfg_path))
+    return run_check1(case_id, run["diagnosis"], run, tools=ctx.tools, cfg=load_check1_config(cfg_path),
+                      held_out=getattr(ctx, "held_out", None))
 
 
 def _c2(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check2 import load_check2_config, run_check2
-    return run_check2(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check2_config(cfg_path))
+    return run_check2(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check2_config(cfg_path),
+                      held_out=getattr(ctx, "held_out", None))
 
 
 def _c3(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check3 import load_check3_config, run_check3
-    return run_check3(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check3_config(cfg_path))
+    return run_check3(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check3_config(cfg_path),
+                      held_out=getattr(ctx, "held_out", None))
 
 
 def _c4(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check4 import load_check4_config, run_check4
     from opspilot.verifier.onset import load_onset_config
     return run_check4(case_id, run["diagnosis"], con=ctx.con, cfg=load_check4_config(cfg_path),
-                      onset_cfg=load_onset_config(cfg_path))
+                      onset_cfg=load_onset_config(cfg_path), held_out=getattr(ctx, "held_out", None))
 
 
 def _c5(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check5 import load_check5_config, run_check5
-    return run_check5(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check5_config(cfg_path))
+    return run_check5(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check5_config(cfg_path),
+                      held_out=getattr(ctx, "held_out", None))
 
 
 def _c7(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check7 import load_check7_config, run_check7
     from opspilot.verifier.onset import load_onset_config
     return run_check7(case_id, run["diagnosis"], con=ctx.con, cfg=load_check7_config(cfg_path),
-                      onset_cfg=load_onset_config(cfg_path))
+                      onset_cfg=load_onset_config(cfg_path), held_out=getattr(ctx, "held_out", None))
 
 
 # Every check on dev, each with its config read from the pilot config. Which ones run is
@@ -265,7 +272,7 @@ CHECKS: dict[str, CheckFn] = {"check1": _c1, "check2": _c2, "check3": _c3, "chec
 
 def _real_baro(case_id, cfg, ctx):
     from opspilot.verifier.baro import run_baro
-    return run_baro(case_id, con=ctx.con, cfg=cfg)
+    return run_baro(case_id, con=ctx.con, cfg=cfg, held_out=getattr(ctx, "held_out", None))
 
 
 # ---------------------------------------------------------------- run

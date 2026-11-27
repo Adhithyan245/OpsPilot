@@ -166,13 +166,13 @@ def _con(tools):
     return (tools or EvidenceTools(log_calls=False)).con
 
 
-def run_check2(case_id: str, diagnosis: dict, *, tools=None, cfg: Check2Config | None = None) -> CheckResult:
+def run_check2(case_id: str, diagnosis: dict, *, tools=None, cfg: Check2Config | None = None, held_out=None) -> CheckResult:
     """Check 2 on ONE dev case, reading the store (read-only)."""
-    from opspilot.agent.guards import assert_dev_cases
+    from opspilot.agent.guards import assert_cases_allowed
 
     if not isinstance(case_id, str):
         raise TypeError("run_check2 takes one case_id")
-    assert_dev_cases([case_id])
+    assert_cases_allowed([case_id], held_out)   # a test case needs a HeldOutPass (open_held_out, #101)
     _validate(diagnosis, case_id)
     cfg = cfg or load_check2_config()
     con = _con(tools)

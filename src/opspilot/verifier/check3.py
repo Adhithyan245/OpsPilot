@@ -146,13 +146,13 @@ def _side(label: str, ent: str, s) -> str:
     return f"{label}: {describe(s.earliest)}" if s.earliest else f"no onset for {ent}"
 
 
-def run_check3(case_id: str, diagnosis: dict, *, tools=None, cfg: Check3Config | None = None) -> CheckResult:
+def run_check3(case_id: str, diagnosis: dict, *, tools=None, cfg: Check3Config | None = None, held_out=None) -> CheckResult:
     """Check 3 on ONE dev case, reading the store (read-only)."""
-    from opspilot.agent.guards import assert_dev_cases
+    from opspilot.agent.guards import assert_cases_allowed
 
     if not isinstance(case_id, str):
         raise TypeError("run_check3 takes one case_id")
-    assert_dev_cases([case_id])
+    assert_cases_allowed([case_id], held_out)   # a test case needs a HeldOutPass (open_held_out, #101)
     _validate(diagnosis, case_id)
     cfg = cfg or load_check3_config()
     con = _con(tools)
