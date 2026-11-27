@@ -1,10 +1,9 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-27 UTC (task 2.9 Stage A **run**, local, not pushed: `origin/dev` merged into
-`rohit/tuning-2-9` only (#99's pilot unlock; not into the stack), merge `5339a30`. Case list still `a685cc7a…`, config
-hash still `0298a608…`, guard accepts the 32 pilot cases and refuses reserved ones. Regression guard 75/75. **No
-candidate**: no setting beats the reference under the selection rule, so every tuned value stays unset. Report
-`data/verifier/tuning/20261127T021726Z.json` (local). Config and D5 rows unchanged.)
+**Last updated:** 2026-11-27 UTC (task 2.9 result recorded: **no candidate**, every tuned value confirmed unset
+(current behaviour). D5 rows marked, [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) added, `rohit/tuning-2-9` pushed, PR
+[#107](https://github.com/Adhithyan245/OpsPilot/pull/107) open, stacked on #92 (base `rohit/full-system-variant`), with Sonika and Adhi requested.
+Before that, the Stage A run itself: `origin/dev` merged into `rohit/tuning-2-9` only for #99, guard 75/75.)
 Before that: 2026-11-26, night (task 2.9 grid **fixed** before any run, `rohit/tuning-2-9` rebased onto
 `rohit/full-system-variant` `f84d385`, local, not pushed: case list `configs/tuning_2_9_cases.txt` (53 cases, pilot
 included, SHA-256 `a685cc7a…`), config hash `0298a608…`, 92 Stage A settings, no Stage B (router values confirmed),
@@ -106,7 +105,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 1.6 / G1e | Sweep-verdicts runner: both arms + BARO on all 60 sweep cases, 3 models, attempt 1 only, no model calls | **On dev** (#64), choices A and B settled by D12; C (one-tree layout) agreed by Sonika on #49. First real run (2026-11-22, `bb3272a`): verdict records pass the report's checks, but only 50 of 60 cases got ranker output (the 10 with no submitted diagnosis from any model, none reserved). **Fix in an open PR** (`rohit/sweep-verdicts-rank-all`): BARO ranks every listed case, and a run that leaves one unranked writes nothing. The incomplete output is kept, renamed `…-incomplete-50rankers`; rerun after the merge. Shares `pilot.Judge` / `pilot.write_audit` with the pilot. [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md) |
 | 2.2 / D15 (5) | Main arm checks 1, 2, 3, 5; full-system variant config and producer (`--variant full_system`); BARO mode under the main config (`--arms baro_filter`); `variant` through record, audit and replay | **Open PR [#92](https://github.com/Adhithyan245/OpsPilot/pull/92), ready for review** (Sonika, Adhi; `rohit/full-system-variant`, stacked on #77, so it merges after #78 and #77). Fixture tests only; not run on real data. Full suite green. [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md) |
 | 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **On dev** (#26, merged 2026-11-15, `aa3cd5c`). [TUNING.md](TUNING.md) |
-| 2.9 (v2) | Re-check mode: re-runs the main arm's checks per setting on stored attempt-1 runs; sweeps `persistence_unit` (checks 2, 3, 5) and `[check5] verify_claims` besides the router rules; fixed case list, regression guard, pooled results, selection rule as a candidate only | **Local branch** `rohit/tuning-2-9` (not pushed, no PR). Built 2026-11-25; fixture tests only. Waits for: rebase onto `rohit/full-system-variant` once pushed (check 5 in the main arm), the case list fixed 2026-11-27 (53 sweep cases if `[pilot] g1a_result` is set by then, else 21), and Rohit's go for the real run. [TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md) |
+| 2.9 (v2) | Re-check mode: re-runs the main arm's checks per setting on stored attempt-1 runs; sweeps `persistence_unit` (checks 2, 3, 5) and `[check5] verify_claims` besides the router rules; fixed case list, regression guard, pooled results, selection rule as a candidate only | **Open PR [#107](https://github.com/Adhithyan245/OpsPilot/pull/107)** (`rohit/tuning-2-9`, stacked on #92; Sonika, Adhi requested). Stage A run 2026-11-27 UTC on 53 cases (75 diagnoses): **no candidate**, so every value stays unset. 3 tests in Sonika's `test_eval_adapters.py` fail on the stack + dev (main-arm line; raised on #107). [TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md), [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) |
 | 4.2 (prototype) | Hidden-fault test | **On dev** (#25). [HIDDEN_FAULT.md](HIDDEN_FAULT.md). The real test is Stage 4, after M2 |
 | 3.3 (prep) | BARO-onset ablation: the `baro_onset` ranker variant | **Open PR #60** (`rohit/baro-onset`, builds on D9 (d), #48 merged). BARO splits at the **earliest clean onset** of check 3's symptom signals (shared `onset.py`; cut-off signals skipped) instead of `alert_ts`; `RANKER_VERSION` 0.6.1; main arm unchanged apart from the version string. Rule in D5 (revised 2026-11-22 before 3.3 ran; Sonika's confirmation pending). On `re2-tt-004` the variant ranks: split at `istio-latency-95`'s onset 04:49:42 (`istio-latency-99` cut off, skipped). The 3.3 run itself waits for 3.1; its verdict side (router `variant`) is not built |
 | 3.4 | Path-check sanity (random wrong services) | Not started. The vacuous-path finding below feeds it |
@@ -160,6 +159,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#60](https://github.com/Adhithyan245/OpsPilot/pull/60) | `rohit/baro-onset` | 3.3 prep | Merged (`bd5acc2`), 2026-11-22 |
 | [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | Merged 2026-11-22 (`24b8bdc`); real-Ollama test (D10) passed, result posted on #58 |
 | [#92](https://github.com/Adhithyan245/OpsPilot/pull/92) | `rohit/full-system-variant` | 2.2 / D15 (5) | **Open, ready for review** (Sonika, Adhi) 2026-11-26, base `rohit/check4-strengthen` (#77) |
+| [#107](https://github.com/Adhithyan245/OpsPilot/pull/107) | `rohit/tuning-2-9` | 2.9 | **Open** 2026-11-27, base `rohit/full-system-variant` (#92); Sonika and Adhi requested. Includes a merge of `origin/dev` (#99) |
 | [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; approved by Adhi at `b3226e4`; caught up with dev (handoff-only conflict), re-approval requested |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
@@ -391,6 +391,7 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 ## Who's unblocked
 
+- **Sonika and Adhi (task 2.9, #107), message:** "#107 records task 2.9 for the main arm: no setting beat the reference under the pre-committed rule, so persistence_unit (checks 2, 3, 5), the shared T and verify_claims stay unset and verifier.toml is unchanged (0298a608…). The D5 rows say so and stay PROVISIONAL until M2. Details in docs/verifier/TUNING_2_9_RESULT.md. Sonika: 3 tests in your test_eval_adapters.py fail on the stack because _second_config expects dev's main-arm line ["check1", "check2", "check3"]; the stack's main arm is 1, 2, 3, 5 (D15). Could the helper not depend on that line?"
 - **Sonika (#90 / main study), message:** "#92 (stacked on #77) gives the dry run two producers besides the main-arm
   retry loop: `sweep_verdicts --variant full_system` (opspilot only, variant full_system, its own config and hash, no
   rankers) and `sweep_verdicts --arms baro_filter` (rankers + baro_filter records under verifier.toml's hash, so
@@ -611,23 +612,14 @@ to update its table in the same PR.
 00. **#92 (`rohit/full-system-variant`):** ready for review (Sonika, Adhi); full suite green. It merges after #78
    and #77. The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
 
-0a. **Task 2.9 tuning (`rohit/tuning-2-9`, local):** grid fixed 2026-11-26 (TUNING_2_9_PLAN.md section 5). `origin/dev`
-   merged into this branch only (#99, merge `5339a30`). Stage A run 2026-11-27 UTC with the committed command
-   (`OPSPILOT_STORE_DIR` set to the main checkout's `data/store`, because a worktree has no `data/`). Regression guard
-   75/75. 75 diagnoses on 43 cases, including 25 pilot cases in 18 groups. Runs not re-checked: 27 api_error,
-   37 invalid_submission, 18 max_tokens, 2 no_submission. 70 unit × T mixes skipped as designed.
-   Pooled reference: 13 accepted / 45 rejected / 17 not sure, 3 correct rejected, separation 0.377.
-   **No candidate.**
-   - Checks 2 and 5 on `distinct_samples` or `samples_or_duration` only turn not-sure verdicts into rejects.
-     Separation stays at 0.377 and no correct diagnosis is rejected (rule (b) fails).
-   - Check 3 on `distinct_samples`, or on `samples_or_duration` with T = 60, drops accepts. Separation falls to 0.192.
-   - Check 3 on `samples_or_duration` with T = 30 drops accepts too. Separation falls to 0.292.
-   - `verify_claims = true` turns some check 5 passes into fails on 92 of 184 pairs but changes no verdict.
-   So every value stays unset ("points"; verify_claims off). Rohit decides how D5 records that (rows not changed
-   here). Then a PR, where the pr `TODO` in the `persistence_duration_s` rows gets its number.
-   Open: 3 tests in Sonika's `tests/test_eval_adapters.py` (from #90) fail on this branch. Their
-   `_second_config` helper expects dev's main-arm line `["check1", "check2", "check3"]`, and the stack's main arm
-   is 1, 2, 3, 5 (D15). Raise with Sonika before #92 merges into dev.
+0a. **Task 2.9 tuning, PR [#107](https://github.com/Adhithyan245/OpsPilot/pull/107)** (`rohit/tuning-2-9`, stacked on #92):
+   result recorded ([TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md)): no candidate, so `persistence_unit` (checks 2, 3, 5),
+   the shared `persistence_duration_s` and `[check5] verify_claims` stay unset. D5 rows say so with hashes `a685cc7a…`
+   and `0298a608…` and grid commit `1c2a828`, and their `pr` is 107. Remove PROVISIONAL from these rows only at M2.
+   The report (SHA-256 `d4c7244b…`) is in the main checkout's `data/verifier/tuning/`.
+   Next: reviews from Sonika and Adhi.
+   Open: 3 tests in Sonika's `tests/test_eval_adapters.py` (from #90) fail wherever #92 meets dev. `_second_config`
+   expects dev's main-arm line `["check1", "check2", "check3"]`. Asked on #107; her file, not changed here.
 0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open (G1a is recorded, #81 merged; since 2026-11-25
    no config hash moves; see #78). Merged up through #77 into #92 (`96dfb02`). `verifier_pilot.toml` stays frozen at `0e7d95f3…`. Check 5 joins the main arm in
    #92 (D15 (5)). Needs one reviewer's approval. At task 2.9: choose `persistence_unit` for
