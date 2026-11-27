@@ -1,6 +1,14 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-26, later (Sonika's three requests on #100: retry run records must carry `repeat = 1`
+**Last updated:** 2026-11-26, latest (Adhi's #100 review, driver 1.2.0 on `rohit/main-arm-driver`: (blocker) Ollama
+unreachable is now matched anywhere in the `api_error` message as `ConnectError:` / `ConnectTimeout:`, so the
+pinned-digest form `RuntimeError: Could not read the digest … (ConnectError: …)` at the start of a retry stops the run
+as an infrastructure interruption (cause `ollama_unreachable`, no done marker, `--resume` redoes the case with the same
+seeds); tested through the real `make_diagnose` / `run_agent` / `OllamaSession` with a pinned digest and a refusing
+HTTP client. (C) a case with no stored attempt-1 run is refused up front, before anything is written, never marked
+done. (B) documented in MAIN_ARM.md: mid-reply crashes, hangs and a digest mismatch stay `api_error` outcomes.
+Sonika's three requests were checked and are in (98c584d). Merged up into #106.)
+Before that: 2026-11-26, later (Sonika's three requests on #100: retry run records must carry `repeat = 1`
 (checked); every abandonment is logged with its cause, `ollama_unreachable` / `sigint` / `sigterm` / `hard_kill`,
 and counted in `summary.json`, still the only re-run path (D16 (5) (b)); `splits/dryrun_cases.csv` committed, 53
 cases = `dev_sweep60` minus the 7 reserved, pilot included (32), SHA-256 `e2f05d81…`, one list for the sweep, the
@@ -542,7 +550,7 @@ Messages to send now:
   statuses with not-applicable abstains (verdict and score unchanged); `fill=False` keeps a deliberately short record.
   Both owners review their files on #92. My own tests and fixtures are updated (check 5
   as a not-applicable abstain; fixture hashes regenerated).
-- **#100: Adhi requested changes (2026-11-26, on `bdea33a`), not yet addressed.** Blocking: with a pinned digest,
+- **#100: Adhi requested changes (2026-11-26, on `bdea33a`). Blocker, C and B fixed in driver 1.2.0 (see Last updated); still open: a short real run on a fresh 0.8.1 sweep, and D, E, F (H is done in #106).** His points as written: Blocking: with a pinned digest,
   Ollama down at the start of a retry raises `RuntimeError: Could not read the digest … (ConnectError: …)`, which
   doesn't *start with* `ConnectError`, so the case is marked `error` and `--resume` refuses. Fix: match the names
   anywhere in the message (or walk the chain), and test it through a real `OllamaSession` with a pinned digest.
