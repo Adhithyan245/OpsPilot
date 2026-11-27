@@ -172,8 +172,6 @@ PYTHONPATH=$PWD/src python scripts/tune_provisional.py --recheck --cases $L \
     --sweep check5.verify_claims unset true
 ```
 
-**Before the run (blocker on this branch):** the pilot unlock (#99) is on `dev` but not yet on
-`rohit/full-system-variant` (`f84d385`), so on this checkout `g1a_result_unlock()` fails closed and the harness
-refuses the 32 pilot cases. The run needs #99 on the base first (a merge of `dev` into the stack, not done here).
-Neither the case list nor the config hash above depends on it (#99 changes `configs/eval.toml`, the Gate 1 record,
-`.gitattributes` and `tests/test_tuning.py`, not `verifier.toml`).
+**Before the run (resolved 2026-11-27):** the pilot unlock (#99) was on `dev` but not on `rohit/full-system-variant`.
+`origin/dev` was merged into `rohit/tuning-2-9` only (`5339a30`). The case-list and config hashes are unchanged, and the
+guard accepts the 32 pilot cases. **Result:** no candidate; see [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md).
