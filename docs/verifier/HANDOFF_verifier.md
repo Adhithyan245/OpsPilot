@@ -1,7 +1,7 @@
 # Handoff: verifier and router workstream (Rohit)
 
 **Last updated:** 2026-11-26, evening (task 3.1: the main-arm driver's held-out mode, `rohit/main-arm-held-out`,
-a new PR on #100 with #104 merged in (so it holds #104, #101 and #89 until they reach dev); **must land before
+PR [#106](https://github.com/Adhithyan245/OpsPilot/pull/106) on #100 with #104 merged in (so it holds #104, #101 and #89 until they reach dev); **must land before
 M2**. `--held-out`: `held_out.open_pass()` first (the M2 freeze check, then test IDs), then the reserved list,
 attempt 1 from the agent's held-out sweep under the same freeze record, one folder
 `heldout/main_arm-<model_key>-<sha12>/` claimed once, `make_diagnose(..., held_out=ticket)`, every check and BARO
@@ -732,7 +732,7 @@ to update its table in the same PR.
 
 ## Next step
 
-0000. **Main-arm held-out mode (`rohit/main-arm-held-out`, PR on #100 + #104):** review by Adhi (agent side:
+0000. **Main-arm held-out mode ([#106](https://github.com/Adhithyan245/OpsPilot/pull/106), `rohit/main-arm-held-out`, on #100 + #104):** review by Adhi (agent side:
    `make_diagnose(..., held_out=)`) and Sonika (freeze and run-once); land before M2 (2026-12-02), after #89, #101,
    #104 and #100. Adhi's blocking point on #100 (Ollama down under a pinned digest) is still open there.
 
