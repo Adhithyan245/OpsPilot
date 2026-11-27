@@ -131,6 +131,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#60](https://github.com/Adhithyan245/OpsPilot/pull/60) | `rohit/baro-onset` | 3.3 prep | Merged (`bd5acc2`), 2026-11-22 |
 | [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | Merged 2026-11-22 (`24b8bdc`); real-Ollama test (D10) passed, result posted on #58 |
 | [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; approved by Adhi at `b3226e4`; caught up with dev (handoff-only conflict), re-approval requested |
+| [#76](https://github.com/Adhithyan245/OpsPilot/pull/76) | `rohit/check7-strengthen` | 2.2 | Open, **held until G1a is recorded** (do not merge); review requested from Sonika |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
@@ -559,6 +560,24 @@ to update its table in the same PR.
    cases excluded by its guards). Sonika's change request (2026-11-25) is answered point by point on #78: no
    config hash moves (verifier.toml stays `bc5ad633…`, the pilot `0e7d95f3…`), the PR body is current. Waiting
    on her re-review; then Rohit decides whether the G1a hold still applies.
+0. **Check 7 strengthening (task 2.2, `rohit/check7-strengthen`, 2026-11-24): built; the PR into dev stays OPEN
+   until G1a is recorded.** Design, measurements and decisions are in [CHECK7_STRENGTHEN.md](CHECK7_STRENGTHEN.md)
+   (§8 has what was built).
+   - **What changed:** the #41 follow-up (b), wording only, and a specificity condition. A would-be pass must be
+     specific to the root cause by onset rank and/or metrics magnitude rank, each as a fraction of the case's valid
+     services.
+   - **New keys:** the four new `[check7]` keys are **unset** (absent; D5 value `unset`), the same convention as
+     #77 and #78. **Unset = specificity off = current check 7 behaviour**; it stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2.
+   - **Based on #78** (`rohit/check5-strengthen` merged in, up to `336cdb3`; the PR targets it, so it merges after
+     #78). It reuses `[check7] persistence_unit` (unset = "points") in check 7, its peer profiles and the script,
+     with no persistence key of its own. No config hash moves: `verifier.toml` stays `bc5ad633…` (= dev) and `verifier_pilot.toml` is #78's,
+     frozen at `0e7d95f3…`. Check 7 is not in `[checks]`.
+   - **How to run:** `python scripts/check7_separation.py [--json out.json]` (reserved and pilot guards built in,
+     counts only).
+   - **Sonika:** flagged on the PR. The not-specific item counts as a gap, and `m6_candidate` would read that
+     outcome as single-source, so her classifier needs a look before 2.9.
+   - **Open team question (Q6):** whether istio latency and span latency count as one source.
+   - **Nobody is blocked on this.**
 0. **PR #70 (`rohit/replay-no-diagnosis`):** get Sonika's review and merge. **#58:** merged 2026-11-22 (`24b8bdc`).
 0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** rule confirmed by Sonika (2026-11-22); Pavani approved
    4524f87. Needs one re-approval (Pavani or Sonika) after the docs push, then a reviewer merges. The 3.3 run itself comes after 3.1 (multi-case, so it

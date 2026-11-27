@@ -700,6 +700,10 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check7 | one_supporting | `"abstain"` | behaviour | dev | Only one family supports: abstain, not fail |
 | verifier.toml | check7 | none_supporting | `"fail"` | behaviour | dev | Enough families exist but none supports: fail |
 | verifier.toml | check7 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check7 | specificity_rule | unset | behaviour | 76 | How onset and magnitude specificity combine for a pass ("either", "both", "onset", "magnitude"). Unset ([NEEDS], key absent) = specificity OFF = current check 7 behaviour. It stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2 |
+| verifier.toml | check7 | specificity_onset_fraction | unset | number | 76 | Onset rank must be at most ceil(fraction x valid services). Unset ([NEEDS]) = not used: specificity off, current behaviour. It stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2 |
+| verifier.toml | check7 | specificity_magnitude_fraction | unset | number | 76 | Metrics magnitude rank must be at most ceil(fraction x valid services). Unset ([NEEDS]) = not used: specificity off, current behaviour. It stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2 |
+| verifier.toml | check7 | not_specific | unset | behaviour | 76 | A would-be pass that is not specific: "abstain" or "fail". Unset ([NEEDS]) = not used: specificity off, current behaviour. It stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2 |
 <!-- provisional-values:end -->
 
 ---
