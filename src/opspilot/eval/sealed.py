@@ -43,7 +43,10 @@ TOML (`toml_hash`); `verifier_main` (configs/verifier.toml), `verifier_full` (co
 the full-system variant, checks 1-5 and 7, D15) and `verifier_pilot` (configs/verifier_pilot.toml, the
 single-pass config of the sweep verdicts and the G1e prototype, D12) are each hashed separately with
 `opspilot.verifier.record.config_hash` (parsed TOML, so comment-only edits keep the hash). A missing file
-refuses, and so does a full-system file with the same hash as the main one.
+refuses, and so does a full-system file with the same hash as the main one. `eval` is configs/eval.toml (the
+bootstrap and chance seeds, coverage settings; rule 7.4), hashed as sorted compact JSON of the parsed TOML
+(`toml_hash`), so a comment-only edit keeps the hash. configs/ingest.toml is not frozen. The full-system file
+arrives with PR #92, so the freeze record cannot be written until it is on the branch (it fails closed).
 
 Code is frozen too (Adhi's pre-M2 request), so a prompt or check edit after M2 is caught, not only a config
 edit. `live_code_state` adds, to the same mapping:
@@ -51,7 +54,12 @@ edit. `live_code_state` adds, to the same mapping:
   line `<path>\\0<blob sha>\\n` per file, where the blob sha is `git hash-object` of the WORKING-TREE file (so an
   uncommitted edit to a tracked file is caught; git's line-ending filters apply, so a CRLF checkout of the same
   commit hashes the same). A tracked file deleted from the working tree hashes as `<path>\\0deleted`. Untracked
-  files are ignored. No tracked file under src/, or no git, refuses;
+  files are NOT ignored: Python imports from the working tree, so an untracked `check5/__init__.py` would
+  shadow the tracked `check5.py` without changing the hash. The check, and the freeze-record script, refuse
+  if `git ls-files --others --exclude-standard -- src/` lists anything, or if a git-ignored file under src/
+  has an importable name (`.py`, which includes a package's `__init__.py`; `git ls-files --others --ignored
+  --exclude-standard`), naming the paths. Caches (`__pycache__/`, `.pyc`) are not importable names and do not
+  refuse. No tracked file under src/, or no git, refuses;
 - `version.<name>` for each of VERSION_SOURCES, read from where the code defines it: the agent and judge
   versions from configs/agent.toml (`[agent] agent_version`, `[judge] judge_version`, which
   opspilot.agent.config reads), the others from the module-level string constant in the named file under
@@ -101,6 +109,7 @@ CONFIG_FILES = {
     "verifier_main": Path("configs") / "verifier.toml",
     "verifier_full": Path("configs") / "verifier_full_system.toml",
     "verifier_pilot": Path("configs") / "verifier_pilot.toml",
+    "eval": Path("configs") / "eval.toml",                 # bootstrap/chance seeds, coverage settings (rule 7.4)
 }
 REQUIRED_CONFIGS = tuple(CONFIG_FILES)
 
@@ -156,14 +165,16 @@ def _parse_toml(path) -> dict:
 
 def live_config_hashes(*, root: Path | str = PROJECT_ROOT, agent: Path | str | None = None,
                        verifier_main: Path | str | None = None, verifier_full: Path | str | None = None,
-                       verifier_pilot: Path | str | None = None) -> dict[str, str]:
+                       verifier_pilot: Path | str | None = None,
+                       eval: Path | str | None = None) -> dict[str, str]:
     """Hashes of the live configs, keyed by REQUIRED_CONFIGS (see the module docstring). Each path
     defaults to CONFIG_FILES under `root`. A missing file, or a full-system config whose hash equals the
     main config's, raises FreezeError."""
     root = Path(root)
     paths = {k: Path(v) if v is not None else root / CONFIG_FILES[k]
              for k, v in (("agent", agent), ("verifier_main", verifier_main),
-                          ("verifier_full", verifier_full), ("verifier_pilot", verifier_pilot))}
+                          ("verifier_full", verifier_full), ("verifier_pilot", verifier_pilot),
+                          ("eval", eval))}
     missing = [f"{k}: {p}" for k, p in paths.items() if not p.is_file()]
     if missing:
         raise FreezeError(f"config file(s) missing: {missing}; every frozen config must exist (refusing).")
@@ -177,6 +188,7 @@ def live_config_hashes(*, root: Path | str = PROJECT_ROOT, agent: Path | str | N
         "verifier_main": verifier_config_hash(paths["verifier_main"]),
         "verifier_full": verifier_config_hash(paths["verifier_full"]),
         "verifier_pilot": verifier_config_hash(paths["verifier_pilot"]),
+        "eval": toml_hash(_parse_toml(paths["eval"])),
     }
     if out["verifier_full"] == out["verifier_main"]:
         raise FreezeError(
@@ -184,6 +196,36 @@ def live_config_hashes(*, root: Path | str = PROJECT_ROOT, agent: Path | str | N
             f"{paths['verifier_main']}; the two variants must be different files with different settings.")
     out.update(live_code_state(root))
     return out
+
+
+def _git_listing(root: Path, *args: str) -> list[str]:
+    try:
+        r = _git(root, "ls-files", "-z", *args, "--", SRC_REL.as_posix() + "/")
+    except OSError as e:
+        raise FreezeError(f"cannot run git to list the files under src/ ({e}); refusing.") from e
+    if r.returncode != 0:
+        raise FreezeError(f"git ls-files failed in {root} ({r.stderr.strip()}); refusing.")
+    return sorted(p for p in r.stdout.split("\0") if p)
+
+
+def _is_importable(path: str) -> bool:
+    """A git-ignored file Python could import: a `.py` file (which includes a package's `__init__.py`).
+    Anything under `__pycache__` and `.pyc` files are caches, not importable names."""
+    parts = path.split("/")
+    return "__pycache__" not in parts and parts[-1].endswith(".py")
+
+
+def _assert_no_shadowing_files(root: Path) -> None:
+    """Refuse if src/ holds an untracked file, or a git-ignored importable one (see the module docstring):
+    the src/ tree hash covers tracked files only, but Python imports from the working tree."""
+    untracked = _git_listing(root, "--others", "--exclude-standard")
+    ignored = [p for p in _git_listing(root, "--others", "--ignored", "--exclude-standard") if _is_importable(p)]
+    bad = sorted(set(untracked) | set(ignored))
+    if bad:
+        raise FreezeError(
+            f"{len(bad)} file(s) under src/ are not tracked by git ({'untracked' if untracked else 'ignored'} "
+            f"importable files can shadow tracked modules and are outside the src_tree hash): {bad}. "
+            "Remove them, or add and commit them, then retry (refusing).")
 
 
 def _src_tree_hash(root: Path) -> tuple[str, int]:
@@ -195,6 +237,7 @@ def _src_tree_hash(root: Path) -> tuple[str, int]:
     if ls.returncode != 0:
         raise FreezeError(f"git ls-files failed in {root} ({ls.stderr.strip()}); the src/ tree cannot be hashed.")
     paths = sorted(p for p in ls.stdout.split("\0") if p)
+    _assert_no_shadowing_files(root)
     if not paths:
         raise FreezeError(f"no git-tracked files under {root / SRC_REL}; the src/ tree cannot be frozen.")
     present = [p for p in paths if (root / p).is_file()]

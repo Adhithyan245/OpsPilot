@@ -1,10 +1,10 @@
 #!/usr/bin/env python
 """Write the M2 freeze record (owner: Sonika). Run ONCE, at M2, after every config is final.
 
-Writes docs/eval/m2_freeze.json with the hashes of the five frozen configs (agent, judge, verifier main,
-verifier full system, verifier pilot), the hash of the git-tracked src/ tree, the agent, judge, verifier, ranker,
+Writes docs/eval/m2_freeze.json with the hashes of the six frozen configs (agent, judge, verifier main,
+verifier full system, verifier pilot, eval), the hash of the git-tracked src/ tree, the agent, judge, verifier, ranker,
 interface, store-schema and harness versions (see opspilot.eval.sealed), the harness commit and a timestamp. Refuses if
-the record already exists or a config is missing. Commit the file: the sealed loader only accepts a committed,
+the record already exists, a config is missing, or src/ holds an untracked file or a git-ignored importable (.py) file. Commit the file: the sealed loader only accepts a committed,
 unmodified record. Reads no sealed data.
 """
 import argparse
