@@ -260,13 +260,20 @@ python -m opspilot.agent judge --held-out --sweep-dir data/runs/heldout-<id> --j
 What `--held-out` does (`guards.open_held_out`, using Sonika's `opspilot.eval.sealed`, #89):
 1. **The freeze check, first.** The committed M2 freeze record (`docs/eval/m2_freeze.json`) must exist and every
    live config hash must equal it. Otherwise the run is refused before anything else is read.
-2. **Then the case list.** Only after the check are the test case IDs read from `splits/test.csv` (IDs only;
-   the labels stay sealed with Sonika). Every test case is run: `--case`, `--cases` and `--limit` are refused, and
+2. **Then the case list.** Only after the check are the test case IDs read from `splits/test.csv`. That file holds
+   case IDs, dataset and system only, never labels; the labels stay sealed with Sonika and open only through her
+   loader (#89). Every test case is run: `--case`, `--cases` and `--limit` are refused, and
    so are `--repeats` other than 1 and `--allow-unfrozen`.
-3. **Once (rule 7.5).** The first held-out sweep records its folder in `data/runs/held_out_sweep.json`. Re-running
-   the same command on **the same folder** only completes cases an infrastructure fault interrupted (D16 (5)); a
-   second, different held-out folder is refused. Dev and held-out runs never share a folder.
-4. **The judge** accepts a held-out sweep only with `--held-out`, and only under the same freeze record the sweep
+3. **Once (rule 7.5).** The first held-out sweep records its folder name in `docs/agent/held_out_sweep.json`.
+   **Commit that file as soon as the sweep starts** (like Sonika's `docs/eval/sealed_read.json`), so no clone can
+   start a second one. Re-running the same command on **the same folder** only completes cases an infrastructure
+   fault interrupted (D16 (5)); a second, different held-out folder is refused. Dev and held-out runs never share a
+   folder. While a held-out sweep runs, `data/runs/held_out_sweep.lock` stops a second one on the same machine; a
+   crashed run leaves it, and it is deleted by hand after checking no sweep is running.
+4. **The code that runs is the code that was checked.** The freeze check hashes `src/` under the checkout; the run is
+   refused if Python imports `opspilot` from anywhere else (for example an editable install pointing at another
+   checkout).
+5. **The judge** accepts a held-out sweep only with `--held-out`, and only under the same freeze record the sweep
    ran under.
 
 `run_agent`, `run_judge` and `make_diagnose` (used by the main-arm driver) take the `HeldOutPass` that

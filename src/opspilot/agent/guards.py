@@ -69,8 +69,16 @@ def open_held_out(case_ids=None, *, root: Path | str | None = None) -> HeldOutPa
     """The M2 freeze check, then the held-out case list. `case_ids=None` means every test case.
     Raises SplitGuardError if there is no committed freeze record, if any live config hash differs
     from it (rule 7.4), or if a case is not a test case or is a dev case."""
+    import opspilot
     from opspilot.eval import sealed
     base = Path(root) if root is not None else config.PROJECT_ROOT
+    # The freeze check hashes the src/ under `base`; the code actually running must be that src/, or a run
+    # could pass the check while importing other code (Rohit, e.g. an editable install pointing at another
+    # checkout).
+    running = Path(opspilot.__file__).resolve().parent
+    if not running.is_relative_to((base / "src").resolve()):
+        raise SplitGuardError(f"held-out run refused: the running code ({running}) is not the src/ under {base}, "
+                              "which the freeze check hashes. Run from that checkout.")
     try:
         frozen, record_sha = sealed.read_freeze_record(base)
         sealed.assert_frozen(frozen, sealed.live_config_hashes(root=base))
