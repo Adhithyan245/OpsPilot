@@ -1,6 +1,11 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-26, later (task 2.9: shared T for checks 2, 3, 5 with candidates 30 s / 60 s in the
+**Last updated:** 2026-11-26, night (task 2.9 grid **fixed** before any run, `rohit/tuning-2-9` rebased onto
+`rohit/full-system-variant` `f84d385`, local, not pushed: case list `configs/tuning_2_9_cases.txt` (53 cases, pilot
+included, SHA-256 `a685cc7a…`), config hash `0298a608…`, 92 Stage A settings, no Stage B (router values confirmed),
+selection rule; [TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md) section 5. The run waits for Rohit's go and for #99 (pilot
+unlock, on dev) to reach the base).
+Before that: 2026-11-26, later (task 2.9: shared T for checks 2, 3, 5 with candidates 30 s / 60 s in the
 grid; D5 rows carry their sources and pr `TODO`). Earlier that day (task 2.9, `rohit/tuning-2-9`, local: third `persistence_unit` option
 `"samples_or_duration"` in the shared `onset.py` (N distinct samples or T s continuously anomalous; T =
 per-check `persistence_duration_s`, unset/[NEEDS]), wired into checks 2, 3, 4, 5, 7 (default still "points", no
@@ -601,16 +606,11 @@ to update its table in the same PR.
 00. **#92 (`rohit/full-system-variant`):** ready for review (Sonika, Adhi); full suite green. It merges after #78
    and #77. The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
 
-0a. **Task 2.9 tuning (`rohit/tuning-2-9`):** harness v2 built, not run. `samples_or_duration` added 2026-11-26;
-   decided 2026-11-26 (Rohit; agreed by Sonika): the third unit and one T shared by checks 2, 3, 5, candidates 30 s and 60 s (sources in
-   TUNING_2_9_PLAN.md section 3 and the D5 rows); grid 92 settings. The `persistence_duration_s` D5 rows say pr
-   `TODO`: set the PR number when this lands in a PR. Next: rebase onto `rohit/full-system-variant`
-   when it is pushed (don't merge `dev` into the stack); on 2026-11-27 fix the case list (53 or 21) and commit the grid,
-   selection rule and hashes; run only on Rohit's go; then a PR with D5 rows (value, cases used, date). Message for
-   Sonika: "Task 2.9 tuning harness v2 (re-check mode) is on `rohit/tuning-2-9`, not pushed yet. Before the run on
-   Nov 27/28, could you review the selection rule in docs/verifier/TUNING_2_9_PLAN.md section 2: pooled over the three
-   models, no more false rejections than the current config, higher (accept rate on correct − on wrong), at least two
-   verdict changes, ties keep the current value? It uses your agent_credit and the dev/reserved/pilot guards unchanged."
+0a. **Task 2.9 tuning (`rohit/tuning-2-9`, local):** grid fixed 2026-11-26 (TUNING_2_9_PLAN.md section 5): 53 cases
+   (`configs/tuning_2_9_cases.txt`), 92 settings, selection rule, T candidates 30 s / 60 s with their sources, no
+   Stage B. Next: #99 onto the base (pilot unlock; this checkout still refuses pilot cases), Rohit's go, the run
+   (command in section 5), then a PR with the chosen values and D5 rows (value, cases used, date); replace pr `TODO`
+   in the `persistence_duration_s` rows with that PR's number.
 0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open (G1a is recorded, #81 merged; since 2026-11-25
    no config hash moves; see #78). Merged up through #77 into #92 (`96dfb02`). `verifier_pilot.toml` stays frozen at `0e7d95f3…`. Check 5 joins the main arm in
    #92 (D15 (5)). Needs one reviewer's approval. At task 2.9: choose `persistence_unit` for

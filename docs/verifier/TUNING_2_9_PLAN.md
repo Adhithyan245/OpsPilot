@@ -1,4 +1,4 @@
-# Task 2.9 tuning run: design (approved by Rohit 2026-11-25, with two adjustments; no real run yet)
+# Task 2.9 tuning run: design (approved by Rohit 2026-11-25, with two adjustments); grid fixed 2026-11-26 (section 5), no run yet
 
 **Adjustments at approval (2026-11-25):**
 1. The case list is fixed on **2026-11-27**, not before. If the `[pilot] g1a_result` keys are set by then (after #81
@@ -63,7 +63,7 @@ qwen3-8b 8, so **27 diagnoses**. The correct/wrong split has not been looked at.
 - **Objective:** separate correct from wrong root causes. `correct` = AC@1 (`correctness.agent_credit`).
   Per setting: accepts / rejects / not_sure split by correct vs wrong, false-rejection rate (rejected among correct),
   not-sure rate among correct, accepted precision (`n/a` when nothing accepted).
-- **Selection rule (proposed, to fix before any run):** among settings whose false-rejection count is no higher than
+- **Selection rule (fixed in section 5, 2026-11-26, before any run):** among settings whose false-rejection count is no higher than
   the reference setting's, choose the one with the largest (accept rate on correct − accept rate on wrong). Ties,
   including any difference of one diagnosis, keep the reference (current) value. No `[NEEDS]` threshold is used
   (the "checks too strict" trigger stays open, D5 (1)).
@@ -78,8 +78,8 @@ qwen3-8b 8, so **27 diagnoses**. The correct/wrong split has not been looked at.
 |---|---|---|---|
 | A (re-check) | `[check2]`, `[check3]`, `[check5]` `persistence_unit` | unset, `"distinct_samples"`, `"samples_or_duration"` each | |
 | A (re-check) | one T shared by checks 2, 3, 5 (`shared.persistence_duration_s`) | unset, `30`, `60` s | 8 unit mixes with no `samples_or_duration` (T unset) + 19 with it × 2 T = 46 |
-| A (re-check) | `[check5] verify_claims` | `true`, `false` | × 2 = **92** settings |
-| B (router, v1 path) | `on_fail`, `on_abstain_missing`, `on_abstain_not_applicable`, `on_all_pass`, `accept_requires_pass` | values the router accepts | on stage A's winner |
+| A (re-check) | `[check5] verify_claims` | unset (absent = off, as on the base since #78), `true` | × 2 = **92** settings |
+| ~~B (router)~~ | ~~router verdict rules~~ | **dropped (Rohit, 2026-11-26):** the D5 router values are confirmed as they are | |
 
 **`samples_or_duration` (added 2026-11-26, Rohit, from a #78 finding).** `distinct_samples` misses a series that
 jumps to a level and holds it (one distinct value), likely the re2-tt-077 false rejection, while `"points"` passes
@@ -100,8 +100,8 @@ gives exactly `distinct_samples` (tested). **Decided by Rohit, 2026-11-26, and a
 - The five `persistence_duration_s` D5 rows say pr `TODO` until this lands in a PR (`check_provisional_values.py`
   accepts `TODO` and lists it on every run).
 
-Confirmed as is (not swept; recorded as "confirmed" D5 rows at M2): `max_retries`, `send_back` (need new agent
-attempts), `[check1]`, `[onset]` numbers, `[check2] signals/signal_type`, `[check3]` margin and symptom list,
+Confirmed as is (not swept; recorded as "confirmed" D5 rows at M2): all `[router]` values (Stage B dropped);
+`max_retries`, `send_back` (need new agent attempts), `[check1]`, `[onset]` numbers, `[check2] signals/signal_type`, `[check3]` margin and symptom list,
 `[check5] baseline_signal_type`, `no_signature`, the 11 signature entries (tuning per fault type on 27
 diagnoses would overfit). `[check4]`/`[check7]`: unset = `"points"`, rules off, untuned (D15).
 Still open, needs a team decision, not tuned: K series with no baseline; f1-f5 via logs (D5 open choices).
@@ -112,7 +112,68 @@ Still open, needs a team decision, not tuned: K series with no baseline; f1-f5 v
 |---|---|
 | 11-25 | Design approved. Harness v2 + fixture tests built (`PYTHONPATH=<worktree>/src`). Sonika reviews the selection rule. |
 | 11-26 | Rebase onto `rohit/full-system-variant` once pushed (check 5 in the main arm comes from there). |
-| 11-27 | Pre-registration commit: grid, selection rule, case list (53 or 21, stated) and its hash, config hash. |
-| 11-27/28 | Stage A then stage B on Rohit's Mac, **only when Rohit says so** (store reads only, $0). |
+| 11-26 | Pre-registration commit (section 5): grid, selection rule, both T candidates, case list (53, pilot included) and its hash, config hash. |
+| 11-27/28 | Stage A on Rohit's Mac (no Stage B), **only when Rohit says so**, after #99 is on the base (store reads only, $0). |
 | 11-29 | PR into `dev`: chosen values in `verifier.toml`, a D5 row per value (value, cases used = list hash + count, date), report committed, HANDOFF updated. Still PROVISIONAL. |
 | 11-30 | Buffer and review. M2 (12-02) removes the PROVISIONAL markers; no change after (rule 7.4). |
+
+## 5. Fixed grid (pre-registration, committed 2026-11-26, before any tuning run)
+
+Everything below is fixed by this commit and does not change after it. Nothing has been run on it.
+
+**Base.** `rohit/tuning-2-9` rebased onto `rohit/full-system-variant` at `f84d385` (its suite green); full suite on
+this branch with `PYTHONPATH=<worktree>/src`: 1519 passed, 58 skipped (2026-11-26).
+
+**Config (the reference setting).** `configs/verifier.toml`, `config_hash` =
+`0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`: main arm `[checks].opspilot` = checks 1, 2, 3, 5;
+every `persistence_unit`, `persistence_duration_s` and `[check5] verify_claims` unset (absent); fault signature
+library pinned by `[check5] library_sha256` = `3f720a5e…`. The run refuses to start if the file's hash differs.
+
+**Cases.** `configs/tuning_2_9_cases.txt`, SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`:
+**53 cases** = every dev case of the a09b6f sweep (`data/runs/sweep-20261120T015320Z-a09b6f`, whose run files cover
+exactly `splits/dev_sweep60.csv`, 60 cases) minus the 7 reserved sweep cases (D6); **the 32 pilot cases are included**
+(adjustment 1: `[pilot] g1a_result` is set, #99 merged on dev 2026-11-26). Built from case IDs only. Only the
+submitted attempt-1, repeat-1 runs of these cases are re-checked; the rest are counted in the report.
+
+**Grid (Stage A only): 92 settings plus the reference.**
+- `persistence_unit` of checks 2, 3 and 5: unset, `"distinct_samples"`, `"samples_or_duration"`, each.
+- One T shared by checks 2, 3 and 5 (`shared.persistence_duration_s`): unset, `30`, `60` s (reasons in section 3:
+  60 s = the coding criterion's "continuously outside for at least 60 s"; 30 s = about twice the istio steps'
+  90th percentile, 8–14 s, Pavani on #79). Written only to the checks on `samples_or_duration`; mixes the detector
+  refuses are skipped and counted (35 of the 81 unit × T combinations; 162 combinations with `verify_claims`, 92 run).
+- `[check5] verify_claims`: unset (off), `true`.
+- No Stage B: the `[router]` values are confirmed as they are (Rohit, 2026-11-26).
+
+**Selection rule** (`selection_rule` in `tuning.py`, on the results pooled over the three models): a setting can
+replace the reference only if it (a) rejects no more correct diagnoses than the reference, (b) has a higher
+separation = accept rate on correct − accept rate on wrong (correct = AC@1, `agent_credit`), and (c) changes at
+least two verdicts from the reference's (a one-diagnosis difference is a tie; ties keep the reference). Among
+those: highest separation, then fewest verdict changes, then sweep order. No candidate → every value stays unset.
+The harness reports the candidate only; the chosen values go into `verifier.toml` and D5 by hand in a reviewed PR.
+
+**Regression guard.** `--records` = the stored a09b6f attempt-1 opspilot records for the listed cases only
+(`data/verifier/sweep_verdicts/sweep-20261120T015320Z-a09b6f-0e7d95f3458f/verdicts/<model_key>/<case>/*.a1.opspilot.json`,
+picked by path from the case list, so no other case's file is opened). They were made with the pilot config (checks
+1–3); the reference must reproduce their check 1–3 statuses, or the run stops. By path alone (2026-11-26): 75 such records on 43 of
+the 53 cases (cases with no submitted run have none).
+
+**Command** (run from the worktree, only on Rohit's go):
+
+```bash
+L=configs/tuning_2_9_cases.txt
+V=/Users/rohitaradhya/dev/OpsPilot/data/verifier/sweep_verdicts/sweep-20261120T015320Z-a09b6f-0e7d95f3458f/verdicts
+R=$(grep -v '^#' $L | while read c; do find "$V" -mindepth 3 -maxdepth 3 -path "*/$c/*.a1.opspilot.json"; done)
+PYTHONPATH=$PWD/src python scripts/tune_provisional.py --recheck --cases $L \
+    --runs /Users/rohitaradhya/dev/OpsPilot/data/runs/sweep-20261120T015320Z-a09b6f --records $R \
+    --sweep check2.persistence_unit unset '"distinct_samples"' '"samples_or_duration"' \
+    --sweep check3.persistence_unit unset '"distinct_samples"' '"samples_or_duration"' \
+    --sweep check5.persistence_unit unset '"distinct_samples"' '"samples_or_duration"' \
+    --sweep shared.persistence_duration_s unset 30 60 \
+    --sweep check5.verify_claims unset true
+```
+
+**Before the run (blocker on this branch):** the pilot unlock (#99) is on `dev` but not yet on
+`rohit/full-system-variant` (`f84d385`), so on this checkout `g1a_result_unlock()` fails closed and the harness
+refuses the 32 pilot cases. The run needs #99 on the base first (a merge of `dev` into the stack, not done here).
+Neither the case list nor the config hash above depends on it (#99 changes `configs/eval.toml`, the Gate 1 record,
+`.gitattributes` and `tests/test_tuning.py`, not `verifier.toml`).

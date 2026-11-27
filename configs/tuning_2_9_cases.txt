@@ -1,0 +1,59 @@
+# Task 2.9 tuning run: the fixed case list (docs/verifier/TUNING_2_9_PLAN.md section 2). Case IDs only.
+# Fixed 2026-11-26, before any tuning run (Rohit): every dev case of the a09b6f sweep
+# (data/runs/sweep-20261120T015320Z-a09b6f; its run files cover exactly splits/dev_sweep60.csv, 60 cases),
+# minus the reserved re-measurement groups (D6, load_reserved_case_ids: 7 sweep cases); pilot cases are
+# included (G1a recorded, #81; pilot unlock #99): 53 cases, 32 of them pilot cases. The harness re-checks only
+# the submitted attempt-1 runs of these cases. Its SHA-256 is recorded in the grid commit and in the report.
+re2-ob-008
+re2-ob-010
+re2-ob-032
+re2-ob-035
+re2-ob-038
+re2-ob-045
+re2-ob-054
+re2-ob-063
+re2-ob-066
+re2-ob-068
+re2-ob-071
+re2-ob-082
+re2-ob-090
+re2-ss-008
+re2-ss-029
+re2-ss-040
+re2-ss-041
+re2-ss-054
+re2-ss-057
+re2-ss-059
+re2-ss-063
+re2-ss-064
+re2-ss-075
+re2-ss-077
+re2-ss-080
+re2-ss-084
+re2-ss-087
+re2-ss-090
+re2-tt-012
+re2-tt-019
+re2-tt-037
+re2-tt-046
+re2-tt-048
+re2-tt-053
+re2-tt-059
+re2-tt-060
+re2-tt-062
+re2-tt-063
+re2-tt-073
+re2-tt-075
+re2-tt-077
+re2-tt-085
+re3-ob-002
+re3-ob-009
+re3-ob-011
+re3-ob-021
+re3-ob-026
+re3-ss-014
+re3-ss-021
+re3-ss-022
+re3-tt-005
+re3-tt-008
+re3-tt-030
