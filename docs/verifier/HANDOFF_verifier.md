@@ -1,5 +1,14 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**2026-11-27 (local commit, branch `claude/dec-1-dry-run-checklist-a50a1a` from `origin/dev` `1311c03`, docs only, not
+pushed):** [DRY_RUN_2026-12-01.md](DRY_RUN_2026-12-01.md), the step-by-step command checklist for the 2026-12-01 dev
+dry run (preflight, gpt-oss-20b attempt-1 sweep on `splits/dryrun_cases.csv`, three-judge pass, main-arm driver,
+`sweep_verdicts` BARO-filter and full-system modes, `main_study` validity, post-checks). Its first table lists what
+is **not on dev yet** (#92, #100, #103, #107) and three gaps to settle before the day: the driver and
+`sweep_verdicts --arms baro_filter` both write the same `baro_filter` records, which `main_study` refuses as
+duplicates (F6); the agent sweep and judge have no `abandoned/` path for D16 (5)(b) (F7, Adhi); `main_study` has no
+validity-only option (F5, Sonika).
+
 **Last updated:** 2026-11-24 (check 5 strengthening, PR #78, `rohit/check5-strengthen` from `origin/dev` `d019334`, PR **held
 open until G1a is recorded**: shared-detector `persistence_unit` (default "points"; checks 2, 3, 4, 5, 7 each
 unset, i.e. absent = "points"), check 5's fault_signature claim rule (`verify_claims`, unset = off), docs stating that check 5 shares BARO's
@@ -549,6 +558,12 @@ dev until M2, never sets a `[NEEDS]` value, and requires any PR that changes a p
 to update its table in the same PR.
 
 ## Next step
+
+- **Dry run 2026-12-01:** follow [DRY_RUN_2026-12-01.md](DRY_RUN_2026-12-01.md). Before the day: get #92, #100,
+  #103 and #107 onto dev, decide F6 (keep `--arms baro_filter` as a cross-check only, or drop it), and raise F7 with
+  Adhi and F5/F8 with Sonika. Message for Adhi: "The Dec 1 checklist needs a D16 (5)(b) path in the agent sweep and
+  judge: on resume they redo a missing case but don't move its partial tool-call log to abandoned/ or count it. Can
+  you add that, or should I keep a manual interruption log for the dry run?"
 
 0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open and **held, not merged, until G1a is
    recorded** (Rohit's call; since 2026-11-25 no config hash moves, which both reviewers note makes the hold
