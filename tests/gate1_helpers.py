@@ -170,7 +170,8 @@ def write_agent_toml(path: Path, signed_off=False, date="") -> Path:
 
 def write_verdicts(folder: Path, runs, spec) -> list:
     """Verdict records for the given runs. `spec`: case -> {arm: (verdict, number of passed checks)}.
-    OpsPilot has 3 checks (the committed config), the BARO filter 1."""
+    Statuses are given for the first 3 checks of the OpsPilot arm and 1 for the BARO filter; the main arm's
+    check list itself comes from the committed config, via verdict(), so it is not fixed at 3 here."""
     from .eval_helpers import verdict
     out = []
     for case, arms in spec.items():
