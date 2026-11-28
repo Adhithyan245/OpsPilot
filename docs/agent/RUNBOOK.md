@@ -267,14 +267,18 @@ What `--held-out` does (`guards.open_held_out`, using Sonika's `opspilot.eval.se
 3. **Once (rule 7.5).** The first held-out sweep records its folder name in `docs/agent/held_out_sweep.json`.
    **Commit that file as soon as the sweep starts** (like Sonika's `docs/eval/sealed_read.json`), so no clone can
    start a second one. Re-running the same command on **the same folder** only completes cases an infrastructure
-   fault interrupted (D16 (5)); a second, different held-out folder is refused. Dev and held-out runs never share a
-   folder. While a held-out sweep runs, `data/runs/held_out_sweep.lock` stops a second one on the same machine; a
-   crashed run leaves it, and it is deleted by hand after checking no sweep is running.
+   fault interrupted (D16 (5)). A resume needs the marker **committed and unmodified**, and the claimed folder
+   itself (its manifest must carry the claimed freeze record): a deleted folder, or one with the same name
+   elsewhere, is refused rather than re-run. A new claim is refused if the marker has git history (it was committed
+   and later deleted). A second, different held-out folder is refused. Dev and held-out runs never share a folder.
+   While a held-out sweep runs, `data/runs/held_out_sweep.lock` stops a second one in the same checkout; a crashed
+   run leaves it, and it is deleted by hand after checking no sweep is running.
 4. **The code that runs is the code that was checked.** The freeze check hashes `src/` under the checkout; the run is
    refused if Python imports `opspilot` from anywhere else (for example an editable install pointing at another
    checkout).
 5. **The judge** accepts a held-out sweep only with `--held-out`, and only under the same freeze record the sweep
-   ran under.
+   ran under. It also runs once: its claim is added to the same marker (commit it again), and a resume needs the
+   sweep's `judge/` folder and the same judge models.
 
 `run_agent`, `run_judge` and `make_diagnose` (used by the main-arm driver) take the `HeldOutPass` that
 `open_held_out()` returns; without it they run dev cases only.

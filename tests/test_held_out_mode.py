@@ -8,6 +8,8 @@ import json
 
 import pytest
 
+from pathlib import Path
+
 from opspilot.agent import config, guards
 from opspilot.agent.guards import HeldOutPass, SplitGuardError, assert_cases_allowed, open_held_out
 from opspilot.agent.loop import run_agent
@@ -29,9 +31,14 @@ def _write_split(path, ids):
             w.writerow([i, "RE2", "x"])
 
 
+class _P(type(Path())):
+    pass
+
+
 @pytest.fixture
 def splits(tmp_path, monkeypatch):
     """CID is a TEST case here and DEV_ONLY the only dev case; runs go to a temp folder."""
+    tmp_path = _P(tmp_path)                            # a Path that can carry the faked git state
     _write_split(tmp_path / "dev.csv", [DEV_ONLY])
     _write_split(tmp_path / "test.csv", [CID])
     monkeypatch.setattr(config, "DEV_SPLIT", tmp_path / "dev.csv")
@@ -39,6 +46,10 @@ def splits(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "RUNS_DIR", tmp_path / "runs")
     monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
     monkeypatch.setattr(sweep_mod, "_marker_path", lambda: tmp_path / "docs" / "agent" / "held_out_sweep.json")
+    git = {"committed": True, "history": False}       # the marker's git state, faked (no repo in tmp_path)
+    monkeypatch.setattr(sweep_mod, "_marker_committed", lambda: git["committed"])
+    monkeypatch.setattr(sweep_mod, "_marker_has_history", lambda: git["history"])
+    tmp_path.git = git
     guards.dev_case_ids.cache_clear()
     yield tmp_path
     guards.dev_case_ids.cache_clear()
@@ -203,3 +214,46 @@ def test_code_from_another_checkout_is_refused(splits, frozen, monkeypatch, tmp_
     checkout) must not pass it (Rohit's worktree hazard)."""
     with pytest.raises(SplitGuardError, match="running code .* is not the src/ under"):
         open_held_out(root=tmp_path / "other-checkout")
+
+
+# ----------------------------------------------------------------------------- Rohit's #101 review: run-once gaps
+def test_a_deleted_claimed_folder_is_refused_not_rerun(splits, frozen):
+    import shutil
+    out = splits / "runs" / "heldout-1"
+    _sweep(out)
+    shutil.rmtree(out)                                    # as on a fresh clone or another machine
+    with pytest.raises(GuardError, match="not the claimed held-out sweep folder"):
+        _sweep(out)
+    other = splits / "elsewhere" / "heldout-1"            # the same name under another parent
+    with pytest.raises(GuardError, match="not the claimed held-out sweep folder"):
+        _sweep(other)
+
+
+def test_resume_needs_the_marker_committed(splits, frozen):
+    out = splits / "runs" / "heldout-1"
+    _sweep(out)
+    splits.git["committed"] = False
+    with pytest.raises(GuardError, match="is not committed"):
+        _sweep(out)
+
+
+def test_a_marker_with_history_but_no_file_refuses_a_new_claim(splits, frozen):
+    splits.git["history"] = True                          # committed once, then deleted
+    with pytest.raises(GuardError, match="has git history but no file"):
+        _sweep(splits / "runs" / "heldout-1")
+
+
+def test_held_out_judge_claims_once_and_refuses_a_deleted_judge_folder(splits, frozen):
+    import shutil
+    out = splits / "runs" / "heldout-1"
+    _sweep(out)
+    kw = dict(sweep_dir=out, judge_keys=["qwen3-8b"], max_cost_usd=0.0, held_out=True,
+              backend_factory=lambda rid: FakeBackend(), session_factory=_jfac, log=lambda m: None)
+    run_judges(**kw)
+    marker = json.loads((splits / "docs" / "agent" / "held_out_sweep.json").read_text())
+    assert marker["judge"]["judge_keys"] == ["qwen3-8b"]
+    shutil.rmtree(out / "judge")
+    with pytest.raises(GuardError, match="judge pass was claimed"):
+        run_judges(**kw)
+    with pytest.raises(GuardError, match="claimed for"):
+        run_judges(**{**kw, "judge_keys": ["gpt-oss-20b"]})

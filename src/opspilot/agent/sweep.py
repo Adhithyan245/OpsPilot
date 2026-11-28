@@ -23,6 +23,7 @@ import argparse
 import csv
 import json
 import os
+import subprocess
 import sys
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -98,6 +99,23 @@ def _marker_path() -> Path:
     return config.PROJECT_ROOT / HELD_OUT_MARKER_REL
 
 
+def _git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(config.PROJECT_ROOT), *args], capture_output=True, text=True)
+
+
+def _marker_committed() -> bool:
+    """The marker is tracked by git and unmodified (Rohit, #101: a forgotten commit lets a clone start again)."""
+    rel = HELD_OUT_MARKER_REL.as_posix()
+    tracked = _git("ls-files", "--error-unmatch", "--", rel).returncode == 0
+    return tracked and _git("diff", "--quiet", "HEAD", "--", rel).returncode == 0
+
+
+def _marker_has_history() -> bool:
+    """The marker was committed at some point (so a missing file means it was deleted, not never made)."""
+    out = _git("log", "--all", "--format=%h", "--", HELD_OUT_MARKER_REL.as_posix())
+    return out.returncode == 0 and bool(out.stdout.strip())
+
+
 def _claim_held_out_folder(out_dir: Path, ticket: HeldOutPass) -> dict:
     """Rule 7.5: the held-out set runs once. The first held-out sweep records its folder here; the same
     folder may be resumed (completing cases an infrastructure fault interrupted, D16 (5)), any other
@@ -112,7 +130,21 @@ def _claim_held_out_folder(out_dir: Path, ticket: HeldOutPass) -> dict:
                              "set runs once (rule 7.5). Resume that folder instead of starting another.")
         if old.get("freeze_record_sha256") != ticket.freeze_record_sha256:
             raise GuardError("the M2 freeze record changed since this held-out sweep started; refusing.")
+        if not _marker_committed():
+            raise GuardError(f"{HELD_OUT_MARKER_REL} is not committed (or has local changes). Commit it before "
+                             "resuming, so no clone can start a second held-out sweep (rule 7.5).")
+        # The claimed folder itself must be the one resumed: a deleted folder (fresh clone, another machine) or a
+        # same-named folder elsewhere would otherwise re-run every case (Rohit, #101).
+        mpath = out_dir / "manifest.json"
+        held = json.loads(mpath.read_text(encoding="utf-8")).get("held_out") if mpath.exists() else None
+        if not held or held.get("freeze_record_sha256") != old["freeze_record_sha256"]:
+            raise GuardError(f"{out_dir} is not the claimed held-out sweep folder (no held-out manifest with the "
+                             "claimed freeze record). The held-out set runs once (rule 7.5); restore the original "
+                             "folder to resume.")
         return old
+    if _marker_has_history():
+        raise GuardError(f"{HELD_OUT_MARKER_REL} has git history but no file here: a held-out sweep was already "
+                         "claimed. The held-out set runs once (rule 7.5).")
     marker.parent.mkdir(parents=True, exist_ok=True)
     entry["started_at"] = datetime.now(UTC).isoformat()
     marker.write_text(json.dumps(entry, indent=2), encoding="utf-8")
@@ -121,10 +153,32 @@ def _claim_held_out_folder(out_dir: Path, ticket: HeldOutPass) -> dict:
     return entry
 
 
+def _claim_held_out_judge(sweep_dir: Path, judge_keys: list[str]) -> None:
+    """The held-out judge pass also runs once: its claim goes in the same committed marker. A resume needs the
+    claimed sweep's judge/ folder; a deleted one is refused rather than re-judged (Rohit, #101)."""
+    marker = _marker_path()
+    if not marker.exists() or not _marker_committed():
+        raise GuardError(f"{HELD_OUT_MARKER_REL} must exist and be committed before the held-out judge pass.")
+    data = json.loads(marker.read_text(encoding="utf-8"))
+    if data.get("sweep_id") != sweep_dir.name:
+        raise GuardError(f"{sweep_dir} is not the claimed held-out sweep ({data.get('sweep_id')}); refusing.")
+    claim = data.get("judge")
+    if claim:
+        if sorted(claim.get("judge_keys", [])) != sorted(judge_keys):
+            raise GuardError(f"the held-out judge pass was claimed for {claim.get('judge_keys')}; refusing others.")
+        if not (sweep_dir / "judge").is_dir():
+            raise GuardError(f"{sweep_dir / 'judge'} is missing, but the held-out judge pass was claimed; it runs "
+                             "once (rule 7.5). Restore the folder to resume.")
+        return
+    data["judge"] = {"judge_keys": sorted(judge_keys), "started_at": datetime.now(UTC).isoformat()}
+    marker.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    print(f"Held-out judge pass claimed: commit {HELD_OUT_MARKER_REL} again now (rule 7.5).", file=sys.stderr)
+
+
 @contextmanager
 def _held_out_lock():
-    """One held-out sweep at a time on this machine. A crashed run leaves the lock file; it is removed by hand
-    after checking no sweep is running (RUNBOOK §2b)."""
+    """One held-out sweep at a time in this checkout (the lock is under its data/runs). A crashed run leaves the
+    lock file; it is removed by hand after checking no sweep is running (RUNBOOK §2b)."""
     lock = config.RUNS_DIR / HELD_OUT_LOCK
     lock.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -370,6 +424,7 @@ def run_judges(*, sweep_dir: Path, judge_keys: list[str], max_cost_usd: float,
             raise GuardError(str(e)) from e
         if ticket.freeze_record_sha256 != manifest["held_out"].get("freeze_record_sha256"):
             raise GuardError("the M2 freeze record differs from the one the held-out sweep ran under; refusing.")
+        _claim_held_out_judge(sweep_dir, judge_keys)
     specs = check_guards([d["case_id"] for d in diags], judge_keys, allow_unfrozen,
                          n_runs=len(diags) * len(judge_keys), held_out=ticket)
     cost_log = CostLog(sweep_dir / "judge" / "cost_log.jsonl")
