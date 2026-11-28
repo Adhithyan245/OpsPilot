@@ -1,6 +1,10 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-26, latest (Adhi's #100 review, driver 1.2.0 on `rohit/main-arm-driver`: (blocker) Ollama
+**Last updated:** 2026-11-27 (#101/#103 review fixes on #100, driver 1.3.0: every retry run record carries
+`previous_run_id` at the top level (attempt 2 → attempt 1's run, attempt 3 → attempt 2's), stamped by
+`run_retry_loop`, checked by the driver on the saved file and the audit copy; `abandoned/index.jsonl` paths are
+relative to the run root. Merged up into #106.)
+Before that: 2026-11-26, latest (Adhi's #100 review, driver 1.2.0 on `rohit/main-arm-driver`: (blocker) Ollama
 unreachable is now matched anywhere in the `api_error` message as `ConnectError:` / `ConnectTimeout:`, so the
 pinned-digest form `RuntimeError: Could not read the digest … (ConnectError: …)` at the start of a retry stops the run
 as an infrastructure interruption (cause `ollama_unreachable`, no done marker, `--resume` redoes the case with the same

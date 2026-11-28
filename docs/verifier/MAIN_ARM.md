@@ -88,6 +88,10 @@ the case is marked `error`:
 
 - `agent_version` and `interface_version` equal the code's.
 - `repeat` is written, and is 1 (`run_retry_loop` stamps it; the harness doesn't assume it; Sonika's #100 request 1).
+- `previous_run_id` is written in the top-level run record and names the attempt before it (attempt 2 names the
+  sweep's attempt-1 run, attempt 3 names attempt 2). `run_retry_loop` stamps it on every run it makes and refuses a
+  conflicting value from `diagnose`; the sweep's attempt-1 file is left as the sweep wrote it. The saved
+  `runs/<case>/<run_id>.json` must equal the audit log's copy (#100 review).
 - The `ollama` block has `digest`, `seed`, `temperature` and `num_predict`.
 - `seed == run_seed("agent", case, 1, attempt)` and differs from attempt 1's seed: `attempt=` is passed through
   `make_diagnose`, so attempt 2 never copies attempt 1.
@@ -116,7 +120,8 @@ exception (b) of D16 (5) and the driver's only re-run path (Sonika's #100 reques
 
 On `--resume`, the case's partial outputs (`audit/`, `records/`, `runs/` for that case) move to
 `abandoned/<case>/<stamp>/` and are never read again. `abandoned/index.jsonl` records what moved, the retry
-run IDs and their seeds. The case is then run from attempt 1 with the same seeds, and the driver checks that
+run IDs and their seeds. Its paths (`to`, `moved`, and the done marker's `rerun_of`) are relative to the run root
+(the driver's output folder), so they hold no home folder and stay valid on another machine (#100 review). The case is then run from attempt 1 with the same seeds, and the driver checks that
 the seeds match. The abandoned runs' cost-log lines stay in `cost_log.jsonl`, because that spend happened.
 
 A case stopped by anything else (a bug, a failed check) is marked `interrupted/<case>.json` with kind

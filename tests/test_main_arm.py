@@ -529,7 +529,7 @@ def test_retry_run_records_carry_repeat_1(tmp_path):
 @pytest.mark.parametrize("bad", [None, 2, True])
 def test_a_retry_without_repeat_1_is_refused(bad):
     run = _run(A, model_key=MK, agent_version=CUR, interface_version=INTERFACE_VERSION, ollama=_ollama(A, 2))
-    run.update(attempt=2, run_id="r2")
+    run.update(attempt=2, run_id="r2", previous_run_id="r1")
     if bad is None:
         run.pop("repeat")
     else:
@@ -537,9 +537,10 @@ def test_a_retry_without_repeat_1_is_refused(bad):
     agent = {"agent_version": CUR, "interface_version": INTERFACE_VERSION}
     cost = [{"run_id": "r2"}]
     assert any("repeat" in e for e in M.check_retry_run(run, case_id=A, agent=agent, cost_lines=cost,
-                                                          attempt1_seed=None))
+                                                          attempt1_seed=None, previous_run_id="r1"))
     run["repeat"] = 1
-    assert M.check_retry_run(run, case_id=A, agent=agent, cost_lines=cost, attempt1_seed=None) == []
+    assert M.check_retry_run(run, case_id=A, agent=agent, cost_lines=cost, attempt1_seed=None,
+                             previous_run_id="r1") == []
 
 
 @pytest.mark.parametrize("exc,cause", [(KeyboardInterrupt, "sigint"), (M.Terminated, "sigterm"),
@@ -729,3 +730,73 @@ def test_a_run_that_disappears_mid_run_is_an_error_not_done(tmp_path):
     out = next((env.root / "main_arm").iterdir())
     assert not (out / "cases" / f"{B_}.json").exists()
     assert json.loads((out / "interrupted" / f"{B_}.json").read_text())["kind"] == "error"
+
+
+# ---------------------------------------------------------------- #101/#103 review: run-record chain, portable paths
+
+
+def _crash_free_two_retries(env):
+    """Case A rejected at attempts 1 and 2 (check1 fails while attempt < 3), accepted at attempt 3."""
+    def check(cid):
+        def fn(case_id, run, cfg_path, ctx):
+            bad = cid == "check1" and case_id == A and run["attempt"] < 3
+            return CheckResult(check_id=cid, status="fail" if bad else "pass", reason="fake", evidence_ids_used=[],
+                               missing_evidence=[])
+        return fn
+    return {c: check(c) for c in configured_checks(CONFIG_PATH)["opspilot"]}
+
+
+def test_retry_run_records_carry_previous_run_id_at_attempts_2_and_3(tmp_path):
+    env = Env(tmp_path)
+    res = env.go(checks=_crash_free_two_retries(env))
+    out = res.out_dir
+    m = json.loads((out / "cases" / f"{A}.json").read_text())
+    ids = [a["run_id"] for a in m["attempts"]]
+    assert len(ids) == 3 and [v["verdict"] for v in m["verdicts"]] == ["reject", "reject", "accept"]
+    saved = {json.loads(f.read_text())["attempt"]: json.loads(f.read_text()) for f in (out / "runs" / A).glob("*.json")}
+    assert sorted(saved) == [2, 3]
+    assert saved[2]["previous_run_id"] == ids[0] and saved[3]["previous_run_id"] == ids[1]
+    # the same chain in the audit log's run records and in the verdict records
+    ev = [e for e in parse_audit(next((out / "audit" / A).glob("*.jsonl"))).events if e["event"] == "attempt"]
+    assert [e["run_record"].get("previous_run_id") for e in ev[1:]] == ids[:2]
+    recs = {json.loads(f.read_text())["diagnosis"]["attempt"]: json.loads(f.read_text())
+            for f in (out / "records" / A).glob("*.opspilot.json")}
+    assert [recs[k]["diagnosis"]["previous_run_id"] for k in (2, 3)] == ids[:2]
+    # the sweep's attempt-1 file is left exactly as the sweep wrote it
+    assert "previous_run_id" not in json.loads((env.sweep / MK / f"{A}.json").read_text())
+
+
+def test_a_conflicting_previous_run_id_from_diagnose_is_refused(tmp_path):
+    env = Env(tmp_path)
+    env.tamper = lambda run: run.update(previous_run_id="someone-else")
+    with pytest.raises(ValueError, match="previous_run_id"):
+        env.go()
+
+
+def test_a_retry_without_previous_run_id_is_refused_by_the_driver_check():
+    run = _run(A, model_key=MK, agent_version=CUR, interface_version=INTERFACE_VERSION, ollama=_ollama(A, 2))
+    run.update(attempt=2, run_id="r2", repeat=1)
+    agent = {"agent_version": CUR, "interface_version": INTERFACE_VERSION}
+    kw = {"case_id": A, "agent": agent, "cost_lines": [{"run_id": "r2"}], "attempt1_seed": None}
+    assert any("previous_run_id" in e for e in M.check_retry_run(run, previous_run_id="r1", **kw))
+    run["previous_run_id"] = "r0"
+    assert any("previous_run_id" in e for e in M.check_retry_run(run, previous_run_id="r1", **kw))
+    run["previous_run_id"] = "r1"
+    assert M.check_retry_run(run, previous_run_id="r1", **kw) == []
+
+
+def test_abandoned_index_paths_are_relative_to_the_run_root(tmp_path):
+    env = Env(tmp_path)
+    env.interrupt_on = (A, 2)
+    with pytest.raises(KeyboardInterrupt):
+        env.go()
+    env.interrupt_on = None
+    res = env.go(resume=True)
+    out = res.out_dir
+    raw = (out / "abandoned" / "index.jsonl").read_text()
+    assert str(tmp_path) not in raw and str(Path.home()) not in raw
+    e = json.loads(raw.splitlines()[0])
+    for p in [e["to"], *e["moved"]]:
+        assert not Path(p).is_absolute() and p.startswith(f"abandoned/{A}/") and (out / p).exists()
+    m = json.loads((out / "cases" / f"{A}.json").read_text())
+    assert m["rerun_of"] == e["to"]

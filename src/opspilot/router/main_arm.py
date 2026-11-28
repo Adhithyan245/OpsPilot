@@ -74,6 +74,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 
 from opspilot.audit.paths import to_portable, verifier_dir
@@ -83,8 +84,9 @@ from opspilot.verifier.record import CONFIG_PATH, config_hash, configured_checks
 ROOT = P.ROOT
 DEFAULT_CASES = ROOT / "splits" / "dev_sweep60.csv"
 AGENT_TOML = ROOT / "configs" / "agent.toml"
-DRIVER_VERSION = "1.2.0"   # 1.1.0: repeat required on retries; abandonment causes (#100, Sonika). 1.2.0: Ollama
+DRIVER_VERSION = "1.3.0"   # 1.1.0: repeat required on retries; abandonment causes (#100, Sonika). 1.2.0: Ollama
 #   unreachable matched anywhere in the error (pinned-digest path); a missing attempt-1 run refused up front (#100, Adhi)
+#   1.3.0: previous_run_id in every retry run record; abandoned/index.jsonl paths relative to the run root
 MANIFEST_FORMAT = "main_arm_manifest.v1"
 SUMMARY_FORMAT = "main_arm_summary.v2"   # v2: abandonments by cause
 INCLUDE_FLAG = "--include-reserved-for-measurement"
@@ -349,8 +351,9 @@ def abandon(out: Path, cid: str) -> dict | None:
         target = dest / p.parent.name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(p), str(target))
-        moved.append(to_portable(target))
-    entry = {"case_id": cid, "moved_at": _now(), "to": to_portable(dest), "moved": moved,
+        moved.append(target.relative_to(out).as_posix())
+    # paths relative to the run root (#100 review): no home folder, valid on another machine
+    entry = {"case_id": cid, "moved_at": _now(), "to": dest.relative_to(out).as_posix(), "moved": moved,
              "retry_run_ids": run_ids, "retry_seeds": {str(k): v for k, v in seeds.items()},
              "cause": (info or {}).get("cause") or "hard_kill",
              "interruption": info or {"kind": "infrastructure", "cause": "hard_kill",
@@ -367,11 +370,15 @@ def abandon(out: Path, cid: str) -> dict | None:
 OLLAMA_FIELDS = ("digest", "seed", "temperature", "num_predict")     # Adhi's requirement (2026-11-26), rule 7.6
 
 
-def check_retry_run(run: dict, *, case_id: str, agent: dict, cost_lines: list[dict], attempt1_seed) -> list[str]:
+def check_retry_run(run: dict, *, case_id: str, agent: dict, cost_lines: list[dict], attempt1_seed,
+                    previous_run_id: str) -> list[str]:
     """Adhi's agent-side requirements for a run this driver made (attempt >= 2). Problems, or []."""
     from opspilot.agent.loop import run_seed
     errs = []
     k = run.get("attempt")
+    # the chain is in the run record itself (#100 review), naming the attempt before it
+    if run.get("previous_run_id") is None or run.get("previous_run_id") != previous_run_id:
+        errs.append(f"previous_run_id {run.get('previous_run_id', '<missing>')!r}, expected {previous_run_id!r}")
     if "repeat" not in run or run["repeat"] != 1 or isinstance(run["repeat"], bool):
         errs.append(f"repeat must be written as 1, got {run.get('repeat', '<missing>')!r} (Sonika's #100 request 1)")
     for key in ("agent_version", "interface_version"):
@@ -613,11 +620,16 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
                         for e, r in zip([e for e in events if e["event"] == "attempt"], runs)]
             seed1 = (run1.get("ollama") or {}).get("seed")
             entries = cost_log.entries()
-            for r in runs[1:]:
+            for prev, r in pairwise(runs):
+                saved = out / "runs" / cid / f"{r.get('run_id')}.json"       # the saved file, not only the audit
+                if not saved.is_file() or json.loads(saved.read_text(encoding="utf-8")) != r:
+                    raise MainArmError(f"the saved run {saved.name} is missing or differs from the audit log's "
+                                       "attempt record")
                 if r.get("status") == "api_error" and is_connection_error(r.get("error")):
                     raise OllamaUnreachable(f"attempt {r['attempt']} could not reach Ollama ({r['error']}). The run "
                                             "stopped; start Ollama and run again with --resume (this case is redone).")
-                if errs := check_retry_run(r, case_id=cid, agent=agent, cost_lines=entries, attempt1_seed=seed1):
+                if errs := check_retry_run(r, case_id=cid, agent=agent, cost_lines=entries, attempt1_seed=seed1,
+                                           previous_run_id=prev.get("run_id")):
                     raise MainArmError(f"attempt {r.get('attempt')} run {r.get('run_id')}: {'; '.join(errs)}")
                 old = (abandoned or {}).get("retry_seeds", {}).get(str(r.get("attempt")))
                 if old is not None and old != (r.get("ollama") or {}).get("seed"):
