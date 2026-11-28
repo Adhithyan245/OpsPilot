@@ -6,6 +6,7 @@ assert invariants; nothing is tuned on them."""
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from opspilot.verifier.check3 import (
     load_check3_config,
     run_check3,
 )
-from opspilot.verifier.onset import SignalData
+from opspilot.verifier.onset import SignalData, with_unit
 from opspilot.verifier.record import CONFIG_PATH, CheckResult
 from tests.test_onset import WIN, b, pts
 
@@ -44,7 +45,12 @@ def _hand(rc="svc-a", signals=("sig1",)) -> dict:
                        for i, s in enumerate(signals, 1)]}
 
 
-C2 = load_check2_config()
+# The hand-made series below are held steps (5 equal high values), which only the "points" unit detects. Task 2.9
+# set [check2] persistence_unit = "distinct_samples" in the live config (TUNING_2_9_RESULT.md), so these tests of
+# check 2's pass/abstain/missing-evidence logic pin "points"; the units themselves are tested in
+# test_persistence_unit.py.
+_C2_LIVE = load_check2_config()
+C2 = dataclasses.replace(_C2_LIVE, onset=with_unit(_C2_LIVE.onset, "points"))
 C3 = load_check3_config()
 def _rise(start: int, normal=10, high=50) -> tuple:
     """Normal points from 0 to start - 1, then 5 high ones, so the onset isn't cut off by the window."""
@@ -64,7 +70,9 @@ def test_committed_configs():
     assert C3.symptom_signals == ("istio-latency-50", "istio-latency-90", "istio-latency-95",
                                   "istio-latency-99", "istio-error-total")
     assert C3.clock_skew_margin_s == 15 and C3.same_service == "abstain"
-    assert C3.check2 == C2  # check 3 reads the same [onset] detector and root-cause signals
+    assert C3.check2 == _C2_LIVE  # check 3 reads the same [onset] detector and root-cause signals
+    # Task 2.9: check 2's unit is distinct_samples; check 3 applies its own unit (unset = points) on both sides
+    assert _C2_LIVE.onset.persistence_unit == "distinct_samples" and C3.persistence_unit == "points"
 
 
 @pytest.mark.parametrize("old, new, err", [
