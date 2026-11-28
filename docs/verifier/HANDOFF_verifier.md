@@ -1,5 +1,14 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**Last updated:** 2026-11-27, later (#106: the held-out driver's own run-once claim, because
+`make_diagnose(held_out=...)` skips the agent sweep's marker and lock: a committed marker
+`docs/verifier/held_out/main_arm-<model_key>.json` naming the folder only, written right after the manifest
+(**commit it as soon as the held-out run starts**); resume only if the marker is committed unchanged in HEAD and the
+folder's manifest is under the marker's freeze record; a marker whose folder isn't on this machine is refused; an
+O_EXCL lock `<verifier dir>/held_out_main_arm-<model_key>.lock` for the whole run (a hard kill leaves it: delete by
+hand, then --resume). #100's 1.3.0 fixes merged into #106. Open: #104's other producers still use `claim_folder`
+(uncommitted data-dir marker, absolute path, no lock), weaker than #101's final version.)
+Before that: 2026-11-27 (#101/#103 review fixes on #100, driver 1.3.0: every retry run record carries
 **Last updated:** 2026-11-27 (#104, Adhi's change request: the run-once claim is now as strong as #101's final
 version and #106's (e90df0b): `held_out.claim` writes the folder manifest, then the committed marker
 `docs/verifier/held_out/<producer>.json` (folder name only), straight after it. A resume needs the marker
@@ -27,7 +36,15 @@ as an infrastructure interruption (cause `ollama_unreachable`, no done marker, `
 seeds); tested through the real `make_diagnose` / `run_agent` / `OllamaSession` with a pinned digest and a refusing
 HTTP client. (C) a case with no stored attempt-1 run is refused up front, before anything is written, never marked
 done. (B) documented in MAIN_ARM.md: mid-reply crashes, hangs and a digest mismatch stay `api_error` outcomes.
-Sonika's three requests were checked and are in (98c584d). Merged up into #106.)
+Sonika's three requests were checked and are in (98c584d). Merged up into #106, which also has the held-out mode below.)
+Before that: 2026-11-26, evening (task 3.1: the main-arm driver's held-out mode, `rohit/main-arm-held-out`,
+PR [#106](https://github.com/Adhithyan245/OpsPilot/pull/106) on #100 with #104 merged in (so it holds #104, #101 and #89 until they reach dev); **must land before
+M2**. `--held-out`: `held_out.open_pass()` first (the M2 freeze check, then test IDs), then the reserved list,
+attempt 1 from the agent's held-out sweep under the same freeze record, one folder
+`heldout/main_arm-<model_key>-<sha12>/` claimed once, `make_diagnose(..., held_out=ticket)`, every check and BARO
+get the ticket, the freeze is checked again before every write, no label is read. Dev mode unchanged (it now refuses
+a held-out sweep). Fixture tests only (`tests/test_main_arm_held_out.py`). Docs: MAIN_ARM.md "Held-out mode",
+HELD_OUT.md producer row.)
 Before that: 2026-11-26, later (Sonika's three requests on #100: retry run records must carry `repeat = 1`
 (checked); every abandonment is logged with its cause, `ollama_unreachable` / `sigint` / `sigterm` / `hard_kill`,
 and counted in `summary.json`, still the only re-run path (D16 (5) (b)); `splits/dryrun_cases.csv` committed, 53
@@ -41,6 +58,17 @@ and rankers are written under the same hash. It has one manifest per output fold
 `--resume`. The only re-run path is an infrastructure interruption (D16 (5)). Adhi's agent-side requirements are
 checked on every retry run record. **D10 real-Ollama test passed** on `re2-tt-019`, `re2-ss-054` and `re2-ob-008`
 (section "Main-arm driver D10 test"). Doc: [MAIN_ARM.md](MAIN_ARM.md).)
+Before that: 2026-11-26 (task 3.1 held-out mode for the verifier producers, `rohit/verifier-held-out` from
+`adhi/held-out-mode` (#101, on #89) with `rohit/stage3-runs` (#93, with #92) merged in; PR into `rohit/stage3-runs`;
+**must land before M2**, because #89 freezes the `src/` tree. Each held-out run calls Adhi's `open_held_out`
+(the M2 freeze check first, then the test case IDs), then the reserved list, and passes the `HeldOutPass` to every
+check and BARO. It reads no label, and one held-out folder per producer is allowed. Covered:
+`sweep_verdicts --held-out` (full_system, baro_filter) and the new `opspilot.verifier.held_out_runs` (3.3 baro-onset,
+3.4 path-sanity, 4.2 hidden-fault). The main-arm driver's held-out mode is NOT here: the driver is PR #100, so its
+held-out mode is a follow-up stacked on #100 and #101. Doc: [HELD_OUT.md](HELD_OUT.md)). Before that: 2026-11-25 (task 4.2, `rohit/stage3-runs` from `rohit/full-system-variant`, rebased on `f84d385` 2026-11-26, PR stacked on
+#92: the hidden-fault mechanism now routes the **full main-arm record** (checks 1, 2, 3, 5) with check 5's library
+reduced, instead of check 5 alone; must land before M2. 2026-11-26, from Pavani's and Adhi's reviews: `run_hidden_fault` refuses a reserved case (reserved list loaded first, fail closed), and the f1–f5 grouping reason is corrected (identical signatures, so one condition instead of five; check 5 reads only the claimed type's entry). Later on 2026-11-26: tests for the run-record path (Adhi's point 3), and the M2 record location is agreed (`docs/eval/m2_freeze.json`, #89). Post-M2 run scripts for 3.3, 3.4 and 4.2 are designed and
+agreed with Rohit, not written; see [Next step](#next-step)). Before that: 2026-11-25 (Stage 2 config for the 2026-12-01 dev dry run, PR
 **Last updated:** 2026-11-27 UTC (task 2.9, PR [#107](https://github.com/Adhithyan245/OpsPilot/pull/107): latest
 `rohit/full-system-variant` (#92 with dev and Sonika's test fix) merged into `rohit/tuning-2-9`. Conflicts in check 7
 (my `persistence_duration_s` next to #76's specificity keys), D5 and this file, all resolved keeping both sides.
@@ -829,6 +857,17 @@ to update its table in the same PR.
 
 ## Next step
 
+0000. **Main-arm held-out mode ([#106](https://github.com/Adhithyan245/OpsPilot/pull/106), `rohit/main-arm-held-out`, on #100 + #104):** review by Adhi (agent side:
+   `make_diagnose(..., held_out=)`) and Sonika (freeze and run-once); land before M2 (2026-12-02), after #89, #101,
+   #104 and #100. Adhi's blocking point on #100 (Ollama down under a pinned digest) is still open there.
+
+000. **Main-arm driver PR (`rohit/main-arm-driver`, stacked on #92):** reviews from Adhi (agent side) and Sonika.
+   Before the 2026-12-01 dry run: a fresh attempt-1 sweep on agent 0.8.1 (Adhi), a dev case list with the reserved
+   cases removed, and Sonika's retry-runs input in `main_study`. Then run the driver on gpt-oss-20b.
+000. **Held-out mode (`rohit/verifier-held-out`, PR into `rohit/stage3-runs`):** get it reviewed and land it before
+   M2, after #89, #101, #92 and #93. Then (1) the main-arm driver's held-out mode on #100 (stacked on #100 + #101);
+   (2) time each held-out run on three non-reserved dev cases (`--cases`) and record the runtimes; (3) team
+   sign-off of the 4.2 conditions, then set `CONDITIONS_SIGNED_OFF = True` before M2.
 000. **Held-out mode (#104, `rohit/verifier-held-out`, PR into `rohit/stage3-runs`):** Pavani approved at
    `825097e`; Adhi's change request was addressed on 2026-11-27 (committed markers, lock), so it needs his
    re-review. When #89 and #101 are on dev, rebase #104 onto dev (then `--force-with-lease`). Tell the #106
