@@ -96,7 +96,10 @@ class HO:
 
 
 @pytest.fixture
-def ho(world):  # noqa: F811
+def ho(world, monkeypatch):  # noqa: F811
+    # the committed run-once marker goes to a temp "repo" folder; "committed" is faked here and tested for real below
+    monkeypatch.setattr(M, "HELD_OUT_MARKER_DIR", world["tmp"] / "docs" / "verifier" / "held_out")
+    monkeypatch.setattr(M, "marker_committed", lambda path, repo=None: True)
     return HO(world)
 
 
@@ -113,8 +116,11 @@ def test_held_out_run_end_to_end(ho, world):  # noqa: F811
     assert m["held_out"]["freeze_record_sha256"] == REC and m["held_out"]["sweep"]["freeze_record_sha256"] == REC
     assert m["cases"]["path"] is None and m["cases"]["ids_sha256"] == H.cases_sha256(TEST_IDS)
     assert m["flags"]["held_out"] is True and m["pilot"]["n_in_cases"] == 0
-    marker = json.loads(H.marker_path(f"main_arm-{MK}").read_text())
-    assert marker["out_dir"] == str(out.resolve())
+    marker = json.loads(M.held_out_marker(MK).read_text())
+    assert marker["folder"] == out.name and marker["freeze_record_sha256"] == REC       # portable: the name only
+    assert str(world["tmp"]) not in M.held_out_marker(MK).read_text()
+    assert not H.marker_path(f"main_arm-{MK}").exists()            # #104's uncommitted data-dir marker is not used
+    assert not list(world["tmp"].glob("verifier/*.lock"))          # the lock is released
     assert res.summary["held_out"]["freeze_record_sha256"] == REC
     rec = json.loads(next((out / "cases").glob(f"{FIRST}.json")).read_text())
     assert [v["verdict"] for v in rec["verdicts"]] == ["reject", "accept"]
@@ -178,8 +184,8 @@ def test_held_out_refuses_case_lists_and_flags(ho, over):
 
 
 def test_runs_once_another_folder_is_refused(ho):
-    H.marker_path(f"main_arm-{MK}").parent.mkdir(parents=True, exist_ok=True)
-    H.marker_path(f"main_arm-{MK}").write_text(json.dumps({"out_dir": "/somewhere/else"}))
+    M.held_out_marker(MK).parent.mkdir(parents=True, exist_ok=True)
+    M.held_out_marker(MK).write_text(json.dumps({"folder": "main_arm-other-000000000000", "freeze_record_sha256": REC}))
     with pytest.raises(H.HeldOutError, match="runs once"):
         ho.go()
 
@@ -217,5 +223,107 @@ def test_a_missing_held_out_attempt_1_run_is_refused_before_the_folder_is_claime
     (ho.sweep / MK / f"{FIRST}.json").unlink()
     with pytest.raises(M.MainArmError, match="no stored attempt-1 run"):
         ho.go()
-    assert not H.held_out_root().exists() and not H.marker_path(f"main_arm-{MK}").exists()
+    assert not H.held_out_root().exists() and not M.held_out_marker(MK).exists()
     assert ho.seen == {"checks": [], "baro": [], "agent": []}
+
+
+# ---------------------------------------------------------------- run once without Adhi's sweep marker (#101/#103 review)
+
+
+def test_a_fresh_clone_with_the_committed_marker_cannot_start_again(ho):
+    """The marker is in the repo; the folder is on another machine. The same derived folder name must not start
+    a second held-out run."""
+    out = ho.go().out_dir
+    import shutil
+    shutil.rmtree(out)
+    with pytest.raises(H.HeldOutError, match="runs once"):
+        ho.go()
+    with pytest.raises(H.HeldOutError, match="runs once"):
+        ho.go(resume=True)
+
+
+def test_resume_needs_the_marker_committed(ho, monkeypatch):
+    ho.go()
+    monkeypatch.setattr(M, "marker_committed", lambda path, repo=None: False)
+    with pytest.raises(H.HeldOutError, match="commit"):
+        ho.go(resume=True)
+
+
+def test_resume_needs_the_folder_manifest_under_the_marker_freeze_record(ho):
+    out = ho.go().out_dir
+    m = json.loads((out / "driver_manifest.json").read_text())
+    m["held_out"]["freeze_record_sha256"] = "another-record"
+    (out / "driver_manifest.json").write_text(json.dumps(m))
+    with pytest.raises(H.HeldOutError, match="manifest is not under the marker's freeze record"):
+        ho.go(resume=True)
+
+
+def test_marker_under_another_freeze_record_is_refused(ho):
+    out = ho.go().out_dir
+    mk = M.held_out_marker(MK)
+    e = json.loads(mk.read_text())
+    e["freeze_record_sha256"] = "another-record"
+    mk.write_text(json.dumps(e))
+    with pytest.raises(H.HeldOutError, match="freeze record changed"):
+        ho.go(resume=True)
+    assert out.is_dir()
+
+
+def test_a_crash_between_manifest_and_marker_is_claimed_on_resume(ho):
+    out = ho.go().out_dir
+    started = json.loads(M.held_out_marker(MK).read_text())["started_at"]
+    M.held_out_marker(MK).unlink()
+    ho.go(resume=True)
+    e = json.loads(M.held_out_marker(MK).read_text())
+    assert e["folder"] == out.name and e["started_at"] == started
+
+
+def test_the_lock_allows_one_run_at_a_time_and_is_released(ho, world):  # noqa: F811
+    lock = world["tmp"] / "verifier" / f"held_out_main_arm-{MK}.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("{}")                          # another run is going (or a killed one left it)
+    with pytest.raises(M.MainArmError, match="another held-out main-arm run"):
+        ho.go()
+    assert not M.held_out_marker(MK).exists() and ho.seen["agent"] == []
+    lock.unlink()                                  # removed by hand
+    ho.go()
+    assert not lock.exists()
+    # released on a refusal too
+    with pytest.raises(M.MainArmError):
+        ho.go()                                    # exists, no --resume
+    assert not lock.exists()
+
+
+def test_the_lock_is_released_after_an_interruption(ho, world):  # noqa: F811
+    real = ho.factory
+
+    def factory(cid, spec, cost_log, held_out=None):
+        d = real(cid, spec, cost_log, held_out=held_out)
+
+        def diagnose(attempt, feedback, prev):
+            raise KeyboardInterrupt
+        return diagnose if cid == FIRST else d
+    with pytest.raises(KeyboardInterrupt):
+        ho.go(diagnose_factory=factory)
+    assert not list((world["tmp"] / "verifier").glob("*.lock"))
+    ho.go(resume=True)                             # the D16 (5) re-run of the same folder
+
+
+def test_marker_committed_reads_git_head(tmp_path):
+    import subprocess
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+    run("init", "-q")
+    run("config", "user.email", "t@example.invalid")
+    run("config", "user.name", "t")
+    mk = repo / "docs" / "m.json"
+    mk.write_text("{}\n")
+    assert not M.marker_committed(mk, repo)                  # not committed (no HEAD yet)
+    run("add", "docs/m.json")
+    assert not M.marker_committed(mk, repo)                  # staged is not committed
+    run("commit", "-q", "-m", "m")
+    assert M.marker_committed(mk, repo)
+    mk.write_text('{"edited": 1}\n')
+    assert not M.marker_committed(mk, repo)                  # changed since the commit
+    assert not M.marker_committed(tmp_path / "outside.json", repo)

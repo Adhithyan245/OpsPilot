@@ -71,7 +71,9 @@ land before M2. A caller cannot pass other conditions in held-out mode.
 ## Not covered here
 
 - ~~The main-arm driver's held-out mode.~~ Now covered (`rohit/main-arm-held-out`, a PR on #100 with this PR merged
-  in): the producer is `main_arm-<model_key>` (table above).
+  in): the producer is `main_arm-<model_key>` (table above). Its run-once claim is its own, not
+  `claim_folder`: a committed marker `docs/verifier/held_out/main_arm-<model_key>.json` plus a lock, as strong as
+  #101's (MAIN_ARM.md, held-out mode, item 4).
 - `scripts/replay.py` replays held-out audit logs from the recorded checks (default mode). Its re-run mode
   takes an injected `verify` and has no held-out pass yet.
 - The run-once marker lives in `data/` (gitignored), like #101's. A fresh clone or another machine starts

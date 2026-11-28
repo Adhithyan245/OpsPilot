@@ -52,7 +52,8 @@ Held-out mode (--held-out; task 3.1, after M2; #104's pattern, opspilot.verifier
 held_out.open_pass() FIRST (Adhi's open_held_out, #101: the M2 freeze check, then the test case IDs only), then the
 reserved list (held_out.check_not_reserved); attempt 1 must come from the agent's held-out sweep under the same
 freeze record (held_out.held_out_sweep); one folder, <verifier dir>/heldout/main_arm-<model_key>-<sha12>/, claimed
-once (held_out.claim_folder); retries use make_diagnose(..., held_out=ticket); every check and BARO get the ticket;
+once (its own committed marker docs/verifier/held_out/main_arm-<model_key>.json plus a lock; make_diagnose's
+held_out= path skips the agent sweep's marker); retries use make_diagnose(..., held_out=ticket); every check and BARO get the ticket;
 the freeze is checked again before every write; no label is ever read. --cases, --case, the reserved flag and
 --allow-agent-mismatch are refused. Dev mode is unchanged, except that it refuses a held-out sweep.
 
@@ -80,6 +81,7 @@ import sys
 import tomllib
 from collections import Counter
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -452,7 +454,68 @@ def _real_diagnose_factory(case_id: str, spec, cost_log, held_out=None):
     return make_diagnose(case_id, spec=spec, max_cost_usd=None, cost_log=cost_log, held_out=held_out)
 
 
-def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | str | None = None,
+# ---------------------------------------------------------------- held-out run once (rule 7.5)
+# make_diagnose(held_out=...) skips the agent sweep's run-once marker and lock (#101: they guard run_sweep only), so
+# the driver claims its own, as strongly as #101 does (#101/#103 review): a marker in the repo, committed by the
+# operator right after the run starts, so a fresh clone cannot start a second run; it names the folder only
+# (portable). Resume needs the marker committed and the folder's manifest under the marker's freeze record. A lock
+# file allows one held-out driver run per model key at a time on this machine.
+HELD_OUT_MARKER_DIR = ROOT / "docs" / "verifier" / "held_out"
+
+
+def held_out_marker(model_key: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", model_key or ""):
+        raise MainArmError(f"bad model key {model_key!r}")
+    return HELD_OUT_MARKER_DIR / f"main_arm-{model_key}.json"
+
+
+def marker_committed(path: Path, repo: Path | None = None) -> bool:
+    """True if `path` is committed in HEAD of the repo with exactly its current content."""
+    repo = Path(repo or ROOT)
+    try:
+        rel = Path(path).resolve().relative_to(repo.resolve()).as_posix()
+    except ValueError:
+        return False
+    r = subprocess.run(["git", "-C", str(repo), "show", f"HEAD:{rel}"], capture_output=True, check=False)
+    return r.returncode == 0 and Path(path).is_file() and r.stdout == Path(path).read_bytes()
+
+
+def _marker_rel(path: Path) -> str:
+    try:
+        return Path(path).resolve().relative_to(Path(ROOT).resolve()).as_posix()
+    except ValueError:
+        return Path(path).name
+
+
+@contextmanager
+def held_out_lock(root, model_key: str):
+    """One held-out driver run per model key at a time on this machine. A hard kill leaves the lock: delete it by
+    hand after checking no run is going, then --resume (MAIN_ARM.md)."""
+    held_out_marker(model_key)                                  # validates the key (used in a file name)
+    lock = verifier_dir(root) / f"held_out_main_arm-{model_key}.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        raise MainArmError(f"another held-out main-arm run for {model_key} is going ({lock} exists). If none is, a "
+                           "killed run left it: delete it by hand, then --resume.") from None
+    try:
+        os.write(fd, json.dumps({"pid": os.getpid(), "at": _now()}).encode())
+        os.close(fd)
+        yield lock
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def run_main_arm(**kw) -> MainArmResult:
+    """The whole run (keyword arguments of _run_main_arm). held_out=True runs under held_out_lock."""
+    if kw.get("held_out") is True:
+        with held_out_lock(kw.get("root"), kw.get("model_key")):
+            return _run_main_arm(**kw)
+    return _run_main_arm(**kw)
+
+
+def _run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | str | None = None,
                  case_ids: list[str] | None = None, root: Path | str | None = None, resume: bool = False,
                  include_reserved: bool = False, allow_agent_mismatch: bool = False,
                  config_path: Path | str = CONFIG_PATH, base_config_path: Path | str = CONFIG_PATH,
@@ -594,12 +657,39 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
     todo = [c for c in cases if not done_marker(out, c).is_file()]
     served = (preflight or ollama_preflight)(spec) if todo else None
 
+    mpath = out / "driver_manifest.json"
+    marker, claim = None, None
     if ticket is not None:
         recheck_freeze("before claiming the folder")
-        entry = H.claim_folder(producer, out, ticket, root=root)     # run once (rule 7.5)
-        new_manifest["held_out"] = {**H.provenance(ticket, entry), "sweep": held_sweep}
+        marker = held_out_marker(model_key)
+        old_manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.is_file() else None
+        old_ho = (old_manifest or {}).get("held_out") or {}
+        if marker.exists():
+            try:
+                claim = json.loads(marker.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as e:
+                raise H.HeldOutError(f"held-out marker {marker} is unreadable ({e}); refusing (fail closed).") from e
+            if not isinstance(claim, dict) or claim.get("folder") != out.name:
+                got = claim.get("folder") if isinstance(claim, dict) else None
+                raise H.HeldOutError(f"a held-out main-arm run for {model_key} already exists ({got}, "
+                                     f"{_marker_rel(marker)}); the held-out set runs once (rule 7.5). Complete "
+                                     "that folder instead of starting another.")
+            if claim.get("freeze_record_sha256") != ticket.freeze_record_sha256:
+                raise H.HeldOutError("the M2 freeze record changed since this held-out run started; refusing.")
+            if old_manifest is None:
+                raise H.HeldOutError(f"{_marker_rel(marker)} claims folder {out.name}, but it has no "
+                                     "driver_manifest.json here; the held-out set runs once (rule 7.5), so it is not "
+                                     "started again. Resume on the machine that holds the folder.")
+            if old_ho.get("freeze_record_sha256") != claim["freeze_record_sha256"]:
+                raise H.HeldOutError(f"{out.name}'s manifest is not under the marker's freeze record; refusing.")
+            if not marker_committed(marker):
+                raise H.HeldOutError(f"commit {_marker_rel(marker)} (unchanged) before resuming (rule 7.5); refusing.")
+            started = claim.get("started_at")
+        else:
+            started = old_ho.get("started_at") or _now()
+        new_manifest["held_out"] = {**H.provenance(ticket, {"started_at": started}), "sweep": held_sweep,
+                                    "marker": _marker_rel(marker)}
     new_manifest = json.loads(json.dumps(new_manifest))     # as it reads back (tuples become lists)
-    mpath = out / "driver_manifest.json"
     if mpath.exists():
         if not resume:
             raise MainArmError(f"{out} already exists; pass --resume to continue it (nothing was run)")
@@ -622,6 +712,21 @@ def run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | st
     for where in (out, verifier_dir(root)):
         if archive_config(config_path, where) != sha:
             raise MainArmError("the archived config hash differs; refusing")
+    if marker is not None and claim is None:
+        # Claimed after the manifest is written, so a claimed folder always has one. A manifest with no marker (a
+        # crash in between) is claimed on --resume.
+        entry = {"producer": producer, "folder": out.name, "freeze_record_sha256": ticket.freeze_record_sha256,
+                 "driver_version": DRIVER_VERSION, "model_key": model_key, "n_cases": len(ticket.case_ids),
+                 "cases_sha256": H.cases_sha256(ticket.case_ids),
+                 "started_at": new_manifest["held_out"]["started_at"]}
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(marker, "x", encoding="utf-8") as fh:      # two processes cannot both claim
+                fh.write(json.dumps(entry, indent=2) + "\n")
+        except FileExistsError:
+            raise H.HeldOutError(f"{marker} appeared while claiming; another held-out run started. Refusing.") from None
+        log(f"Held-out main-arm run claimed: commit {_marker_rel(marker)} now (rule 7.5), so no clone can start "
+            "another. --resume needs it committed.")
 
     if served is not None:
         with open(out / "resumes.jsonl", "a", encoding="utf-8") as fh:

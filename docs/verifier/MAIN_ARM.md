@@ -148,9 +148,23 @@ the harness reads.
    uses the same loader.
 3. Attempt 1 must come from the agent's held-out sweep: its manifest's `held_out.freeze_record_sha256` must equal
    the ticket's (`held_out.held_out_sweep`). A dev run refuses a held-out sweep.
-4. One held-out folder per producer: `<verifier dir>/heldout/main_arm-<model_key>-<sha12>/`, claimed with
-   `held_out.claim_folder("main_arm-<model_key>", ...)` (run once, rule 7.5). The same folder may be resumed to
-   complete an interrupted run; any other folder is refused.
+4. **Run once (rule 7.5), with the driver's own claim.** `make_diagnose(held_out=...)` skips the agent sweep's
+   run-once marker and lock (#101 puts them in `run_sweep` only), so the driver claims its own, as strongly as #101
+   (#101/#103 review):
+   - One folder per model key: `<verifier dir>/heldout/main_arm-<model_key>-<sha12>/`.
+   - **A committed marker**, `docs/verifier/held_out/main_arm-<model_key>.json`, written once (exclusive create)
+     right after the folder's manifest. It records the folder **name** only (portable), the freeze record, the
+     case-set hash, the driver version and the start time. **Commit it as soon as the run starts** (the driver
+     prints this), so a fresh clone cannot start a second run.
+   - **Resume** only if: the marker names this folder, its freeze record is the ticket's, the folder's
+     `driver_manifest.json` exists and is under the marker's freeze record, and the marker is committed in `HEAD`
+     unchanged. A marker whose folder isn't on this machine is refused, never started again. A manifest with no
+     marker (a crash between the two writes) is claimed on `--resume`.
+   - **A lock**, `<verifier dir>/held_out_main_arm-<model_key>.lock` (exclusive create), held for the whole run
+     and removed on exit, Ctrl-C, SIGTERM or a refusal. A hard kill leaves it: check no run is going, delete it by
+     hand, then `--resume`.
+
+   #104's uncommitted data-dir marker (`held_out.claim_folder`) is not used by the driver.
 5. Retries use `make_diagnose(..., held_out=ticket)`. Every check and BARO get the ticket (`StoreContext.held_out`).
 6. **The freeze is checked again before writing:** before claiming the folder, before each case, after each agent
    run returns (before the loop saves or logs it), before each attempt's checks and verdict record, before the case's

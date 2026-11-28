@@ -1,6 +1,14 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-27 (#101/#103 review fixes on #100, driver 1.3.0: every retry run record carries
+**Last updated:** 2026-11-27, later (#106: the held-out driver's own run-once claim, because
+`make_diagnose(held_out=...)` skips the agent sweep's marker and lock: a committed marker
+`docs/verifier/held_out/main_arm-<model_key>.json` naming the folder only, written right after the manifest
+(**commit it as soon as the held-out run starts**); resume only if the marker is committed unchanged in HEAD and the
+folder's manifest is under the marker's freeze record; a marker whose folder isn't on this machine is refused; an
+O_EXCL lock `<verifier dir>/held_out_main_arm-<model_key>.lock` for the whole run (a hard kill leaves it: delete by
+hand, then --resume). #100's 1.3.0 fixes merged into #106. Open: #104's other producers still use `claim_folder`
+(uncommitted data-dir marker, absolute path, no lock), weaker than #101's final version.)
+Before that: 2026-11-27 (#101/#103 review fixes on #100, driver 1.3.0: every retry run record carries
 `previous_run_id` at the top level (attempt 2 → attempt 1's run, attempt 3 → attempt 2's), stamped by
 `run_retry_loop`, checked by the driver on the saved file and the audit copy; `abandoned/index.jsonl` paths are
 relative to the run root. Merged up into #106.)
