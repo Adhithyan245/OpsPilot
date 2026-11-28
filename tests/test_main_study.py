@@ -219,7 +219,6 @@ def test_default_b_is_the_signed_off_value(env):
 @pytest.mark.parametrize("hook, text", [
     (main_study.load_sealed_inputs, "sealed test loader"),
     (main_study.config_hashes_per_arm_variant, "config hashes"),
-    (main_study.retry_analysis, "retry analysis"),
 ])
 def test_hooks_raise_not_implemented_yet(hook, text):
     with pytest.raises(NotImplementedError, match="not implemented yet") as e:

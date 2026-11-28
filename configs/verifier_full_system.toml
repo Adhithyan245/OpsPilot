@@ -343,8 +343,13 @@ library_sha256 = "3f720a5ed19209d3d8428593d51e950b9c4fb07a01270405616edca16584f8
 # for it. Never computed here.
 baseline_signal_type = "simple_metric"
 # A fault type without a library entry (e.g. "unknown", or one removed for the hidden-fault test,
-# task 4.2): abstain with missing evidence, so the router gives not_sure.
-no_signature = "abstain"
+# task 4.2): "not_applicable" = abstain with NO missing evidence, so the router ignores check 5 and the
+# other checks decide. Decided on #37, 2026-11-27, before M2 (D5 row; Sonika's proposal, agreed by
+# Pavani, Adhi and Rohit): a gap in the library isn't missing evidence about the case. Was "abstain"
+# (missing evidence -> not_sure), which configs/verifier_pilot.toml keeps (frozen, D12). RE3 f1-f5 HAVE
+# entries, so this doesn't change them: they still abstain with missing evidence when K `error` has no
+# baseline or points (docs/verifier/CHECK5_STRENGTHEN.md (c)).
+no_signature = "not_applicable"
 # Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
 # (onset.py). UNSET ([NEEDS]): the key is absent, which means the detector default "points", the
 # behaviour since #15 (unset = current behaviour, as for #76 and #77). To be chosen at task 2.9 together

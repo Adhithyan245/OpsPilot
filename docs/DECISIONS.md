@@ -84,7 +84,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
      - **Main OpsPilot arm:** checks 1, 2, 3 and 5. The results report this arm. On dev today
        `[checks].opspilot` is still checks 1, 2 and 3; Rohit adds check 5 when it lands in Stage 2, before M2.
      - **Secondary variant:** the full system (checks 1 to 5 and 7, with 4 and 7 untuned and their guards off; the
-       guard flags are on #76 and #77, held until G1a is recorded), run on the same diagnoses. It makes no model calls and is reported as exploratory, next to the negative findings.
+       guard flags are on #76 and #77, whose hold ended when the Gate 1 record with G1a merged, #81), run on the same diagnoses. It makes no model calls and is reported as exploratory, next to the negative findings.
   6. **Gate 1 is signed off in writing**, by each member's approval of #81 (the Gate 1 decision record), instead of
      in a meeting. This is a deviation from the plan's shared duty to attend the Gate 1 meeting, and the report's
      deviations section says so. The record also states the team decisions made at sign-off, including that point
@@ -104,8 +104,9 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   2026-11-23, after Rohit's post-judge check). **Agreed on #37 by all four:** items 4 and 5 by Sonika, Pavani
   and Rohit; the judge setup failures by Pavani and Rohit, and by Sonika on 2026-11-24, who withdrew her earlier
   suggestion to rerun the 8 gpt-oss 500s. Recorded by Adhi.
-- **The judge pass (task 1.5):** on `sweep-20261120T015320Z-a09b6f`, judge 0.2.0, run from dev `42cc73c` (`45e1baf`
-  plus #71, which changed only failure-mode files in `eval/`), Ollama 0.40.11, on Rohit's Mac. Every submitted
+- **The judge pass (task 1.5):** on `sweep-20261120T015320Z-a09b6f`, judge 0.2.0, run from dev `45e1baf` (agent 0.8.0;
+  corrected by Rohit on #81: `42cc73c`, which adds only #71's failure-mode files in `eval/`, is where he later ran
+  the latency table), Ollama 0.40.11, on Rohit's Mac. Every submitted
   attempt-1 diagnosis (87) × the three roster models = 261 judge runs, reserved cases included (D12). Statuses, from
   Rohit's setup check on #37 (read-only; no verdict read): gpt-oss-20b 77 submitted, 8 api_error, 2
   invalid_submission; qwen3-14b 70 submitted, 15 api_error, 1 no_submission, 1 max_tokens; qwen3-8b 83 submitted,
@@ -495,6 +496,16 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   which `opspilot.verifier.pilot.check_full_system_config` and `tests/test_sweep_verdicts.py` enforce. The frozen
   pilot keeps `[checks].opspilot` = checks 1 to 3 (the G1e prototype, D12) while `verifier.toml`'s main arm is
   checks 1, 2, 3 and 5 (D15 (5)); its hash does not move.
+  *Amendment (#37, 2026-11-27, after tuning, before M2; built on PR #92):* `[check5] no_signature` changes from
+  `"abstain"` to `"not_applicable"` in `verifier.toml` (and so in `verifier_full_system.toml`). A fault type with
+  no library entry now gives a check 5 abstain with **no** missing evidence, which the router ignores (neutral)
+  and which doesn't count as applicable (D9 (c)), so the other checks decide. Proposed by Sonika on #37 after
+  the #92 review; Pavani, Adhi and Rohit agreed. Reason: a gap in the library isn't missing evidence about the
+  case, and with `"abstain"` the main arm (D15 (5)) could never accept such a diagnosis. **Scope, corrected on
+  #92:** it applies to `unknown` and any type without an entry. The RE3 code-level types f1-f5 **have** entries
+  (`error` up), so it does not change them: they still abstain with missing evidence (Not sure) when K `error` has
+  no baseline or points (`docs/verifier/CHECK5_STRENGTHEN.md` (c)). The #37 discussion assumed f1-f5 had no
+  entry (about 25% of cases). The frozen pilot keeps `"abstain"`. Task 4.2's expectations (#93) follow next.
   Excluded (not provisional
   verifier choices, or owned elsewhere):
   - `[checks]` arm lists, which follow the plan (task 1.6; checks 4, 5, 7 are added after Gate 1);
@@ -691,7 +702,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | onset_order_min_hops | `2` | behaviour | 77 | Rule A starts at 2 hops: a 1-hop path is exactly check 2's comparison (logic choice, not tuned) |
 | verifier.toml | check4 | onset_order_margin_s | unset | number | 77 | Rule A's margin in seconds, [NEEDS]: stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2 |
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
-| verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
+| verifier.toml | check5 | no_signature | `"not_applicable"` | behaviour | 92 | A fault type with no library entry (unknown, or removed for task 4.2): abstain with no missing evidence (not applicable; the router ignores it). Was `"abstain"` (missing evidence, not_sure). Decided on #37, 2026-11-27, after tuning, before M2: a library gap isn't missing evidence about the case, and otherwise such diagnoses could never be accepted. RE3 f1-f5 have entries and are unchanged (D5 amendment above) |
 | verifier.toml | check5 | persistence_unit | unset | behaviour | 78 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. Persistence unit of the shared detector for this check ("points", "distinct_samples" or "samples_or_duration", the last added 2026-11-26 for task 2.9: N distinct samples or T s continuously anomalous); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |
 | verifier.toml | check5 | persistence_duration_s | unset | number | 107 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. T in seconds for persistence_unit "samples_or_duration" (a run also qualifies once it stays anomalous this long); [NEEDS]: key absent, and refused unless persistence_unit is "samples_or_duration" (which then requires it). Added 2026-11-26 (Rohit, task 2.9, from a #78 finding); chosen at task 2.9 for checks 2, 3, 5; checks 4 and 7 untuned (D15 (5)). Grid candidates (Rohit, 2026-11-26, chosen before any tuning run): one T shared by checks 2, 3 and 5, unset, `30` or `60` s. 60 s = the failure-mode coding criterion's "continuously outside for at least 60 s" (rule 9, consistency correction 2 in docs/eval/gate1_decision_record.md; Sonika and Pavani, agreed before applying it); 30 s = about twice the istio-latency series' 90th-percentile step length (8–14 s by system, Pavani's measurements on #79, docs/data/STORE_SCHEMA.md "Metric series repeat values in steps") |
 | verifier.toml | check5 | verify_claims | unset | behaviour | 78 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. Claim rule (off while unset: claims not read, current behaviour). When on, a fault_signature claim naming a signal fails check 5 when that M signal has a baseline and points on the claimed service and no onset; unjudgeable claims are missing evidence only. [NEEDS], decided at task 2.9 |

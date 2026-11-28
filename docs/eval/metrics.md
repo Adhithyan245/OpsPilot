@@ -532,6 +532,9 @@ Notes:
   model)`, is the one whose record has `router.action = "final"` (the attempt whose verdict stands), or, for a
   chain that ends in a non-submitted retry (§9 R3 (c)(ii)), the `abstain` row at that attempt carrying the
   agent's status; the primary analysis still reads `attempt = 1`. The chain is checked as in §9 R3.
+  A chain whose last attempt does not submit ends as an abstain row: the system delivered no diagnosis, so AC@1 = 0,
+  the case is not covered, and it stays in N; the sent-back earlier diagnosis does not stand, since the verifier
+  rejected it. Such chains are counted separately (`n_chains_ending_unsubmitted`).
 - The agreement rule inside the BARO-agreement filter (top-1, top-k, or with fault type; Q7) is Rohit's
   and is **not** defined here. The ranker output only has to give him what he needs.
 - **`build.build_run_table` is the one place the table is built from loaded records.** It checks, in this order:
