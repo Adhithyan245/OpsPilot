@@ -26,16 +26,15 @@ fail     a fault_signature claim is refuted (checked first, library or not); or 
          metric has a K baseline and points in the window, and none shows an onset in its direction.
 pass     no claim is refuted, and some metric of root_cause.fault_type's signature shows an onset on
          root_cause.service in its direction (up/down).
-abstain  (not applicable, no missing evidence) the fault type has no library entry ("unknown", or one
-         removed for the hidden-fault test) and [check5].no_signature = "not_applicable" (#37,
+abstain  (not applicable, no missing evidence) the fault type has no library entry ("unknown", the RE3
+         code-level types f1-f5 (removed on #37, 2026-11-27), or one removed for the hidden-fault test) and [check5].no_signature = "not_applicable" (#37,
          2026-11-27: a gap in the library isn't missing evidence about the case, so the other checks
          decide). With no_signature = "abstain" (the frozen pilot config, D12) it is an abstain with
          missing evidence "fault signature for <type>" instead.
 abstain  (missing evidence) a signature metric has no usable K baseline (store v1.2.0 has K
          baselines, but not for series with no data in the baseline window; the verifier never
          computes them), no points, or an onset cut off by the window start, and no other one
-         shows an onset. This includes the RE3 code-level types f1-f5, which have library entries
-         (`error` up) but usually no K `error` baseline or points (CHECK5_STRENGTHEN.md (c)).
+         shows an onset.
 
 Single case per call; dev cases only; read-only. Returns a CheckResult, not a verdict record.
 """

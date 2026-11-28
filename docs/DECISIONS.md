@@ -527,6 +527,22 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   (`error` up), so it does not change them: they still abstain with missing evidence (Not sure) when K `error` has
   no baseline or points (`docs/verifier/CHECK5_STRENGTHEN.md` (c)). The #37 discussion assumed f1-f5 had no
   entry (about 25% of cases). The frozen pilot keeps `"abstain"`. Task 4.2's expectations (#93) follow next.
+  *Amendment (#37, 2026-11-27, before M2; PR from `rohit/drop-f1-f5`, built on #92; agreed by Sonika and Pavani
+  on #37, Adhi's agreement pending, in force only once the team approves it on that PR):* the RE3 code-level entries
+  `signatures.f1` to `signatures.f5` are **removed** from `configs/fault_signatures.toml` (their five rows below are
+  gone), so these fault types hit "no entry" and, under `no_signature = "not_applicable"`, check 5 is not applicable
+  for them and the other checks decide. Reason: the five entries shared one hypothesised signature (`error` up), so
+  check 5 could not tell f1-f5 apart; the data is mostly missing: on 15 of the 22 non-reserved RE3 f1-f5 dev cases
+  the root-cause service has no K `error` series at all (Pavani's count, #110, `docs/data/STORE_SCHEMA.md` "Most
+  services have no K `error` series"); and in the check 5 strengthening run (`docs/verifier/CHECK5_STRENGTHEN.md`
+  section 5 (c)) K `error` had no baseline or no points on all 4 RE3 root causes measured (f1 ×3, f4 ×1; f2, f3 and
+  f5 had no allowed case), so check 5 abstained on 4 of 4; while the stack traces RCAEval names are in untrusted log
+  fields. This closes the open choice "which signal the RE3 code-level faults f1-f5 should use" (below) as "none
+  in this term". Consequence: the main arm can now accept RE3 diagnoses without any fault-type evidence from check 5
+  (CHECK5_STRENGTHEN.md 5 (c) named this trade-off). `[check5] library_sha256` moves from `3f720a5e…` to
+  `cf65d16d…` in `verifier.toml` and `verifier_full_system.toml`. The frozen pilot (`0e7d95f3…`, D12) is not edited
+  and still pins `3f720a5e…`, so its `[check5]` section no longer loads (hash mismatch); the pilot runs checks 1 to 3
+  and `baro_agreement` only and never loads check 5, so its records and hash are unaffected.
   Excluded (not provisional
   verifier choices, or owned elsewhere):
   - `[checks]` arm lists, which follow the plan (task 1.6; checks 4, 5, 7 are added after Gate 1);
@@ -600,6 +616,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
     abstain on K series with no baseline (counting them as zero would turn 5 of 22 correct diagnoses into
     fails), and keep the f1–f5 entries as they are: f1 and f4 can't be told apart from trusted stored evidence,
     f2, f3 and f5 had no allowed case, and the stack traces RCAEval names are in untrusted log fields.
+    *(Superseded for f1–f5 by the #37 amendment of 2026-11-27: the entries are removed.)*
 - **Open behaviour choices, not decided by this entry** (each needs a team decision before it can
   become a value):
   - whether a K series with no data before the fault (so no K baseline; 185 series across the 360
@@ -608,7 +625,8 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   - which signal the RE3 code-level faults f1–f5 should use. Their library entries key on the K
     `error` metric (as hypotheses), but RCAEval (arXiv 2412.17015, section 3.2) says these root
     causes are found from stack traces in the service's logs, which points to logs instead. Kept
-    open for task 2.9 (Adhi's PR #17 review).
+    open for task 2.9 (Adhi's PR #17 review). *Closed by the #37 amendment (2026-11-27): the f1–f5 entries are removed, so check 5
+    is not applicable for them.*
 - **Format for the harness:** the table between the `provisional-values` markers is one row per
   value, with a fixed header. `value` is the TOML literal in backticks, or the bare word `unset` for a
   provisional value that is still `[NEEDS]` (its key must then be absent from the config). **Unset always
@@ -723,7 +741,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | onset_order_min_hops | `2` | behaviour | 77 | Rule A starts at 2 hops: a 1-hop path is exactly check 2's comparison (logic choice, not tuned) |
 | verifier.toml | check4 | onset_order_margin_s | unset | number | 77 | Rule A's margin in seconds, [NEEDS]: stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2 |
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
-| verifier.toml | check5 | no_signature | `"not_applicable"` | behaviour | 92 | A fault type with no library entry (unknown, or removed for task 4.2): abstain with no missing evidence (not applicable; the router ignores it). Was `"abstain"` (missing evidence, not_sure). Decided on #37, 2026-11-27, after tuning, before M2: a library gap isn't missing evidence about the case, and otherwise such diagnoses could never be accepted. RE3 f1-f5 have entries and are unchanged (D5 amendment above) |
+| verifier.toml | check5 | no_signature | `"not_applicable"` | behaviour | 92 | A fault type with no library entry (unknown, or removed for task 4.2): abstain with no missing evidence (not applicable; the router ignores it). Was `"abstain"` (missing evidence, not_sure). Decided on #37, 2026-11-27, after tuning, before M2: a library gap isn't missing evidence about the case, and otherwise such diagnoses could never be accepted. From the later #37 amendment (2026-11-27) RE3 f1-f5 have no entry either, so they are not applicable too (D5 amendment above) |
 | verifier.toml | check5 | persistence_unit | unset | behaviour | 78 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. Persistence unit of the shared detector for this check ("points", "distinct_samples" or "samples_or_duration", the last added 2026-11-26 for task 2.9: N distinct samples or T s continuously anomalous); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |
 | verifier.toml | check5 | persistence_duration_s | unset | number | 107 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. T in seconds for persistence_unit "samples_or_duration" (a run also qualifies once it stays anomalous this long); [NEEDS]: key absent, and refused unless persistence_unit is "samples_or_duration" (which then requires it). Added 2026-11-26 (Rohit, task 2.9, from a #78 finding); chosen at task 2.9 for checks 2, 3, 5; checks 4 and 7 untuned (D15 (5)). Grid candidates (Rohit, 2026-11-26, chosen before any tuning run): one T shared by checks 2, 3 and 5, unset, `30` or `60` s. 60 s = the failure-mode coding criterion's "continuously outside for at least 60 s" (rule 9, consistency correction 2 in docs/eval/gate1_decision_record.md; Sonika and Pavani, agreed before applying it); 30 s = about twice the istio-latency series' 90th-percentile step length (8–14 s by system, Pavani's measurements on #79, docs/data/STORE_SCHEMA.md "Metric series repeat values in steps") |
 | verifier.toml | check5 | verify_claims | unset | behaviour | 78 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. Claim rule (off while unset: claims not read, current behaviour). When on, a fault_signature claim naming a signal fails check 5 when that M signal has a baseline and points on the claimed service and no onset; unjudgeable claims are missing evidence only. [NEEDS], decided at task 2.9 |
@@ -734,11 +752,6 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | fault_signatures.toml | signatures.socket | metrics | `[{ signal = "socket", direction = "up" }]` | behaviour | dev | socket fault: socket count up on the root cause |
 | fault_signatures.toml | signatures.delay | metrics | `[{ signal = "latency-90", direction = "up" }]` | behaviour | dev | delay fault: latency-90 up on the root cause |
 | fault_signatures.toml | signatures.loss | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | loss fault: errors up on the root cause |
-| fault_signatures.toml | signatures.f1 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f1 (code-level): errors up; f1–f5 share one signature |
-| fault_signatures.toml | signatures.f2 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f2 (code-level): errors up |
-| fault_signatures.toml | signatures.f3 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f3 (code-level): errors up |
-| fault_signatures.toml | signatures.f4 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f4 (code-level): errors up |
-| fault_signatures.toml | signatures.f5 | metrics | `[{ signal = "error", direction = "up" }]` | behaviour | dev | f5 (code-level): errors up |
 | verifier.toml | check7 | metric_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | Metrics family: these root-cause metrics can support the diagnosis |
 | verifier.toml | check7 | root_cause_claimed_signals | `true` | behaviour | dev | The metrics family also uses the signals in the root cause's anomaly claims |
 | verifier.toml | check7 | span_signals | `["span_latency_us", "span_error_rate"]` | behaviour | dev | Spans family: span duration and error-span rate |
