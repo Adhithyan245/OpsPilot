@@ -27,7 +27,7 @@ python scripts/list_report_placeholders.py
 |---|---|---|---|
 | 1 | [01_introduction.md](01_introduction.md) | Sonika (motivating case: Adhi) | outline; links the motivating case |
 | 1a | [01a_related_work.md](01a_related_work.md) | team, **to be assigned** | outline only |
-| 2 | [02_problem_and_data.md](02_problem_and_data.md) | Pavani | outline with pointers |
+| 2 | [02_problem_and_data.md](02_problem_and_data.md) | Pavani | **written** (no held-out results) |
 | 3 | [03_system.md](03_system.md) | Adhi (agent), Rohit (verifier, router, audit), Pavani (store) | outline with pointers |
 | 4 | [04_evaluation_design.md](04_evaluation_design.md) | Sonika | **written** (no results; open items marked) |
 | 5 | [05_results_stage1_gate1.md](05_results_stage1_gate1.md) | Sonika (sweep runs: Adhi) | outline; results pending task 1.4 to 1.8 and Gate 1 |
