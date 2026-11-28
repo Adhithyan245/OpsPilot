@@ -77,3 +77,23 @@ def test_a_resumed_sweep_sets_aside_the_interrupted_run(tmp_path, store, monkeyp
     assert s2["abandoned_now"] == 1 and s2["status_counts"] == {"submitted": 1}
     entry = json.loads((out / "abandoned" / "index.jsonl").read_text().splitlines()[0])
     assert entry["case_id"] == dev[1] and entry["model_key"] == "fake" and entry["n_model_calls"] == 1
+
+
+def test_the_tool_log_moves_across_volumes(tmp_path, store, monkeypatch):
+    """data/store is often a symlink to another volume; os.replace would fail there (Errno 18), shutil.move doesn't."""
+    import os
+    real_replace = os.replace
+
+    def cross_device(src, dst, *a, **kw):
+        if "tool_calls" in str(src):
+            raise OSError(18, "Invalid cross-device link")
+        return real_replace(src, dst, *a, **kw)
+    monkeypatch.setattr(os, "replace", cross_device)
+    monkeypatch.setattr(os, "rename", cross_device)
+    log = tmp_path / "sweep" / "cost_log.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(_line("agent-x"))
+    (store / "tool_calls" / "agent-x.jsonl").write_text("{}\n")
+    assert abandon_interrupted(tmp_path / "sweep", CostLog(log), set(), log=lambda m: None) == 1
+    assert (tmp_path / "sweep" / "abandoned" / "agent-x" / "agent-x.jsonl").exists()
+    assert not (store / "tool_calls" / "agent-x.jsonl").exists()

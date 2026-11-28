@@ -23,6 +23,7 @@ import argparse
 import csv
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -133,7 +134,9 @@ def abandon_interrupted(base: Path, cost_log: CostLog, saved_run_ids: set[str],
         moved = None
         if tool_log.exists():
             moved = str(dest / tool_log.name)
-            os.replace(tool_log, moved)
+            # shutil.move, not os.replace: data/store is often a symlink to another volume, and a rename across
+            # volumes fails (Errno 18) exactly on the resume after a crash (Pavani, #114).
+            shutil.move(str(tool_log), moved)
         entry = {"run_id": rid, "case_id": es[0].get("case_id"), "model_key": es[0].get("model_key"),
                  "role": es[0].get("role"), "n_model_calls": len(es),
                  "cost_usd": round(sum(x.get("cost_usd") or 0 for x in es), 6),
