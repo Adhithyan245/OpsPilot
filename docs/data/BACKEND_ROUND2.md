@@ -26,7 +26,7 @@ match them. query_metrics already gets a hint when it matches nothing (`ToolInte
 at Gate 0), and the 27% above happened with that hint: the models kept guessing names anyway. So the gain
 from more hints is not known in advance; it is measured (below).
 
-## What was tried (PR #75, kept as a draft, not merged)
+## What was tried (PR #75, closed, not merged)
 
 [PR #75](https://github.com/Adhithyan245/OpsPilot/pull/75) added `EvidenceTools.search_logs_hint(case_id, service)`
 and `EvidenceTools.trace_path_hint(case_id, source, target, max_hops)`: a one-line hint for an **empty** result,
@@ -59,5 +59,10 @@ behaviour only, never accuracy.
 
 **Outcome (proposed by Pavani on #75, agreed by Adhi on #83 and in the team chat, 2026-11-25):** #75 is not merged for the main study. The tools stay as
 they were at Gate 1 (interface 1.1.0), so the main study uses the same tools as the Stage 1 measurements. #75
-stays open as a draft. The report gives round 2 as a finding: 93% of search_logs calls came back empty, a quarter
-of log lines have no level, and the hints didn't help.
+was closed unmerged on 2026-11-28 (the branch `pavani/empty-result-hints` is kept). The report gives round 2 as a
+finding: 93% of search_logs calls came back empty, a quarter of log lines have no level, and the hints didn't help.
+
+**Future work.** Making empty results useful is left for after this term. A hint would need to say why a result is
+empty (for example, that a level filter can't match lines with no level, or that a trace path from a service to
+itself is not a path) without giving per-service counts the model can't cite, and it would need a larger test than
+5 pairs before it could change the main study's tools.

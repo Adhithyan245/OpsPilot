@@ -42,7 +42,7 @@ The backend was optimised twice:
   as `[time, value, evidence ID]` with values to 6 significant digits. Only the text the model reads changes; the
   stored result and evidence IDs don't. It is 3.48× smaller in characters, with 0 evidence-ID and 0 timestamp
   differences over 1,181 results on the 144 dev cases. It was needed so qwen3-14b's 32k window could fit the results.
-- **Round 2: empty results (after Gate 1; tried in PR #75, not merged; numbers in docs/data/BACKEND_ROUND2.md).** On
+- **Round 2: empty results (after Gate 1; tried in PR #75, closed unmerged; numbers in docs/data/BACKEND_ROUND2.md).** On
   sweep a09b6f's tool-call logs, the 159 non-reserved runs (pilot cases included), the backend took 30 s in total over
   2,249 calls, so speed is no longer a factor. But many calls came back empty:
   - search_logs: 93%, mostly a level filter on lines that have no level (25.7% of the store's log lines have none);
@@ -55,7 +55,8 @@ The backend was optimised twice:
   runs got a little longer (91 → 102 turns). There was also a reason not to ship the log hint at all: per-service
   WARN and ERROR counts would give the model a weak anomaly signal it cannot cite (Rohit's review on #75). So #75
   was not merged, and the main study uses the tools as they were at Gate 1 (interface 1.1.0), the same tools the
-  Stage 1 measurements used.
+  Stage 1 measurements used. #75 was closed on 2026-11-28; hints that say why a result is empty, without counts,
+  are future work (section 11).
 
 ## Draws from
 
