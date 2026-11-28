@@ -331,6 +331,27 @@ text). Anything that counts error lines by level (for example a log error rate) 
 little on SS, from missing levels, not from a quiet service. This explains most of the empty `search_logs` calls in
 sweep a09b6f (backend round 2, #75).
 
+### Most services have no K `error` series
+
+In `simple_metrics` (K, BARO's input), `cpu`, `mem` and `socket` exist for almost every service, but `error` exists
+only for a minority. It comes from the source data: every `error` column of RCAEval's `simple_metrics.csv` is stored
+(665 of 665 case–entity columns on the dev cases), so ingestion drops nothing. Some series also start after the
+baseline window, so they have no K baseline. Coverage over the valid services of the 144 dev cases:
+
+| System | case–service pairs | with a K `error` series | with a K `error` baseline |
+|---|---:|---:|---:|
+| RE2 OB | 432 | 70 (16%) | 63 |
+| RE2 SS | 576 | 81 (14%) | 77 |
+| RE2 TT | 2,448 | 302 (12%) | 270 |
+| RE3 OB | 132 | 24 (18%) | 24 |
+| RE3 SS | 150 | 51 (34%) | 51 |
+| RE3 TT | 952 | 91 (10%) | 46 |
+
+So a check that needs K `error` on a service usually has nothing to read and abstains with missing evidence, not
+a fail. For check 5 this hits the RE3 code-level faults: their library entries (`f1`–`f5`) are all `error` up, and on
+15 of the 22 non-reserved RE3 `f1`–`f5` dev cases (`labels/dev_labels.csv`) the root-cause service has no K `error`
+series at all, so check 5 can only abstain there with missing evidence ("not sure") (#37).
+
 ### Metric series repeat values in steps
 
 `metrics` is on a 1 s grid with no gaps, but many series hold the same value for several seconds. That comes from the raw
