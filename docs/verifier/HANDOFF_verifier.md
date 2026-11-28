@@ -1,5 +1,27 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**Last updated:** 2026-11-28 (`rohit/issue-119-resume`, on `origin/dev` `87802f6`; **draft PR into dev, "Fixes #119",
+reviewers Sonika and Adhi**). Sonika's #119: four D16 (5) bugs from her #100 review, unfixed on dev; blockers for the
+2026-12-01 dry run and the held-out run. Driver 1.4.0, summary format v3. Her repros were added as tests first and
+failed on dev, then:
+(A) a case interrupted at attempt k >= 3 keeps its readable saved retry runs: `abandon` only moves the partial
+`audit/` and `records/` (plus a last run that made no request, or an unreadable file), and
+`run_retry_loop(saved_runs=)` re-verifies and logs them without calling diagnose, then continues at attempt k
+(`diag_calls == [(A,2),(A,3),(A,3)]`). If re-verification does not reach a saved run, the case is an `error`. The
+index entry, done marker and summary say `resumed` vs `rerun_from_attempt_1`.
+(B) "Ollama unreachable" now also needs no `ollama.prompt_tokens` and no cost-log line for the run (`made_no_request`);
+after a real request a `ConnectError` is a recorded `api_error` (`no_diagnosis`, not abandoned).
+(C) on `--resume`, a cost-log tail with no newline is saved to `cost_log.cutoff-<stamp>.txt`, cut from the log and
+logged as `{"cost_log_fragment": {bytes, sha256, moved_to}}` in `resumes.jsonl`. Compatible with Adhi's #114 (it
+skips a cut-off last line; after the cut there is none).
+(D) the replay test asserts `rep.matches and rep.complete` (plus a test that a diff fails it).
+How to run: `PYTHONPATH=<worktree>/src python -m pytest -q tests/test_main_arm.py` (full suite 1902 passed,
+59 skipped). A folder started under driver 1.3.0 is refused on `--resume` (driver version in the manifest); none
+exists for the dry run yet. **Not yet done:** a real-Ollama check (D10) of an interruption at attempt 3 and a resume,
+which belongs in the dry-run start. Sonika's R5 OK on the abandon path (F8 on #116) stands once A–C are on dev.
+Message for Sonika and Adhi: "#119's fixes are in a draft PR (Fixes #119), suite green; point-by-point reply on
+#119. Please review: Sonika for D16 (5)/R5, Adhi for the cost-log cut next to #114."
+Before that:
 **Last updated:** 2026-11-27, latest (`rohit/drop-f1-f5`, rebased on `origin/dev` `11f3a12` (#92, #93, #100, #101, #104, #106, #107 and #110 merged); **draft PR into dev, waiting on Adhi's #37
 vote**: the RE3 f1–f5 entries are removed from `configs/fault_signatures.toml` (#37: Sonika and
 Pavani agreed, Adhi pending), so they hit "no entry" and check 5 is not applicable for them. Reason cited in D5 and
@@ -874,6 +896,10 @@ dev until M2, never sets a `[NEEDS]` value, and requires any PR that changes a p
 to update its table in the same PR.
 
 ## Next step
+
+0. **#119 (`rohit/issue-119-resume`, draft PR into dev):** mark ready once CI is green; reviews from Sonika and Adhi;
+   merge before the 2026-12-01 dry run. At the dry-run start, do the D10 real-Ollama check: Ctrl-C at attempt 3 of a
+   case that is sent back twice, `--resume`, and confirm the saved attempt-2 run is kept and no model call is made for it.
 
 000. **`rohit/drop-f1-f5` (draft PR into `dev`, reviewers Sonika, Adhi, Pavani):** mark ready once Adhi's #37 vote is
    recorded. #93 was already merged, so this PR also drops the f1–f5 hidden-fault condition.

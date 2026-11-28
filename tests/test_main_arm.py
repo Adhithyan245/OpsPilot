@@ -186,7 +186,8 @@ def test_every_record_carries_the_main_config_hash_and_replays(tmp_path):
     for log in (out / "audit").rglob("*.jsonl"):
         assert parse_audit(log).complete
         rep = replay_audit(log, root=out)
-        assert rep["ok"] if isinstance(rep, dict) and "ok" in rep else rep
+        # #119 (D): a ReplayReport is always truthy; assert what it found (Sonika)
+        assert rep.matches and rep.complete, rep.to_dict()
 
 
 def test_harness_chain_rule_accepts_the_output_with_retry_runs(tmp_path):
@@ -441,11 +442,14 @@ def test_ctrl_c_mid_case_is_infrastructure_and_rerun_with_the_same_seed(tmp_path
 
 
 def test_ollama_down_is_infrastructure_and_rerun(tmp_path):
+    # #119 (B): Ollama down means no model request was made: no prompt_tokens and no cost-log line
     env = Env(tmp_path)
     env.agent_status, env.agent_error = "api_error", "ConnectError: [Errno 61] Connection refused"
+    env.cost_lines = 0
+    env.tamper = lambda r: r["ollama"].update(prompt_tokens=[])
     with pytest.raises(M.OllamaUnreachable):
         env.go()
-    env.agent_status, env.agent_error = "submitted", None
+    env.agent_status, env.agent_error, env.cost_lines, env.tamper = "submitted", None, 1, None
     res = env.go(resume=True)
     assert A in res.abandoned and A in res.done_now
 
@@ -800,3 +804,175 @@ def test_abandoned_index_paths_are_relative_to_the_run_root(tmp_path):
         assert not Path(p).is_absolute() and p.startswith(f"abandoned/{A}/") and (out / p).exists()
     m = json.loads((out / "cases" / f"{A}.json").read_text())
     assert m["rerun_of"] == e["to"]
+
+
+# ---------------------------------------------------------------- #119 (Sonika): D16 (5) resume bugs from the #100 review
+
+
+def _abandoned_files(out: Path) -> list[str]:
+    d = out / "abandoned"
+    return sorted(f.relative_to(d).as_posix() for f in d.rglob("*") if f.is_file()) if d.is_dir() else []
+
+
+def test_119a_interrupted_at_attempt_3_keeps_the_saved_attempt_2(tmp_path):
+    """(A) check1 fails attempts 1 and 2 (max_retries = 2); interrupted at (A,3). --resume must re-verify and log
+    the saved attempt-2 run without calling diagnose for it, then continue at attempt 3."""
+    env = Env(tmp_path)
+    checks = _crash_free_two_retries(env)
+    env.interrupt_on = (A, 3)
+    with pytest.raises(KeyboardInterrupt):
+        env.go(checks=checks)
+    out = next((env.root / "main_arm").iterdir())
+    (saved,) = (out / "runs" / A).glob("*.json")
+    saved_bytes = saved.read_bytes()
+    env.interrupt_on = None
+    res = env.go(checks=checks, resume=True)
+    assert env.diag_calls == [(A, 2), (A, 3), (A, 3)]
+    assert A in res.done_now and A in res.resumed and A not in res.abandoned
+    # nothing from runs/ in abandoned/; the saved attempt-2 file is the one the done marker lists, unchanged
+    assert not [f for f in _abandoned_files(out) if f.count("/") >= 3 and f.split("/")[2] == "runs"]
+    assert {f.split("/")[2] for f in _abandoned_files(out) if f.count("/") >= 3} == {"audit", "records"}
+    assert saved.read_bytes() == saved_bytes
+    m = json.loads((out / "cases" / f"{A}.json").read_text())
+    assert [a["attempt"] for a in m["attempts"]] == [1, 2, 3]
+    assert m["attempts"][1]["run_id"] == saved.stem and m["resumed_at_attempt"] == 3
+    assert [v["verdict"] for v in m["verdicts"]] == ["reject", "reject", "accept"]
+    assert saved.relative_to(out).as_posix() in m["files"]
+    # the harness reads one chain; the new audit log replays and is complete
+    agent = eval_io.load_records(env.sweep / MK) + eval_io.load_records(out / "runs")
+    ad.verdict_rows(eval_io.load_records(out / "records"), ad.parse_agent_runs(agent, assume_first_repeat=True),
+                    CASES, config_archive_dir=out / "configs", verifier_config=CONFIG_PATH)
+    (log,) = (out / "audit" / A).glob("*.jsonl")
+    rep = replay_audit(log, root=out)
+    assert rep.matches and rep.complete, rep.to_dict()
+    # the interruption is still logged with its cause, as a resume, not a re-run from attempt 1
+    (e,) = [json.loads(line) for line in (out / "abandoned" / "index.jsonl").read_text().splitlines()]
+    assert e["cause"] == "sigint" and e["action"] == "resumed" and e["kept_run_ids"] == [saved.stem]
+    ab = res.summary["abandonments"]
+    assert ab["by_action"] == {"rerun_from_attempt_1": 0, "resumed": 1} and ab["by_cause"]["sigint"] == 1
+
+
+def test_119a_a_saved_run_the_loop_would_not_reach_is_refused(tmp_path):
+    """Re-verification must reproduce the original route: a saved attempt-2 run after an attempt 1 that now
+    verifies as final means the checks changed; the case is an error, never silently re-run."""
+    env = Env(tmp_path)
+    env.interrupt_on = (A, 3)
+    with pytest.raises(KeyboardInterrupt):
+        env.go(checks=_crash_free_two_retries(env))
+    env.interrupt_on = None
+    def passing(cid):
+        def fn(case_id, run, cfg_path, ctx):
+            return CheckResult(check_id=cid, status="pass", reason="fake", evidence_ids_used=[], missing_evidence=[])
+        return fn
+    all_pass = {c: passing(c) for c in CHECKS}
+    with pytest.raises(ValueError, match="saved run"):
+        env.go(checks=all_pass, resume=True)               # attempt 1 is now accepted: the saved attempt 2 is unused
+    out = next((env.root / "main_arm").iterdir())
+    assert json.loads((out / "interrupted" / f"{A}.json").read_text())["kind"] == "error"
+    assert len(list((out / "runs" / A).glob("*.json"))) == 1
+
+
+def test_119b_connect_error_after_a_model_request_is_an_outcome(tmp_path):
+    """(B) a ConnectError after one real request (prompt_tokens and a cost-log line) is a recorded api_error:
+    the case ends as no_diagnosis and is not abandoned."""
+    env = Env(tmp_path)
+    env.agent_status, env.agent_error = "api_error", "ConnectError: dropped mid-stream"
+    res = env.go()                                         # prompt_tokens [[10, 0]] and one cost line (defaults)
+    out = res.out_dir
+    m = json.loads((out / "cases" / f"{A}.json").read_text())
+    assert A in res.done_now and m["end_reason"] == "no_diagnosis" and m["attempts"][1]["status"] == "api_error"
+    assert not (out / "abandoned").exists() and not (out / "interrupted" / f"{A}.json").exists()
+    assert res.summary["abandonments"]["total"] == 0
+    env.diag_calls.clear()
+    assert env.go(resume=True).abandoned == [] and env.diag_calls == []
+
+
+@pytest.mark.parametrize("prompt_tokens, cost_lines", [([[10, 0]], 0), ([], 1)])
+def test_119b_either_sign_of_a_request_keeps_the_run(tmp_path, prompt_tokens, cost_lines):
+    # only prompt_tokens or only a cost line: a request was made, so it is not "unreachable". The driver's
+    # one-line-per-request check then refuses the mismatch (rule 7.3); the run is never discarded.
+    env = Env(tmp_path)
+    env.agent_status, env.agent_error = "api_error", "ConnectError: dropped mid-stream"
+    env.cost_lines = cost_lines
+    env.tamper = lambda r: r["ollama"].update(prompt_tokens=prompt_tokens)
+    with pytest.raises(M.MainArmError, match="cost-log"):
+        env.go()
+
+
+def test_119c_a_cut_off_cost_log_line_is_set_aside_and_the_resume_completes(tmp_path):
+    """(C) a kill mid-write leaves a last cost-log line with no newline. --resume cuts it off, keeps its bytes in
+    cost_log.cutoff-<stamp>.txt, logs it in resumes.jsonl and completes the case."""
+    env = Env(tmp_path)
+    env.interrupt_on = (A, 2)
+    with pytest.raises(KeyboardInterrupt):
+        env.go()
+    out = next((env.root / "main_arm").iterdir())
+    log = out / "cost_log.jsonl"
+    good = b'{"ts": "x", "run_id": "earlier", "case_id": "ma-other", "cost_usd": 0.0, "price_missing": false}\n'
+    frag = b'{"ts": "2026-11-28T10:00:00+00:00", "run_id": "retry-ma-al'
+    log.write_bytes(good + frag)
+    env.interrupt_on = None
+    res = env.go(resume=True)
+    assert A in res.done_now
+    from opspilot.agent.cost import CostLog
+    entries = CostLog(log).entries()                    # every line parses again
+    assert entries[0]["run_id"] == "earlier" and log.read_bytes().startswith(good)
+    (e,) = [json.loads(line)["cost_log_fragment"] for line in (out / "resumes.jsonl").read_text().splitlines()
+            if "cost_log_fragment" in line]
+    assert e["bytes"] == len(frag) and e["sha256"] == hashlib.sha256(frag).hexdigest()
+    assert e["moved_to"].startswith("cost_log.cutoff-") and (out / e["moved_to"]).read_bytes() == frag
+    # a clean log is left alone on the next resume
+    env.go(resume=True)
+    assert sum("cost_log_fragment" in line for line in (out / "resumes.jsonl").read_text().splitlines()) == 1
+
+
+def test_119ab_ollama_down_at_attempt_3_keeps_attempt_2_and_redoes_3_with_its_seed(tmp_path):
+    # A + B together: attempt 3 made no request (Ollama down); on --resume it is set aside (the only run file
+    # that moves), the saved attempt 2 is kept, and attempt 3 is redone with the same seed.
+    env = Env(tmp_path)
+    checks = _crash_free_two_retries(env)
+    def down_at_3(run):
+        if run["attempt"] == 3:
+            run.update(status="api_error", error="ConnectError: [Errno 61] Connection refused")
+            run["ollama"]["prompt_tokens"] = []
+    env.tamper = down_at_3
+    lines = env.cost_lines
+    def factory(cid, spec, cost_log):
+        inner = env.factory(cid, spec, cost_log)
+        def diagnose(attempt, feedback, prev):
+            env.cost_lines = 0 if attempt == 3 and env.tamper else lines
+            return inner(attempt, feedback, prev)
+        return diagnose
+    with pytest.raises(M.OllamaUnreachable):
+        env.go(checks=checks, diagnose_factory=factory)
+    out = next((env.root / "main_arm").iterdir())
+    a3 = next(f.stem for f in (out / "runs" / A).glob("*.json") if json.loads(f.read_text())["attempt"] == 3)
+    env.tamper = None
+    res = env.go(checks=checks, diagnose_factory=factory, resume=True)
+    assert env.diag_calls == [(A, 2), (A, 3), (A, 3)] and A in res.resumed
+    (e,) = [json.loads(line) for line in (out / "abandoned" / "index.jsonl").read_text().splitlines()]
+    assert e["cause"] == "ollama_unreachable" and e["resumed_at_attempt"] == 3 and len(e["kept_run_ids"]) == 1
+    assert [f for f in _abandoned_files(out) if f.count("/") >= 3 and f.split("/")[2] == "runs"] == \
+        [f"{A}/{Path(e['to']).name}/runs/{a3}.json"]
+    m = json.loads((out / "cases" / f"{A}.json").read_text())
+    assert m["attempts"][2]["seed"] == run_seed("agent", A, 1, 3) and m["attempts"][2]["status"] == "submitted"
+
+
+def test_119a_router_saved_runs_must_follow_attempt_1_in_order(tmp_path):
+    from opspilot.router.router import run_retry_loop
+    run1 = _run(A, model_key=MK, agent_version=CUR, interface_version=INTERFACE_VERSION, ollama=_ollama(A, 1))
+    a3 = {**run1, "attempt": 3, "run_id": "r3", "previous_run_id": "r2"}
+    with pytest.raises(ValueError, match="expected 2"):
+        run_retry_loop(A, lambda *a: pytest.fail("diagnose called"), lambda r: [], root=tmp_path, sweep_run=run1,
+                       saved_runs=[a3])
+
+
+def test_119d_the_replay_assertion_fails_on_a_diff(tmp_path):
+    # the assertion D asks for is not vacuous: a changed original record makes rep.matches False
+    env = Env(tmp_path)
+    out = env.go().out_dir
+    rec = next((out / "records" / A).glob("*.a2.opspilot.json"))
+    rec.write_text(rec.read_text().replace('"accept"', '"reject"'))
+    (log,) = (out / "audit" / A).glob("*.jsonl")
+    rep = replay_audit(log, root=out)
+    assert bool(rep) and not rep.matches                # truthy either way: why the old assertion never failed
