@@ -25,7 +25,7 @@ sweep verdict records carry. Check 4 is **not** in the `[checks]` arm.
 
 **Caveat:** 15 cases, 5 systems×datasets, 12 judgeable. This is a description of the weakness, not
 a rate for the study. Task 3.4 measures it on held-out data. These 15 cases have now been looked at
-for these proposals; when task 2.9 tunes any new value with the #26 harness, that should be noted.
+for these proposals. Per D15 (2026-11-25) none of the new values is tuned: each stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2.
 
 ## 2. Measured weakness
 
@@ -78,8 +78,9 @@ as much as check 2. The fix belongs in `onset.py` (distinct-value persistence, o
 change checks 2, 3, 4, 5 and 7 together, so it is **not built here**. It comes from PR #78
 (`rohit/check5-strengthen`), which adds `persistence_unit` to the shared `onset.py` and a
 `[check4] persistence_unit` key; this branch **merges #78 and reuses that key** (no check 4 setting of
-its own). It is unset (key absent, D5 value `unset`), which means the detector default `"points"` (behaviour since #15), until
-task 2.9 chooses it for checks 2, 3, 4, 5 and 7 together. `run_check4` and `scripts/check4_vacuous.py`
+its own). It is unset (key absent, D5 value `unset`), which means the detector default `"points"` (behaviour since #15).
+D15 tunes the persistence fix with checks 2, 5 and 7; check 4 runs untuned this term, so `[check4]
+persistence_unit` stays unset (points) through M2. `run_check4` and `scripts/check4_vacuous.py`
 both apply it through `onset.with_unit`.
 
 **Effect on check 4, measured 2026-11-24** (`scripts/check4_vacuous.py`, same 15 cases, all three rules
@@ -92,15 +93,16 @@ off, only `[check4] persistence_unit` changed; an informational run, not a choic
 
 So distinct samples remove some vacuous passes, but on `re2-tt-077` the correct root **fails**:
 ts-ui-dashboard (the symptom) has no onset left on any of its five latency/error signals. That is a
-false rejection, and check 3 reads the same symptom signals. Task 2.9 should weigh it when choosing the
-unit (Sonika tracks false rejection).
+false rejection, and check 3 reads the same symptom signals. Weigh it when the unit is chosen for the
+checks D15 tunes (Sonika tracks false rejection); check 4 itself stays untuned.
 
 ## 5. Proposed fixes (stored evidence only) and their measured effect
 
 Measured on the 12 judgeable cases, on the currently passing diagnoses (12 correct, 151 wrong). The
 margin is shown at 0 s and at 15 s (check 2's existing provisional `clock_skew_margin_s`) only as a
-sensitivity; **no value is chosen here**. Any new value becomes a provisional D5 row, tuned with the
-#26 harness on dev, frozen at M2.
+sensitivity; **no value is chosen here**. Any new value becomes a provisional D5 row; it stays off (unset) this term per D15; runs
+untuned with guards off in the secondary variant through M2. (The rest of this section is as written on
+2026-11-23, before D15.)
 
 | Fix | Rule | Correct still pass | Wrong still pass |
 |---|---|---|---|
@@ -159,6 +161,9 @@ record as "strengthened", given the config-hash change.
 
 ## 7. Decision and what was built (Rohit, 2026-11-24)
 
+**D15 (2026-11-25):** checks 4 and 7 are built and reported but not strengthened this term. Rules A, B1
+and C and their values stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2 (the main OpsPilot arm is checks 1, 2, 3 and 5).
+
 Built: **C**, **B1** and **A**, each behind a flag that is **off** in `configs/verifier.toml` (and its
 pilot copy, which must match). **Not B2**: it mirrors BARO's ranking and would distort G1a. RE3-TT:
 option (a), see section 3. Persistence: not here, see section 4.
@@ -177,7 +182,7 @@ option (a), see section 3. Persistence: not here, see section 4.
 - **Unset values** are absent from the config file. Switching a rule on while its value is unset is a
   config error (fail closed). Each is a D5 row with value `unset` (kind `number`, PR #77), and
   `scripts/check_provisional_values.py` now accepts `unset` rows: the key must be absent from the config.
-  They are `[NEEDS]` until task 2.9 tunes them with the #26 harness on dev; frozen at M2.
+  They are `[NEEDS]` and each stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2.
 - `onset_order_min_hops = 2` is set (a logic choice, not tuned): a 1-hop path is check 2's comparison.
 - C's population is the call graph, not the harness's `valid_services` (used in sections 1–5). Services
   off the call graph (e.g. databases in TT) have no hop data, so they were `no_data` and outside the share

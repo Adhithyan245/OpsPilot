@@ -134,6 +134,14 @@ class RunTable:
         """Rows whose fields equal the given values, e.g. rows(arm='opspilot', variant=None)."""
         return [r for r in self if all(getattr(r, k) == v for k, v in where.items())]
 
+    def verifier_provenance(self) -> dict[tuple[str, str | None], dict[str, str]]:
+        """Row 5 of the harness audit: {(arm, variant): {"verifier_version", "verifier_config_sha256"}} for every
+        verifier group in the table. One verifier version and one config hash per group, else MixedVersionError;
+        groups (e.g. the main arm and the full-system variant) may differ from each other."""
+        from .adapters import verifier_group_versions
+        return {k: {"verifier_version": v, "verifier_config_sha256": h}
+                for k, (v, h) in verifier_group_versions(self).items()}
+
     def restricted_to(self, case_ids: Iterable[str]) -> "RunTable":
         """The rows of the given cases only (a subset analysis, e.g. one system; metrics.md section 7)."""
         keep = set(case_ids)

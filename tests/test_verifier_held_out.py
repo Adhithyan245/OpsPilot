@@ -9,6 +9,7 @@ sealed.live_config_hashes), so Adhi's real open_held_out runs the real assert_fr
 test case, no label, no store and no model is used: the label loaders are patched to fail the test if called.
 """
 import json
+import subprocess
 import types
 
 import pytest
@@ -65,6 +66,12 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(P, "load_reserved", lambda *a, **k: RESERVED)
     monkeypatch.setattr(H, "load_reserved", lambda *a, **k: RESERVED)
     monkeypatch.setenv("OPSPILOT_VERIFIER_DIR", str(tmp_path / "verifier"))
+    repo = tmp_path / "repo"                       # the committed run-once markers live in a temp git repo
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "init")
+    monkeypatch.setattr(H, "REPO_ROOT", repo)
+    state["repo"] = repo
 
     def no_labels(*a, **k):
         raise AssertionError("a label loader was called")
@@ -74,6 +81,16 @@ def world(tmp_path, monkeypatch):
     state["tmp"] = tmp_path
     yield state
     guards.dev_case_ids.cache_clear()
+
+
+def _git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def _commit_markers(world):
+    """What the operator does right after a held-out run starts: commit docs/verifier/held_out/."""
+    _git(world["repo"], "add", "-A")
+    _git(world["repo"], "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "claim")
 
 
 def _break_freeze(world):
@@ -144,23 +161,88 @@ def test_a_reserved_held_out_case_is_refused(world, monkeypatch):
         H.check_not_reserved(H.open_pass())
 
 
-def test_claim_folder_runs_once(world, tmp_path):
+def test_claim_writes_the_folder_manifest_then_a_portable_marker(world, tmp_path):
     t = H.open_pass()
-    first = H.claim_folder("prod", tmp_path / "a", t)
-    assert H.claim_folder("prod", tmp_path / "a", t) == first          # the same folder may be completed
+    out = tmp_path / "v" / "heldout" / "prod-abc"
+    entry = H.claim("prod", out, t, log=lambda m: None)
+    marker = H.marker_path("prod")
+    assert marker == world["repo"] / "docs" / "verifier" / "held_out" / "prod.json"
+    m = json.loads(marker.read_text())
+    assert m == entry and m["folder"] == "prod-abc" and m["freeze_record_sha256"] == REC
+    assert not any(isinstance(v, str) and "/" in v for v in m.values())          # folder name only: portable
+    assert json.loads((out / H.FOLDER_MANIFEST).read_text()) == entry
+
+
+def test_a_resume_needs_the_marker_committed_unchanged(world, tmp_path):
+    t = H.open_pass()
+    out = tmp_path / "a"
+    first = H.claim("prod", out, t, log=lambda m: None)
+    with pytest.raises(H.HeldOutError, match="commit docs/verifier/held_out/prod.json"):
+        H.claim("prod", out, t)
+    _commit_markers(world)
+    assert H.claim("prod", out, t) == first                                       # committed: the same folder resumes
+    marker = H.marker_path("prod")
+    marker.write_text(marker.read_text().replace("}", ', "x": 1}'))              # edited after the commit
+    with pytest.raises(H.HeldOutError, match="commit"):
+        H.claim("prod", out, t)
+
+
+def test_another_folder_is_refused_and_each_producer_has_its_own_marker(world, tmp_path):
+    t = H.open_pass()
+    H.claim("prod", tmp_path / "a", t, log=lambda m: None)
+    _commit_markers(world)
     with pytest.raises(H.HeldOutError, match="already exists"):
-        H.claim_folder("prod", tmp_path / "b", t)                       # another folder: refused
-    H.claim_folder("other-prod", tmp_path / "b", t)                     # one marker per producer
+        H.claim("prod", tmp_path / "b", t)
+    H.claim("other-prod", tmp_path / "b", t, log=lambda m: None)
 
 
-def test_claim_folder_refuses_another_freeze_record_or_case_set(world, tmp_path):
-    H.claim_folder("prod", tmp_path / "a", H.open_pass())
+def test_a_marker_whose_folder_is_missing_is_never_started_again(world, tmp_path):
+    import shutil
+    t = H.open_pass()
+    out = tmp_path / "a"
+    H.claim("prod", out, t, log=lambda m: None)
+    _commit_markers(world)
+    shutil.rmtree(out)                                       # deleted, or another machine, or another verifier dir
+    with pytest.raises(H.HeldOutError, match="not started again"):
+        H.claim("prod", out, t)
+    with pytest.raises(H.HeldOutError, match="already exists"):
+        H.claim("prod", tmp_path / "elsewhere" / "b", t)
+
+
+def test_the_freeze_record_and_cases_must_match_the_marker_and_the_folder(world, tmp_path):
+    out = tmp_path / "a"
+    H.claim("prod", out, H.open_pass(), log=lambda m: None)
+    _commit_markers(world)
     world["record"] = "freeze-rec-2"
     with pytest.raises(H.HeldOutError, match="freeze_record_sha256 differs"):
-        H.claim_folder("prod", tmp_path / "a", H.open_pass())
+        H.claim("prod", out, H.open_pass())
     world["record"] = REC
     with pytest.raises(H.HeldOutError, match="cases_sha256 differs"):
-        H.claim_folder("prod", tmp_path / "a", H.open_pass(TEST_IDS[:1]))
+        H.claim("prod", out, H.open_pass(TEST_IDS[:1]))
+    m = json.loads((out / H.FOLDER_MANIFEST).read_text())
+    (out / H.FOLDER_MANIFEST).write_text(json.dumps({**m, "freeze_record_sha256": "other"}))
+    with pytest.raises(H.HeldOutError, match="not under the marker's freeze record"):
+        H.claim("prod", out, H.open_pass())
+
+
+def test_a_crash_between_manifest_and_marker_is_claimed_on_the_next_run(world, tmp_path):
+    t = H.open_pass()
+    out = tmp_path / "a"
+    first = H.claim("prod", out, t, log=lambda m: None)
+    H.marker_path("prod").unlink()                                          # the marker was never written
+    assert H.claim("prod", out, t, log=lambda m: None) == first             # claimed from the folder's manifest
+    with pytest.raises(H.HeldOutError, match="written by another held-out run"):
+        H.marker_path("prod").unlink()
+        world["record"] = "freeze-rec-2"
+        H.claim("prod", out, H.open_pass())
+
+
+def test_a_folder_with_files_but_no_manifest_is_refused(world, tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "stray.json").write_text("{}")
+    with pytest.raises(H.HeldOutError, match="no held-out manifest"):
+        H.claim("prod", tmp_path / "a", H.open_pass())
+    assert not H.marker_path("prod").exists()
 
 
 def test_an_unreadable_marker_fails_closed(world, tmp_path):
@@ -168,7 +250,19 @@ def test_an_unreadable_marker_fails_closed(world, tmp_path):
     p.parent.mkdir(parents=True)
     p.write_text("{not json")
     with pytest.raises(H.HeldOutError, match="unreadable"):
-        H.claim_folder("prod", tmp_path / "a", H.open_pass())
+        H.claim("prod", tmp_path / "a", H.open_pass())
+
+
+def test_the_lock_allows_one_run_at_a_time(world):
+    with H.held_out_lock("prod") as lock:
+        assert lock.is_file()
+        with pytest.raises(H.HeldOutError, match="another held-out prod run is going"), H.held_out_lock("prod"):
+            pass
+        with H.held_out_lock("other-prod"):
+            pass
+    assert not lock.exists()
+    with pytest.raises(H.HeldOutError, match="bad producer"):
+        H.marker_path("../x")
 
 
 def test_held_out_sweep_must_name_the_same_freeze_record(world, tmp_path):
@@ -269,7 +363,9 @@ def test_sweep_verdicts_full_system_held_out(world, tmp_path):
                           "sha256": H.cases_sha256(TEST_IDS)}
     assert s["sweep"]["manifest"]["held_out"]["freeze_record_sha256"] == REC
     marker = json.loads(H.marker_path("sweep_verdicts-full_system").read_text())
-    assert marker["out_dir"] == str(res.out_dir.resolve())
+    assert marker["folder"] == res.out_dir.name and marker["freeze_record_sha256"] == REC
+    assert json.loads((res.out_dir / H.FOLDER_MANIFEST).read_text()) == marker
+    assert not (tmp_path / "verifier" / "held_out_sweep_verdicts-full_system.lock").exists()   # released
 
 
 def test_sweep_verdicts_baro_filter_held_out_ranks_every_test_case(world, tmp_path):
@@ -289,14 +385,24 @@ def test_sweep_verdicts_baro_filter_held_out_ranks_every_test_case(world, tmp_pa
 def test_sweep_verdicts_held_out_refuses_a_second_run(world, tmp_path):
     sweep = _sweep(tmp_path)
     _sv(sweep, variant="full_system", checks=Spy().registry(FULL))
-    with pytest.raises(SV.SweepVerdictsError, match="already exists"):
+    with pytest.raises(H.HeldOutError, match="commit docs/verifier/held_out/sweep_verdicts-full_system.json"):
         _sv(sweep, variant="full_system", checks=Spy().registry(FULL))
+    _commit_markers(world)
+    with pytest.raises(SV.SweepVerdictsError, match="already exists"):           # committed: outputs written once
+        _sv(sweep, variant="full_system", checks=Spy().registry(FULL))
+
+
+def test_sweep_verdicts_held_out_refuses_while_the_lock_is_held(world, tmp_path):
+    spy = Spy()
+    with H.held_out_lock("sweep_verdicts-full_system"), pytest.raises(H.HeldOutError, match="run is going"):
+        _sv(_sweep(tmp_path), variant="full_system", checks=spy.registry(FULL))
+    assert spy.seen == []
 
 
 def test_sweep_verdicts_held_out_refuses_another_folder(world, tmp_path):
     p = H.marker_path("sweep_verdicts-full_system")
     p.parent.mkdir(parents=True)
-    p.write_text(json.dumps({"out_dir": str(tmp_path / "elsewhere")}))
+    p.write_text(json.dumps({"folder": "sweep_verdicts-full_system-elsewhere"}))
     spy = Spy()
     with pytest.raises(H.HeldOutError, match="already exists"):
         _sv(_sweep(tmp_path), variant="full_system", checks=spy.registry(FULL))
@@ -309,13 +415,15 @@ def test_sweep_verdicts_held_out_freeze_check_comes_first(world, tmp_path, monke
     spy = Spy()
     with pytest.raises(H.HeldOutError, match="M2 freeze check failed"):
         _sv(_sweep(tmp_path), variant="full_system", checks=spy.registry(FULL))
-    assert spy.seen == [] and not (tmp_path / "verifier").exists()
+    assert spy.seen == [] and not (tmp_path / "verifier" / "heldout").exists()
+    assert not H.marker_path("sweep_verdicts-full_system").exists()
 
 
 @pytest.mark.parametrize("kw,match", [
     ({}, "G1e mode"),                                                   # both arms = G1e
     ({"variant": "full_system", "cases_path": "x.csv"}, "--cases"),
     ({"variant": "full_system", "include_reserved": True}, "--cases"),
+    ({"variant": "full_system", "config_path": P.FULL_SYSTEM_CONFIG}, "--config"),
 ])
 def test_sweep_verdicts_held_out_refuses_bad_arguments(world, tmp_path, kw, match):
     with pytest.raises(SV.SweepVerdictsError, match=match):
@@ -343,7 +451,7 @@ def test_sweep_verdicts_writes_nothing_if_the_freeze_breaks_during_the_run(world
     with pytest.raises(H.HeldOutError, match="M2 freeze check failed"):
         _sv(_sweep(tmp_path), variant="full_system", checks={**reg, "check1": breaking})
     out = tmp_path / "verifier" / "heldout"
-    assert not any(p.is_file() for p in out.rglob("*"))
+    assert {p.name for p in out.rglob("*") if p.is_file()} == {H.FOLDER_MANIFEST}   # the claim only; no output
 
 
 def test_sweep_verdicts_cli_refuses_cases_with_held_out(world, capsys):
@@ -375,8 +483,10 @@ def test_baro_onset_held_out(world, tmp_path, monkeypatch):
     assert len(list((out / "ranker_output").glob("*.json"))) == len(TEST_IDS) and out / "summary.json" in written
     s = json.loads((out / "summary.json").read_text())
     assert s["mode"] == "held_out" and s["held_out"]["freeze_record_sha256"] == REC and s["task"] == "3.3"
+    _commit_markers(world)
     with pytest.raises(HR.RunError, match="already holds results"):
         HR.run_baro_onset(held_out=True, store=_store())
+    assert json.loads(H.marker_path("baro-onset").read_text())["folder"] == out.name
 
 
 def test_path_sanity_held_out_judges_every_valid_service_with_no_label(world, tmp_path, monkeypatch):
@@ -449,6 +559,7 @@ def test_hidden_fault_held_out_once_signed_off(world, tmp_path, monkeypatch):
     assert len(seen) == len(TEST_IDS) * len(HF.CONDITIONS) and all(isinstance(t, HeldOutPass) for *_, t in seen)
     out = tmp_path / "verifier" / "heldout" / f"hidden-fault-{config_hash(CONFIG_PATH)[:12]}"
     assert len(list((out / "results").rglob("*.json"))) == len(TEST_IDS) * len(HF.CONDITIONS)
+    _commit_markers(world)
     with pytest.raises(HR.RunError, match="already holds results"):
         HR.run_hidden_fault_set(held_out=True, sweep_dir=sweep, model_keys=[MK])
     with pytest.raises(HR.RunError, match="not signed off"):       # a caller may not swap the conditions
@@ -467,7 +578,7 @@ def test_each_run_checks_the_freeze_first(world, tmp_path, monkeypatch, task):
 def test_each_run_refuses_another_held_out_folder(world, tmp_path, task):
     p = H.marker_path(task)
     p.parent.mkdir(parents=True)
-    p.write_text(json.dumps({"out_dir": str(tmp_path / "elsewhere")}))
+    p.write_text(json.dumps({"folder": f"{task}-elsewhere"}))
     prep = HR.prepare(task, held_out=True)
     with pytest.raises(H.HeldOutError, match="already exists"):
         HR.claim(prep)
@@ -507,3 +618,22 @@ def test_run_hidden_fault_hands_the_pass_to_every_check(world, monkeypatch):
     with pytest.raises(SplitGuardError, match="not in the dev split"):     # dev (no pass): the dev guard, as before
         HF.run_hidden_fault(TEST_IDS[0], run["diagnosis"], ["disk"], tools=types.SimpleNamespace(con=None),
                             run_record=run)
+
+
+@pytest.mark.parametrize("task", sorted(HR.TASKS))
+def test_each_run_refuses_while_its_lock_is_held(world, tmp_path, task):
+    run = {"baro-onset": lambda: HR.run_baro_onset(held_out=True, store=_store()),
+           "path-sanity": lambda: HR.run_path_sanity(held_out=True, con=object(), eval_config=object()),
+           "hidden-fault": lambda: HR.run_hidden_fault_set(held_out=True, sweep_dir=_sweep(tmp_path), model_keys=[MK])}
+    with H.held_out_lock(task), pytest.raises(H.HeldOutError, match="run is going"):
+        run[task]()
+    assert not H.marker_path(task).exists()
+
+
+def test_hidden_fault_refuses_stray_files_in_the_sweep(world, tmp_path, monkeypatch):
+    monkeypatch.setattr(HF, "CONDITIONS_SIGNED_OFF", True)
+    sweep = _sweep(tmp_path)
+    (sweep / MK / f"{TEST_IDS[0]}.r2.json").write_text("{}")
+    with pytest.raises(SV.SweepVerdictsError, match="not an attempt-1, repeat-1 run"):
+        HR.run_hidden_fault_set(held_out=True, sweep_dir=sweep, model_keys=[MK])
+    assert not H.marker_path("hidden-fault").exists()

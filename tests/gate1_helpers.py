@@ -131,7 +131,9 @@ EVAL_TOML = {
     "chance": {"seed": 2},
     "gate1": {"tau": 0.8, "delta_ac1_points": 5, "epsilon_points": 5, "g1a_agreement_threshold": 0.9,
               "g1b_rate_threshold": 0.10, "g1e_margin_points": 5},
-    "success": {"precision_margin_vs_judge_points": 5},
+    "success": {"precision_margin_vs_judge_points": 5, "precision_margin_vs_filter_points": 5,
+                "poisoning_rise_points": 5},
+    "main_study": {"model_key": "m2", "judge_model_key": "j1"},
 }
 
 
@@ -168,7 +170,8 @@ def write_agent_toml(path: Path, signed_off=False, date="") -> Path:
 
 def write_verdicts(folder: Path, runs, spec) -> list:
     """Verdict records for the given runs. `spec`: case -> {arm: (verdict, number of passed checks)}.
-    OpsPilot has 3 checks (the committed config), the BARO filter 1."""
+    OpsPilot: the first 3 checks of the committed config's opspilot list get the statuses; `verdict()` adds the
+    rest of that list (check 5 since D15 (5), #92) as not-applicable abstains. The BARO filter has 1 check."""
     from .eval_helpers import verdict
     out = []
     for case, arms in spec.items():

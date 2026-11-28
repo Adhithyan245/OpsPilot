@@ -14,7 +14,8 @@ Held-out mode (--held-out; after M2), in this order (each refuses, exit 2):
   3. hidden-fault only: the sweep is the agent's held-out sweep under the same freeze record, and the
      conditions are signed off (`hidden_fault.CONDITIONS_SIGNED_OFF`).
   4. Run once: one held-out folder per task, `<verifier dir>/heldout/<task>-<config sha12>/`
-     (`held_out.claim_folder`); another folder, or a folder that already holds results, is refused.
+     (`held_out.claim`: committed marker docs/verifier/held_out/<task>.json, resume only of the same folder,
+     under an O_EXCL lock for the whole run); another folder, or a folder that already holds results, is refused.
   5. Every check and BARO get the pass; the freeze check runs again before anything is written.
 Dev mode (--cases, dev cases only; to time each run on a few non-reserved dev cases): the reserved list
 first, then `load_split` (dev only); output under `<verifier dir>/stage34_dev/<task>-<sha12>-<cases sha12>/`.
@@ -36,6 +37,7 @@ import json
 import sys
 from collections import Counter
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -95,11 +97,23 @@ def prepare(task: str, *, held_out: bool, cases_path=None, eval_config_path=None
 
 
 def claim(prep: Prepared, root=None) -> None:
-    """Step 4: run once. Held-out: the marker; both modes: a folder that holds results is refused."""
-    if prep.out.exists() and any(prep.out.iterdir()):
+    """Step 4: run once. A folder that holds results is refused; held-out: `held_out.claim` (the caller holds
+    `held_out.held_out_lock`)."""
+    if (prep.out / "summary.json").exists() or any(p.name != H.FOLDER_MANIFEST for p in
+                                                    (prep.out.iterdir() if prep.out.exists() else [])):
         raise RunError(f"{prep.out} already holds results; each run is written once.")
     if prep.ticket is not None:
-        prep.entry = H.claim_folder(prep.task, prep.out, prep.ticket, root=root)
+        prep.entry = H.claim(prep.task, prep.out, prep.ticket)
+
+
+@contextmanager
+def _locked(task: str, held_out: bool, root=None):
+    """The held-out producer's lock for the whole run (none in dev mode)."""
+    if held_out is True:
+        with H.held_out_lock(task, root):
+            yield
+    else:
+        yield
 
 
 def _write_all(prep: Prepared, files: list[tuple[dict, Path]], summary: dict) -> list[Path]:
@@ -124,7 +138,7 @@ def _summary(prep: Prepared, **extra) -> dict:
 
 
 # ---------------------------------------------------------------- 3.3
-def run_baro_onset(*, held_out: bool, cases_path=None, root=None, store: P.StoreContext | None = None,
+def _run_baro_onset(*, held_out: bool, cases_path=None, root=None, store: P.StoreContext | None = None,
                    baro_fn: Callable | None = None, eval_config_path=None, reserved_path=None) -> list[Path]:
     from .baro import load_baro_config, run_baro, to_ranker_output
     from .baro_onset import VARIANT
@@ -148,7 +162,7 @@ def run_baro_onset(*, held_out: bool, cases_path=None, root=None, store: P.Store
 
 
 # ---------------------------------------------------------------- 3.4
-def run_path_sanity(*, held_out: bool, cases_path=None, root=None, con=None, eval_config=None,
+def _run_path_sanity(*, held_out: bool, cases_path=None, root=None, con=None, eval_config=None,
                     eval_config_path=None, reserved_path=None) -> list[Path]:
     from opspilot.eval.config import EvalConfig
     from opspilot.eval.services import valid_services_by_case
@@ -201,7 +215,7 @@ def run_path_sanity(*, held_out: bool, cases_path=None, root=None, con=None, eva
 
 
 # ---------------------------------------------------------------- 4.2
-def run_hidden_fault_set(*, held_out: bool, sweep_dir, model_keys: list[str], cases_path=None, root=None,
+def _run_hidden_fault_set(*, held_out: bool, sweep_dir, model_keys: list[str], cases_path=None, root=None,
                          tools=None, conditions: dict[str, tuple[str, ...]] | None = None,
                          eval_config_path=None, reserved_path=None) -> list[Path]:
     from . import hidden_fault as HF
@@ -220,6 +234,9 @@ def run_hidden_fault_set(*, held_out: bool, sweep_dir, model_keys: list[str], ca
     elif H.is_held_out_sweep(sweep_dir):
         raise RunError(f"{sweep_dir} is a held-out sweep; run it with --held-out only.")
     conditions = HF.CONDITIONS if conditions is None else conditions
+    from .sweep_verdicts import check_model_folder
+    for mk in model_keys:                     # only <case>.json of listed cases (as sweep_verdicts); Adhi's #104 note
+        check_model_folder(sweep_dir, mk, prep.cases)
     claim(prep, root)
     files, counts = [], Counter()
     for mk in model_keys:
@@ -274,6 +291,23 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def run_baro_onset(**kw) -> list[Path]:
+    """baro-onset (keyword arguments of _run_baro_onset); a held-out run holds the lock for the whole run."""
+    with _locked("baro-onset", kw.get("held_out"), kw.get("root")):
+        return _run_baro_onset(**kw)
+
+
+def run_path_sanity(**kw) -> list[Path]:
+    """path-sanity (keyword arguments of _run_path_sanity); a held-out run holds the lock for the whole run."""
+    with _locked("path-sanity", kw.get("held_out"), kw.get("root")):
+        return _run_path_sanity(**kw)
+
+
+def run_hidden_fault_set(**kw) -> list[Path]:
+    """hidden-fault (keyword arguments of _run_hidden_fault_set); a held-out run holds the lock for the whole run."""
+    with _locked("hidden-fault", kw.get("held_out"), kw.get("root")):
+        return _run_hidden_fault_set(**kw)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
-

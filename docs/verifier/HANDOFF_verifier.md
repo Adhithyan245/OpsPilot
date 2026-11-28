@@ -9,6 +9,23 @@ O_EXCL lock `<verifier dir>/held_out_main_arm-<model_key>.lock` for the whole ru
 hand, then --resume). #100's 1.3.0 fixes merged into #106. Open: #104's other producers still use `claim_folder`
 (uncommitted data-dir marker, absolute path, no lock), weaker than #101's final version.)
 Before that: 2026-11-27 (#101/#103 review fixes on #100, driver 1.3.0: every retry run record carries
+**Last updated:** 2026-11-27 (#104, Adhi's change request: the run-once claim is now as strong as #101's final
+version and #106's (e90df0b): `held_out.claim` writes the folder manifest, then the committed marker
+`docs/verifier/held_out/<producer>.json` (folder name only), straight after it. A resume needs the marker
+committed unchanged in HEAD, naming this folder, with the same freeze record as the pass and the folder manifest. A
+marker whose folder is missing is refused, never restarted. `held_out.held_out_lock` (O_EXCL) is held for the
+whole run. `sweep_verdicts --held-out` also refuses `--config`, and the held-out hidden-fault run refuses stray
+sweep files. `adhi/held-out-mode` at fce14da is merged in (the src-path refusal). #89 and #101 are not on dev yet,
+so #104 is not rebased; that is the next step once they land. **Operator: commit each marker as soon as its run
+starts.** Before that: 2026-11-26 (task 3.1 held-out mode for the verifier producers, `rohit/verifier-held-out` from
+`adhi/held-out-mode` (#101, on #89) with `rohit/stage3-runs` (#93, with #92) merged in; PR into `rohit/stage3-runs`;
+**must land before M2**, because #89 freezes the `src/` tree. Each held-out run calls Adhi's `open_held_out`
+(the M2 freeze check first, then the test case IDs), then the reserved list, and passes the `HeldOutPass` to every
+check and BARO. It reads no label, and one held-out folder per producer is allowed. Covered:
+`sweep_verdicts --held-out` (full_system, baro_filter) and the new `opspilot.verifier.held_out_runs` (3.3 baro-onset,
+3.4 path-sanity, 4.2 hidden-fault). The main-arm driver's held-out mode is NOT here: the driver is PR #100, so its
+held-out mode is a follow-up stacked on #100 and #101. Doc: [HELD_OUT.md](HELD_OUT.md)). Before that: 2026-11-25 (task 4.2, `rohit/stage3-runs` from `rohit/full-system-variant`, rebased on `f84d385` 2026-11-26, PR stacked on
+**Last updated:** 2026-11-27 (#101/#103 review fixes on #100, driver 1.3.0: every retry run record carries
 `previous_run_id` at the top level (attempt 2 → attempt 1's run, attempt 3 → attempt 2's), stamped by
 `run_retry_loop`, checked by the driver on the saved file and the audit copy; `abandoned/index.jsonl` paths are
 relative to the run root. Merged up into #106.)
@@ -52,6 +69,50 @@ held-out mode is a follow-up stacked on #100 and #101. Doc: [HELD_OUT.md](HELD_O
 #92: the hidden-fault mechanism now routes the **full main-arm record** (checks 1, 2, 3, 5) with check 5's library
 reduced, instead of check 5 alone; must land before M2. 2026-11-26, from Pavani's and Adhi's reviews: `run_hidden_fault` refuses a reserved case (reserved list loaded first, fail closed), and the f1–f5 grouping reason is corrected (identical signatures, so one condition instead of five; check 5 reads only the claimed type's entry). Later on 2026-11-26: tests for the run-record path (Adhi's point 3), and the M2 record location is agreed (`docs/eval/m2_freeze.json`, #89). Post-M2 run scripts for 3.3, 3.4 and 4.2 are designed and
 agreed with Rohit, not written; see [Next step](#next-step)). Before that: 2026-11-25 (Stage 2 config for the 2026-12-01 dev dry run, PR
+**Last updated:** 2026-11-27 UTC (task 2.9, PR [#107](https://github.com/Adhithyan245/OpsPilot/pull/107): latest
+`rohit/full-system-variant` (#92 with dev and Sonika's test fix) merged into `rohit/tuning-2-9`. Conflicts in check 7
+(my `persistence_duration_s` next to #76's specificity keys), D5 and this file, all resolved keeping both sides.
+#107's diff is now only the 2.9 work. Result unchanged: **no candidate**, every tuned value confirmed unset (current
+behaviour), D5 rows marked, [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md).)
+(current behaviour). D5 rows marked, [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) added, `rohit/tuning-2-9` pushed, PR
+[#107](https://github.com/Adhithyan245/OpsPilot/pull/107) open, stacked on #92 (base `rohit/full-system-variant`), with Sonika and Adhi requested.
+Before that, the Stage A run itself: `origin/dev` merged into `rohit/tuning-2-9` only for #99, guard 75/75.)
+Before that: 2026-11-27 (#92 unblocked: #77 and #78 merged, so #92 now targets `dev`; `origin/dev` merged in
+**Last updated:** 2026-11-28 (#93, `rohit/stage3-runs`, now based on `dev` after #92 merged: task 4.2 follows the
+#37 rule. A removed fault type makes check 5 **not applicable** (abstain, no missing evidence), so the verdict
+falls to checks 1–3 (`verdict_without_check5` in the report), and can be accept; with `no_signature = "abstain"`
+the old rule (not_sure / reject, never accept) still applies. The `PENDING_93` strict-xfail markers are gone; the
+CLI docstring and HIDDEN_FAULT.md are updated, with a new `re2-tt-004` table (all 5 conditions ok). See
+[HIDDEN_FAULT.md](HIDDEN_FAULT.md).)
+Before that: 2026-11-25 (task 4.2, `rohit/stage3-runs` from `rohit/full-system-variant`, rebased on `f84d385` 2026-11-26, PR stacked on
+#92: the hidden-fault mechanism now routes the **full main-arm record** (checks 1, 2, 3, 5) with check 5's library
+reduced, instead of check 5 alone; must land before M2. 2026-11-26, from Pavani's and Adhi's reviews: `run_hidden_fault` refuses a reserved case (reserved list loaded first, fail closed), and the f1–f5 grouping reason is corrected (identical signatures, so one condition instead of five; check 5 reads only the claimed type's entry). Later on 2026-11-26: tests for the run-record path (Adhi's point 3), and the M2 record location is agreed (`docs/eval/m2_freeze.json`, #89). Post-M2 run scripts for 3.3, 3.4 and 4.2 are designed and
+agreed with Rohit, not written; see [Next step](#next-step)).
+Before that: 2026-11-27, later (#92: check 5 `no_signature = "not_applicable"`, decided on #37 (Sonika's
+option (b), agreed by Pavani, Adhi and Rohit): a fault type with no library entry is a not-applicable abstain, which the
+router ignores. New hashes: main `7e8e1bf2…`, full system `5aee478a…`; pilot unchanged `0e7d95f3…` (keeps `"abstain"`).
+D5 row and amendment. **Correction:** RE3 f1–f5 HAVE library entries, so this does not make them acceptable; they still
+abstain with missing evidence (no K `error` baseline/points). The 4 hidden-fault (4.2) tests that expect the old
+behaviour are strict xfail until #93 updates them.) Before that: 2026-11-27 (#92 unblocked: #77 and #78 merged, so #92 now targets `dev`; `origin/dev` merged in
+(handoff conflict only; no config hash moves: main `0298a608…`, full system `c4ba1092…`, pilot `0e7d95f3…`
+byte-identical to dev). Sonika's review on #92: her three #90 tests in `tests/test_eval_adapters.py` fixed with her OK
+(`_second_config` builds from the live main config; `eval_helpers.verdict(check_ids=)` takes the record's own config's
+list), `gate1_helpers.write_verdicts` docstring fixed. **Open for the team: check 5's "no library entry" (see Open
+issues).**)
+Before that: 2026-11-26, night (task 2.9 grid **fixed** before any run, `rohit/tuning-2-9` rebased onto
+`rohit/full-system-variant` `f84d385`, local, not pushed: case list `configs/tuning_2_9_cases.txt` (53 cases, pilot
+included, SHA-256 `a685cc7a…`), config hash `0298a608…`, 92 Stage A settings, no Stage B (router values confirmed),
+selection rule; [TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md) section 5. The run waits for Rohit's go and for #99 (pilot
+unlock, on dev) to reach the base).
+Before that: 2026-11-26, later (task 2.9: shared T for checks 2, 3, 5 with candidates 30 s / 60 s in the
+grid; D5 rows carry their sources and pr `TODO`). Earlier that day (task 2.9, `rohit/tuning-2-9`, local: third `persistence_unit` option
+`"samples_or_duration"` in the shared `onset.py` (N distinct samples or T s continuously anomalous; T =
+per-check `persistence_duration_s`, unset/[NEEDS]), wired into checks 2, 3, 4, 5, 7 (default still "points", no
+config or hash change), D5 rows added, harness grid takes T for checks 2, 3, 5; T candidates still open).
+Before that: 2026-11-25 (task 2.9, `rohit/tuning-2-9`, local, not pushed, cut from `rohit/full-system-variant`
+`c3499eb`: design approved by Rohit, [TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md); tuning harness v2 **re-check mode** built,
+fixture tests only, no real sweep run; see [TUNING.md](TUNING.md) "Re-check mode").
+Before that: 2026-11-25 (Stage 2 config for the 2026-12-01 dev dry run, PR
 [#92](https://github.com/Adhithyan245/OpsPilot/pull/92), `rohit/full-system-variant`, **stacked on #77** (which holds #78 and
 #76), per Sonika's notes on #90 and D15 (5): `verifier.toml` main arm = checks 1, 2, 3, 5; new
 `verifier_full_system.toml` (checks 1–5 and 7, `max_retries = 0`, held in step by `pilot.check_derived_config`);
@@ -128,7 +189,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 1.6 | BARO-agreement filter (single case) | **On dev** (#11). Provisional `[baro]`. [baro_filter_plan.md](baro_filter_plan.md) |
 | 1.6 / D-7 | BARO wrapper reads the store's `valid_services` view | **On dev** (#35, `RANKER_VERSION` 0.5.0). The pair is complete: Sonika's harness (#34) and Adhi's agent (#28) read the same view |
 | 2.1 (prototype) | Check 4: directed propagation path | **On dev** (#16; #29 moved it to the shared `onset.py` and deleted the stand-in `check4_onset_standin.py`) |
-| 2.1 (strengthen, G1a) | Check 4 vacuous-path fix: rules A (onset order, ≥ 2 hops), B1 (root before off-path neighbours), C (specificity guard), all **off**, values **unset** until 2.9; guarded script `scripts/check4_vacuous.py` | **Open PR #77** (G1a recorded, #81 merged; `rohit/check4-strengthen`; changes the `verifier.toml` hash). [CHECK4_STRENGTHEN.md](CHECK4_STRENGTHEN.md). Measured on the 15 allowed traced dev cases: correct root passes 12/15, and 151 of 207 path-reachable wrong services pass too. RE3-TT keeps abstaining (option (a), documented). Not B2 (mirrors BARO). **Based on #78** (`rohit/check5-strengthen` merged in; PR base is that branch, so #77 merges after #78); reuses #78's `[check4] persistence_unit` (unset, key absent = points). With `distinct_samples`, wrong passes 151/207 → 115/181 but re2-tt-077's correct root fails (symptom loses its onset): input for 2.9. Check 4 not in `[checks]` |
+| 2.1 (strengthen, G1a) | Check 4 vacuous-path fix: rules A (onset order, ≥ 2 hops), B1 (root before off-path neighbours), C (specificity guard), all **off**, values **unset**; per D15 they stay off (unset) this term and check 4 runs untuned with the guards off in the full-system variant through M2; guarded script `scripts/check4_vacuous.py` | **On dev** (#77, merged 2026-11-27, after #78). [CHECK4_STRENGTHEN.md](CHECK4_STRENGTHEN.md). Measured on the 15 allowed traced dev cases: correct root passes 12/15, and 151 of 207 path-reachable wrong services pass too. RE3-TT keeps abstaining (option (a), documented). Not B2 (mirrors BARO). Reuses #78's `[check4] persistence_unit` (unset, key absent = points). With `distinct_samples`, wrong passes 151/207 → 115/181 but re2-tt-077's correct root fails (symptom loses its onset): input for 2.9. Check 4 is in the full-system `[checks]` only (#92) |
 | 2.2 (prototype) | Check 5 and the DRAFT fault signature library | **On dev** (#17). [CHECK5.md](CHECK5.md) |
 | 2.2 (prototype) | Check 7: second source | **On dev** (#18) |
 | 1.6 / 2.2 | Checks 2 and 7 list quiet signals/families as `(negative finding)` items in `missing_evidence` (for #39's coding) | **Open, PR #41** (`rohit/negative-findings`). Adhi approved; Sonika's changes (B1, NB1, NB2) pushed 2026-11-15, re-review requested. Verdicts, router actions and retry feedback unchanged on `re2-tt-004` vs dev |
@@ -140,7 +201,8 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 1.6 / G1e | Sweep-verdicts runner: both arms + BARO on all 60 sweep cases, 3 models, attempt 1 only, no model calls | **On dev** (#64), choices A and B settled by D12; C (one-tree layout) agreed by Sonika on #49. First real run (2026-11-22, `bb3272a`): verdict records pass the report's checks, but only 50 of 60 cases got ranker output (the 10 with no submitted diagnosis from any model, none reserved). **Fix in an open PR** (`rohit/sweep-verdicts-rank-all`): BARO ranks every listed case, and a run that leaves one unranked writes nothing. The incomplete output is kept, renamed `…-incomplete-50rankers`; rerun after the merge. Shares `pilot.Judge` / `pilot.write_audit` with the pilot. [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md) |
 | 2.2 / D15 (5) | Main arm checks 1, 2, 3, 5; full-system variant config and producer (`--variant full_system`); BARO mode under the main config (`--arms baro_filter`); `variant` through record, audit and replay | **Open PR [#92](https://github.com/Adhithyan245/OpsPilot/pull/92), ready for review** (Sonika, Adhi; `rohit/full-system-variant`, stacked on #77, so it merges after #78 and #77). Fixture tests only; not run on real data. Full suite green. [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md) |
 | 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **On dev** (#26, merged 2026-11-15, `aa3cd5c`). [TUNING.md](TUNING.md) |
-| 4.2 | Hidden-fault test | Prototype **on dev** (#25). **Full main-arm routing: open PR, stacked on #92** (`rohit/stage3-runs`): checks 1, 2, 3 run once under the real config, the arm is routed with control and reduced check 5; expected `not_sure`, or `reject` when another check fails, never `accept`. Multi-case Stage 4 script designed, not written (7 conditions incl. f1–f5 as one group, **needs team sign-off**). [HIDDEN_FAULT.md](HIDDEN_FAULT.md) |
+| 2.9 (v2) | Re-check mode: re-runs the main arm's checks per setting on stored attempt-1 runs; sweeps `persistence_unit` (checks 2, 3, 5) and `[check5] verify_claims` besides the router rules; fixed case list, regression guard, pooled results, selection rule as a candidate only | **Open PR [#107](https://github.com/Adhithyan245/OpsPilot/pull/107)** (`rohit/tuning-2-9`, stacked on #92; Sonika, Adhi requested). Stage A run 2026-11-27 UTC on 53 cases (75 diagnoses): **no candidate**, so every value stays unset. [TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md), [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) |
+| 4.2 | Hidden-fault test | Prototype **on dev** (#25). **Full main-arm routing: open PR #93, based on `dev`; #37 rule since 2026-11-28** (`rohit/stage3-runs`): checks 1, 2, 3 run once under the real config, the arm is routed with control and reduced check 5; expected `not_sure`, or `reject` when another check fails, never `accept`. Multi-case Stage 4 script designed, not written (7 conditions incl. f1–f5 as one group, **needs team sign-off**). [HIDDEN_FAULT.md](HIDDEN_FAULT.md) |
 | 3.3 (prep) | BARO-onset ablation: the `baro_onset` ranker variant | **Open PR #60** (`rohit/baro-onset`, builds on D9 (d), #48 merged). BARO splits at the **earliest clean onset** of check 3's symptom signals (shared `onset.py`; cut-off signals skipped) instead of `alert_ts`; `RANKER_VERSION` 0.6.1; main arm unchanged apart from the version string. Rule in D5 (revised 2026-11-22 before 3.3 ran; Sonika's confirmation pending). On `re2-tt-004` the variant ranks: split at `istio-latency-95`'s onset 04:49:42 (`istio-latency-99` cut off, skipped). The 3.3 run itself waits for 3.1. **Agreed 2026-11-25: rankers only** (no `baro_filter` verdict variant); run script designed, not written: `baro_onset` rankings on the held-out cases, main BARO rows taken from 3.1's folder (not re-run: a second main row would be a `DuplicateKeyError`); scored in Sonika's single sealed read |
 | 3.4 | Path-check sanity (random wrong services) | Run script designed, not written (2026-11-25): `check4_vacuous.py`'s method, **label-free** on the held-out cases: check 4 on every valid service, plus a seeded service order; the first service in that order that isn't the true root is picked in Sonika's labelled pass. Frozen full-system config (`verifier_full`). Reported as exploratory |
 | — | Multi-source BARO arm | Inputs written up ([mmbaro_inputs.md](mmbaro_inputs.md)); wrapper not built |
@@ -192,9 +254,11 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#57](https://github.com/Adhithyan245/OpsPilot/pull/57) | `rohit/score-applicable-checks` | 0.4 / D9 (c) | Merged (`65197d9`), after Sonika's #61 |
 | [#60](https://github.com/Adhithyan245/OpsPilot/pull/60) | `rohit/baro-onset` | 3.3 prep | Merged (`bd5acc2`), 2026-11-22 |
 | [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | Merged 2026-11-22 (`24b8bdc`); real-Ollama test (D10) passed, result posted on #58 |
-| [#92](https://github.com/Adhithyan245/OpsPilot/pull/92) | `rohit/full-system-variant` | 2.2 / D15 (5) | **Open, ready for review** (Sonika, Adhi) 2026-11-26, base `rohit/check4-strengthen` (#77) |
+| [#92](https://github.com/Adhithyan245/OpsPilot/pull/92) | `rohit/full-system-variant` | 2.2 / D15 (5) | **Open**, base `dev` since 2026-11-27 (#77 merged). Adhi approved at `f84d385`; Sonika requested changes (her #90 tests after the dev merge: fixed; check 5 no-library-entry: team decision, below) |
+| [#107](https://github.com/Adhithyan245/OpsPilot/pull/107) | `rohit/tuning-2-9` | 2.9 | **Open** 2026-11-27, base `rohit/full-system-variant` (#92); Sonika and Adhi requested. No candidate; D5 rows confirmed unset |
 | [#100](https://github.com/Adhithyan245/OpsPilot/pull/100) | `rohit/main-arm-driver` | 2.3 / 2.6 | **Open** 2026-11-26, base `rohit/full-system-variant` (#92); D10 passed; reviewers Adhi (agent side), Sonika |
 | [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; approved by Adhi at `b3226e4`; caught up with dev (handoff-only conflict), re-approval requested |
+| [#76](https://github.com/Adhithyan245/OpsPilot/pull/76) | `rohit/check7-strengthen` | 2.2 | Open, **held until G1a is recorded** (do not merge); review requested from Sonika |
 
 Paired PRs from others, now merged: Adhi's **#28** and Sonika's **#34** (valid-services view,
 with #35). Sonika's **#33** (reserved groups and pilot list) merged 2026-11-15. Other people's open PRs
@@ -445,7 +509,13 @@ In a worktree, run with `PYTHONPATH=<worktree>/src` and check `python -c "import
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
-Last full run (2026-11-26, `rohit/full-system-variant`, #92, after Sonika's helper change, `PYTHONPATH=<worktree>/src`): **1446 passed, 58 skipped, 0 failed**; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`.
+Last full run (2026-11-28, #93 `rohit/stage3-runs` after merging dev and the #37 hidden-fault rule, `PYTHONPATH=<worktree>/src`): **1646 passed, 59 skipped, 0 failed, no xfail** (no store); with `OPSPILOT_STORE_DIR` = the main checkout's store (re2-tt-004 only, not reserved): hidden fault, check 5, checks 2/3, router, audit, sweep verdicts, pilot: 342 passed. `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`7e8e1bf2…`); no new ruff findings in changed files.
+
+Before that (2026-11-27, later, #92, after check 5 `no_signature = "not_applicable"`, `PYTHONPATH=<worktree>/src`): **1539 passed, 58 skipped, 3 xfailed, 0 failed** (no store); with `OPSPILOT_STORE_DIR` = the main checkout's store (re2-tt-004 only, not reserved): check 5, hidden fault, checks 2/3, router, audit, sweep verdicts, pilot: 308 passed, 6 xfailed. xfails = the 4 task-4.2 tests pending #93. `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`7e8e1bf2…`).
+
+Before that (2026-11-27, `rohit/full-system-variant`, #92, after merging `origin/dev` and fixing Sonika's #90 tests, `PYTHONPATH=<worktree>/src`): **1535 passed, 58 skipped, 0 failed**; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`; no new ruff findings in changed files.
+
+Before that (2026-11-26, `rohit/full-system-variant`, #92, after Sonika's helper change, `PYTHONPATH=<worktree>/src`): **1446 passed, 58 skipped, 0 failed**; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`.
 
 Before that (2026-11-22, `rohit/baro-onset` after merging `origin/dev` `3fd98ba` (#69); docs-only D5/handoff edits): empty store → 1275 passed, 57 skipped, 0 failed; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale.
 
@@ -489,6 +559,25 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
   `hidden_fault.CONDITIONS_SIGNED_OFF` is set, and that has to happen before M2 (it's in `src/`). Adhi: my markers
   copy yours in `data/`. If you move yours to a committed file, I'll follow."
 
+- **Sonika and Adhi (task 2.9, #107), message:** "#107 records task 2.9 for the main arm: no setting beat the reference under the pre-committed rule, so persistence_unit (checks 2, 3, 5), the shared T and verify_claims stay unset and verifier.toml is unchanged (0298a608…). The D5 rows say so and stay PROVISIONAL until M2. Details in docs/verifier/TUNING_2_9_RESULT.md. It is merged up with #92, so the diff is only the 2.9 work."
+- **Pavani and Adhi (#93 re-review, 2026-11-28), message:** "#93 is now based on dev (#92 merged) and follows #37:
+  a hidden fault type makes check 5 not applicable, so the arm's verdict is checks 1–3's verdict
+  (verdict_without_check5 in the report) and can be accept. With no_signature = "abstain" the old rule still applies
+  (tested on a temp config). The strict-xfail markers are gone; HIDDEN_FAULT.md has the new rule and a new
+  re2-tt-004 table (all 5 conditions ok; same arm verdicts as before on that case, since check 3 abstains with
+  missing evidence there). Full suite 1646 passed, 59 skipped. One thing for the Stage 4 sign-off: ok no longer
+  means 'not accepted', so I propose the 4.2 summary reports the accept rate per condition. Please re-review."
+- **Sonika and Adhi (#92 re-review, check 5 decision), message:** "#92 now builds #37's option (b): [check5]
+  no_signature = "not_applicable", so a fault type with no library entry is an abstain with no missing evidence and
+  the router ignores it. D5 row and amendment added; main hash is now 7e8e1bf2…, full system 5aee478a…, pilot
+  unchanged. One correction: f1–f5 have library entries (error up), so they're unchanged and still Not sure when K
+  error has no baseline or points; it fixes unknown and unlisted types only. Four task-4.2 tests are strict xfail
+  until #93 updates them. Please re-review."
+- **Sonika (#92 re-review, 2026-11-27), message:** "#92 now targets dev with origin/dev merged in. Your three #90 tests
+  pass: _second_config builds its list from the live main config (main list plus one check) and returns it, and
+  verdict() takes check_ids= for the config the record is meant for (default: the main config). gate1_helpers'
+  docstring no longer says 3 checks. Full suite 1535 passed, 58 skipped. The check 5 no-library-entry question I've
+  left as is for the team; it's in the PR description and my handoff."
 - **Sonika (2026-11-25):** message: "My post-M2 runs (3.3 BARO-onset ablation, 3.4 path-check sanity, 4.2
   hidden-fault) are designed to be label-free; each writes outputs your main-study driver scores in your one sealed
   read. So they must finish before you open the test labels. I need two things from you: #88/#89 on dev
@@ -609,6 +698,22 @@ Messages to send now:
   files (follows Adhi's #101 decision); (d) the worktree/editable-install hazard (the imported `src/` may not be
   the hashed one), which Rohit is raising with Adhi and Sonika, so no separate check was added; (e) replay's
   re-run mode has no held-out pass.
+- **DECIDED on #37, 2026-11-27: option (b), built on #92** (`[check5] no_signature = "not_applicable"`, D5 row). What
+  follows is the original analysis; its "RE3 code-level faults (f1–f5)" is wrong: f1–f5 have library entries, so
+  they are unchanged and still Not sure when K `error` has no baseline/points (CHECK5.md). **Still open:** whether the
+  team wants anything for f1–f5 (e.g. a different signature), and task 4.2's expectations, updated on #93 (2026-11-28; markers removed).
+  Original: **check 5 when the fault type has no library entry (raised by Adhi and Sonika on #92,
+  2026-11-26; Sonika raises it on #37).** `check5.py:240–243` abstains with missing evidence
+  (`fault signature for <type>`), and the router turns any abstain with missing evidence into `on_abstain_missing` =
+  Not sure (`router.py:146`). With check 5 in the main arm (D15 (5)), the main arm can never accept a diagnosis whose
+  fault type has no entry: the RE3 code-level faults (f1–f5) and `unknown`. With checks 1–3 alone it could. Options:
+  (a) keep it and say so in the report (check 5 can't judge RE3 code-level faults, so OpsPilot never accepts them);
+  (b) treat a missing entry as **not applicable** (abstain with no missing evidence, as check 4 does on Sock Shop),
+  which is a design change and gets a D5 row (`[check5] no_signature`, today only `"abstain"` is implemented).
+  To weigh: the hidden-fault test (task 4.2) removes fault types from the library and today expects exactly this
+  Not sure (CHECK5.md); under (b) that test would measure something else. **Not decided; nothing changed on #92.**
+- **Held-out check runners:** every `run_checkN` asserts a dev case (`assert_dev_cases`). 3.1 and the 4.2
+  run need a held-out path gated on the M2 freeze check. Not built; needed before 2026-12-03.
 - **M2 record location: agreed.** `docs/eval/m2_freeze.json` (agreed 2026-11-26, Sonika, #89): written once at M2 by `scripts/m2_freeze_record.py` and committed; checked with `opspilot.eval.sealed` (`read_freeze_record()`, `live_config_hashes()`, `assert_frozen()`). It holds five config hashes (agent, judge, verifier main,
   full system, pilot), the `src/` tree hash and versions. The 3.3/3.4/4.2 scripts check it first; #89 must be on
   dev before they can call it.
@@ -763,7 +868,21 @@ to update its table in the same PR.
    M2, after #89, #101, #92 and #93. Then (1) the main-arm driver's held-out mode on #100 (stacked on #100 + #101);
    (2) time each held-out run on three non-reserved dev cases (`--cases`) and record the runtimes; (3) team
    sign-off of the 4.2 conditions, then set `CONDITIONS_SIGNED_OFF = True` before M2.
+000. **Held-out mode (#104, `rohit/verifier-held-out`, PR into `rohit/stage3-runs`):** Pavani approved at
+   `825097e`; Adhi's change request was addressed on 2026-11-27 (committed markers, lock), so it needs his
+   re-review. When #89 and #101 are on dev, rebase #104 onto dev (then `--force-with-lease`). Tell the #106
+   session that `held_out.claim` / `held_out_lock` are now the shared helper. Adhi's merge-with-dev run found 3
+   failures in #90's `test_eval_adapters.py`, which assumes the main arm is checks 1–3 while #92 makes it 1, 2,
+   3, 5. That belongs between #90's tests and #92 and has to be settled before the stack reaches dev. Land #104
+   before M2, after #89, #101, #92 and #93. Then (1) the main-arm driver's held-out mode on #100 (stacked on #100 + #101);
+   (2) time each held-out run on three non-reserved dev cases (`--cases`) and record the runtimes; (3) team
+   sign-off of the 4.2 conditions, then set `CONDITIONS_SIGNED_OFF = True` before M2.
+000. **Main-arm driver PR (`rohit/main-arm-driver`, stacked on #92):** reviews from Adhi (agent side) and Sonika.
+   Before the 2026-12-01 dry run: a fresh attempt-1 sweep on agent 0.8.1 (Adhi), a dev case list with the reserved
+   cases removed, and Sonika's retry-runs input in `main_study`. Then run the driver on gpt-oss-20b.
 
+00. **#92 (`rohit/full-system-variant`):** targets `dev`; check 5 `no_signature = "not_applicable"` built (#37);
+   **merged into dev** (2026-11-28). #93 then updated task 4.2's expectations for it (below). The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
 00. **#92 (`rohit/full-system-variant`):** ready for review (Sonika, Adhi); full suite green. It merges after #78
    and #77. The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
 - **Post-M2 runs (agreed with Rohit 2026-11-25), in order:** (1) the 4.2 full-arm routing PR (stacked on #92;
@@ -772,6 +891,13 @@ to update its table in the same PR.
   label loader, output folder must not exist, write once at the end). (3) Time each on three non-reserved dev
   cases and report. Runtimes are not measured yet.
 
+0a. **Task 2.9 tuning, PR [#107](https://github.com/Adhithyan245/OpsPilot/pull/107)** (`rohit/tuning-2-9`, stacked on #92):
+   result recorded ([TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md)): no candidate, so `persistence_unit` (checks 2, 3, 5),
+   the shared `persistence_duration_s` and `[check5] verify_claims` stay unset. D5 rows say so with hashes `a685cc7a…`
+   and `0298a608…` and grid commit `1c2a828`, and their `pr` is 107. Remove PROVISIONAL from these rows only at M2.
+   The report (SHA-256 `d4c7244b…`) is in the main checkout's `data/verifier/tuning/`.
+   Next: reviews from Sonika and Adhi.
+   The 3 `tests/test_eval_adapters.py` failures were fixed on #92 (Sonika's OK) and are gone here after merging #92.
 0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open (G1a is recorded, #81 merged; since 2026-11-25
    no config hash moves; see #78). Merged up through #77 into #92 (`96dfb02`). `verifier_pilot.toml` stays frozen at `0e7d95f3…`. Check 5 joins the main arm in
    #92 (D15 (5)). Needs one reviewer's approval. At task 2.9: choose `persistence_unit` for
@@ -781,6 +907,24 @@ to update its table in the same PR.
    cases excluded by its guards). Sonika's change request (2026-11-25) is answered point by point on #78: no
    config hash moves (verifier.toml stays `bc5ad633…`, the pilot `0e7d95f3…`), the PR body is current. Waiting
    on her re-review; then Rohit decides whether the G1a hold still applies.
+0. **Check 7 strengthening (task 2.2, `rohit/check7-strengthen`, 2026-11-24): built; the PR into dev stays OPEN
+   until G1a is recorded.** Design, measurements and decisions are in [CHECK7_STRENGTHEN.md](CHECK7_STRENGTHEN.md)
+   (§8 has what was built).
+   - **What changed:** the #41 follow-up (b), wording only, and a specificity condition. A would-be pass must be
+     specific to the root cause by onset rank and/or metrics magnitude rank, each as a fraction of the case's valid
+     services.
+   - **New keys:** the four new `[check7]` keys are **unset** (absent; D5 value `unset`), the same convention as
+     #77 and #78. **Unset = specificity off = current check 7 behaviour**; it stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2.
+   - **Based on #78** (`rohit/check5-strengthen` merged in, up to `336cdb3`; the PR targets it, so it merges after
+     #78). It reuses `[check7] persistence_unit` (unset = "points") in check 7, its peer profiles and the script,
+     with no persistence key of its own. No config hash moves: `verifier.toml` stays `bc5ad633…` (= dev) and `verifier_pilot.toml` is #78's,
+     frozen at `0e7d95f3…`. Check 7 is not in `[checks]`.
+   - **How to run:** `python scripts/check7_separation.py [--json out.json]` (reserved and pilot guards built in,
+     counts only).
+   - **Sonika:** flagged on the PR. The not-specific item counts as a gap, and `m6_candidate` would read that
+     outcome as single-source, so her classifier needs a look before 2.9.
+   - **Open team question (Q6):** whether istio latency and span latency count as one source.
+   - **Nobody is blocked on this.**
 0. **PR #70 (`rohit/replay-no-diagnosis`):** get Sonika's review and merge. **#58:** merged 2026-11-22 (`24b8bdc`).
 0. **Task 3.3 prep PR #60 (`rohit/baro-onset`):** rule confirmed by Sonika (2026-11-22); Pavani approved
    4524f87. Needs one re-approval (Pavani or Sonika) after the docs push, then a reviewer merges. The 3.3 run itself comes after 3.1 (multi-case, so it
@@ -807,9 +951,8 @@ to update its table in the same PR.
 4. **#39:** confirm Sonika's mode → check mapping for G1c.
 4a. **Check 4 strengthening** (`rohit/check4-strengthen`, PR #77 open; G1a recorded, #81 merged):
    after G1a and after #78, update, regenerate fixture hashes (`python -m opspilot.verifier.fixture_hashes`; the
-   `baro_main_v0.5.0.synthetic.json` golden carries the hash too) and get review. At task 2.9, tune
-   `max_anomalous_share`, `neighbour_margin_s`, `onset_order_margin_s` with the #26 harness (D5 rows, value
-   `unset` today), then decide which rules to switch on. #77 is based on #78: merge #78 first, then
+   `baro_main_v0.5.0.synthetic.json` golden carries the hash too) and get review. `max_anomalous_share`,
+   `neighbour_margin_s` and `onset_order_margin_s` are not tuned: per D15 they stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2. #77 is based on #78: merge #78 first, then
    retarget #77 to dev (GitHub does this when #78's branch is deleted on merge), rebase if needed and
    regenerate fixture hashes. Sonika was asked on
    the PR about the hold and about B2/BARO (G1a).

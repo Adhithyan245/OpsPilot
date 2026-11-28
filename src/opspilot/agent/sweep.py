@@ -22,8 +22,10 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sys
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -86,38 +88,67 @@ def _default_backend(run_id: str):
     return EvidenceTools(run_id=run_id)
 
 
-HELD_OUT_MARKER = "held_out_sweep.json"   # under config.RUNS_DIR (data/, never committed)
+# Rule 7.5's run-once marker. Committed, like Sonika's docs/eval/sealed_read.json, so a fresh clone can't start a
+# second held-out sweep: the operator commits it right after the sweep starts. Paths are portable (folder name only).
+HELD_OUT_MARKER_REL = Path("docs") / "agent" / "held_out_sweep.json"
+HELD_OUT_LOCK = "held_out_sweep.lock"     # under config.RUNS_DIR while a held-out sweep runs (data/, not committed)
+
+
+def _marker_path() -> Path:
+    return config.PROJECT_ROOT / HELD_OUT_MARKER_REL
 
 
 def _claim_held_out_folder(out_dir: Path, ticket: HeldOutPass) -> dict:
     """Rule 7.5: the held-out set runs once. The first held-out sweep records its folder here; the same
     folder may be resumed (completing cases an infrastructure fault interrupted, D16 (5)), any other
     folder is refused."""
-    marker = config.RUNS_DIR / HELD_OUT_MARKER
-    entry = {"sweep_dir": str(out_dir.resolve()), "freeze_record_sha256": ticket.freeze_record_sha256,
+    marker = _marker_path()
+    entry = {"sweep_id": out_dir.name, "freeze_record_sha256": ticket.freeze_record_sha256,
              "agent_version": config.AGENT_VERSION, "n_cases": len(ticket.case_ids)}
     if marker.exists():
         old = json.loads(marker.read_text(encoding="utf-8"))
-        if old.get("sweep_dir") != entry["sweep_dir"]:
-            raise GuardError(f"a held-out sweep already exists ({old.get('sweep_dir')}); the held-out set "
-                             "runs once (rule 7.5). Resume that folder instead of starting another.")
+        if old.get("sweep_id") != entry["sweep_id"]:
+            raise GuardError(f"a held-out sweep already exists ({old.get('sweep_id')}, {marker}); the held-out "
+                             "set runs once (rule 7.5). Resume that folder instead of starting another.")
         if old.get("freeze_record_sha256") != ticket.freeze_record_sha256:
             raise GuardError("the M2 freeze record changed since this held-out sweep started; refusing.")
         return old
     marker.parent.mkdir(parents=True, exist_ok=True)
     entry["started_at"] = datetime.now(UTC).isoformat()
     marker.write_text(json.dumps(entry, indent=2), encoding="utf-8")
+    print(f"Held-out sweep claimed: commit {HELD_OUT_MARKER_REL} now (rule 7.5), so no clone can start another.",
+          file=sys.stderr)
     return entry
+
+
+@contextmanager
+def _held_out_lock():
+    """One held-out sweep at a time on this machine. A crashed run leaves the lock file; it is removed by hand
+    after checking no sweep is running (RUNBOOK §2b)."""
+    lock = config.RUNS_DIR / HELD_OUT_LOCK
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        raise GuardError(f"another held-out sweep is running ({lock} exists). If none is, a crashed run left it: "
+                         "delete it by hand, then resume.") from None
+    try:
+        os.write(fd, datetime.now(UTC).isoformat().encode())
+        os.close(fd)
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
 
 
 def run_sweep(*, case_ids: list[str] | None, model_keys: list[str], out_dir: Path, max_cost_usd: float,
               allow_unfrozen: bool = False, repeats: int = 1,
               backend_factory: Callable[[str], object] = _default_backend,
-              session_factory=None, log: Callable[[str], None] = print, held_out: bool = False) -> dict:
+              session_factory=None, log: Callable[[str], None] = print, held_out: bool = False,
+              _ticket: HeldOutPass | None = None) -> dict:
     """held_out=True (task 3.1, after M2): runs every test case once, after the M2 freeze check
     (guards.open_held_out). `case_ids` must then be None: the case list comes from the test split,
     read only after the check."""
-    ticket = None
+    ticket = _ticket
     if held_out:
         if case_ids is not None:
             raise GuardError("a held-out sweep runs every test case; don't pass a case list.")
@@ -127,7 +158,11 @@ def run_sweep(*, case_ids: list[str] | None, model_keys: list[str], out_dir: Pat
             ticket = open_held_out()
         except SplitGuardError as e:
             raise GuardError(str(e)) from e
-        case_ids = sorted(ticket.case_ids)
+        with _held_out_lock():
+            return run_sweep(case_ids=sorted(ticket.case_ids), model_keys=model_keys, out_dir=out_dir,
+                             max_cost_usd=max_cost_usd, allow_unfrozen=allow_unfrozen, repeats=repeats,
+                             backend_factory=backend_factory, session_factory=session_factory, log=log,
+                             _ticket=ticket)
     specs = check_guards(case_ids, model_keys, allow_unfrozen,
                          n_runs=len(case_ids) * len(model_keys) * repeats, held_out=ticket)
     held_out_entry = _claim_held_out_folder(out_dir, ticket) if ticket else None

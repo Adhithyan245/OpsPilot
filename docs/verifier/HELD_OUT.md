@@ -22,11 +22,23 @@ Every held-out run:
    `hidden_fault.run_hidden_fault` take `held_out=None`. With `None` they call Adhi's dev guard, as before.
    With a pass, they accept only the test cases it covers. A pass made any other way is refused.
 4. **No labels.** No held-out producer reads a label. The tests make both label loaders fail if called.
-5. **Run once** (rule 7.5; `held_out.claim_folder`, like `agent.sweep._claim_held_out_folder`). The first
-   held-out run of a producer records its output folder in `<verifier dir>/held_out_<producer>.json`. Any
-   other folder is refused, and so is the same folder under another freeze record, verifier version or case
-   set. The same folder may be completed after an interruption: the write-once producers refuse by themselves
-   if their outputs exist.
+5. **Run once** (rule 7.5; `held_out.held_out_lock` and `held_out.claim`, as strong as #101's final version and
+   the driver's claim in #106, and one helper for every verifier producer):
+   - **Lock:** an O_EXCL lock, `<verifier dir>/held_out_<producer>.lock`, is held for the whole run. A hard kill
+     leaves it behind; delete it by hand after checking that no run is going.
+   - **Claim:** the folder's own manifest, `<folder>/held_out_manifest.json` (producer, freeze record, cases,
+     verifier version, start time), is written first. Straight after it comes the committed marker
+     `docs/verifier/held_out/<producer>.json`, written once. The marker holds the folder **name** only, so it
+     is portable. **Commit the marker as soon as the run starts**, so that no clone, other machine or changed
+     `OPSPILOT_VERIFIER_DIR` can start a second run.
+   - **Resume:** when a marker exists, only the same folder may be resumed, and only if all of these hold:
+     the marker is committed unchanged in HEAD, it names this folder, and it shares the freeze record (and
+     the case set) with the pass and with the folder's manifest. Any other folder is refused.
+   - **Missing folder:** a marker whose folder (manifest) is missing is refused, so the run is never
+     started again.
+   - **Interrupted claim:** a folder manifest with no marker (a crash between the two writes) is claimed on
+     the next run. A folder with files but no manifest is refused.
+   - The write-once producers then refuse by themselves if their outputs already exist.
 6. **Freeze check again before writing.** A change during the run writes nothing.
 7. **Dev and held-out never mix.** A held-out run accepts only the agent's held-out sweep, under the same
    freeze record (`manifest.held_out`, #101). A dev run refuses a held-out sweep.
@@ -74,10 +86,9 @@ land before M2. A caller cannot pass other conditions in held-out mode.
   in): the producer is `main_arm-<model_key>` (table above). Its run-once claim is its own, not
   `claim_folder`: a committed marker `docs/verifier/held_out/main_arm-<model_key>.json` plus a lock, as strong as
   #101's (MAIN_ARM.md, held-out mode, item 4).
+  Follow-up (from dev's version of this note): once #106 is on dev, the driver can call `held_out.claim` and
+  `held_out.held_out_lock` instead of its own copy, so there is one claim helper.
 - `scripts/replay.py` replays held-out audit logs from the recorded checks (default mode). Its re-run mode
   takes an injected `verify` and has no held-out pass yet.
-- The run-once marker lives in `data/` (gitignored), like #101's. A fresh clone or another machine starts
-  without it. Whether to commit it, as `docs/eval/sealed_read.json` is, is open with Adhi, and the verifier
-  will follow his decision.
-- Whether the imported `opspilot` is the `src/` that the freeze check hashed (worktree and editable-install
-  hazard) is being raised with Adhi and Sonika. No separate check was added here.
+- The worktree / editable-install hazard is handled by #101 (fce14da): `open_held_out` refuses when the
+  running `opspilot` is not the `src/` under the hashed root, and every producer here goes through it.

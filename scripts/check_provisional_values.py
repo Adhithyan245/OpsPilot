@@ -45,6 +45,9 @@ CONFIG_FILES = {"verifier.toml": "configs/verifier.toml",
                 # The D15 (5) full-system copy (checks 1-5 and 7, max_retries = 0); its runner refuses any other
                 # difference (opspilot.verifier.pilot.check_full_system_config).
                 "verifier_full_system.toml": "configs/verifier_full_system.toml"}
+# A row's pr cell before its change is in a PR (2026-11-26, task 2.9): accepted, listed as a warning on every run,
+# and replaced by the PR number when the change lands in a PR. Absent keys are reported as for a PR row.
+PR_TODO = "TODO"
 VALUES_HEADER = ["file", "section", "key", "value", "kind", "pr", "what it does"]
 SCOPE_HEADER = ["file", "section", "key", "scope", "why"]
 KINDS = ("number", "behaviour")
@@ -118,7 +121,7 @@ def parse_values(text: str) -> list[Row]:
         if len(r) != len(VALUES_HEADER):
             raise TableError(f"provisional-values row has {len(r)} cells: {r}")
         f, sec, key, val, kind, pr, what = r
-        if f not in CONFIG_FILES or kind not in KINDS or not what or not re.fullmatch(r"dev|\d+", pr):
+        if f not in CONFIG_FILES or kind not in KINDS or not what or not re.fullmatch(rf"dev|\d+|{PR_TODO}", pr):
             raise TableError(f"bad provisional-values row: {r}")
         m = re.fullmatch(r"`(.*)`", val)
         if val == UNSET_CELL:
@@ -260,6 +263,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"D5 table error: {e}", file=sys.stderr)
         return 2
     print(f"{res.rows} rows; sources: {', '.join(sources)}")
+    for r in parse_values(Path(args.decisions).read_text(encoding="utf-8")):
+        if r.pr == PR_TODO:
+            print(f"  (TODO: pr not yet known; set it when this lands in a PR) {r.file} [{r.section}] {r.key}")
     for a in res.absent:
         print(f"  (not on this checkout) {a}")
     for e in res.errors:

@@ -23,6 +23,7 @@ CONFIGS = {
     "configs/verifier.toml": '[router]\nmax_retries = 2\n[checks]\nmain = ["c1", "c2", "c3", "c5"]\n',
     "configs/verifier_full_system.toml": '[router]\nmax_retries = 2\n[checks]\nmain = ["c1", "c2", "c3", "c4", "c5", "c7"]\n',
     "configs/verifier_pilot.toml": '[router]\nmax_retries = 0\n[checks]\nmain = ["c1", "c2", "c3", "c5"]\n',
+    "configs/eval.toml": '[coverage]\ntarget = 0.5\n[bootstrap]\nseed = 1\n[chance]\nseed = 2\n',
 }
 # A fake src/ tree: the files the versions are read from, plus one more (fake values, not the real ones).
 SRC = {
@@ -207,6 +208,7 @@ def test_an_existing_lock_refuses_and_a_failed_read_releases_its_own_lock(tmp_pa
     ("verifier_main", "configs/verifier.toml", '[router]\nmax_retries = 1\n'),
     ("verifier_full", "configs/verifier_full_system.toml", '[router]\nmax_retries = 1\n[checks]\nmain = ["c1"]\n'),
     ("verifier_pilot", "configs/verifier_pilot.toml", '[router]\nmax_retries = 0\n[checks]\nmain = ["c1"]\n'),
+    ("eval", "configs/eval.toml", '[coverage]\ntarget = 0.5\n[bootstrap]\nseed = 99\n[chance]\nseed = 2\n'),
 ])
 def test_a_changed_config_refuses(tmp_path, name, rel, text):
     paths = _make(tmp_path)
@@ -273,7 +275,7 @@ def test_verifier_files_use_the_verifier_config_hash_each_separately(tmp_path):
     _tree(tmp_path)
     h = sealed.live_config_hashes(root=tmp_path)
     assert set(h) == set(sealed.FROZEN_KEYS)
-    assert set(sealed.REQUIRED_CONFIGS) == {"agent", "judge", "verifier_main", "verifier_full", "verifier_pilot"}
+    assert set(sealed.REQUIRED_CONFIGS) == {"agent", "judge", "verifier_main", "verifier_full", "verifier_pilot", "eval"}
     for key, rel in (("verifier_main", "verifier.toml"), ("verifier_full", "verifier_full_system.toml"),
                      ("verifier_pilot", "verifier_pilot.toml")):
         assert h[key] == config_hash(tmp_path / "configs" / rel)
@@ -518,12 +520,59 @@ def test_a_changed_version_alone_refuses_even_if_the_tree_hash_matched(tmp_path)
     assert "src_tree" not in str(e.value)
 
 
-def test_untracked_files_under_src_are_ignored(tmp_path):
+def test_comment_only_eval_edit_keeps_the_freeze(tmp_path):
+    root = _make(tmp_path)["root"]
+    _rewrite(root / "configs/eval.toml", "# a comment\n" + CONFIGS["configs/eval.toml"])
+    _check(root)
+
+
+def test_changed_bootstrap_seed_after_the_freeze_refuses(tmp_path):
+    paths = _make(tmp_path)
+    _rewrite(paths["root"] / "configs/eval.toml", CONFIGS["configs/eval.toml"].replace("seed = 1", "seed = 7"))
+    with pytest.raises(sealed.FreezeError, match="eval"):
+        _load(paths)
+    assert not paths["ledger_path"].exists() and not _marker(paths).exists()
+
+
+def test_untracked_shadowing_package_refuses_and_is_named(tmp_path):
     paths = _make(tmp_path)
     root = paths["root"]
-    (root / "src/opspilot/agent/scratch.py").write_text("NOTES = 1\n")
-    (root / "src/opspilot/new_pkg").mkdir()
-    (root / "src/opspilot/new_pkg/__init__.py").write_text("")
+    (root / "src/opspilot/verifier/check5").mkdir()
+    (root / "src/opspilot/verifier/check5/__init__.py").write_text("")
+    with pytest.raises(sealed.FreezeError, match=r"check5/__init__\.py"):
+        _check(root)
+    with pytest.raises(sealed.FreezeError, match=r"check5/__init__\.py"):
+        _load(paths)
+    with pytest.raises(sealed.FreezeError, match=r"check5/__init__\.py"):
+        sealed.live_config_hashes(root=root)
+
+
+def test_untracked_file_refuses_the_freeze_record_script_path(tmp_path):
+    _tree(tmp_path)
+    (tmp_path / "src/opspilot/agent/scratch.py").write_text("NOTES = 1\n")
+    with pytest.raises(sealed.FreezeError, match="scratch.py"):
+        sealed.write_freeze_record(tmp_path, commit="c")
+    assert not (tmp_path / sealed.FREEZE_RECORD_REL).exists()
+
+
+def test_an_ignored_py_file_refuses_and_is_named(tmp_path):
+    paths = _make(tmp_path)
+    root = paths["root"]
+    (root / ".git/info/exclude").write_text("ignored_mod.py\n")
+    (root / "src/opspilot/ignored_mod.py").write_text("X = 1\n")
+    with pytest.raises(sealed.FreezeError, match=r"ignored_mod\.py"):
+        _check(root)
+
+
+def test_caches_do_not_refuse(tmp_path):
+    paths = _make(tmp_path)
+    root = paths["root"]
+    (root / ".gitignore").write_text("__pycache__/\n*.py[cod]\n")
+    _git(root, "add", ".gitignore")                       # outside src/, so the src tree hash is unchanged
+    cache = root / "src/opspilot/verifier/__pycache__"
+    cache.mkdir()
+    (cache / "baro.cpython-311.pyc").write_bytes(b"\0")
+    (root / "src/opspilot/stray.pyc").write_bytes(b"\0")
     _check(root)
     assert set(_load(paths)) == {"t1", "t2"}
 
