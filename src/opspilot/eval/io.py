@@ -43,7 +43,8 @@ def schema_problems(name: str, data) -> list[str]:
 
 
 def iter_json_files(path, *, final_test: bool = False, sealed: SealedPaths | None = None) -> list[Path]:
-    """A file, or every *.json under a directory (sorted). The directory and each file are guarded."""
+    """A file, or every *.json under a directory (sorted). The directory and each file are guarded; a sealed
+    path is refused even with final_test=True."""
     p = assert_not_sealed(path, final_test=final_test, sealed=sealed)
     if p.is_dir():
         files = sorted(f for f in p.rglob("*.json") if f.is_file())
@@ -67,7 +68,8 @@ def looks_like_record(data: dict) -> bool:
 
 
 def load_records(paths, *, final_test: bool = False, sealed: SealedPaths | None = None) -> list[Record]:
-    """Read JSON object records from explicit files or directories, behind the guard."""
+    """Read JSON object records from explicit files or directories, behind the guard. A sealed path is
+    refused even with final_test=True (the flag only matters for non-sealed Stage 3 records)."""
     if isinstance(paths, (str, Path)):
         paths = [paths]
     out: list[Record] = []
@@ -115,7 +117,11 @@ def assert_dev_cases(case_ids, *, final_test: bool = False) -> None:
 
 
 def load_split(path, *, final_test: bool = False, sealed: SealedPaths | None = None) -> list[str]:
-    """Case IDs of a split file, in file order. Guarded by path and by content (dev ids only)."""
+    """Case IDs of a split file, in file order. Guarded by path and by content (dev ids only).
+
+    splits/test* is refused even with final_test=True; the harness gets the test case IDs as the keys of
+    `sealed.load_sealed_test_labels`. With final_test=True the dev-only content check is lifted for a
+    non-sealed case list."""
     with open_text(path, final_test=final_test, sealed=sealed, newline="") as fh:
         reader = csv.DictReader(fh)
         if reader.fieldnames is None or "case_id" not in reader.fieldnames:
@@ -139,30 +145,53 @@ class Label:
     fault_type: str
 
 
+def _read_labels(fh, path) -> dict[str, Label]:
+    """Parse a label CSV (an open text handle) into {case_id: Label}. No guard and no dev check: callers
+    do those."""
+    reader = csv.DictReader(fh)
+    need = ("case_id", "dataset", "system", "root_cause_service", "fault_type")
+    missing = [c for c in need if c not in (reader.fieldnames or [])]
+    if missing:
+        raise RecordError(f"{path}: missing column(s) {missing}.")
+    labels: dict[str, Label] = {}
+    for r in reader:
+        lab = Label(*(r[c] for c in need))
+        if lab.case_id in labels:
+            raise RecordError(f"{path}: duplicate label row for {lab.case_id}.")
+        labels[lab.case_id] = lab
+    return labels
+
+
 def load_dev_labels(path=DEV_LABELS, *, final_test: bool = False,
-                    sealed: SealedPaths | None = None, cases=None) -> dict[str, Label]:
-    """Dev labels by case_id. Sealed labels are refused by the guard unless final_test=True, and
-    outside the final test every case must be a dev case.
+                    sealed: SealedPaths | None = None, cases=None, **sealed_args) -> dict[str, Label]:
+    """Dev labels by case_id. Sealed paths are refused by the guard, and outside the final test every
+    case must be a dev case.
+
+    final_test=True is the held-out read and goes only through `sealed.load_sealed_test_labels` (M2 freeze
+    check against the committed freeze record, run-once ledger and marker, hash check, dev/test overlap
+    check). `path` is then ignored; `sealed_args` are passed to the loader (root, allow_reread_reason,
+    labels_path, manifest_path, dev_labels_path, ledger_path, commit). Without final_test, extra arguments
+    are an error.
 
     `cases` (optional): return only the labels for these case IDs. Outside the final test, any
     requested case that is not a dev case is refused (SealedAccessError) before the file is
     opened; a dev case with no label row raises JoinError. Default (None): all labels."""
+    if final_test is True:
+        from . import sealed as _sealed
+        labels = _sealed.load_sealed_test_labels(final_test=True, sealed=sealed, **sealed_args)
+        if cases is not None:
+            wanted = list(dict.fromkeys(cases))
+            assert_labels_cover(wanted, labels)
+            labels = {c: labels[c] for c in wanted}
+        return labels
+    if sealed_args:
+        raise TypeError(f"unexpected arguments without final_test=True: {sorted(sealed_args)}")
     wanted = None
     if cases is not None:
         wanted = list(dict.fromkeys(cases))
         assert_dev_cases(wanted, final_test=final_test)
     with open_text(path, final_test=final_test, sealed=sealed, newline="") as fh:
-        reader = csv.DictReader(fh)
-        need = ("case_id", "dataset", "system", "root_cause_service", "fault_type")
-        missing = [c for c in need if c not in (reader.fieldnames or [])]
-        if missing:
-            raise RecordError(f"{path}: missing column(s) {missing}.")
-        labels: dict[str, Label] = {}
-        for r in reader:
-            lab = Label(*(r[c] for c in need))
-            if lab.case_id in labels:
-                raise RecordError(f"{path}: duplicate label row for {lab.case_id}.")
-            labels[lab.case_id] = lab
+        labels = _read_labels(fh, path)
     assert_dev_cases(labels, final_test=final_test)
     if wanted is not None:
         assert_labels_cover(wanted, labels)
