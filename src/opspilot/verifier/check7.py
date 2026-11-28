@@ -92,7 +92,7 @@ from .onset import (
     detect_onset,
     is_anomalous,
     load_onset_config,
-    parse_persistence_unit,
+    parse_persistence,
     search_window,
     with_unit,
 )
@@ -119,6 +119,7 @@ class Check7Config:
     config_sha256: str
     # [check7].persistence_unit, resolved (absent = unset -> the detector default "points"); applied in check7()
     persistence_unit: str = DEFAULT_PERSISTENCE_UNIT
+    persistence_duration_s: float | None = None   # T with "samples_or_duration" ([check7].persistence_duration_s)
     # Specificity: None = unset ([NEEDS], key absent). specificity_rule unset = the condition is OFF, i.e. check
     # 7's behaviour before it was added (same convention as #78's persistence_unit and #77's check 4).
     specificity_rule: str | None = None
@@ -148,7 +149,7 @@ SPECIFICITY_KEYS = ("specificity_rule", "specificity_onset_fraction", "specifici
 REQUIRED_KEYS = frozenset({"metric_signals", "root_cause_claimed_signals", "span_signals", "log_signals",
                            "min_families", "one_supporting", "none_supporting"})
 # Optional: absent = unset ([NEEDS]) = off / current behaviour (D5 value `unset`; as #77 and #78).
-OPTIONAL_KEYS = frozenset({"persistence_unit", *SPECIFICITY_KEYS})
+OPTIONAL_KEYS = frozenset({"persistence_unit", "persistence_duration_s", *SPECIFICITY_KEYS})
 SPECIFICITY_RULES = ("either", "both", "onset", "magnitude")
 
 
@@ -181,9 +182,9 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         errs.append("one_supporting must be 'abstain' or 'fail'")
     if c["none_supporting"] not in {"abstain", "fail"}:
         errs.append("none_supporting must be 'abstain' or 'fail'")
-    unit = DEFAULT_PERSISTENCE_UNIT
+    unit, dur = DEFAULT_PERSISTENCE_UNIT, None
     try:
-        unit = parse_persistence_unit(c, "persistence_unit")
+        unit, dur = parse_persistence(c, "[check7]")
     except OnsetConfigError as e:
         errs.append(str(e))
     spec = {k: c.get(k) for k in SPECIFICITY_KEYS}
@@ -211,7 +212,7 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         raise Check7ConfigError(f"{path}: [check7]: " + "; ".join(errs))
     return Check7Config(tuple(c["metric_signals"]), c["root_cause_claimed_signals"], tuple(c["span_signals"]),
                         tuple(c["log_signals"]), mf, c["one_supporting"], c["none_supporting"], config_hash(path),
-                        unit, **spec)
+                        unit, dur, **spec)
 
 
 def metric_signals_for(diagnosis: dict, cfg: Check7Config) -> list[str]:
@@ -310,7 +311,7 @@ class Profile:
 def profile(service: str, series: list[Series], sources: dict[str, bool], window: Window, alert_ts: datetime,
             onset_cfg: OnsetConfig, cfg: Check7Config) -> Profile:
     """Onsets use [check7] persistence_unit (#78), as check7() does; the magnitude counts every point."""
-    onset_cfg = with_unit(onset_cfg, cfg.persistence_unit)
+    onset_cfg = with_unit(onset_cfg, cfg.persistence_unit, cfg.persistence_duration_s)
     j = judge_families(service, series, sources, window, onset_cfg)
     times = sorted(j.support_ts.values())
     confirmation = times[cfg.min_families - 1] if len(times) >= cfg.min_families else None
@@ -386,7 +387,7 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
     each supporting onset's run (Adhi's PR #18 review, point 3: an audit trail on every status). A would-be
     pass also needs specificity (module docstring) when specificity_rule is set: `peers` is called then.
     With specificity_rule unset (off) the pass is returned as before specificity existed."""
-    onset_cfg = with_unit(onset_cfg, cfg.persistence_unit)       # [check7] persistence_unit (#78)
+    onset_cfg = with_unit(onset_cfg, cfg.persistence_unit, cfg.persistence_duration_s)       # [check7] persistence_unit (#78)
     root = diagnosis["root_cause"]["service"]
     j = judge_families(root, series, sources, window, onset_cfg)
     exists, support, unknown, used, missing = j.exists, j.support, j.unknown, j.used, j.missing

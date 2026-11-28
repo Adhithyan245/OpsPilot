@@ -157,6 +157,9 @@ state in CHECK5.md that check 5 is not independent of BARO's input.**
 
 *Proposed:* a check-5-only `persistence_unit`. *Decided by Rohit (section 8):* in the **shared detector**
 instead. `persistence_unit = "points" | "distinct_samples"` in `onset.py`; detector default `"points"`.
+*Added 2026-11-26 (task 2.9):* a third unit, `"samples_or_duration"` (N distinct samples, or continuously anomalous
+for T = the check's `persistence_duration_s` seconds), for series that jump to a level and hold it; see
+[TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md) section 3. T is unset (`[NEEDS]`) in every check.
 Every check that uses the detector (2, 3, 4, 5, 7) has its own optional `persistence_unit`, all unset (key absent; D5 value `unset`)
 (not chosen), which means the default `"points"`: no verdict changes today. Chosen at task 2.9 for the
 checks together; provisional D5 rows. The `baro_onset` rule (D5) has no setting and stays on `"points"`.
