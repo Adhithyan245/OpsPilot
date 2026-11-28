@@ -463,12 +463,19 @@ def test_sweep_verdicts_cli_refuses_cases_with_held_out(world, capsys):
 # ================================================================ 3.3 / 3.4 / 4.2
 
 
+# The three outcomes of a BARO-onset case: ranked, no symptom onset (no_anomaly), no clean onset (abstain -> error).
+ONSET = {TEST_IDS[0]: ("ok", "ok"), TEST_IDS[1]: ("no_onset", "no_anomaly"), TEST_IDS[2]: ("cut_off", "abstain")}
+
+
 def _fake_baro(seen):
     def run_baro(cid, con=None, cfg=None, baro_fn=None, *, variant=None, onset_cfg=None, held_out=None):
         guards.assert_cases_allowed([cid], held_out)
         seen.append((cid, variant, held_out))
-        return {**_ranking(cid, cfg), "variant": variant,
-                "onset": {"status": "ok", "onset_ts": "2026-01-01T00:00:00+00:00", "onset_unix": 1767225600}}
+        onset_status, status = ONSET[cid]
+        return {**_ranking(cid, cfg), "variant": variant, "status": status,
+                "reason": None if status == "ok" else f"fixture: onset {onset_status}",
+                "onset": {"status": onset_status, "onset_ts": "2026-01-01T00:00:00+00:00" if status == "ok" else None,
+                          "onset_unix": 1767225600 if status == "ok" else None}}
     return run_baro
 
 
@@ -483,6 +490,16 @@ def test_baro_onset_held_out(world, tmp_path, monkeypatch):
     assert len(list((out / "ranker_output").glob("*.json"))) == len(TEST_IDS) and out / "summary.json" in written
     s = json.loads((out / "summary.json").read_text())
     assert s["mode"] == "held_out" and s["held_out"]["freeze_record_sha256"] == REC and s["task"] == "3.3"
+    # Each count is named for its source, so "abstain" (BARO's ranking) and "error" (the ranker output) can't be mixed up.
+    assert "status_counts" not in s
+    assert s["ranker_output_status_counts"] == {"ok": 1, "no_anomaly": 1, "error": 1}
+    assert s["ranking_status_counts"] == {"ok": 1, "no_anomaly": 1, "abstain": 1}
+    assert s["onset_status_counts"] == {"ok": 1, "no_onset": 1, "cut_off": 1}
+    ros = {c: json.loads((out / "ranker_output" / f"{c}.ranker_output.json").read_text()) for c in TEST_IDS}
+    assert {c: r["status"] for c, r in ros.items()} == {TEST_IDS[0]: "ok", TEST_IDS[1]: "no_anomaly",
+                                                       TEST_IDS[2]: "error"}
+    assert ros[TEST_IDS[2]]["error_reason"] == "fixture: onset cut_off" and ros[TEST_IDS[1]]["ranked"] == []
+    assert ros[TEST_IDS[0]]["run_id"].startswith(f"baro-baro_onset-{TEST_IDS[0]}-")
     _commit_markers(world)
     with pytest.raises(HR.RunError, match="already holds results"):
         HR.run_baro_onset(held_out=True, store=_store())
@@ -577,7 +594,11 @@ def test_hidden_fault_held_out_once_signed_off(world, tmp_path, monkeypatch):
     assert set(bc) == set(HF.CONDITIONS)
     assert {k: bc["cpu"][k] for k in ("n_diagnoses", "n_hidden_type", "n_accept", "n_accept_control", "accept_rate")} \
         == {"n_diagnoses": 3, "n_hidden_type": 2, "n_accept": 1, "n_accept_control": 2, "accept_rate": 0.5}
-    assert bc["cpu"]["accepted"] == [{"model_key": MK, "case_id": TEST_IDS[0], "run_id": f"run-{MK}-{TEST_IDS[0]}"}]
+    assert bc["cpu"]["accepted"] == [{"model_key": MK, "case_id": TEST_IDS[0], "run_id": f"run-{MK}-{TEST_IDS[0]}",
+                                      "claimed_root_cause_service": "ts-order-service", "claimed_fault_type": "cpu"}]
+    rec = json.loads((out / "results" / "cpu" / MK / f"{TEST_IDS[1]}.json").read_text())
+    assert (rec["case_id"], rec["model_key"], rec["run_id"], rec["condition"], rec["claimed_root_cause_service"]) == \
+        (TEST_IDS[1], MK, f"run-{MK}-{TEST_IDS[1]}", "cpu", "ts-order-service")
     assert (bc["mem"]["n_hidden_type"], bc["mem"]["n_accept"], bc["mem"]["accept_rate"]) == (1, 0, 0.0)
     assert (bc["disk"]["n_hidden_type"], bc["disk"]["accept_rate"]) == (0, None)   # no diagnosis claimed disk
     _commit_markers(world)

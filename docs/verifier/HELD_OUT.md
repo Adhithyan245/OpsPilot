@@ -73,6 +73,16 @@ moved unchanged to `opspilot.verifier.path_sanity`). The true root cause and the
 services" are picked in Sonika's single sealed read, so there is no seed or sample size to decide here.
 Cases without traces are recorded with `services: null`.
 
+### 3.3: status counts
+
+`summary.json` counts each case three ways, each named for its source:
+- `ranker_output_status_counts`: `ok`, `no_anomaly` or `error`, the names the ranker-output records carry.
+- `ranking_status_counts`: BARO's ranking file, `ok`, `no_anomaly` or `abstain`. Its `abstain` is the ranker
+  output's `error`.
+- `onset_status_counts`: how the case onset was found, `ok`, `no_onset`, `cut_off` or `no_data`.
+
+There is no unqualified `status_counts` key.
+
 ### 4.2: conditions
 
 `hidden_fault.CONDITIONS` holds the six conditions the team signed off on issue #37 (Adhi, Pavani, Sonika and

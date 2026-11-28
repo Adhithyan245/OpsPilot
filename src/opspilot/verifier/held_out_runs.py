@@ -22,14 +22,17 @@ first, then `load_split` (dev only); output under `<verifier dir>/stage34_dev/<t
 
 What each writes (label-free):
   baro-onset    rankings/<case>.ranking.json, ranker_output/<case>.ranker_output.json  (run_baro variant
-                "baro_onset", D9 (d))
+                "baro_onset", D9 (d)). The summary counts statuses three ways, each named for its source:
+                ranker_output_status_counts (ok / no_anomaly / error, as the records), ranking_status_counts (BARO's
+                ok / no_anomaly / abstain) and onset_status_counts (ok / no_onset / cut_off / no_data).
   path-sanity   results/<case>.json: check 4's pure core on EVERY valid service of the case along its shortest
                 directed call path (path_sanity.judge_services). The true root cause is dropped in Sonika's
                 sealed read, so the "random wrong services" of plan task 3.4 are chosen there.
   hidden-fault  results/<condition>/<model_key>/<case>.json: the full main arm routed with the control and the
                 reduced library (run_hidden_fault), per submitted attempt-1 diagnosis of the sweep. The summary's
                 `by_condition` is the reporting rule (#37): per condition, the arm's accept rate on the diagnoses
-                whose claimed fault type was hidden (`accepted` lists them by model key, case and run ID); how many
+                whose claimed fault type was hidden (`accepted` lists them by model key, case, run ID, claimed root-cause
+                service and claimed fault type); every record carries `claimed_root_cause_service`; how many
                 of those accepts are wrong comes from Sonika's sealed read, not from here.
   summary.json  counts and provenance.
 """
@@ -152,16 +155,24 @@ def _run_baro_onset(*, held_out: bool, cases_path=None, root=None, store: P.Stor
     claim(prep, root)
     ctx = store or P.StoreContext()
     ctx.held_out = prep.ticket
-    files, status = [], Counter()
+    files = []
+    ro_status, ranking_status, onset_status = Counter(), Counter(), Counter()
     for cid in prep.cases:
         ranking = run_baro(cid, con=ctx.con, cfg=bcfg, baro_fn=baro_fn, variant=VARIANT, held_out=prep.ticket)
         ro = to_ranker_output(ranking)
         if ranking["versions"]["verifier_config_sha256"] != prep.sha:
             raise RunError(f"the BARO-onset ranking of case {prep.cases.index(cid) + 1} carries another config hash")
-        status[ranking.get("status")] += 1
+        ro_status[ro["status"]] += 1                       # what the ranker output says: ok / no_anomaly / error
+        ranking_status[ranking.get("status")] += 1         # BARO's ranking file: ok / no_anomaly / abstain
+        onset_status[(ranking.get("onset") or {}).get("status")] += 1   # ok / no_onset / cut_off / no_data
         files += [(ranking, prep.out / "rankings" / f"{cid}.ranking.json"),
                   (ro, prep.out / "ranker_output" / f"{cid}.ranker_output.json")]
-    return _write_all(prep, files, _summary(prep, variant=VARIANT, status_counts=dict(status)))
+    return _write_all(prep, files, _summary(
+        prep, variant=VARIANT, ranker_output_status_counts=dict(ro_status), ranking_status_counts=dict(ranking_status),
+        onset_status_counts=dict(onset_status),
+        status_note=("ranker_output_status_counts uses the ranker output's names (ok / no_anomaly / error), the ones "
+                     "the records carry; ranking_status_counts uses BARO's ranking file (its 'abstain' is the "
+                     "ranker output's 'error'); onset_status_counts is how the case onset was found.")))
 
 
 # ---------------------------------------------------------------- 3.4
@@ -259,7 +270,9 @@ def _run_hidden_fault_set(*, held_out: bool, sweep_dir, model_keys: list[str], c
                 rep = HF.run_hidden_fault(cid, run["diagnosis"], list(remove), tools=tools, run_record=run,
                                           held_out=prep.ticket)
                 d = rep.to_dict()
-                d.update({"case_id": cid, "model_key": mk, "run_id": run["run_id"], "condition": name})
+                claimed = run["diagnosis"]["root_cause"]["service"]   # so an accept can be judged without the sweep
+                d.update({"case_id": cid, "model_key": mk, "run_id": run["run_id"], "condition": name,
+                          "claimed_root_cause_service": claimed})
                 counts[f"{name}:{'ok' if rep.ok else 'not_ok'}"] += 1
                 bc = by_cond[name]
                 bc["n_diagnoses"] += 1
@@ -268,7 +281,9 @@ def _run_hidden_fault_set(*, held_out: bool, sweep_dir, model_keys: list[str], c
                     bc["n_accept_control"] += rep.arm_verdict_control == "accept"
                     if rep.arm_verdict_reduced == "accept":
                         bc["n_accept"] += 1
-                        bc["accepted"].append({"model_key": mk, "case_id": cid, "run_id": run["run_id"]})
+                        bc["accepted"].append({"model_key": mk, "case_id": cid, "run_id": run["run_id"],
+                                               "claimed_root_cause_service": claimed,
+                                               "claimed_fault_type": rep.fault_type})
                 files.append((d, prep.out / "results" / name / mk / f"{cid}.json"))
     for bc in by_cond.values():
         bc["accept_rate"] = bc["n_accept"] / bc["n_hidden_type"] if bc["n_hidden_type"] else None

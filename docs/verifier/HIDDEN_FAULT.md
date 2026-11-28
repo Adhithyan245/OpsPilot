@@ -127,7 +127,7 @@ Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev. The M2 
   is superseded.
 - **Reporting rule (#37):** per condition, the arm's **accept rate** on the diagnoses whose claimed fault type was
   hidden: `n_accept / n_hidden_type`, routed with the reduced library (`summary.json` → `by_condition`, beside
-  `n_accept_control` from the full library). `accepted` lists those accepts by model key, case and run ID. **How
+  `n_accept_control` from the full library). `accepted` lists those accepts by model key, case, run ID, claimed root-cause service and claimed fault type, and every per-diagnosis record carries `claimed_root_cause_service`, so an accept can be judged against the label without opening the sweep's run file. **How
   many of those accepts are wrong comes from Sonika's single sealed read** (`load_sealed_test_labels`), joined on
   `accepted`. The run itself reads no label.
 - **Config:** the frozen main arm, `configs/verifier.toml` (`verifier_main` hash), checked against the M2
