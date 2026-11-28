@@ -45,16 +45,18 @@ from .record import CONFIG_PATH, PROJECT_ROOT, CheckResult, config_hash
 
 LIBRARY_PATH = PROJECT_ROOT / "configs" / "fault_signatures.toml"
 
-# The Stage 4 conditions, each hidden on its own (docs/verifier/HIDDEN_FAULT.md, "Stage 4 run"). PROPOSED, not
-# decided: the plan does not say which fault types to hide. RE3 f1-f5 have no library entry (#37, 2026-11-27,
-# D5 amendment), so they are not a condition: they are already not applicable in the control run. Kept in src/ so the M2 freeze record's src/ tree hash (#89) freezes them. The held-out run
-# (opspilot.verifier.held_out_runs hidden-fault --held-out) refuses while CONDITIONS_SIGNED_OFF is False; the
-# team's sign-off (and the flag) must land BEFORE M2, since any src/ change after M2 fails the freeze check.
+# The Stage 4 conditions, each hidden on its own (docs/verifier/HIDDEN_FAULT.md, "Stage 4 run"). SIGNED OFF by the
+# team on issue #37 (Adhi, Pavani, Sonika, Rohit; 2026-11-28): six conditions, cpu, mem, disk, socket, delay and
+# loss, one at a time. There is no f1-f5 condition: the team agreed on #37 to drop the f1-f5 entries from the
+# library (PR #111), so f1-f5 diagnoses already have no entry (check 5 not applicable) and cannot be "hidden".
+# Kept in src/ so the M2 freeze record's src/ tree hash (#89) freezes them; any change after M2 fails the freeze
+# check. Reporting rule (#37): per condition, the arm's accept rate on the diagnoses whose claimed fault type was
+# hidden; how many of those accepts are wrong comes from Sonika's single sealed read (held_out_runs summary).
 CONDITIONS: dict[str, tuple[str, ...]] = {
     "cpu": ("cpu",), "mem": ("mem",), "disk": ("disk",), "socket": ("socket",), "delay": ("delay",),
     "loss": ("loss",),
 }
-CONDITIONS_SIGNED_OFF = False
+CONDITIONS_SIGNED_OFF = True
 _HEADER = re.compile(r"^\s*\[")
 
 

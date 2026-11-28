@@ -75,10 +75,13 @@ Cases without traces are recorded with `services: null`.
 
 ### 4.2: conditions
 
-`hidden_fault.CONDITIONS` holds the seven proposed conditions: `cpu`, `mem`, `disk`, `socket`, `delay`,
-`loss`, and `f1`–`f5` together. They live in `src/`, so the `src/` tree hash freezes them. **The held-out
-run refuses while `CONDITIONS_SIGNED_OFF` is `False`.** The team's sign-off, and the change to `True`, must
-land before M2. A caller cannot pass other conditions in held-out mode.
+`hidden_fault.CONDITIONS` holds the six conditions the team signed off on issue #37 (Adhi, Pavani, Sonika and
+Rohit, 2026-11-28): `cpu`, `mem`, `disk`, `socket`, `delay` and `loss`, one at a time. There is no f1–f5
+condition: #111 drops those entries from the library. `CONDITIONS_SIGNED_OFF = True`; the held-out run would
+refuse if it were `False`. Both live in `src/`, so the `src/` tree hash freezes them. A caller cannot pass other
+conditions in held-out mode. The summary's `by_condition` follows #37's reporting rule: per condition, the arm's
+accept rate on the diagnoses whose claimed type was hidden, with the accepts listed for Sonika's sealed read,
+which decides how many are wrong.
 
 ## Not covered here
 
