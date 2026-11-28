@@ -525,8 +525,14 @@ def test_judge_services_is_label_free_and_judges_every_service():
     assert out == {"front": {"status": "same_service"}, "lonely": {"status": "no_path"}}
 
 
-def test_hidden_fault_held_out_refuses_until_the_conditions_are_signed_off(world, tmp_path):
-    assert HF.CONDITIONS_SIGNED_OFF is False          # proposed in HIDDEN_FAULT.md; team sign-off before M2
+def test_the_signed_off_conditions_are_the_six_single_types():
+    # Signed off on #37 (Adhi, Pavani, Sonika, Rohit; 2026-11-28): one at a time, no f1-f5 group (#111).
+    assert HF.CONDITIONS_SIGNED_OFF is True
+    assert HF.CONDITIONS == {t: (t,) for t in ("cpu", "mem", "disk", "socket", "delay", "loss")}
+
+
+def test_hidden_fault_held_out_refuses_while_not_signed_off(world, tmp_path, monkeypatch):
+    monkeypatch.setattr(HF, "CONDITIONS_SIGNED_OFF", False)
     with pytest.raises(HR.RunError, match="not signed off"):
         HR.run_hidden_fault_set(held_out=True, sweep_dir=_sweep(tmp_path), model_keys=[MK])
     assert not (tmp_path / "verifier" / "heldout").exists()
@@ -538,20 +544,28 @@ def test_hidden_fault_conditions_name_library_types():
     assert {t for ts in HF.CONDITIONS.values() for t in ts} <= set(lib)
 
 
+CLAIMED = {TEST_IDS[0]: "cpu", TEST_IDS[1]: "cpu", TEST_IDS[2]: "mem"}    # the fake diagnoses' fault types
+
+
 def test_hidden_fault_held_out_once_signed_off(world, tmp_path, monkeypatch):
-    monkeypatch.setattr(HF, "CONDITIONS_SIGNED_OFF", True)
     seen = []
 
     class Rep:
         ok = True
 
+        def __init__(self, cid, remove):
+            self.fault_type, self.removed = CLAIMED[cid], tuple(remove)
+            hidden = self.fault_type in remove
+            self.arm_verdict_control = "accept"
+            self.arm_verdict_reduced = "accept" if (cid == TEST_IDS[0] or not hidden) else "reject"
+
         def to_dict(self):
-            return {"removed": [], "ok": True}
+            return {"removed": list(self.removed), "ok": True}
 
     def fake(cid, diagnosis, remove, *, tools=None, run_record=None, held_out=None):
         guards.assert_cases_allowed([cid], held_out)
         seen.append((cid, tuple(remove), held_out))
-        return Rep()
+        return Rep(cid, remove)
 
     monkeypatch.setattr(HF, "run_hidden_fault", fake)
     sweep = _sweep(tmp_path)
@@ -559,6 +573,13 @@ def test_hidden_fault_held_out_once_signed_off(world, tmp_path, monkeypatch):
     assert len(seen) == len(TEST_IDS) * len(HF.CONDITIONS) and all(isinstance(t, HeldOutPass) for *_, t in seen)
     out = tmp_path / "verifier" / "heldout" / f"hidden-fault-{config_hash(CONFIG_PATH)[:12]}"
     assert len(list((out / "results").rglob("*.json"))) == len(TEST_IDS) * len(HF.CONDITIONS)
+    bc = json.loads((out / "summary.json").read_text())["by_condition"]          # the #37 reporting rule
+    assert set(bc) == set(HF.CONDITIONS)
+    assert {k: bc["cpu"][k] for k in ("n_diagnoses", "n_hidden_type", "n_accept", "n_accept_control", "accept_rate")} \
+        == {"n_diagnoses": 3, "n_hidden_type": 2, "n_accept": 1, "n_accept_control": 2, "accept_rate": 0.5}
+    assert bc["cpu"]["accepted"] == [{"model_key": MK, "case_id": TEST_IDS[0], "run_id": f"run-{MK}-{TEST_IDS[0]}"}]
+    assert (bc["mem"]["n_hidden_type"], bc["mem"]["n_accept"], bc["mem"]["accept_rate"]) == (1, 0, 0.0)
+    assert (bc["disk"]["n_hidden_type"], bc["disk"]["accept_rate"]) == (0, None)   # no diagnosis claimed disk
     _commit_markers(world)
     with pytest.raises(HR.RunError, match="already holds results"):
         HR.run_hidden_fault_set(held_out=True, sweep_dir=sweep, model_keys=[MK])
@@ -630,8 +651,7 @@ def test_each_run_refuses_while_its_lock_is_held(world, tmp_path, task):
     assert not H.marker_path(task).exists()
 
 
-def test_hidden_fault_refuses_stray_files_in_the_sweep(world, tmp_path, monkeypatch):
-    monkeypatch.setattr(HF, "CONDITIONS_SIGNED_OFF", True)
+def test_hidden_fault_refuses_stray_files_in_the_sweep(world, tmp_path):
     sweep = _sweep(tmp_path)
     (sweep / MK / f"{TEST_IDS[0]}.r2.json").write_text("{}")
     with pytest.raises(SV.SweepVerdictsError, match="not an attempt-1, repeat-1 run"):

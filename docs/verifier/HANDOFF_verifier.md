@@ -9,7 +9,12 @@ O_EXCL lock `<verifier dir>/held_out_main_arm-<model_key>.lock` for the whole ru
 hand, then --resume). #100's 1.3.0 fixes merged into #106. Open: #104's other producers still use `claim_folder`
 (uncommitted data-dir marker, absolute path, no lock), weaker than #101's final version.)
 Before that: 2026-11-27 (#101/#103 review fixes on #100, driver 1.3.0: every retry run record carries
-**Last updated:** 2026-11-27 (#104, Adhi's change request: the run-once claim is now as strong as #101's final
+**Last updated:** 2026-11-28 (#104: 4.2's conditions signed off on issue #37 (Adhi, Pavani, Sonika, Rohit): six
+single types (cpu, mem, disk, socket, delay, loss), no f1–f5 group since #111 drops those entries;
+`CONDITIONS_SIGNED_OFF = True`. The hidden-fault summary now carries #37's reporting rule (`by_condition`: per
+condition, the arm's accept rate on diagnoses whose claimed type was hidden, with the accepts listed for Sonika's
+sealed read). `origin/dev` merged in (#89, #101 and #92 are on dev). **#111 is approved but not merged yet**, so
+dev's library still has f1–f5 entries; the constant doesn't depend on it. Before that: 2026-11-27 (#104, Adhi's change request: the run-once claim is now as strong as #101's final
 version and #106's (e90df0b): `held_out.claim` writes the folder manifest, then the committed marker
 `docs/verifier/held_out/<producer>.json` (folder name only), straight after it. A resume needs the marker
 committed unchanged in HEAD, naming this folder, with the same freeze record as the pass and the folder manifest. A

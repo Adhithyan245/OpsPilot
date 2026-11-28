@@ -27,7 +27,10 @@ What each writes (label-free):
                 directed call path (path_sanity.judge_services). The true root cause is dropped in Sonika's
                 sealed read, so the "random wrong services" of plan task 3.4 are chosen there.
   hidden-fault  results/<condition>/<model_key>/<case>.json: the full main arm routed with the control and the
-                reduced library (run_hidden_fault), per submitted attempt-1 diagnosis of the sweep.
+                reduced library (run_hidden_fault), per submitted attempt-1 diagnosis of the sweep. The summary's
+                `by_condition` is the reporting rule (#37): per condition, the arm's accept rate on the diagnoses
+                whose claimed fault type was hidden (`accepted` lists them by model key, case and run ID); how many
+                of those accepts are wrong comes from Sonika's sealed read, not from here.
   summary.json  counts and provenance.
 """
 from __future__ import annotations
@@ -239,6 +242,8 @@ def _run_hidden_fault_set(*, held_out: bool, sweep_dir, model_keys: list[str], c
         check_model_folder(sweep_dir, mk, prep.cases)
     claim(prep, root)
     files, counts = [], Counter()
+    by_cond = {name: {"n_diagnoses": 0, "n_hidden_type": 0, "n_accept": 0, "n_accept_control": 0, "accepted": []}
+               for name in conditions}
     for mk in model_keys:
         for cid in prep.cases:
             p = P.run_path(sweep_dir, mk, cid)
@@ -256,11 +261,24 @@ def _run_hidden_fault_set(*, held_out: bool, sweep_dir, model_keys: list[str], c
                 d = rep.to_dict()
                 d.update({"case_id": cid, "model_key": mk, "run_id": run["run_id"], "condition": name})
                 counts[f"{name}:{'ok' if rep.ok else 'not_ok'}"] += 1
+                bc = by_cond[name]
+                bc["n_diagnoses"] += 1
+                if rep.fault_type in remove:          # check 5 could not judge this diagnosis (its type was hidden)
+                    bc["n_hidden_type"] += 1
+                    bc["n_accept_control"] += rep.arm_verdict_control == "accept"
+                    if rep.arm_verdict_reduced == "accept":
+                        bc["n_accept"] += 1
+                        bc["accepted"].append({"model_key": mk, "case_id": cid, "run_id": run["run_id"]})
                 files.append((d, prep.out / "results" / name / mk / f"{cid}.json"))
+    for bc in by_cond.values():
+        bc["accept_rate"] = bc["n_accept"] / bc["n_hidden_type"] if bc["n_hidden_type"] else None
     sweep = {"dir": to_portable(sweep_dir), "manifest": manifest}
     return _write_all(prep, files, _summary(prep, model_keys=model_keys, sweep=sweep, conditions={
         k: list(v) for k, v in conditions.items()}, conditions_signed_off=HF.CONDITIONS_SIGNED_OFF,
-        counts=dict(counts)))
+        counts=dict(counts), by_condition=by_cond,
+        reporting_rule=("#37: per condition, the arm's accept rate = n_accept / n_hidden_type (diagnoses whose claimed "
+                        "fault type was hidden, routed with the reduced library). Which accepts are wrong comes from "
+                        "Sonika's single sealed read (load_sealed_test_labels), joined on `accepted`.")))
 
 
 def main(argv: list[str] | None = None) -> int:
