@@ -14,7 +14,7 @@ The grid was run twice, unchanged, on the same case list:
 | Code | `rohit/tuning-2-9` `5339a30` | `rohit/tuning-2-9-rerun` from dev `87802f6` |
 | Report | `data/verifier/tuning/20261127T021726Z.json` | `data/verifier/tuning/20261128T225931Z.json` |
 | Report SHA-256 | `d4c7244b1b75bb09d413f09e0e346a08bc8dd3ad494a7d59d13eba29439ccd07` | `530188573cf3346dfcde42be3c6f0e3fdcbfc12a0d273e883035774ee72d7bb4` |
-| Regression guard | 75 compared, 0 mismatched | 75 compared, 0 mismatched |
+| Regression guard | 75/75 on checks 1–3 | 75/75 on checks 1–3 |
 | Selection rule | no candidate | candidate: check 2 on `distinct_samples` |
 
 Both reports are local (`data/` is never committed); copies sit in the main checkout's `data/verifier/tuning/`.
@@ -44,7 +44,9 @@ The other 10 cases have no submitted attempt-1 diagnosis. No model calls were ma
 settings plus the reference.
 
 **Regression guard:** the reference must reproduce the check 1–3 statuses stored in the a09b6f verdict records.
-Both runs: 75 compared, 0 mismatched.
+Both runs: **75/75 on checks 1–3** (75 compared, 0 mismatched). It covers checks 1–3 only: the stored records were made
+with the pilot config (checks 1–3), so check 5, which joined the main arm in #92, has no stored status to compare
+against and is not guarded.
 
 ## What changed between the runs
 
@@ -126,7 +128,8 @@ every check 3 setting lowered it.
 | 12 / 46 / 17 | 9 | 0.162 | 4 | 4 | check 3 on ds, or sod with T = 60 |
 | 12 / 47 / 16 | 9 | 0.162 | 5 | 10 | as above + check 5 |
 
-The per-setting rows for all four groups (each model and pooled) are in each report's `results`.
+All 93 pooled rows of each run: [TUNING_2_9_TABLES.md](TUNING_2_9_TABLES.md). The per-model rows are in each report's
+`results`.
 
 ## Why the rule picks check 2 on the re-run
 

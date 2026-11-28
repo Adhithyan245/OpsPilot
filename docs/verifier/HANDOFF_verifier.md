@@ -1,7 +1,7 @@
 # Handoff: verifier and router workstream (Rohit)
 
 **Last updated:** 2026-11-28 UTC (task 2.9 **re-run** on `rohit/tuning-2-9-rerun`, from dev `87802f6` with #107 and #111: same
-grid, case list `a685cc7a…` and rule against the new main config `ca332ccb…`. Regression guard 75/75. **The result changed:**
+grid, case list `a685cc7a…` and rule against the new main config `ca332ccb…`. Regression guard 75/75 on checks 1–3. **The result changed:**
 the rule picks `[check2] persistence_unit = "distinct_samples"`, adopted as the pre-committed rule says (Rohit). Set in
 `verifier.toml` and the full-system copy: new hashes main `685acb46…`, full system `8e2d267c…`; pilot unchanged `0e7d95f3…`.
 D5 rows and [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) updated with both runs; fixtures regenerated; PR [#120](https://github.com/Adhithyan245/OpsPilot/pull/120) into dev.)
@@ -93,7 +93,7 @@ agreed with Rohit, not written; see [Next step](#next-step)). Before that: 2026-
 behaviour), D5 rows marked, [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md).)
 (current behaviour). D5 rows marked, [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) added, `rohit/tuning-2-9` pushed, PR
 [#107](https://github.com/Adhithyan245/OpsPilot/pull/107) open, stacked on #92 (base `rohit/full-system-variant`), with Sonika and Adhi requested.
-Before that, the Stage A run itself: `origin/dev` merged into `rohit/tuning-2-9` only for #99, guard 75/75.)
+Before that, the Stage A run itself: `origin/dev` merged into `rohit/tuning-2-9` only for #99, guard 75/75 on checks 1–3.)
 Before that: 2026-11-27 (#92 unblocked: #77 and #78 merged, so #92 now targets `dev`; `origin/dev` merged in
 **Last updated:** 2026-11-28 (#93, `rohit/stage3-runs`, now based on `dev` after #92 merged: task 4.2 follows the
 #37 rule. A removed fault type makes check 5 **not applicable** (abstain, no missing evidence), so the verdict
@@ -925,6 +925,8 @@ to update its table in the same PR.
    check 5's not_applicable abstain, and check 2 on distinct_samples rejects them again. gpt-oss is unchanged, and the
    margin is 2 diagnoses. Known risk: a held step change (re2-tt-077). Main config `685acb46…`. Every other tuned key
    stays unset. Must land before M2, and before the dry run's verifier steps if possible.
+   #107 post-merge review, fixed in #120: all 93 pooled rows of both runs are committed in
+   [TUNING_2_9_TABLES.md](TUNING_2_9_TABLES.md) (Sonika), and the guard is stated as "75/75 on checks 1–3" (Adhi).
    Remove PROVISIONAL from these rows only at M2.
 0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open (G1a is recorded, #81 merged; since 2026-11-25
    no config hash moves; see #78). Merged up through #77 into #92 (`96dfb02`). `verifier_pilot.toml` stays frozen at `0e7d95f3…`. Check 5 joins the main arm in
