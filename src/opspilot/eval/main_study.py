@@ -42,9 +42,20 @@ chain-length distribution, time per case summed over the chain, and the paired c
 attempt (corrected, lost, and the differences, on the same resamples). Without a retry input the section says
 "not run".
 
-**Dev data only for now.** `final_test` is always False here. The pieces the held-out run needs are hooks that
-raise "not implemented yet" (`load_sealed_inputs`, `config_hashes_per_arm_variant`); nothing guesses in their
-place.
+**Dev data by default; `--final-test` is the held-out analysis.** Without the flag nothing changes: dev cases, dev
+labels, `final_test` False. With `--final-test` the test labels come only through
+`opspilot.eval.sealed.load_sealed_test_labels` (M2 freeze check, run-once ledger, hash check; `load_sealed_inputs`),
+the returned keys are the case list, and `--cases` / `--labels` are not read. A second held-out run is refused unless
+`--sealed-reread-reason "<why>"` is given (recorded in the ledger). The report then says it is a held-out analysis and
+states the labels' SHA-256 and the ledger entry (which read it was, its time, harness commit and reason). The loader
+writes the label-free read marker `docs/eval/sealed_read.json` on the first read: commit it. The read is recorded as
+soon as the labels are loaded, and that is the last step before the analysis: the sweep, every verdict folder,
+rankers, retry runs, cost logs, the store lookup and all input checks are loaded and validated first (the case list
+is then that of the records, with no labels), so a setup mistake never uses the read. The loaded labels' keys must
+equal that case set, else the run is refused (after the read, which is already recorded).
+
+**Verifier provenance.** The report's provenance lists each (arm, variant)'s verifier version and config hash
+(`config_hashes_per_arm_variant`, from the run table's `verifier_provenance`, #90), in dev and held-out runs alike.
 
 **Success criteria (audit row 12).** `success.evaluate_success` applies gate1_rules.md section 5 (D16 (3), (4), (6)) to
 the bootstrap results: one verdict per criterion (met / not met / not computable / not run), never a single pass/fail.
@@ -112,15 +123,42 @@ GATE1_ONLY_CHECKS = frozenset({"sign_off", "billing", "pilot_size"})
 
 # ---------------------------------------------------------------------------------------------- hooks
 
-def load_sealed_inputs(*args, **kwargs):
-    """Audit row 13: the sealed test loader (opened once, at Stage 3, by Sonika)."""
-    raise NotImplementedError("not implemented yet: the sealed test loader (harness audit row 13). "
-                              "The driver reads dev data only (final_test=False).")
+@dataclass(frozen=True)
+class SealedInputs:
+    """What the held-out run gets from the sealed loader: the labels, the case list (the labels' keys, in the
+    loader's order) and the record of this read. No label content is ever written into a report."""
+    labels: dict
+    cases: tuple[str, ...]
+    labels_sha256: str
+    read_number: int                 # which read this was: 1 = the first
+    ledger_entry: dict               # the ledger entry of this read (label-free)
 
 
-def config_hashes_per_arm_variant(*args, **kwargs):
-    """Audit row 5: a config hash recorded per (arm, variant), asserted frozen at M2."""
-    raise NotImplementedError("not implemented yet: per-(arm, variant) config hashes (harness audit row 5).")
+def load_sealed_inputs(*, reread_reason: str | None = None, loader_args: dict | None = None) -> SealedInputs:
+    """Audit row 13: the held-out labels, only through `sealed.load_sealed_test_labels` (freeze check, run-once
+    ledger, hash check). `reread_reason` is passed as `allow_reread_reason`; without it a second read is refused.
+    `loader_args` (root, labels_path, manifest_path, dev_labels_path, ledger_path, commit) is for tests with fake
+    files; the default is the real checkout."""
+    from . import sealed as _sealed
+    args = dict(loader_args or {})
+    labels = _sealed.load_sealed_test_labels(final_test=True, allow_reread_reason=reread_reason, **args)
+    ledger_path = Path(args["ledger_path"]) if args.get("ledger_path") is not None \
+        else Path(args.get("root", PROJECT_ROOT)) / _sealed.LEDGER_REL
+    reads = _sealed._read_ledger(ledger_path)["reads"]
+    if not reads:
+        raise HarnessError(f"the sealed loader returned labels but {ledger_path} has no read recorded; refusing.")
+    entry = reads[-1]
+    return SealedInputs(labels, tuple(labels), entry["labels_sha256"], len(reads), dict(entry))
+
+
+def config_hashes_per_arm_variant(table: RunTable) -> list[dict]:
+    """Audit row 5: the verifier version and config hash of every (arm, variant) verifier group in the run table
+    (`RunTable.verifier_provenance`, #90), sorted. Empty when the table has no verifier rows. One version and one
+    hash per group, else MixedVersionError."""
+    prov = table.verifier_provenance()
+    return [{"arm": arm, "variant": variant, "verifier_version": v["verifier_version"],
+             "verifier_config_sha256": v["verifier_config_sha256"]}
+            for (arm, variant), v in sorted(prov.items(), key=lambda kv: (kv[0][0], kv[0][1] or ""))]
 
 
 # ---------------------------------------------------------------------------------------------- results
@@ -340,22 +378,30 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
                    judge_dir=None, cost_log=None, judge_cost_log=None, ranker_dir=None, sweep_verdicts=None,
                    retry_runs=None, retry_cost_log=None, n_resamples=None, store=None, con=None, agent_toml=AGENT_TOML, reserved_file=None,
                    sealed: SealedPaths | None = None, commit: str | None = None, now: str | None = None,
-                   config_archive_dir=None, final_test: bool = False) -> int:
-    if final_test is not False:
-        load_sealed_inputs()                       # raises NotImplementedError; there is no sealed path yet
-    out_dir = check_output_dir(out, sealed)
+                   config_archive_dir=None, final_test: bool = False, sealed_reread_reason: str | None = None,
+                   sealed_loader_args: dict | None = None) -> int:
+    if final_test is not True and final_test is not False:
+        raise ConfigError(f"final_test must be the boolean True or False, got {final_test!r}.")
+    if sealed_reread_reason is not None and not final_test:
+        raise ConfigError("--sealed-reread-reason only goes with --final-test.")
+    if sealed_loader_args and not final_test:
+        raise ConfigError("sealed_loader_args only goes with final_test=True.")
+    out_dir = check_output_dir(out, sealed)      # first: a refused output folder must not use up the sealed read
     base_config = EvalConfig.load(config_path)
     config = with_resamples(base_config, n_resamples)
+    # Held-out: everything that does not need the sealed labels is loaded and validated first (labels pending: the
+    # case list is that of the records), and the sealed loader is called last, so a setup mistake never uses a read.
     inputs: SweepInputs = load_sweep_inputs(sweep, cases_file=cases_file, labels_file=labels_file,
                                             judge_dir=judge_dir, cost_log=cost_log, judge_cost_log=judge_cost_log,
                                             verdicts_dir=sweep_verdicts, ranker_dir=ranker_dir,
-                                            retry_runs=retry_runs, retry_cost_log=retry_cost_log, sealed=sealed)
+                                            retry_runs=retry_runs, retry_cost_log=retry_cost_log, sealed=sealed,
+                                            final_test=final_test)
     own = con is None
     if own:
         from opspilot.ingest.store import connect
         con = connect(store)
     try:
-        valid = valid_services_by_case(inputs.cases, config=config, con=con)
+        valid = valid_services_by_case(inputs.cases, config=config, con=con, final_test=final_test)
         ids = list(inputs.cases)
         store_versions = {r[0] for r in con.execute(
             "SELECT DISTINCT schema_version FROM cases WHERE list_contains(?, case_id)", [ids]).fetchall()}
@@ -363,10 +409,19 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
         if own:
             con.close()
 
-    built = build_sweep(inputs, config, valid, config_archive_dir=config_archive_dir)
+    built = build_sweep(inputs, config, valid, config_archive_dir=config_archive_dir, final_test=final_test)
     validity = run_validity(inputs, built, config, agent_toml=agent_toml)
     checks = [c for c in validity.checks if c.id not in GATE1_ONLY_CHECKS]
     failed = [c for c in checks if c.status == "fail"]
+    reserved: ReservedInfo = load_reserved(config, inputs.cases, reserved_file)
+    held = None
+    if final_test:
+        # the last step before the analysis: the only place the sealed labels are read (and a read is recorded)
+        held = load_sealed_inputs(reread_reason=sealed_reread_reason, loader_args=sealed_loader_args)
+        if set(held.cases) != set(inputs.cases):
+            raise JoinError(f"the sealed test cases ({len(held.cases)}) are not the cases of the sweep records "
+                            f"({len(inputs.cases)}); the read is already recorded in the ledger (read {held.read_number}).")
+        inputs = replace(inputs, cases=held.cases, labels=held.labels)
 
     ri, cases = built.run_inputs, list(inputs.cases)
     boot = bootstrap_metrics(ri.table, cases, ri.answers, inputs.labels, valid, config, scope="main study, attempt 1")
@@ -383,17 +438,17 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     diffs = paired_differences(keys, boot)
     success = evaluate_success(boot, config, poisoning=None)        # audit row 12; no poisoning results here
     curves = curve_rows(comparisons)
-    reserved: ReservedInfo = load_reserved(config, inputs.cases, reserved_file)
     n_reserved = len(reserved.ids & set(cases)) if reserved.available else None
 
     prov = {**provenance(inputs, config, validity, commit=commit, config_path=config_path,
                          store_cases_schema_versions=store_versions, reserved_ids=reserved.ids),
             "tool": "python scripts/main_study.py", "report_schema": REPORT_SCHEMA}
     prov.pop("sign_off", None)
+    prov["verifier_per_arm_variant"] = config_hashes_per_arm_variant(ri.table)
     b_cfg = base_config.require("bootstrap.n_resamples")
     report = {
         "report_schema": REPORT_SCHEMA, "generated_at": now or datetime.now(UTC).isoformat(),
-        "analysis": "primary: attempt 1, repeat 1 (metrics.md §1)", "final_test": False,
+        "analysis": "primary: attempt 1, repeat 1 (metrics.md §1)", "final_test": final_test,
         "provenance": prov,
         "bootstrap": {**_bootstrap_summary(boot), "n_resamples_config": b_cfg,
                       "n_resamples_overridden": n_resamples is not None and n_resamples != b_cfg},
@@ -403,6 +458,16 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
         "input_checks": [{"id": c.id, "title": c.title, "status": c.status, "detail": c.detail} for c in checks],
         "arms": arms, "paired_differences": diffs, "success": success, "time_note": cost_reason,
     }
+    if held is not None:
+        e = held.ledger_entry
+        report["held_out"] = {
+            "analysis": "held-out analysis on the sealed test cases",
+            "labels_sha256": held.labels_sha256, "n_cases": len(held.cases),
+            "labels_source": "opspilot.eval.sealed.load_sealed_test_labels (M2 freeze check, run-once ledger, hash check)",
+            "ledger_entry": {"read_number": held.read_number, "timestamp_utc": e.get("timestamp_utc"),
+                             "harness_commit": e.get("harness_commit"), "reread_reason": e.get("reread_reason"),
+                             "m2_freeze_record_sha256": e.get("m2_freeze_record_sha256"),
+                             "labels_sha256": e.get("labels_sha256")}}
     if inputs.retry_records:
         report["retry_chains"] = retry_chain_summary(ri, inputs, cases)
     report["retry_loop"] = retry_analysis(ri, inputs, cases, valid, config, boot)
@@ -456,8 +521,13 @@ def _fmt(m: dict, pct: bool = False) -> str:
 
 def render_markdown(rep: dict) -> str:
     b = rep["bootstrap"]
-    L = ["# Main-study driver report (dress rehearsal on dev data)", "",
-         f"Analysis: {rep['analysis']}. Dev data only (`final_test` = False). Not a result of the main study.", "",
+    ho = rep.get("held_out")
+    head = (["# Main-study driver report (held-out analysis)", "",
+             f"**Held-out analysis** on the sealed test cases (`final_test` = True). Analysis: {rep['analysis']}.", ""]
+            if ho else
+            ["# Main-study driver report (dress rehearsal on dev data)", "",
+             f"Analysis: {rep['analysis']}. Dev data only (`final_test` = False). Not a result of the main study.", ""])
+    L = [*head,
          f"Bootstrap: cluster resampling over {b['n_groups']} groups, B = {b['n_resamples']}, seed {b['seed']}"
          + (f" (**B overridden for a smoke test; the signed-off value is {b['n_resamples_config']}: do not read these "
             "intervals**)" if b["n_resamples_overridden"] else "") + ".", "",
@@ -465,6 +535,7 @@ def render_markdown(rep: dict) -> str:
          f"{', '.join(rep['inputs']['judge_models']) or 'none'}. Reserved cases in the analysis: "
          f"{rep['reserved']['n_reserved_cases_in_analysis']} (aggregates only, never listed).", "",
          "## Input checks", ""]
+    L += render_held_out(ho) + render_verifier_provenance(rep["provenance"])
     L += [f"- **{c['status']}** {c['title']}: {c['detail']}" for c in rep["input_checks"]]
     L += ["", "## Per arm and variant", "",
           "Coverage: for agent alone the share of cases with a submitted diagnosis, for the verdict arms and the judge "
@@ -498,6 +569,26 @@ def render_markdown(rep: dict) -> str:
         L += [f"Time per case not computed: {rep['time_note']}", ""]
     L += render_retry(rep["retry_loop"])
     return "\n".join(L)
+
+
+def render_held_out(ho: dict | None) -> list[str]:
+    if not ho:
+        return []
+    e = ho["ledger_entry"]
+    why = f"re-read, reason: {e['reread_reason']}" if e["reread_reason"] else "first read, no reason needed"
+    return ["Held-out labels: SHA-256 " + f"`{ho['labels_sha256']}`" + f" ({ho['n_cases']} cases), read through "
+            f"`sealed.load_sealed_test_labels`. Ledger entry: read number {e['read_number']} ({why}), "
+            f"{e['timestamp_utc']}, harness commit `{e['harness_commit']}`, M2 freeze record "
+            f"`{e['m2_freeze_record_sha256']}`.", ""]
+
+
+def render_verifier_provenance(prov: dict) -> list[str]:
+    rows = prov.get("verifier_per_arm_variant") or []
+    if not rows:
+        return []
+    return ["Verifier provenance (per arm and variant):", ""] + [
+        f"- {r['arm']} / {r['variant'] or 'main'}: verifier version `{r['verifier_version']}`, config hash "
+        f"`{r['verifier_config_sha256']}`" for r in rows] + [""]
 
 
 def render_retry(rl: dict) -> list[str]:
@@ -567,6 +658,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", default=str(EVAL_CONFIG), help="default: configs/eval.toml")
     ap.add_argument("--store", help="the evidence store (default: data/store)")
     ap.add_argument("--agent-toml", default=str(AGENT_TOML))
+    ap.add_argument("--final-test", action="store_true",
+                    help="the held-out analysis: labels and case list only through the sealed loader (M2 freeze, "
+                         "run-once ledger, hash check); --cases and --labels are not read. Default: dev only")
+    ap.add_argument("--sealed-reread-reason", help="with --final-test: why the sealed labels are read again "
+                    "(recorded in the ledger); without it a second read is refused")
     ap.add_argument("--reserved-file", help="the D6 reserved-groups file (default: splits/reserved_remeasure.json)")
     a = ap.parse_args(argv)
     try:
@@ -574,7 +670,8 @@ def main(argv: list[str] | None = None) -> int:
                               judge_dir=a.judge_dir, cost_log=a.cost_log, judge_cost_log=a.judge_cost_log,
                               ranker_dir=a.ranker_dir, sweep_verdicts=a.sweep_verdicts,
                               retry_runs=a.retry_runs, retry_cost_log=a.retry_cost_log, n_resamples=a.n_resamples,
-                              store=a.store, agent_toml=Path(a.agent_toml), reserved_file=a.reserved_file)
+                              store=a.store, agent_toml=Path(a.agent_toml), reserved_file=a.reserved_file,
+                              final_test=a.final_test, sealed_reread_reason=a.sealed_reread_reason)
     except HarnessError as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
         return 2

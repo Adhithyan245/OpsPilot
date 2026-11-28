@@ -8,7 +8,7 @@ import pytest
 
 from .gate1_helpers import CASES, make_store, make_sweep, write_agent_toml, write_config, write_observed_services, write_verdicts
 from opspilot.eval import io, main_study
-from opspilot.eval.errors import ConfigError, SealedAccessError
+from opspilot.eval.errors import ConfigError, HarnessError, JoinError, SealedAccessError
 from opspilot.eval.guards import SealedPaths
 from opspilot.eval.main_study import OUT_FILES, main, run_main_study
 from opspilot.ingest import config as ingest_config
@@ -216,20 +216,146 @@ def test_default_b_is_the_signed_off_value(env):
     assert b["n_resamples"] == 200 and b["n_resamples_overridden"] is False          # the test config's B
 
 
-@pytest.mark.parametrize("hook, text", [
-    (main_study.load_sealed_inputs, "sealed test loader"),
-    (main_study.config_hashes_per_arm_variant, "config hashes"),
-])
-def test_hooks_raise_not_implemented_yet(hook, text):
-    with pytest.raises(NotImplementedError, match="not implemented yet") as e:
-        hook()
-    assert text in str(e.value)
+# ---------------------------------------------------------------------------------------------- held-out run
+# Fake sealed files and a fake git repo in a temporary folder (tests/test_eval_sealed.py's helpers); the real
+# splits/test*, data/sealed/ and data/*.zip are never touched.
+
+def _held_out(env):
+    """A fake repo whose sealed test labels are the synthetic sweep's labels (so the sweep's records are the
+    held-out run), and whose dev labels are other cases in other groups."""
+    from .test_eval_sealed import HEADER, _make
+    body = env.sw.labels_csv.read_text()
+    assert body.startswith(HEADER), "the synthetic labels use the loader's columns"
+    dev = HEADER + "d1,RE9,ZZ,svc-none,none\n"
+    paths = _make(env.root / "repo", test_csv=body, dev_csv=dev, n_test=len(CASES))
+    return paths
 
 
-def test_final_test_true_goes_to_the_sealed_hook_and_reads_nothing(env):
-    with pytest.raises(NotImplementedError, match="not implemented yet"):
-        env.go(final_test=True)
-    assert not (env.root / "out0").exists()
+NO_DEV = dict(cases_file="does-not-exist.csv", labels_file="does-not-exist.csv")   # --final-test must not read them
+
+
+def go_final(env, paths, **kw):
+    return env.go(final_test=True, sealed_loader_args=paths, **NO_DEV, **kw)
+
+
+def test_held_out_run_reads_labels_through_the_loader_and_records_the_read(env):
+    paths = _held_out(env)
+    code, out = go_final(env, paths)
+    assert code == 0
+    rep = env.report(out)
+    want = hashlib.sha256(paths["labels_path"].read_bytes()).hexdigest()
+    (entry,) = json.loads(paths["ledger_path"].read_text())["reads"]          # the loader recorded the read
+    assert entry["labels_sha256"] == want and entry["reread_reason"] is None
+    assert (paths["root"] / "docs" / "eval" / "sealed_read.json").is_file()
+    assert rep["final_test"] is True and rep["inputs"]["cases"] == len(CASES)
+    ho = rep["held_out"]
+    assert ho["labels_sha256"] == want and ho["n_cases"] == len(CASES)
+    assert ho["ledger_entry"]["read_number"] == 1 and ho["ledger_entry"]["reread_reason"] is None
+    assert ho["ledger_entry"]["timestamp_utc"] == entry["timestamp_utc"]
+    md = (out / "main_study_report.md").read_text()
+    assert "held-out analysis" in md.lower() and want in md and "read number 1" in md and "Dev data only" not in md
+    # the numbers are the same as on dev: the labels are the same rows
+    assert arm(rep, "m2", "opspilot")["selective_precision"]["point"] == 1.0
+
+
+def test_second_held_out_run_is_refused_without_a_reason_and_recorded_with_one(env):
+    paths = _held_out(env)
+    assert go_final(env, paths)[0] == 0
+    from opspilot.eval.sealed import AlreadyReadError
+    with pytest.raises(AlreadyReadError, match="already read"):
+        go_final(env, paths)
+    assert len(json.loads(paths["ledger_path"].read_text())["reads"]) == 1
+    code, out = go_final(env, paths, sealed_reread_reason="re-render the frozen report")
+    assert code == 0
+    reads = json.loads(paths["ledger_path"].read_text())["reads"]
+    assert len(reads) == 2 and reads[1]["reread_reason"] == "re-render the frozen report"
+    e = env.report(out)["held_out"]["ledger_entry"]
+    assert e["read_number"] == 2 and e["reread_reason"] == "re-render the frozen report"
+    assert "re-render the frozen report" in (out / "main_study_report.md").read_text()
+
+
+def test_held_out_run_refuses_when_the_freeze_check_fails_and_reads_nothing(env):
+    paths = _held_out(env)
+    from opspilot.eval import sealed
+    (paths["root"] / "configs" / "eval.toml").write_text("[coverage]\ntarget = 0.9\n")   # drift after the freeze
+    with pytest.raises(sealed.FreezeError):
+        go_final(env, paths)
+    assert not paths["ledger_path"].exists()
+
+
+def test_a_bad_input_fails_before_the_sealed_read_is_used(env):
+    from opspilot.eval.sealed import LEDGER_REL
+    paths = _held_out(env)
+    marker = paths["root"] / "docs" / "eval" / "sealed_read.json"
+    good = env.sw.sweep
+    for kw in (dict(sweep=env.root / "no-such-sweep"),                               # a bad sweep folder
+               dict(sweep_verdicts=env.root / "no-such-verdicts"),                   # a bad verdict folder
+               dict(retry_runs=str(env.root / "no-such-runs"))):                     # a bad retry input
+        with pytest.raises(HarnessError):
+            go_final(env, paths, **kw)
+        assert not paths["ledger_path"].exists() and not marker.exists()
+    assert not (paths["root"] / LEDGER_REL).exists() and good.is_dir()
+    assert go_final(env, paths)[0] == 0                                              # the read is still unused
+    assert len(json.loads(paths["ledger_path"].read_text())["reads"]) == 1
+
+
+def test_labels_for_other_cases_than_the_records_are_refused_after_the_read(env):
+    from .test_eval_sealed import HEADER, _make
+    paths = _make(env.root / "repo", test_csv=HEADER + "x1,RE2,OB,svc-b,mem\nx2,RE2,TT,svc-c,disk\n",
+                  dev_csv=HEADER + "d1,RE9,ZZ,svc-none,none\n", n_test=2)
+    with pytest.raises(JoinError, match="already recorded"):
+        go_final(env, paths)
+    assert len(json.loads(paths["ledger_path"].read_text())["reads"]) == 1
+
+
+def test_reread_reason_and_loader_args_need_final_test(env):
+    with pytest.raises(ConfigError, match="--final-test"):
+        env.go(sealed_reread_reason="why")
+
+
+def test_dev_run_is_unchanged_without_final_test(env):
+    code, out = env.go()
+    rep = env.report(out)
+    assert code == 0 and rep["final_test"] is False and "held_out" not in rep
+    md = (out / "main_study_report.md").read_text()
+    assert md.startswith("# Main-study driver report (dress rehearsal on dev data)")
+    assert "Dev data only (`final_test` = False)" in md and "held-out" not in md.lower() and "SHA-256" not in md
+
+
+def test_per_variant_verifier_hashes_are_in_the_report(env):
+    _, out = env.go()
+    rep = env.report(out)
+    rows = rep["provenance"]["verifier_per_arm_variant"]
+    assert rows and {r["arm"] for r in rows} <= {"opspilot", "baro_filter"}
+    for r in rows:
+        assert set(r) == {"arm", "variant", "verifier_version", "verifier_config_sha256"}
+        assert r["verifier_version"] and len(r["verifier_config_sha256"]) == 64
+    md = (out / "main_study_report.md").read_text()
+    for r in rows:
+        assert r["verifier_config_sha256"] in md and r["verifier_version"] in md
+
+
+def test_config_hashes_per_arm_variant_uses_the_run_tables_provenance_and_sorts():
+    class T:
+        def verifier_provenance(self):
+            return {("opspilot", "full_system"): {"verifier_version": "1", "verifier_config_sha256": "b"},
+                    ("opspilot", None): {"verifier_version": "1", "verifier_config_sha256": "a"},
+                    ("baro_filter", None): {"verifier_version": "2", "verifier_config_sha256": "c"}}
+    assert main_study.config_hashes_per_arm_variant(T()) == [
+        {"arm": "baro_filter", "variant": None, "verifier_version": "2", "verifier_config_sha256": "c"},
+        {"arm": "opspilot", "variant": None, "verifier_version": "1", "verifier_config_sha256": "a"},
+        {"arm": "opspilot", "variant": "full_system", "verifier_version": "1", "verifier_config_sha256": "b"}]
+    class E:
+        def verifier_provenance(self):
+            return {}
+    assert main_study.config_hashes_per_arm_variant(E()) == []
+
+
+def test_cli_has_the_final_test_flags(capsys):
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    out = capsys.readouterr().out
+    assert "--final-test" in out and "--sealed-reread-reason" in out
 
 
 def test_cli_exit_codes(env, capsys):
