@@ -1,6 +1,14 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-26 (task 3.1 held-out mode for the verifier producers, `rohit/verifier-held-out` from
+**Last updated:** 2026-11-27 (#104, Adhi's change request: the run-once claim is now as strong as #101's final
+version and #106's (e90df0b): `held_out.claim` writes the folder manifest, then the committed marker
+`docs/verifier/held_out/<producer>.json` (folder name only), straight after it. A resume needs the marker
+committed unchanged in HEAD, naming this folder, with the same freeze record as the pass and the folder manifest. A
+marker whose folder is missing is refused, never restarted. `held_out.held_out_lock` (O_EXCL) is held for the
+whole run. `sweep_verdicts --held-out` also refuses `--config`, and the held-out hidden-fault run refuses stray
+sweep files. `adhi/held-out-mode` at fce14da is merged in (the src-path refusal). #89 and #101 are not on dev yet,
+so #104 is not rebased; that is the next step once they land. **Operator: commit each marker as soon as its run
+starts.** Before that: 2026-11-26 (task 3.1 held-out mode for the verifier producers, `rohit/verifier-held-out` from
 `adhi/held-out-mode` (#101, on #89) with `rohit/stage3-runs` (#93, with #92) merged in; PR into `rohit/stage3-runs`;
 **must land before M2**, because #89 freezes the `src/` tree. Each held-out run calls Adhi's `open_held_out`
 (the M2 freeze check first, then the test case IDs), then the reserved list, and passes the `HeldOutPass` to every
@@ -639,8 +647,13 @@ to update its table in the same PR.
 
 ## Next step
 
-000. **Held-out mode (`rohit/verifier-held-out`, PR into `rohit/stage3-runs`):** get it reviewed and land it before
-   M2, after #89, #101, #92 and #93. Then (1) the main-arm driver's held-out mode on #100 (stacked on #100 + #101);
+000. **Held-out mode (#104, `rohit/verifier-held-out`, PR into `rohit/stage3-runs`):** Pavani approved at
+   `825097e`; Adhi's change request was addressed on 2026-11-27 (committed markers, lock), so it needs his
+   re-review. When #89 and #101 are on dev, rebase #104 onto dev (then `--force-with-lease`). Tell the #106
+   session that `held_out.claim` / `held_out_lock` are now the shared helper. Adhi's merge-with-dev run found 3
+   failures in #90's `test_eval_adapters.py`, which assumes the main arm is checks 1–3 while #92 makes it 1, 2,
+   3, 5. That belongs between #90's tests and #92 and has to be settled before the stack reaches dev. Land #104
+   before M2, after #89, #101, #92 and #93. Then (1) the main-arm driver's held-out mode on #100 (stacked on #100 + #101);
    (2) time each held-out run on three non-reserved dev cases (`--cases`) and record the runtimes; (3) team
    sign-off of the 4.2 conditions, then set `CONDITIONS_SIGNED_OFF = True` before M2.
 

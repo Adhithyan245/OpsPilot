@@ -194,7 +194,17 @@ def check_model_folder(sweep_dir: Path, model_key: str, cases: list[str]) -> Non
                                  "are judged. Refusing.")
 
 
-def run_sweep_verdicts(*, model_keys: list[str], sweep_dir: Path | str, include_reserved: bool = False,
+def run_sweep_verdicts(**kw) -> SweepVerdictsResult:
+    """The whole run (keyword arguments of _run_sweep_verdicts). A held-out run holds the producer's lock
+    (held_out.held_out_lock) for the whole run."""
+    if kw.get("held_out") is True:
+        mode = resolve_mode(kw.get("arms"), kw.get("variant"))
+        with H.held_out_lock(f"sweep_verdicts-{mode.name}" if mode.name else "sweep_verdicts", kw.get("root")):
+            return _run_sweep_verdicts(**kw)
+    return _run_sweep_verdicts(**kw)
+
+
+def _run_sweep_verdicts(*, model_keys: list[str], sweep_dir: Path | str, include_reserved: bool = False,
                        cases_path: Path | str | None = None, config_path: Path | str | None = None,
                        base_config_path: Path | str = CONFIG_PATH, eval_config_path=None, reserved_path=None,
                        root: Path | str | None = None, checks: dict[str, P.CheckFn] | None = None,
@@ -222,6 +232,9 @@ def run_sweep_verdicts(*, model_keys: list[str], sweep_dir: Path | str, include_
         if cases_path is not None or include_reserved:
             raise SweepVerdictsError("--held-out judges every test case: --cases and "
                                      f"{INCLUDE_FLAG} are not allowed.")
+        if config_path is not None or Path(base_config_path) != Path(CONFIG_PATH):
+            raise SweepVerdictsError("--held-out runs the frozen configs only: --config (and another base config) "
+                                     "are not allowed.")
         ticket = H.open_pass()
         # 1. Reserved groups next (rule V4); no held-out case may be reserved.
         reserved = H.check_not_reserved(ticket, eval_config_path, reserved_path)
@@ -281,7 +294,7 @@ def run_sweep_verdicts(*, model_keys: list[str], sweep_dir: Path | str, include_
         out = verifier_dir(root) / "sweep_verdicts" / f"{sweep_dir.name}{tag}-{sha[:12]}"
     else:   # derived, not chosen; the run-once claim names it
         out = H.held_out_root(root) / f"sweep_verdicts{tag}-{sha[:12]}"
-        held_entry = H.claim_folder(f"sweep_verdicts{tag}", out, ticket, root=root)
+        held_entry = H.claim(f"sweep_verdicts{tag}", out, ticket)     # run once (rule 7.5); under the lock
 
     def taken():
         return [p for mk in model_keys for p in (out / "verdicts" / mk, out / "audit" / mk,
