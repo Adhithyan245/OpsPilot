@@ -1,6 +1,11 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-27 (#92 unblocked: #77 and #78 merged, so #92 now targets `dev`; `origin/dev` merged in
+**Last updated:** 2026-11-27, later (#92: check 5 `no_signature = "not_applicable"`, decided on #37 (Sonika's
+option (b), agreed by Pavani, Adhi and Rohit): a fault type with no library entry is a not-applicable abstain, which the
+router ignores. New hashes: main `7e8e1bf2…`, full system `5aee478a…`; pilot unchanged `0e7d95f3…` (keeps `"abstain"`).
+D5 row and amendment. **Correction:** RE3 f1–f5 HAVE library entries, so this does not make them acceptable; they still
+abstain with missing evidence (no K `error` baseline/points). The 4 hidden-fault (4.2) tests that expect the old
+behaviour are strict xfail until #93 updates them.) Before that: 2026-11-27 (#92 unblocked: #77 and #78 merged, so #92 now targets `dev`; `origin/dev` merged in
 (handoff conflict only; no config hash moves: main `0298a608…`, full system `c4ba1092…`, pilot `0e7d95f3…`
 byte-identical to dev). Sonika's review on #92: her three #90 tests in `tests/test_eval_adapters.py` fixed with her OK
 (`_second_config` builds from the live main config; `eval_helpers.verdict(check_ids=)` takes the record's own config's
@@ -345,7 +350,9 @@ Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
-Last full run (2026-11-27, `rohit/full-system-variant`, #92, after merging `origin/dev` and fixing Sonika's #90 tests, `PYTHONPATH=<worktree>/src`): **1535 passed, 58 skipped, 0 failed**; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`; no new ruff findings in changed files.
+Last full run (2026-11-27, later, #92, after check 5 `no_signature = "not_applicable"`, `PYTHONPATH=<worktree>/src`): **1539 passed, 58 skipped, 3 xfailed, 0 failed** (no store); with `OPSPILOT_STORE_DIR` = the main checkout's store (re2-tt-004 only, not reserved): check 5, hidden fault, checks 2/3, router, audit, sweep verdicts, pilot: 308 passed, 6 xfailed. xfails = the 4 task-4.2 tests pending #93. `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`7e8e1bf2…`).
+
+Before that (2026-11-27, `rohit/full-system-variant`, #92, after merging `origin/dev` and fixing Sonika's #90 tests, `PYTHONPATH=<worktree>/src`): **1535 passed, 58 skipped, 0 failed**; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`; no new ruff findings in changed files.
 
 Before that (2026-11-26, `rohit/full-system-variant`, #92, after Sonika's helper change, `PYTHONPATH=<worktree>/src`): **1446 passed, 58 skipped, 0 failed**; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`.
 
@@ -380,6 +387,12 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 ## Who's unblocked
 
+- **Sonika and Adhi (#92 re-review, check 5 decision), message:** "#92 now builds #37's option (b): [check5]
+  no_signature = "not_applicable", so a fault type with no library entry is an abstain with no missing evidence and
+  the router ignores it. D5 row and amendment added; main hash is now 7e8e1bf2…, full system 5aee478a…, pilot
+  unchanged. One correction: f1–f5 have library entries (error up), so they're unchanged and still Not sure when K
+  error has no baseline or points; it fixes unknown and unlisted types only. Four task-4.2 tests are strict xfail
+  until #93 updates them. Please re-review."
 - **Sonika (#92 re-review, 2026-11-27), message:** "#92 now targets dev with origin/dev merged in. Your three #90 tests
   pass: _second_config builds its list from the live main config (main list plus one check) and returns it, and
   verdict() takes check_ids= for the config the record is meant for (default: the main config). gate1_helpers'
@@ -477,7 +490,12 @@ Messages to send now:
 
 ## Open issues
 
-- **TEAM DECISION before M2: check 5 when the fault type has no library entry (raised by Adhi and Sonika on #92,
+- **DECIDED on #37, 2026-11-27: option (b), built on #92** (`[check5] no_signature = "not_applicable"`, D5 row). What
+  follows is the original analysis; its "RE3 code-level faults (f1–f5)" is wrong: f1–f5 have library entries, so
+  they are unchanged and still Not sure when K `error` has no baseline/points (CHECK5.md). **Still open:** whether the
+  team wants anything for f1–f5 (e.g. a different signature), and #93 must update task 4.2's expectations (4 tests
+  strict xfail on #92).
+  Original: **check 5 when the fault type has no library entry (raised by Adhi and Sonika on #92,
   2026-11-26; Sonika raises it on #37).** `check5.py:240–243` abstains with missing evidence
   (`fault signature for <type>`), and the router turns any abstain with missing evidence into `on_abstain_missing` =
   Not sure (`router.py:146`). With check 5 in the main arm (D15 (5)), the main arm can never accept a diagnosis whose
@@ -612,8 +630,10 @@ to update its table in the same PR.
 
 ## Next step
 
-00. **#92 (`rohit/full-system-variant`):** targets `dev` (#77, #78 merged); Adhi approved; Sonika's #90-test fixes pushed,
-   re-review requested. The check 5 no-library-entry question (Open issues) is for the team before M2. The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
+00. **#92 (`rohit/full-system-variant`):** targets `dev`; check 5 `no_signature = "not_applicable"` built (#37);
+   re-review requested from Sonika and Adhi. **Next: #93** must rebase on #92 and update task 4.2's expectations
+   (remove the `PENDING_93` strict-xfail marker in `tests/test_hidden_fault.py`, update `hidden_fault.py`'s `ok` rule
+   and HIDDEN_FAULT.md). The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
 
 0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open (G1a is recorded, #81 merged; since 2026-11-25
    no config hash moves; see #78). Merged up through #77 into #92 (`96dfb02`). `verifier_pilot.toml` stays frozen at `0e7d95f3…`. Check 5 joins the main arm in

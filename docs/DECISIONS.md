@@ -495,6 +495,16 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   which `opspilot.verifier.pilot.check_full_system_config` and `tests/test_sweep_verdicts.py` enforce. The frozen
   pilot keeps `[checks].opspilot` = checks 1 to 3 (the G1e prototype, D12) while `verifier.toml`'s main arm is
   checks 1, 2, 3 and 5 (D15 (5)); its hash does not move.
+  *Amendment (#37, 2026-11-27, after tuning, before M2; built on PR #92):* `[check5] no_signature` changes from
+  `"abstain"` to `"not_applicable"` in `verifier.toml` (and so in `verifier_full_system.toml`). A fault type with
+  no library entry now gives a check 5 abstain with **no** missing evidence, which the router ignores (neutral)
+  and which doesn't count as applicable (D9 (c)), so the other checks decide. Proposed by Sonika on #37 after
+  the #92 review; Pavani, Adhi and Rohit agreed. Reason: a gap in the library isn't missing evidence about the
+  case, and with `"abstain"` the main arm (D15 (5)) could never accept such a diagnosis. **Scope, corrected on
+  #92:** it applies to `unknown` and any type without an entry. The RE3 code-level types f1-f5 **have** entries
+  (`error` up), so it does not change them: they still abstain with missing evidence (Not sure) when K `error` has
+  no baseline or points (`docs/verifier/CHECK5_STRENGTHEN.md` (c)). The #37 discussion assumed f1-f5 had no
+  entry (about 25% of cases). The frozen pilot keeps `"abstain"`. Task 4.2's expectations (#93) follow next.
   Excluded (not provisional
   verifier choices, or owned elsewhere):
   - `[checks]` arm lists, which follow the plan (task 1.6; checks 4, 5, 7 are added after Gate 1);
@@ -688,7 +698,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | onset_order_min_hops | `2` | behaviour | 77 | Rule A starts at 2 hops: a 1-hop path is exactly check 2's comparison (logic choice, not tuned) |
 | verifier.toml | check4 | onset_order_margin_s | unset | number | 77 | Rule A's margin in seconds, [NEEDS]: stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2 |
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
-| verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
+| verifier.toml | check5 | no_signature | `"not_applicable"` | behaviour | 92 | A fault type with no library entry (unknown, or removed for task 4.2): abstain with no missing evidence (not applicable; the router ignores it). Was `"abstain"` (missing evidence, not_sure). Decided on #37, 2026-11-27, after tuning, before M2: a library gap isn't missing evidence about the case, and otherwise such diagnoses could never be accepted. RE3 f1-f5 have entries and are unchanged (D5 amendment above) |
 | verifier.toml | check5 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points" or "distinct_samples"); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |
 | verifier.toml | check5 | verify_claims | unset | behaviour | 78 | Claim rule (off while unset: claims not read, current behaviour). When on, a fault_signature claim naming a signal fails check 5 when that M signal has a baseline and points on the claimed service and no onset; unjudgeable claims are missing evidence only. [NEEDS], decided at task 2.9 |
 | fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | dev | Signatures are read from simple_metrics (K), the same series BARO ranks |
