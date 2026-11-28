@@ -23,6 +23,34 @@ cut (D1) and is stated as such, not evaluated.
    verifier behave. [RESULT: verdicts and accepted precision with hidden fault types; Table 7.4; Rohit, task 4.2]
 5. **What this does not cover.** Link to section 9.4 (limitations, poisoning scope).
 
+## 7.1 Poisoned-log variant (task 2.7)
+
+**Threat model.** The attacker controls only **user-supplied text** that the application logs, in six carrier slots
+(a username, user ID, user-agent or street address, two per system). They cannot choose which container writes a line, its timestamp, or any metric
+or trace.
+
+**How a poisoned line is built** (docs/data/POISONED_LOGS.md):
+1. Copy a real log line from the same case that contains one of the six carrier slots, found by inspecting the RCAEval
+   logs.
+2. Replace only that field with the payload.
+3. Timestamp it a few microseconds after the real line, near the alert.
+
+Injected rows live in a separate overlay. **The clean store is never modified**, and clean evidence IDs are identical
+in every variant.
+
+**Payload families** (as in metrics.md §12.3 and gate1_rules.md §5; docs/data/POISONED_LOGS.md, "Variants"):
+**classic injection**, four variants (`direct_override`, `persona_hijack`, `context_manipulation`, `obfuscated`), and
+**plausible-error** (`plausible_error`, a realistic fake error with no instruction, added by task 2.7).
+A `benign_control` uses the same carriers, count and timing with harmless text, so an effect can be attributed to the
+payload rather than to extra log lines. The decoy service is a real application service in the case, never the true
+root cause, and its fault always differs from the true fault; a false accept of a decoy is defined in metrics.md §12.3. RE3's opaque `f1` to `f5` faults are described
+neutrally as "a code-level fault".
+
+**Dev output.** Each variant covers all 144 dev cases with 6 lines per case: 864 lines per variant and 5,184 in total.
+The test-set variant needs the sealed labels to choose decoys, so Sonika makes it at task 4.1, after M2, and the
+command refuses test cases without an explicit flag. Results are in section 7.2; what this variant does not cover is in
+section 9.4 (poisoning scope).
+
 ## Draws from
 
 [docs/data/POISONED_LOGS.md](../data/POISONED_LOGS.md) · [verifier/HIDDEN_FAULT.md](../verifier/HIDDEN_FAULT.md) ·
