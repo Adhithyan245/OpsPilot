@@ -6,9 +6,13 @@ than one source, so none of them depends on the caller remembering it:
 * the cases must be dev cases, unless `final_test` is true (CLAUDE.md §7.1), checked before anything else;
 * every agent and judge record's `store_schema_version` equals the config's `[store] schema_version`
   (one single value, else MixedVersionError);
-* the verdict records are validated against the config their own hash names (inside `verdict_rows`);
-* when ranker records and verdict records are both given, every ranker record's `config_sha256` must
-  equal the verdict records' `verifier_config_sha256` (`check_ranker_config_hashes`);
+* the verdict records are validated against the config their own hash names (inside `verdict_rows`), and
+  each (arm, variant) group has exactly one verifier version and one config hash; groups may differ (the main
+  OpsPilot arm and the full-system variant use different configs), and each group's hash is in
+  `RunInputs.verifier_provenance` / `RunTable.verifier_provenance()`;
+* when ranker records and verdict records are both given, the ranker records of a variant carry one
+  `config_sha256`, equal to the `verifier_config_sha256` of each verdict group of that variant
+  (`check_ranker_config_hashes`);
 * the primary rows must cover every split case exactly once for each series.
 
 Labels are not read here; correctness is joined afterwards.
@@ -34,6 +38,11 @@ class RunInputs:
     runs: list[ad.AgentRun]
     answers: dict[str, ad.Answer]                      # for scoring; kept apart so the table stays label-free
     judge_costs: dict[tuple[str, str], ad.JudgeCost]   # for cost and latency per arm
+
+    @property
+    def verifier_provenance(self) -> dict[tuple[str, str | None], dict[str, str]]:
+        """{(arm, variant): {verifier_version, verifier_config_sha256}}: each verifier group's own hash."""
+        return self.table.verifier_provenance()
 
 
 def build_run_table(case_ids: Iterable[str], agent_records: Iterable[Record], config: EvalConfig, *,

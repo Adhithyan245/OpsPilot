@@ -48,7 +48,7 @@ def _default_backend(run_id: str):
 def make_diagnose(case_id: str, *, spec: ModelSpec, max_cost_usd: float | None = None,
                   cost_log: CostLog,
                   backend_factory: Callable[[str], Any] = _default_backend,
-                  session_factory=None) -> Diagnose:
+                  session_factory=None, held_out=None) -> Diagnose:
     spent = {"usd": 0.0}
 
     def diagnose(attempt: int, feedback: str | None, previous_diagnosis: dict | None) -> dict:
@@ -62,7 +62,7 @@ def make_diagnose(case_id: str, *, spec: ModelSpec, max_cost_usd: float | None =
         kw = {"session_factory": session_factory} if session_factory else {}
         rec = run_agent(case_id, backend=backend_factory(rid), spec=spec, run_id=rid, cost_log=cost_log,
                         attempt=attempt, feedback=feedback, previous_diagnosis=previous_diagnosis,
-                        max_cost_usd=remaining, **kw)
+                        max_cost_usd=remaining, held_out=held_out, **kw)
         spent["usd"] = round(spent["usd"] + (rec["cost_usd"] or 0), 6)
         return rec
 
