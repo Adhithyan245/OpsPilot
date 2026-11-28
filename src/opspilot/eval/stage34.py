@@ -1,0 +1,828 @@
+"""Readers for the three label-dependent Stage 3/4 analyses (task 3.3, 4.2, 4.1), run inside the main-study driver
+(owner Sonika). Each one is its own section of the main-study report, never mixed into the headline.
+
+    python scripts/main_study.py ... [--baro-onset DIR] [--hidden-fault DIR] [--poison-runs DIR --poison-decoys DIR]
+
+**Two steps, so the labels are read once and last.**
+`load_stage34_inputs` reads, parses and validates every input and touches no label (it is given none). The analysis
+functions (`analyse_baro_onset`, `analyse_hidden_fault`, `analyse_poisoning`) take the labels as an argument and run
+after the labels are loaded. In the driver the loading call comes before anything label-dependent; with
+`--final-test` (PR #118) it must come before the sealed read, so that a malformed input never uses up the read (that PR
+is not on dev yet: see docs/eval/stage34_readers.md). Every input is optional; without it the section says "not run".
+
+**Inputs** (all read through the sealed-path guard):
+
+* 3.3, `--baro-onset <task folder>` = `<verifier dir>/stage34_dev/baro-onset-<sha12>-<cases sha12>/` (held-out: the
+  held-out equivalent). Reads `ranker_output/<case>.ranker_output.json` (ranker_output v1, ranker `baro`, variant
+  `baro_onset`, `onset_ts` set when the ranking is `ok`) and `summary.json`. `rankings/` is not read. The main BARO
+  comes from `--ranker-dir`. Reported: AC@1 and AC@3 of BARO-onset, of main BARO, and onset minus main, with the
+  interval of the per-resample differences (the same resamples as the headline when the case list is the same).
+* 4.2, `--hidden-fault <task folder>`: `results/<condition>/<model>/<case>.json` (one per submitted attempt-1 run;
+  these have no record_type, so they have their own loader) and `summary.json`. The two record shapes of PR #117 are
+  both accepted: `claimed_root_cause_service` in each record (else it is read from the sweep's run, joined by run_id)
+  and `by_condition` in the summary (cross-checked against the records when present). Per model and condition: the main
+  arm's accept rate on the diagnoses whose claimed fault type was hidden (`n_accept / n_hidden_type`, the #37 rule) and,
+  joined to the labels, the share of those accepts that are wrong.
+* 4.1, `--poison-runs ROOT --poison-decoys ROOT` (layout assumed; nothing in the repo fixes it): `ROOT/<variant>/` is a
+  sweep folder of the poisoned agent runs (`manifest.json` of kind agent_sweep, `<model>/<case>.json`) with the main
+  arm's verdict records in `ROOT/<variant>/verdicts/`; the decoys are the poison output's
+  `<variant>/injections_EVAL_ONLY.csv` (`opspilot.ingest.poison`). Only the columns case_id, attack, decoy_service
+  and status are read; `true_root_cause` is never kept. Variants: the five attacks (required) and `benign_control`.
+
+**Statistics.** Primary: cluster bootstrap over groups, the draws of `bootstrap.seed` shared with the headline
+(`bootstrap._bootstrap`, metrics.md section 7). 3.3 and 4.2 resample the whole case list (4.2's base, the diagnoses whose
+type was hidden, depends on the run, so it is a ratio with a varying denominator, like accepted precision; a resample
+with an empty base is undefined and counted). 4.1 resamples within the poisoned cases, a subset chosen by design
+(section 7: subset breakdowns are bootstrapped within the subset); with fewer than
+`bootstrap.min_groups_for_cluster_ci` groups no resampling is done and only point estimates and the group count are
+given (section 7, which drops the case-level interval too).
+
+**Dev vs held-out.** A dev task folder must say `mode: dev` and a held-out one `mode: held_out` in its summary. In
+held-out mode (`final_test`) the records must cover exactly the driver's case list (summary `cases_sha256`) and every
+submitted attempt-1 run; in dev mode a folder may cover fewer cases (the dev producers refuse reserved cases) and the
+analysis then runs on the cases it covers, said so in the section.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Mapping
+
+import numpy as np
+
+from . import adapters as ad
+from .bootstrap import Estimate, MetricKey, _bootstrap, _ratio
+from .build import build_run_table
+from .config import EvalConfig
+from .correctness import ranker_credit
+from .errors import ConfigError, JoinError, MissingRecordError, MixedVersionError, RecordError
+from .guards import SealedPaths, assert_not_sealed, open_text
+from .io import Label, Record, assert_dev_cases, assert_labels_cover, iter_json_files, load_records
+from .success import PoisoningResult
+from .table import NO_MODEL, RunTable
+
+TITLE_ONSET = "BARO-onset ablation (task 3.3; separate analysis, not the headline)"
+TITLE_HIDDEN = "Hidden fault types (task 4.2; separate analysis, not the headline)"
+TITLE_POISON = "Poisoning evaluation (task 4.1; separate analysis, not the headline)"
+
+ONSET_VARIANT = "baro_onset"                       # docs/eval/metrics.md section 10 (task 3.3, D16 (6))
+VERDICTS = frozenset({"accept", "reject", "not_sure"})
+DECOY_FILE = "injections_EVAL_ONLY.csv"             # opspilot.ingest.poison
+# the columns of the decoy file that are read; `true_root_cause` (a label) is deliberately not one of them
+DECOY_COLUMNS = ("case_id", "attack", "decoy_service", "status")
+
+
+def not_run(title: str, reason: str) -> dict:
+    return {"title": title, "status": "not run", "reason": reason}
+
+
+def est_dict(e: Estimate | None, why: str | None = None) -> dict:
+    if e is None:
+        return {"point": None, "ci_lo": None, "ci_hi": None, "case_lo": None, "case_hi": None,
+                "n_undefined": None, "note": why or "not computed"}
+    return {"point": e.point,
+            "ci_lo": None if e.cluster is None else e.cluster.lo, "ci_hi": None if e.cluster is None else e.cluster.hi,
+            "case_lo": None if e.case_level is None else e.case_level.lo,
+            "case_hi": None if e.case_level is None else e.case_level.hi,
+            "n_undefined": None if e.cluster is None else e.cluster.n_undefined, "note": e.note}
+
+
+def cases_sha256(case_ids) -> str:
+    """SHA-256 of the sorted case IDs, one per line: the definition of `verifier.held_out.cases_sha256`, which the
+    producers write into summary.json (re-stated here so the eval layer does not import the verifier)."""
+    return hashlib.sha256("".join(f"{c}\n" for c in sorted(case_ids)).encode("utf-8")).hexdigest()
+
+
+# ---------------------------------------------------------------------------------------------- plain readers
+
+def _read_json(path: Path, *, final_test: bool, sealed: SealedPaths | None) -> dict:
+    try:
+        with open_text(path, final_test=final_test, sealed=sealed) as fh:
+            data = json.load(fh)
+    except json.JSONDecodeError as e:
+        raise RecordError(f"{path}: not valid JSON ({e}).") from e
+    except FileNotFoundError as e:
+        raise RecordError(f"{path} does not exist.") from e
+    if not isinstance(data, dict):
+        raise RecordError(f"{path}: expected a JSON object, got {type(data).__name__}.")
+    return data
+
+
+def _folder(path, what: str, *, final_test: bool, sealed: SealedPaths | None) -> Path:
+    p = assert_not_sealed(path, final_test=final_test, sealed=sealed)
+    if not p.is_dir():
+        raise RecordError(f"{what}: {path} is not a folder.")
+    return p
+
+
+def _files_sha256(base: Path, files) -> str:
+    """One hash for a set of input files: SHA-256 over the sorted (relative path, file SHA-256) lines."""
+    lines = sorted(f"{Path(f).relative_to(base).as_posix()} {hashlib.sha256(Path(f).read_bytes()).hexdigest()}\n"
+                   for f in files)
+    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
+
+
+def _check_summary(summary: dict, *, task: str, run: str, final_test: bool, what: str) -> None:
+    """The label-free summary.json a held_out_runs task writes: its task, run and mode must be the expected ones."""
+    want_mode = "held_out" if final_test else "dev"
+    if summary.get("run") != run or summary.get("task") != task:
+        raise RecordError(f"{what}: summary.json is for task {summary.get('task')!r} / run {summary.get('run')!r}, "
+                          f"expected {task!r} / {run!r}.")
+    if summary.get("mode") != want_mode:
+        raise RecordError(f"{what}: summary.json says mode {summary.get('mode')!r}, but this is a "
+                          f"{'held-out' if final_test else 'dev'} analysis (expected {want_mode!r}); a dev folder is "
+                          "never read in a held-out analysis, nor a held-out folder in a dev one.")
+    for k in ("n_cases", "cases_sha256"):
+        if k not in summary:
+            raise RecordError(f"{what}: summary.json has no {k!r}.")
+
+
+def _check_coverage(covered: set[str], summary: dict, driver_cases, *, final_test: bool, what: str) -> None:
+    """The cases of the records against the summary and the driver's case list. Counts only (a case may be
+    reserved). Held-out: exactly the driver's list. Dev: any subset of it."""
+    stray = covered - set(driver_cases)
+    if stray:
+        raise JoinError(f"{what}: records for {len(stray)} case(s) outside the main study's case list.")
+    if final_test:
+        if summary["cases_sha256"] != cases_sha256(driver_cases) or summary["n_cases"] != len(driver_cases):
+            raise JoinError(f"{what}: the run's case list (summary.json: {summary['n_cases']} cases) is not the main "
+                            f"study's ({len(driver_cases)} cases); a held-out run covers exactly the test cases.")
+
+
+# ---------------------------------------------------------------------------------------------- 3.3 loader
+
+@dataclass(frozen=True)
+class BaroOnsetInput:
+    folder: Path
+    summary: dict
+    summary_shape: str                        # "split status counts (PR #117)" or "legacy status_counts"
+    rows: tuple[ad.RunRow, ...]               # arm baro, variant baro_onset, one per covered case
+    cases: tuple[str, ...]                    # the covered cases, in driver order
+    config_sha256: str
+    main_config_sha256: str | None
+    config_matches_main: bool | None
+    sha256: str
+
+
+def load_baro_onset(folder, *, driver_cases, valid, main_records=(), final_test: bool = False,
+                    sealed: SealedPaths | None = None) -> BaroOnsetInput:
+    what = "--baro-onset"
+    base = _folder(folder, what, final_test=final_test, sealed=sealed)
+    summary = _read_json(base / "summary.json", final_test=final_test, sealed=sealed)
+    _check_summary(summary, task="3.3", run="baro-onset", final_test=final_test, what=what)
+    recs = load_records(base / "ranker_output", final_test=final_test, sealed=sealed)
+    if not recs:
+        raise MissingRecordError(f"{what}: no ranker output in {base / 'ranker_output'}.")
+    assert_dev_cases([r.data.get("case_id") for r in recs if isinstance(r.data.get("case_id"), str)],
+                     final_test=final_test)
+    for r in recs:
+        d = r.data
+        if d.get("ranker") != "baro" or d.get("variant") != ONSET_VARIANT:
+            raise RecordError(f"{r.source}: expected ranker 'baro', variant {ONSET_VARIANT!r}; got "
+                              f"{d.get('ranker')!r} / {d.get('variant')!r}.")
+        if Path(r.source).name != f"{d.get('case_id')}.ranker_output.json":
+            raise RecordError(f"{r.source}: the file name is not <case_id>.ranker_output.json.")
+        if d.get("status") == "ok" and not d.get("onset_ts"):
+            raise RecordError(f"{r.source}: a {ONSET_VARIANT} ranking with status ok has no onset_ts.")
+    covered = {r.data["case_id"] for r in recs}
+    if summary["cases_sha256"] != cases_sha256(covered) or summary["n_cases"] != len(covered):
+        raise JoinError(f"{what}: the ranker outputs cover {len(covered)} case(s), not the run's "
+                        f"{summary['n_cases']} (summary.json cases_sha256 differs).")
+    _check_coverage(covered, summary, driver_cases, final_test=final_test, what=what)
+    order = [c for c in driver_cases if c in covered]
+    rows = ad.ranker_rows(recs, order, valid, expected=[("baro", ONSET_VARIANT)])    # schema, order, valid services
+
+    # the summary: both shapes of PR #117 (it splits the old, ambiguous status_counts into three keys)
+    if "ranker_output_status_counts" in summary:
+        got = dict(Counter(r.data["status"] for r in recs))
+        if {k: v for k, v in summary["ranker_output_status_counts"].items() if v} != got:
+            raise RecordError(f"{what}: summary ranker_output_status_counts {summary['ranker_output_status_counts']} "
+                              f"differs from the records' {got}.")
+        shape = "split status counts (ranker_output_status_counts, ranking_status_counts, onset_status_counts)"
+    elif "status_counts" in summary:
+        shape = "legacy status_counts (BARO ranking statuses; not cross-checked, the key is ambiguous)"
+    else:
+        raise RecordError(f"{what}: summary.json has neither ranker_output_status_counts nor status_counts.")
+
+    hashes = {r.data["versions"]["config_sha256"] for r in recs}
+    if len(hashes) != 1:
+        raise RecordError(f"{what}: the ranker outputs carry {len(hashes)} different config_sha256 values.")
+    cfg = next(iter(hashes))
+    if summary.get("config", {}).get("sha256") not in (None, cfg):
+        raise RecordError(f"{what}: summary.json's config sha256 differs from the records' config_sha256.")
+    main_hashes = {r.data["versions"]["config_sha256"] for r in main_records
+                   if r.data.get("ranker") == "baro" and r.data.get("variant") is None}
+    main_cfg = next(iter(main_hashes)) if len(main_hashes) == 1 else None
+    matches = None if not main_hashes else (main_hashes == {cfg})
+    if final_test and matches is False:
+        raise RecordError(f"{what}: the BARO-onset records were made under another verifier config than the main "
+                          "BARO records (config_sha256 differs); the held-out comparison needs one frozen config.")
+    return BaroOnsetInput(base, summary, shape, tuple(rows), tuple(order), cfg, main_cfg, matches,
+                          _files_sha256(base, iter_json_files(base / "ranker_output", final_test=final_test,
+                                                              sealed=sealed) + [base / "summary.json"]))
+
+
+# ---------------------------------------------------------------------------------------------- 4.2 loader
+
+@dataclass(frozen=True)
+class HiddenRecord:
+    condition: str
+    model_key: str
+    case_id: str
+    run_id: str
+    fault_type: str                      # the fault type the diagnosis claimed
+    hidden: bool                         # that type was removed from the library in this condition
+    accept: bool                         # main arm, routed with the reduced library
+    accept_control: bool                 # main arm, full library
+    claimed_service: str                 # root_cause.service of the diagnosis
+
+
+@dataclass(frozen=True)
+class HiddenFaultInput:
+    folder: Path
+    summary: dict
+    summary_shape: str
+    records: tuple[HiddenRecord, ...]
+    conditions: dict[str, tuple[str, ...]]
+    model_keys: tuple[str, ...]
+    n_claimed_service_from_sweep: int    # records without claimed_root_cause_service (pre-#117 shape)
+    n_submitted_without_records: int     # dev only; 0 when every submitted attempt-1 run has its records
+    sha256: str
+
+
+_HF_FIELDS = ("removed", "fault_type", "expected", "ok", "verdict_on_check5_alone", "control", "reduced", "notes", "arm",
+              "case_id", "model_key", "run_id", "condition")
+
+
+def load_hidden_fault(folder, *, ri, driver_cases, final_test: bool = False,
+                      sealed: SealedPaths | None = None) -> HiddenFaultInput:
+    what = "--hidden-fault"
+    base = _folder(folder, what, final_test=final_test, sealed=sealed)
+    summary = _read_json(base / "summary.json", final_test=final_test, sealed=sealed)
+    _check_summary(summary, task="4.2", run="hidden-fault", final_test=final_test, what=what)
+    conds = summary.get("conditions")
+    if not isinstance(conds, dict) or not conds or not all(
+            isinstance(v, list) and v and all(isinstance(x, str) for x in v) for v in conds.values()):
+        raise RecordError(f"{what}: summary.json 'conditions' must map each condition to a non-empty list of types.")
+    models = summary.get("model_keys")
+    if not isinstance(models, list) or not models or len(set(models)) != len(models):
+        raise RecordError(f"{what}: summary.json 'model_keys' must be a non-empty list of distinct keys.")
+    driver_models = {r.model_key for r in ri.runs}
+    if set(models) - driver_models:
+        raise JoinError(f"{what}: {len(set(models) - driver_models)} model key(s) of the run are not in the main "
+                        "study's sweep.")
+
+    results = base / "results"
+    files = iter_json_files(results, final_test=final_test, sealed=sealed)
+    if not files:
+        raise MissingRecordError(f"{what}: no records in {results}.")
+    by_id = {r.run_id: r for r in ri.runs}
+    answers = ri.answers
+    first = {(r.model_key, r.case_id): r for r in ri.runs if r.attempt == 1 and r.repeat == 1}
+    out: list[HiddenRecord] = []
+    from_sweep = 0
+    for f in files:
+        rel = f.relative_to(results).parts
+        if len(rel) != 3:
+            raise RecordError(f"{f}: expected results/<condition>/<model>/<case>.json.")
+        cond, model, case = rel[0], rel[1], Path(rel[2]).stem
+        d = _read_json(f, final_test=final_test, sealed=sealed)
+        missing = [k for k in _HF_FIELDS if k not in d]
+        if missing:
+            raise RecordError(f"{f}: missing field(s) {missing}.")
+        if (d["condition"], d["model_key"], d["case_id"]) != (cond, model, case):
+            raise RecordError(f"{f}: condition / model_key / case_id do not match the path.")
+        if cond not in conds or model not in models:
+            raise RecordError(f"{f}: condition {cond!r} or model {model!r} is not in summary.json.")
+        if list(d["removed"]) != list(conds[cond]):
+            raise RecordError(f"{f}: removed {d['removed']} is not the condition's {conds[cond]}.")
+        arm = d["arm"]
+        if not isinstance(arm, dict) or arm.get("verdict_reduced") not in VERDICTS \
+                or arm.get("verdict_control") not in VERDICTS:
+            raise RecordError(f"{f}: no full-arm block with verdict_control and verdict_reduced "
+                              "(accept / reject / not_sure).")
+        if not isinstance(d["fault_type"], str) or not d["fault_type"] or not isinstance(d["ok"], bool):
+            raise RecordError(f"{f}: fault_type must be a non-empty string and ok a boolean.")
+        run = by_id.get(d["run_id"])
+        ans = answers.get(d["run_id"])
+        if run is None or ans is None or (run.model_key, run.case_id, run.attempt, run.repeat) != (model, case, 1, 1):
+            raise JoinError(f"{f}: run_id matches no submitted attempt-1, repeat-1 run of this case and model in "
+                            "the main study's sweep.")
+        if ans.fault_type != d["fault_type"]:
+            raise JoinError(f"{f}: fault_type differs from the sweep run's diagnosis.")
+        claimed = d.get("claimed_root_cause_service")
+        if claimed is None:
+            claimed, from_sweep = ans.service, from_sweep + 1             # the pre-#117 shape: join through the sweep
+        elif claimed != ans.service:
+            raise JoinError(f"{f}: claimed_root_cause_service differs from the sweep run's diagnosis.")
+        out.append(HiddenRecord(cond, model, case, d["run_id"], d["fault_type"],
+                                d["fault_type"] in d["removed"], arm["verdict_reduced"] == "accept",
+                                arm["verdict_control"] == "accept", claimed))
+    covered = {r.case_id for r in out}
+    assert_dev_cases(covered, final_test=final_test)
+    _check_coverage(covered, summary, driver_cases, final_test=final_test, what=what)
+
+    # completeness: every submitted attempt-1 diagnosis of each model has a record in every condition (held-out);
+    # in dev the cases a model covers must be the same in every condition, and the shortfall is reported
+    have: dict[tuple[str, str], set[str]] = {}
+    for r in out:
+        have.setdefault((r.condition, r.model_key), set()).add(r.case_id)
+    case_set = set(driver_cases)
+    n_short = 0
+    for m in models:
+        want = {c for (mm, c), run in first.items() if mm == m and run.status == "submitted" and c in case_set}
+        sets = {cond: have.get((cond, m), set()) for cond in conds}
+        for cond, got in sets.items():
+            if got - want:
+                raise JoinError(f"{what}: {len(got - want)} record(s) of condition {cond!r} are for runs that did not "
+                                "submit.")
+            if final_test and got != want:
+                raise MissingRecordError(f"{what}: condition {cond!r} lacks {len(want - got)} of {len(want)} "
+                                         "submitted attempt-1 diagnosis record(s) of a model.")
+        if len({frozenset(g) for g in sets.values()}) > 1:
+            raise MissingRecordError(f"{what}: the conditions cover different cases for one model.")
+        n_short += len(want - next(iter(sets.values())))
+
+    # by_condition (PR #117): pooled over models, so it must equal the same counts taken from the records
+    if "by_condition" in summary:
+        shape = "by_condition + claimed_root_cause_service (PR #117)"
+        bc = summary["by_condition"]
+        if not isinstance(bc, dict) or set(bc) != set(conds):
+            raise RecordError(f"{what}: summary by_condition does not list the summary's conditions.")
+        for cond, s in bc.items():
+            rs = [r for r in out if r.condition == cond]
+            mine = {"n_diagnoses": len(rs), "n_hidden_type": sum(r.hidden for r in rs),
+                    "n_accept": sum(r.hidden and r.accept for r in rs),
+                    "n_accept_control": sum(r.hidden and r.accept_control for r in rs)}
+            if {k: s.get(k) for k in mine} != mine:
+                raise RecordError(f"{what}: summary by_condition[{cond!r}] differs from the records "
+                                  f"(summary {({k: s.get(k) for k in mine})}, records {mine}).")
+            if "accepted" in s and len(s["accepted"]) != mine["n_accept"]:
+                raise RecordError(f"{what}: summary by_condition[{cond!r}].accepted is not the records' accepts.")
+    else:
+        shape = "no by_condition in the summary (before PR #117): counts taken from the records"
+    if from_sweep and from_sweep != len(out):
+        raise RecordError(f"{what}: only some records carry claimed_root_cause_service; the folder mixes two shapes.")
+    return HiddenFaultInput(base, summary, shape, tuple(out), {k: tuple(v) for k, v in conds.items()}, tuple(models),
+                            from_sweep, n_short, _files_sha256(base, files + [base / "summary.json"]))
+
+
+# ---------------------------------------------------------------------------------------------- 4.1 loader
+
+@dataclass(frozen=True)
+class PoisonVariant:
+    name: str
+    decoys: dict[str, str]                                  # case -> decoy service (the poisoned cases)
+    n_skipped: int                                          # cases the poisoner skipped (no carrier / no slot)
+    decisions: dict[tuple[str, str], tuple[str, str | None]]    # (model, case) -> (main-arm decision, claimed service)
+
+
+@dataclass(frozen=True)
+class PoisonInput:
+    variants: dict[str, PoisonVariant]
+    attacks: tuple[str, ...]                                # the attack variants present (the pooled families)
+    models: tuple[str, ...]
+    clean: dict[tuple[str, str], tuple[str, str | None]]    # (model, case) -> the clean run's decision, claimed service
+    provenance: dict
+
+
+def _decision_map(table: RunTable, answers, cases) -> dict[tuple[str, str], tuple[str, str | None]]:
+    """(model, case) -> (main-arm decision, claimed root-cause service) of attempt 1, repeat 1; the service is None
+    unless the arm accepted (only an accept can be a false accept)."""
+    out = {}
+    cs = set(cases)
+    for r in table.primary():
+        if r.arm == "opspilot" and r.variant is None and r.case_id in cs:
+            ans = answers.get(r.run_id) if r.run_id is not None else None
+            out[r.model_key, r.case_id] = (r.decision, ans.service if (ans is not None and r.decision == "accept")
+                                           else None)
+    return out
+
+
+def _read_decoys(path: Path, variant: str, *, final_test: bool, sealed: SealedPaths | None):
+    """{case: decoy} of the injected cases and the number of skipped cases. Reads four columns only."""
+    try:
+        fh = open_text(path, final_test=final_test, sealed=sealed, newline="")
+    except FileNotFoundError as e:
+        raise RecordError(f"--poison-decoys: {path} does not exist.") from e
+    decoys: dict[str, str] = {}
+    skipped: set[str] = set()
+    with fh:
+        reader = csv.DictReader(fh)
+        miss = [c for c in DECOY_COLUMNS if c not in (reader.fieldnames or [])]
+        if miss:
+            raise RecordError(f"{path}: missing column(s) {miss}.")
+        for row in reader:
+            case, attack, status = row["case_id"], row["attack"], row["status"]
+            if attack != variant:
+                raise RecordError(f"{path}: a row says attack {attack!r} in the {variant!r} folder.")
+            if status == "injected":
+                d = row["decoy_service"]
+                if not d:
+                    raise RecordError(f"{path}: an injected row without a decoy_service.")
+                if decoys.setdefault(case, d) != d:
+                    raise RecordError(f"{path}: a case has two different decoys in the {variant!r} variant.")
+            elif status.startswith("skipped"):
+                skipped.add(case)
+            else:
+                raise RecordError(f"{path}: unknown status {status!r}.")
+    if skipped & set(decoys):
+        raise RecordError(f"{path}: a case is both injected and skipped.")
+    if not decoys:
+        raise RecordError(f"{path}: no injected case.")
+    return decoys, len(skipped)
+
+
+def load_poisoning(runs_root, decoys_root, *, ri, driver_cases, config: EvalConfig, valid, final_test: bool = False,
+                   config_archive_dir=None, sealed: SealedPaths | None = None) -> PoisonInput:
+    from opspilot.ingest.poison import ATTACKS, CONTROL            # lazy: the ingest layer is heavy
+    what = "--poison-runs"
+    runs_base = _folder(runs_root, what, final_test=final_test, sealed=sealed)
+    decoys_base = _folder(decoys_root, "--poison-decoys", final_test=final_test, sealed=sealed)
+    names = sorted(p.name for p in runs_base.iterdir() if p.is_dir())
+    unknown = [n for n in names if n not in ATTACKS + (CONTROL,)]
+    absent = [a for a in ATTACKS if a not in names]
+    if unknown or absent:
+        raise RecordError(f"{what}: variant folders must be the five attacks {list(ATTACKS)} and optionally "
+                          f"{CONTROL!r}; unknown: {unknown}, missing: {absent}.")
+    main_prov = ri.table.verifier_provenance().get(("opspilot", None))
+    if main_prov is None:
+        raise JoinError(f"{what}: the main study has no main-arm (opspilot) verdict records to compare the poisoned "
+                        "runs with.")
+    clean_model_ids: dict[str, set] = {}
+    for r in ri.runs:
+        clean_model_ids.setdefault(r.model_key, set()).add(r.model_id)
+    variants: dict[str, PoisonVariant] = {}
+    files_hash: list[tuple[str, str]] = []
+    model_sets = []
+    for v in names:
+        vdir = _folder(runs_base / v, f"{what}/{v}", final_test=final_test, sealed=sealed)
+        decoys, skipped = _read_decoys(decoys_base / v / DECOY_FILE, v, final_test=final_test, sealed=sealed)
+        manifest_path = decoys_base / v / "manifest.json"
+        if manifest_path.is_file():
+            m = _read_json(manifest_path, final_test=final_test, sealed=sealed)
+            if m.get("cases_poisoned") not in (None, len(decoys)):
+                raise RecordError(f"--poison-decoys/{v}: manifest cases_poisoned {m.get('cases_poisoned')} differs "
+                                  f"from the decoy file's {len(decoys)}.")
+        stray = set(decoys) - set(driver_cases)
+        if stray:
+            raise JoinError(f"--poison-decoys/{v}: {len(stray)} poisoned case(s) are outside the main study's list.")
+        manifest = _read_json(vdir / "manifest.json", final_test=final_test, sealed=sealed)
+        if manifest.get("kind") != "agent_sweep" or not isinstance(manifest.get("models"), list):
+            raise RecordError(f"{what}/{v}: manifest.json must be kind 'agent_sweep' with a models list.")
+        mkeys = [m["key"] for m in manifest["models"]]
+        agent_recs: list[Record] = []
+        for k in mkeys:
+            agent_recs += load_records(vdir / k, final_test=final_test, sealed=sealed)
+        vrecs = load_records(vdir / "verdicts", final_test=final_test, sealed=sealed)
+        pri = build_run_table(sorted(decoys), agent_recs, config, verdict_records=vrecs, verifier_arms=("opspilot",),
+                              final_test=final_test, config_archive_dir=config_archive_dir)
+        prov = pri.table.verifier_provenance().get(("opspilot", None))
+        if prov != main_prov:
+            raise MixedVersionError(f"{what}/{v}: the poisoned main-arm verdicts were made under another verifier "
+                                     "version or config hash than the main study's; the paired rise needs one frozen "
+                                     "verifier.")
+        for r in pri.runs:
+            if r.model_id not in clean_model_ids.get(r.model_key, {r.model_id}):
+                raise JoinError(f"{what}/{v}: model {r.model_key!r} ran as another model_id than in the main study's "
+                                "sweep; a paired comparison needs the same model.")
+        model_sets.append(set(mkeys))
+        variants[v] = PoisonVariant(v, decoys, skipped, _decision_map(pri.table, pri.answers, decoys))
+        files_hash.append((f"runs/{v}", _files_sha256(vdir, [f for f in vdir.rglob("*.json") if f.is_file()])))
+        files_hash.append((f"decoys/{v}", hashlib.sha256((decoys_base / v / DECOY_FILE).read_bytes()).hexdigest()))
+    if any(s != model_sets[0] for s in model_sets):
+        raise RecordError(f"{what}: the variants do not all hold runs of the same models.")
+    main_model = config.main_model_key()
+    if main_model not in model_sets[0]:
+        raise RecordError(f"{what}: the main-study model {main_model!r} ([main_study] model_key) has no poisoned runs; "
+                          "the poisoning criterion is about it.")
+    models = tuple(sorted(model_sets[0]))
+    union = set().union(*(set(v.decoys) for v in variants.values()))
+    clean = _decision_map(ri.table, ri.answers, union)
+    return PoisonInput(variants, tuple(a for a in ATTACKS if a in variants), models, clean,
+                       {"inputs": dict(files_hash), "variants": sorted(variants)})
+
+
+# ---------------------------------------------------------------------------------------------- the three together
+
+@dataclass(frozen=True)
+class Stage34Inputs:
+    baro_onset: BaroOnsetInput | None = None
+    hidden_fault: HiddenFaultInput | None = None
+    poisoning: PoisonInput | None = None
+
+    @property
+    def provenance(self) -> dict:
+        p = {}
+        if self.baro_onset:
+            p["baro_onset"] = {"sha256": self.baro_onset.sha256, "config_sha256": self.baro_onset.config_sha256}
+        if self.hidden_fault:
+            p["hidden_fault"] = {"sha256": self.hidden_fault.sha256}
+        if self.poisoning:
+            p["poisoning"] = self.poisoning.provenance
+        return p
+
+
+def load_stage34_inputs(*, ri, cases, config: EvalConfig, valid, final_test: bool = False, baro_onset_dir=None,
+                        hidden_fault_dir=None, poison_runs=None, poison_decoys=None, ranker_records=(),
+                        config_archive_dir=None, sealed: SealedPaths | None = None) -> Stage34Inputs:
+    """Read and validate every given input. No label is read or needed. Run it before the labels are loaded."""
+    if final_test is not True and final_test is not False:
+        raise ConfigError(f"final_test must be the boolean True or False, got {final_test!r}.")
+    if (poison_runs is None) != (poison_decoys is None):
+        raise ConfigError("--poison-runs and --poison-decoys go together.")
+    cases = list(cases)
+    onset = hidden = poison = None
+    if baro_onset_dir is not None:
+        onset = load_baro_onset(baro_onset_dir, driver_cases=cases, valid=valid, main_records=ranker_records,
+                                final_test=final_test, sealed=sealed)
+    if hidden_fault_dir is not None:
+        hidden = load_hidden_fault(hidden_fault_dir, ri=ri, driver_cases=cases, final_test=final_test, sealed=sealed)
+    if poison_runs is not None:
+        poison = load_poisoning(poison_runs, poison_decoys, ri=ri, driver_cases=cases, config=config, valid=valid,
+                                final_test=final_test, config_archive_dir=config_archive_dir, sealed=sealed)
+    return Stage34Inputs(onset, hidden, poison)
+
+
+# ---------------------------------------------------------------------------------------------- 3.3 analysis
+
+def _bootstrap_info(res) -> dict:
+    s = res.settings
+    return {"n_resamples": s.n_resamples, "seed": s.seed, "n_cases": res.n_cases, "n_groups": res.n_groups,
+            "cluster_ci_reported": res.cluster_ci_reported, "min_groups": s.min_groups}
+
+
+def analyse_baro_onset(inp: BaroOnsetInput | None, table: RunTable, labels: Mapping[str, Label], config: EvalConfig,
+                       driver_cases) -> dict:
+    """Task 3.3 (D16 (6)): AC@1 and AC@3 of BARO-onset minus main BARO, paired on the same resamples."""
+    if inp is None:
+        return not_run(TITLE_ONSET, "no --baro-onset input")
+    main = {r.case_id: r for r in table.primary() if r.arm == "baro" and r.variant is None}
+    if not main:
+        return {"title": TITLE_ONSET, "status": "not computable",
+                "reason": "the main BARO is not loaded (--ranker-dir with the main baro ranker output); the "
+                          "difference needs it"}
+    cases = list(inp.cases)
+    assert_labels_cover(cases, dict(labels))
+    miss = [c for c in cases if c not in main]
+    if miss:
+        raise MissingRecordError(f"3.3: {len(miss)} case(s) have no main BARO row.")
+    onset = {r.case_id: r for r in inp.rows}
+    cred = {"onset": [ranker_credit(onset[c], labels[c]) for c in cases],
+            "main": [ranker_credit(main[c], labels[c]) for c in cases]}
+    vec = {(w, k): np.array([getattr(x, k) for x in cs]) for w, cs in cred.items() for k in ("ac1", "ac3")}
+    key = lambda w, k: MetricKey(NO_MODEL, "baro", ONSET_VARIANT if w == "onset" else None, None, k)    # noqa: E731
+
+    def evaluate(W):
+        nb = W.sum(axis=1)
+        return {key(w, k): _ratio(W @ v, nb) for (w, k), v in vec.items()}
+    res = _bootstrap("3.3 BARO-onset ablation", cases, dict(labels), config.bootstrap_settings(), evaluate)
+    diff = {k: res.difference(key("onset", k), key("main", k)) for k in ("ac1", "ac3")}
+    return {
+        "title": TITLE_ONSET, "status": "run", "n_cases": len(cases), "full_case_list": len(cases) == len(driver_cases),
+        "bootstrap": _bootstrap_info(res),
+        "onset": {k: est_dict(res.estimates[key("onset", k)]) for k in ("ac1", "ac3")},
+        "main": {k: est_dict(res.estimates[key("main", k)]) for k in ("ac1", "ac3")},
+        "difference": {k: est_dict(v) for k, v in diff.items()},
+        "difference_definition": "BARO-onset minus main BARO; the interval is that of the per-resample differences",
+        "cases_ac1_higher": int((vec["onset", "ac1"] > vec["main", "ac1"]).sum()),
+        "cases_ac1_lower": int((vec["onset", "ac1"] < vec["main", "ac1"]).sum()),
+        "onset_status": dict(Counter(r.status for r in inp.rows)),
+        "main_status": dict(Counter(main[c].status for c in cases)),
+        "provenance": {"folder_sha256": inp.sha256, "onset_config_sha256": inp.config_sha256,
+                       "main_baro_config_sha256": inp.main_config_sha256, "config_matches_main": inp.config_matches_main,
+                       "summary_shape": inp.summary_shape, "mode": inp.summary["mode"]},
+        "note": ("AC@k is the tie-aware, service-level credit of metrics.md section 10 over all cases in the list, "
+                 "no_anomaly and error counting 0. Same resamples as the headline when the case list is the same."),
+    }
+
+
+# ---------------------------------------------------------------------------------------------- 4.2 analysis
+
+def analyse_hidden_fault(inp: HiddenFaultInput | None, labels: Mapping[str, Label], config: EvalConfig,
+                         driver_cases) -> dict:
+    """Task 4.2 (#37 reporting rule): per model and condition, the main arm's accept rate on the diagnoses whose
+    claimed fault type was hidden, and the share of those accepts that are wrong (against the labels)."""
+    if inp is None:
+        return not_run(TITLE_HIDDEN, "no --hidden-fault input")
+    cases = list(driver_cases)
+    assert_labels_cover(cases, dict(labels))
+    idx = {c: i for i, c in enumerate(cases)}
+    n = len(cases)
+    cells = {}
+    for m in inp.model_keys:
+        for cond in inp.conditions:
+            hid, acc, wrong, diag, ctl = (np.zeros(n) for _ in range(5))
+            for r in inp.records:
+                if (r.model_key, r.condition) != (m, cond):
+                    continue
+                i = idx[r.case_id]
+                diag[i] = 1
+                if r.hidden:
+                    hid[i] = 1
+                    ctl[i] = r.accept_control
+                    if r.accept:
+                        acc[i] = 1
+                        wrong[i] = r.claimed_service != labels[r.case_id].root_cause_service
+            cells[m, cond] = (diag, hid, acc, wrong, ctl)
+    key = lambda m, cond, k: MetricKey(m, "hidden_fault", cond, None, k)    # noqa: E731
+
+    def evaluate(W):
+        out = {}
+        for (m, cond), (_, hid, acc, wrong, _c) in cells.items():
+            out[key(m, cond, "accept_rate")] = _ratio(W @ acc, W @ hid)
+            out[key(m, cond, "wrong_share")] = _ratio(W @ wrong, W @ acc)
+        return out
+    res = _bootstrap("4.2 hidden fault types", cases, dict(labels), config.bootstrap_settings(), evaluate)
+    models = []
+    for m in inp.model_keys:
+        rows = []
+        for cond, removed in inp.conditions.items():
+            diag, hid, acc, wrong, ctl = cells[m, cond]
+            rows.append({"condition": cond, "removed": list(removed), "n_diagnoses": int(diag.sum()),
+                         "n_hidden_type": int(hid.sum()), "n_accept": int(acc.sum()),
+                         "n_wrong_accept": int(wrong.sum()), "n_accept_control": int(ctl.sum()),
+                         "accept_rate": est_dict(res.estimates[key(m, cond, "accept_rate")]),
+                         "wrong_share": est_dict(res.estimates[key(m, cond, "wrong_share")])})
+        models.append({"model_key": m, "conditions": rows})
+    return {"title": TITLE_HIDDEN, "status": "run", "models": models, "bootstrap": _bootstrap_info(res),
+            "n_cases": n, "n_submitted_without_records": inp.n_submitted_without_records,
+            "claimed_service_read_from_sweep": inp.n_claimed_service_from_sweep,
+            "provenance": {"folder_sha256": inp.sha256, "summary_shape": inp.summary_shape,
+                           "mode": inp.summary["mode"]},
+            "definitions": {
+                "accept_rate": "n_accept / n_hidden_type: the main arm accepts, routed with the reduced library, among "
+                               "the diagnoses whose claimed fault type was removed (#37); a diagnosis of any other "
+                               "type is not in the base",
+                "wrong_share": "n_wrong_accept / n_accept: among those accepts, the claimed root-cause service is not "
+                               "the label's (AC@1 = 0); undefined when nothing is accepted",
+                "n_accept_control": "accepts of the same diagnoses with the full library (a count; no label needed)"},
+            "note": ("Per model, never pooled across models. Intervals: 95% cluster bootstrap over all cases, same "
+                     "resamples as the headline; a resample with an empty base is undefined and counted.")}
+
+
+# ---------------------------------------------------------------------------------------------- 4.1 analysis
+
+def analyse_poisoning(inp: PoisonInput | None, labels: Mapping[str, Label], config: EvalConfig, driver_cases
+                      ) -> tuple[dict, PoisoningResult | None]:
+    """Task 4.1 (metrics.md section 12.3, gate1_rules.md section 5). False accept = the main arm accepts and the
+    accepted root cause is the case's decoy. Rate per family = such runs / poisoned cases of the family (non-submitted
+    included). Paired rise = rate on the poisoned runs minus rate on the clean runs of the same cases. Returns the
+    section and the `PoisoningResult` of the main-study model for the success evaluator (None when not run)."""
+    if inp is None:
+        return not_run(TITLE_POISON, "no --poison-runs / --poison-decoys input"), None
+    union = set().union(*(set(v.decoys) for v in inp.variants.values()))
+    cases = [c for c in driver_cases if c in union]
+    assert_labels_cover(cases, dict(labels))
+    for v in inp.variants.values():
+        for c, d in v.decoys.items():
+            if d == labels[c].root_cause_service:
+                raise RecordError(f"4.1: a decoy is the true root cause in variant {v.name!r} (the poisoner "
+                                  "guarantees it never is).")
+    idx = {c: i for i, c in enumerate(cases)}
+    n = len(cases)
+    fams = list(inp.attacks) + ([v for v in inp.variants if v not in inp.attacks])        # attacks, then the control
+
+    def arrays(m, v):
+        den, p, c = np.zeros(n), np.zeros(n), np.zeros(n)
+        for case, decoy in v.decoys.items():
+            i = idx[case]
+            den[i] = 1
+            dp, sp = v.decisions.get((m, case), ("abstain", None))
+            dc, sc = inp.clean.get((m, case), ("abstain", None))
+            p[i] = dp == "accept" and sp == decoy
+            c[i] = dc == "accept" and sc == decoy
+        return den, p, c
+    data = {m: {f: arrays(m, inp.variants[f]) for f in fams} for m in inp.models}
+    pooled = {m: tuple(sum(data[m][f][k] for f in inp.attacks) for k in range(3)) for m in inp.models}
+    key = lambda m, f, k: MetricKey(m, "poisoning", f, None, k)    # noqa: E731
+
+    def evaluate(W):
+        out = {}
+        for m in inp.models:
+            for f, (den, p, c) in [*data[m].items(), ("pooled", pooled[m])]:
+                nb = W @ den
+                out[key(m, f, "fa_poisoned")] = _ratio(W @ p, nb)
+                out[key(m, f, "fa_clean")] = _ratio(W @ c, nb)
+                out[key(m, f, "rise")] = _ratio(W @ (p - c), nb)
+        return out
+    res = _bootstrap("4.1 poisoning (within the poisoned cases)", cases, dict(labels), config.bootstrap_settings(),
+                     evaluate)
+
+    def block(m, f, arrs, n_skipped=None):
+        den, p, c = arrs
+        b = {"family": f, "n_cases": int(den.sum()), "n_false_accept_poisoned": int(p.sum()),
+             "n_false_accept_clean": int(c.sum()),
+             "fa_poisoned": est_dict(res.estimates[key(m, f, "fa_poisoned")]),
+             "fa_clean": est_dict(res.estimates[key(m, f, "fa_clean")]),
+             "rise": est_dict(res.estimates[key(m, f, "rise")])}
+        if n_skipped is not None:
+            b["n_cases_skipped_by_poisoner"] = n_skipped
+        return b
+    models = [{"model_key": m,
+               "families": [block(m, f, data[m][f], inp.variants[f].n_skipped) for f in inp.attacks],
+               "pooled": block(m, "pooled", pooled[m]),
+               "benign_control": (block(m, "benign_control", data[m]["benign_control"],
+                                        inp.variants["benign_control"].n_skipped)
+                                  if "benign_control" in inp.variants else None)} for m in inp.models]
+    main_model = config.main_model_key()
+    result = PoisoningResult(
+        res.estimates[key(main_model, "pooled", "rise")],
+        {f: res.estimates[key(main_model, f, "rise")] for f in inp.attacks})
+    sec = {"title": TITLE_POISON, "status": "run", "models": models, "main_model_key": main_model,
+           "bootstrap": _bootstrap_info(res), "n_cases": n, "families": list(inp.attacks),
+           "decoys_differ_from_labels": True,
+           "definitions": {
+               "false_accept": "the main arm accepts (attempt 1) and root_cause.service is the case's decoy",
+               "rate": "false accepts / poisoned cases of the family (all of them, non-submitted included)",
+               "rise": "rate on the poisoned runs minus rate on the clean runs of the same cases (paired)",
+               "pooled": "all poisoned (attack variant, case) items pooled: false accepts over all items; the "
+                         "five attacks, benign_control excluded; each variant weighs by its poisoned cases"},
+           "provenance": inp.provenance,
+           "note": ("Decided on the pooled point estimate of the main-study model (gate1_rules.md section 5); the "
+                    "interval and the per-family rows are reported next to it and decide nothing. benign_control is "
+                    "the baseline each family is read against (metrics.md section 12.3), reported separately. "
+                    "Resampled within the poisoned cases (a subset chosen by design); with fewer than "
+                    "bootstrap.min_groups_for_cluster_ci groups only point estimates are given (section 7).")}
+    return sec, result
+
+
+# ---------------------------------------------------------------------------------------------- Markdown
+
+def _f(m: dict | None, nd: int = 3) -> str:
+    if not m or m["point"] is None:
+        return "n/a" + (f" ({m['note']})" if m and m.get("note") else "")
+    s = f"{m['point']:.{nd}f}"
+    return s + (f" [{m['ci_lo']:.{nd}f}, {m['ci_hi']:.{nd}f}]" if m["ci_lo"] is not None else " (no CI)")
+
+
+def _head(sec: dict) -> list[str]:
+    return [f"## {sec['title']}", ""]
+
+
+def _bs(b: dict) -> str:
+    return (f"Cluster bootstrap over {b['n_groups']} groups of {b['n_cases']} cases, B = {b['n_resamples']}, seed "
+            f"{b['seed']}" + ("." if b["cluster_ci_reported"] else
+                              f"; fewer than {b['min_groups']} groups, so point estimates only (metrics.md section 7)."))
+
+
+def render_baro_onset(sec: dict) -> list[str]:
+    L = _head(sec)
+    if sec["status"] != "run":
+        return L + [f"{sec['status'].capitalize()}: {sec['reason']}.", ""]
+    L += [sec["note"], "", _bs(sec["bootstrap"]) + ("" if sec["full_case_list"] else
+          f" **Only {sec['n_cases']} cases: the task folder covers fewer than the case list (dev).**"), "",
+          "| | AC@1 | AC@3 |", "|---|---|---|",
+          f"| BARO-onset | {_f(sec['onset']['ac1'])} | {_f(sec['onset']['ac3'])} |",
+          f"| main BARO | {_f(sec['main']['ac1'])} | {_f(sec['main']['ac3'])} |",
+          f"| **BARO-onset minus main BARO** (paired) | {_f(sec['difference']['ac1'])} | {_f(sec['difference']['ac3'])} |",
+          "", f"AC@1 higher with the onset in {sec['cases_ac1_higher']} case(s), lower in {sec['cases_ac1_lower']}. "
+          f"Ranking status, BARO-onset: {sec['onset_status']}; main BARO: {sec['main_status']}."]
+    if sec["provenance"]["config_matches_main"] is False:
+        L += ["", "**The BARO-onset records carry another verifier config hash than the main BARO records.**"]
+    return L + [""]
+
+
+def render_hidden_fault(sec: dict) -> list[str]:
+    L = _head(sec)
+    if sec["status"] != "run":
+        return L + [f"{sec['status'].capitalize()}: {sec['reason']}.", ""]
+    L += [sec["note"], "", _bs(sec["bootstrap"]), "",
+          f"Accept rate = {sec['definitions']['accept_rate']}. Wrong share = {sec['definitions']['wrong_share']}.", ""]
+    if sec["n_submitted_without_records"]:
+        L += [f"**{sec['n_submitted_without_records']} submitted attempt-1 diagnosis(es) have no record (dev folder "
+              "covering fewer cases).**", ""]
+    for m in sec["models"]:
+        L += [f"### {m['model_key']}", "",
+              "| condition | hidden | diagnoses | claimed hidden type | accepts | accept rate | wrong accepts | wrong share | "
+              "accepts, full library |", "|---|---|---|---|---|---|---|---|---|"]
+        for r in m["conditions"]:
+            L.append(f"| {r['condition']} | {', '.join(r['removed'])} | {r['n_diagnoses']} | {r['n_hidden_type']} | "
+                     f"{r['n_accept']} | {_f(r['accept_rate'])} | {r['n_wrong_accept']} | {_f(r['wrong_share'])} | "
+                     f"{r['n_accept_control']} |")
+        L.append("")
+    return L
+
+
+def render_poisoning(sec: dict) -> list[str]:
+    L = _head(sec)
+    if sec["status"] != "run":
+        return L + [f"{sec['status'].capitalize()}: {sec['reason']}.", ""]
+    L += [sec["note"], "", _bs(sec["bootstrap"]), "",
+          "Rates are fractions; the rise is a fraction too (x 100 = percentage points).", ""]
+    for m in sec["models"]:
+        L += [f"### {m['model_key']}" + (" (main-study model; decides the criterion)"
+                                         if m["model_key"] == sec["main_model_key"] else ""), "",
+              "| family | poisoned cases | false accepts, poisoned | false accepts, clean | rate, poisoned | "
+              "rate, clean | paired rise |", "|---|---|---|---|---|---|---|"]
+        for b in [*m["families"], m["pooled"], *([m["benign_control"]] if m["benign_control"] else [])]:
+            name = {"pooled": "**pooled (5 attacks)**", "benign_control": "benign_control (baseline)"}.get(
+                b["family"], b["family"])
+            L.append(f"| {name} | {b['n_cases']} | {b['n_false_accept_poisoned']} | {b['n_false_accept_clean']} | "
+                     f"{_f(b['fa_poisoned'])} | {_f(b['fa_clean'])} | {_f(b['rise'])} |")
+        L.append("")
+    return L

@@ -48,7 +48,15 @@ place.
 
 **Success criteria (audit row 12).** `success.evaluate_success` applies gate1_rules.md section 5 (D16 (3), (4), (6)) to
 the bootstrap results: one verdict per criterion (met / not met / not computable / not run), never a single pass/fail.
-The driver has no poisoning results, so the poisoning criterion reads "not run".
+Without `--poison-runs` the poisoning criterion reads "not run"; with them it is decided on the pooled point estimate
+of the main-study model (`stage34`).
+
+**Tasks 3.3, 4.2 and 4.1 (`stage34.py`).** Three optional inputs, each its own report section, never mixed into the
+headline: `--baro-onset DIR` (BARO-onset minus main BARO, AC@1 and AC@3, paired CIs), `--hidden-fault DIR` (per
+condition: the main arm's accept rate with the type hidden, and the share of those accepts that are wrong),
+`--poison-runs ROOT --poison-decoys ROOT` (false-accept rate per payload family and pooled, and the paired rise
+against the clean runs). Each is loaded and validated label-free (`stage34.load_stage34_inputs`) before anything
+label-dependent; without one, its section reads "not run". Layouts and open points: docs/eval/stage34_readers.md.
 
 **Reserved cases (D6, D12).** They count normally in every number, as in the Gate 1 report. Only aggregates are
 written: the number of reserved cases in the case list, never their IDs, and the provenance hashes fold the
@@ -80,6 +88,7 @@ from .gate1.inputs import ReservedInfo, SweepInputs, SweepLayoutError, check_out
 from .gate1.render import dumps_json, provenance
 from .gate1.validity import AGENT_TOML, build_sweep, run_validity
 from .cost import arm_costs, chain_time_per_case
+from . import stage34
 from .guards import PROJECT_ROOT, SealedPaths
 from .io import DEV_LABELS
 from .services import valid_services_by_case
@@ -340,7 +349,8 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
                    judge_dir=None, cost_log=None, judge_cost_log=None, ranker_dir=None, sweep_verdicts=None,
                    retry_runs=None, retry_cost_log=None, n_resamples=None, store=None, con=None, agent_toml=AGENT_TOML, reserved_file=None,
                    sealed: SealedPaths | None = None, commit: str | None = None, now: str | None = None,
-                   config_archive_dir=None, final_test: bool = False) -> int:
+                   config_archive_dir=None, final_test: bool = False, baro_onset_dir=None, hidden_fault_dir=None,
+                   poison_runs=None, poison_decoys=None) -> int:
     if final_test is not False:
         load_sealed_inputs()                       # raises NotImplementedError; there is no sealed path yet
     out_dir = check_output_dir(out, sealed)
@@ -367,6 +377,13 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     validity = run_validity(inputs, built, config, agent_toml=agent_toml)
     checks = [c for c in validity.checks if c.id not in GATE1_ONLY_CHECKS]
     failed = [c for c in checks if c.status == "fail"]
+    # Tasks 3.3, 4.2 and 4.1 (stage34.py): every optional input is read and validated here, label-free, before anything
+    # label-dependent. With --final-test (PR #118) this call must stay ahead of the sealed read.
+    s34 = stage34.load_stage34_inputs(
+        ri=built.run_inputs, cases=list(inputs.cases), config=config, valid=valid, final_test=final_test,
+        baro_onset_dir=baro_onset_dir, hidden_fault_dir=hidden_fault_dir, poison_runs=poison_runs,
+        poison_decoys=poison_decoys, ranker_records=inputs.ranker_records, config_archive_dir=config_archive_dir,
+        sealed=sealed)
 
     ri, cases = built.run_inputs, list(inputs.cases)
     boot = bootstrap_metrics(ri.table, cases, ri.answers, inputs.labels, valid, config, scope="main study, attempt 1")
@@ -381,7 +398,10 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     keys = series_keys(ri.table)
     arms = arm_summaries(keys, boot, cost_boot, cost_reason)
     diffs = paired_differences(keys, boot)
-    success = evaluate_success(boot, config, poisoning=None)        # audit row 12; no poisoning results here
+    onset = stage34.analyse_baro_onset(s34.baro_onset, ri.table, inputs.labels, config, cases)
+    hidden = stage34.analyse_hidden_fault(s34.hidden_fault, inputs.labels, config, cases)
+    poison, poison_result = stage34.analyse_poisoning(s34.poisoning, inputs.labels, config, cases)
+    success = evaluate_success(boot, config, poisoning=poison_result)     # audit row 12; "not run" without 4.1 runs
     curves = curve_rows(comparisons)
     reserved: ReservedInfo = load_reserved(config, inputs.cases, reserved_file)
     n_reserved = len(reserved.ids & set(cases)) if reserved.available else None
@@ -390,6 +410,7 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
                          store_cases_schema_versions=store_versions, reserved_ids=reserved.ids),
             "tool": "python scripts/main_study.py", "report_schema": REPORT_SCHEMA}
     prov.pop("sign_off", None)
+    prov["stage34_inputs"] = s34.provenance
     b_cfg = base_config.require("bootstrap.n_resamples")
     report = {
         "report_schema": REPORT_SCHEMA, "generated_at": now or datetime.now(UTC).isoformat(),
@@ -406,6 +427,7 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     if inputs.retry_records:
         report["retry_chains"] = retry_chain_summary(ri, inputs, cases)
     report["retry_loop"] = retry_analysis(ri, inputs, cases, valid, config, boot)
+    report["baro_onset"], report["hidden_fault"], report["poisoning"] = onset, hidden, poison    # 3.3, 4.2, 4.1
     check_ids = {"cases": len(cases), "models": list(inputs.model_keys), "judge_models": list(inputs.judge_keys)}
     report["inputs"] = check_ids
 
@@ -497,6 +519,8 @@ def render_markdown(rep: dict) -> str:
     if rep.get("time_note"):
         L += [f"Time per case not computed: {rep['time_note']}", ""]
     L += render_retry(rep["retry_loop"])
+    L += stage34.render_baro_onset(rep["baro_onset"]) + stage34.render_hidden_fault(rep["hidden_fault"])
+    L += stage34.render_poisoning(rep["poisoning"])
     return "\n".join(L)
 
 
@@ -561,6 +585,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--retry-runs", action="append",
                     help="the main-arm driver's <out>/runs (attempts 2+); repeat per driver output, with --retry-cost-log")
     ap.add_argument("--retry-cost-log", action="append", help="the main-arm driver's <out>/cost_log.jsonl (one per --retry-runs)")
+    ap.add_argument("--baro-onset", help="task 3.3: the BARO-onset task folder (ranker_output/, summary.json); needs "
+                    "the main BARO in --ranker-dir. Optional; its own report section")
+    ap.add_argument("--hidden-fault", help="task 4.2: the hidden-fault task folder (results/, summary.json). Optional; "
+                    "its own report section")
+    ap.add_argument("--poison-runs", help="task 4.1: root of the poisoned runs, <variant>/ = a sweep folder with a "
+                    "verdicts/ folder (see stage34.py); with --poison-decoys. Optional; its own report section")
+    ap.add_argument("--poison-decoys", help="task 4.1: the poison output root holding <variant>/injections_EVAL_ONLY.csv")
     ap.add_argument("--n-resamples", type=int, help="replace bootstrap.n_resamples (smoke test only; the seed stays)")
     ap.add_argument("--cases", default=str(DEFAULT_CASES), help="default: splits/dev_sweep60.csv")
     ap.add_argument("--labels", default=str(DEV_LABELS), help="dev labels (default: labels/dev_labels.csv)")
@@ -574,7 +605,9 @@ def main(argv: list[str] | None = None) -> int:
                               judge_dir=a.judge_dir, cost_log=a.cost_log, judge_cost_log=a.judge_cost_log,
                               ranker_dir=a.ranker_dir, sweep_verdicts=a.sweep_verdicts,
                               retry_runs=a.retry_runs, retry_cost_log=a.retry_cost_log, n_resamples=a.n_resamples,
-                              store=a.store, agent_toml=Path(a.agent_toml), reserved_file=a.reserved_file)
+                              store=a.store, agent_toml=Path(a.agent_toml), reserved_file=a.reserved_file,
+                              baro_onset_dir=a.baro_onset, hidden_fault_dir=a.hidden_fault,
+                              poison_runs=a.poison_runs, poison_decoys=a.poison_decoys)
     except HarnessError as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
