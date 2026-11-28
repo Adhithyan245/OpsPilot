@@ -14,13 +14,17 @@ what it can compute.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import re
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import EvalConfig
 from ..cost import CostEntry, load_cost_log
-from ..errors import ConfigUnsetError, JoinError, RecordError, ReservedFileError
+from ..errors import ChainError, ConfigUnsetError, DuplicateKeyError, JoinError, RecordError, ReservedFileError
 from ..guards import SealedPaths, assert_not_sealed, open_text
 from ..io import Label, Record, assert_dev_cases, assert_labels_cover, load_dev_labels, load_records, load_split
 
@@ -46,6 +50,8 @@ class SweepInputs:
     verdict_records: tuple[Record, ...] = ()            # optional: OpsPilot (and BARO-filter) records on the sweep cases
     ranker_records: tuple[Record, ...] = ()             # optional: BARO / multi-source BARO ranker output
     input_files: tuple[tuple[str, Path], ...] = ()      # (label, path) of every file read, for the provenance hashes
+    retry_records: tuple[Record, ...] = ()              # optional: attempts 2+ of the main-arm driver (already in agent_records)
+    input_folders: tuple[tuple[str, str], ...] = ()     # (label, sha256 of the folder's files) of several verdict folders / retry inputs
 
 
 @dataclass(frozen=True)
@@ -83,6 +89,166 @@ def _read_json(path: Path, sealed) -> dict:
     return data
 
 
+# ---------------------------------------------------------------------------------------------- several folders, retries
+
+_ABANDONED = re.compile(r"(^|[/\\])abandoned([/\\]|$)")
+
+
+def _as_list(x) -> list:
+    if x is None:
+        return []
+    return [x] if isinstance(x, (str, Path)) else list(x)
+
+
+def _refuse_abandoned(path, what: str) -> None:
+    """The main-arm driver moves infrastructure-interrupted outputs to <out>/abandoned/ (D16 (5)); no harness input
+    reads them. Refuse a path inside it, or a folder that contains one (a recursive read would reach it). Only folder
+    names are listed: nothing under abandoned/ is opened."""
+    p = Path(path)
+    if "abandoned" in p.parts or "abandoned" in p.resolve().parts:
+        raise SweepLayoutError(f"{what}: {p} is inside an abandoned/ folder, which is never read.")
+    if p.is_dir():
+        for _, dirs, _ in os.walk(p):
+            if "abandoned" in dirs:
+                raise SweepLayoutError(f"{what}: {p} contains an abandoned/ folder, which is never read; point the "
+                                       "input at the folder of records (e.g. <out>/records), not at the driver's root.")
+
+
+def _mentions_abandoned(value) -> bool:
+    if isinstance(value, str):
+        return bool(_ABANDONED.search(value))
+    if isinstance(value, dict):
+        return any(_mentions_abandoned(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_mentions_abandoned(v) for v in value)
+    return False
+
+
+def _folder_sha256(folder, records) -> str:
+    """One hash for a folder: over its sorted (relative path, file sha256) pairs."""
+    parts = sorted(f"{_rel(r.source, Path(folder))}\t{hashlib.sha256(Path(r.source).read_bytes()).hexdigest()}"
+                   for r in records)
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
+
+def _verdict_key(r: Record) -> tuple:
+    d = r.data.get("diagnosis")
+    d = d if isinstance(d, dict) else {}
+    return (r.data.get("arm"), r.data.get("variant"), r.data.get("case_id"), d.get("model_id"), d.get("attempt"))
+
+
+def load_verdict_folders(folders, *, sealed: SealedPaths | None = None):
+    """Verdict records of one or several folders, read together. Returns (records, files, folder_hashes).
+
+    Each record keeps its own (arm, variant) and the harness groups by that, so coverage is checked across the
+    folders as if they were one. A (arm, variant, case, model, attempt) in two folders is refused (counts only: a
+    case ID may be reserved). A single folder is read exactly as before (labels `verdicts/<file>`, no folder hash)."""
+    folders = _as_list(folders)
+    for i, f in enumerate(folders):
+        _refuse_abandoned(f, f"--sweep-verdicts #{i + 1}")
+    multi = len(folders) > 1
+    records: list[Record] = []
+    files: list[tuple[str, Path]] = []
+    hashes: list[tuple[str, str]] = []
+    seen: dict[tuple, int] = {}
+    n_dup, dup_folders = 0, set()
+    for i, f in enumerate(folders):
+        recs = load_records(assert_not_sealed(f, sealed=sealed), sealed=sealed)
+        assert_dev_cases([r.data["case_id"] for r in recs])
+        label = f"verdicts[{i}]" if multi else "verdicts"
+        files += [(f"{label}/{_rel(r.source, Path(f))}", Path(r.source)) for r in recs]
+        if multi:
+            hashes.append((label, _folder_sha256(f, recs)))
+        for r in recs:
+            k = _verdict_key(r)
+            if k in seen and seen[k] != i:
+                n_dup += 1
+                dup_folders |= {seen[k], i}
+            seen.setdefault(k, i)
+        records += recs
+    if n_dup:
+        raise DuplicateKeyError(f"{n_dup} verdict record(s) repeat an (arm, variant, case, model, attempt) already "
+                                f"present in another --sweep-verdicts folder (folders "
+                                f"{sorted(x + 1 for x in dup_folders)}); each folder must hold different (arm, variant) "
+                                "groups.")
+    return records, files, hashes
+
+
+def load_retry_inputs(runs_dirs, cost_logs, *, model_keys, sealed: SealedPaths | None = None):
+    """The main-arm driver's retry output (docs/verifier/MAIN_ARM.md): `<out>/runs/<case>/<run_id>.json` (attempts 2+,
+    agent_run records) and `<out>/cost_log.jsonl`, one pair per driver output. Attempt 1 stays the sweep's
+    (`<sweep>/<model>/<case>.json`). `abandoned/` is never read.
+
+    The driver's run records come from `run_agent` and carry no `repeat` (only the sweep writes it); the driver runs
+    repeat 1 only, so a missing `repeat` is read as 1 (in memory; the file is untouched and hashed as it is).
+    Returns (records, entries, files, folder_hashes)."""
+    runs_dirs, cost_logs = _as_list(runs_dirs), _as_list(cost_logs)
+    if len(runs_dirs) != len(cost_logs):
+        raise SweepLayoutError(f"--retry-runs ({len(runs_dirs)}) and --retry-cost-log ({len(cost_logs)}) go in pairs, "
+                               "one of each per main-arm driver output.")
+    multi = len(runs_dirs) > 1
+    records: list[Record] = []
+    entries: list[CostEntry] = []
+    files: list[tuple[str, Path]] = []
+    hashes: list[tuple[str, str]] = []
+    for i, (d, c) in enumerate(zip(runs_dirs, cost_logs)):
+        _refuse_abandoned(d, f"--retry-runs #{i + 1}")
+        _refuse_abandoned(c, f"--retry-cost-log #{i + 1}")
+        run_dir = assert_not_sealed(d, sealed=sealed)
+        if not run_dir.is_dir():
+            raise SweepLayoutError(f"--retry-runs #{i + 1}: {run_dir} is not a folder.")
+        log = assert_not_sealed(c, sealed=sealed)
+        if not log.is_file():
+            raise SweepLayoutError(f"--retry-cost-log #{i + 1}: {log} is not a file.")
+        recs = load_records(run_dir, sealed=sealed)
+        label = f"retry_runs[{i}]" if multi else "retry_runs"
+        for r in recs:
+            if r.data.get("record_type") != "agent_run":
+                raise SweepLayoutError(f"--retry-runs #{i + 1}: {r.source} is not an agent_run record.")
+        n_first = sum(r.data.get("attempt") == 1 for r in recs)
+        n_model = sum(r.data.get("model_key") not in model_keys for r in recs)
+        if n_first or n_model:
+            raise SweepLayoutError(f"--retry-runs #{i + 1}: {n_first} record(s) are attempt 1 (the sweep owns attempt "
+                                   f"1) and {n_model} are for a model not in the sweep manifest.")
+        if any(_mentions_abandoned(r.data) for r in recs):
+            raise ChainError(f"--retry-runs #{i + 1}: {sum(_mentions_abandoned(r.data) for r in recs)} record(s) "
+                             "link into an abandoned/ folder, which is never read.")
+        records += [r if "repeat" in r.data else Record(r.source, {**r.data, "repeat": 1}) for r in recs]
+        files += [(f"{label}/{_rel(r.source, run_dir)}", Path(r.source)) for r in recs]
+        files.append((f"retry_cost_log[{i}]" if multi else "retry_cost_log", log))
+        entries += load_cost_log(log)
+        hashes.append((label, _folder_sha256(run_dir, recs)))
+    return records, entries, files, hashes
+
+
+def check_retry_links(agent_records, verdict_records, retry_records) -> None:
+    """With a retry input every chain must resolve inside the loaded records: each retry run's predecessor (attempt - 1,
+    same case, model and repeat) is loaded, each `previous_run_id` names a loaded run, and nothing links into
+    abandoned/. Counts only."""
+    ids = {r.data.get("run_id") for r in agent_records}
+    slots = {(r.data.get("case_id"), r.data.get("model_key"), r.data.get("repeat", 1), r.data.get("attempt"))
+             for r in agent_records}
+    gap = sum((r.data["case_id"], r.data["model_key"], r.data["repeat"], r.data["attempt"] - 1) not in slots
+              for r in retry_records)
+    if gap:
+        raise ChainError(f"{gap} retry run(s) have no run for the previous attempt of the same case and model "
+                         "(a chain linking into abandoned/, which is never read, ends up here).")
+    dangling = 0
+    for r in retry_records:
+        p = r.data.get("previous_run_id")
+        dangling += isinstance(p, str) and p not in ids
+    for v in verdict_records:
+        d = v.data.get("diagnosis")
+        p = d.get("previous_run_id") if isinstance(d, dict) else None
+        dangling += isinstance(p, str) and p not in ids
+    if dangling:
+        raise ChainError(f"{dangling} record(s) have a previous_run_id that matches no loaded run (a run under "
+                         "abandoned/ is never read); the chain must run inside the sweep and --retry-runs.")
+    n_ab = sum(_mentions_abandoned(v.data) for v in verdict_records)
+    if n_ab:
+        raise ChainError(f"{n_ab} verdict record(s) link into an abandoned/ folder, which is never read.")
+
+
 def check_output_dir(out, sealed: SealedPaths | None = None) -> Path:
     """The report folder must not be sealed material and must not be an existing file."""
     p = assert_not_sealed(out, sealed=sealed)
@@ -93,7 +259,7 @@ def check_output_dir(out, sealed: SealedPaths | None = None) -> Path:
 
 def load_sweep_inputs(sweep_dir, *, cases_file, labels_file, judge_dir=None, cost_log=None,
                       judge_cost_log=None, verdicts_dir=None, ranker_dir=None,
-                      sealed: SealedPaths | None = None) -> SweepInputs:
+                      retry_runs=None, retry_cost_log=None, sealed: SealedPaths | None = None) -> SweepInputs:
     sweep = assert_not_sealed(sweep_dir, sealed=sealed)
     if not sweep.is_dir():
         raise SweepLayoutError(f"{sweep}: sweep folder not found.")
@@ -125,6 +291,16 @@ def load_sweep_inputs(sweep_dir, *, cases_file, labels_file, judge_dir=None, cos
         if folder.is_dir():
             agent_records += load_records(folder, sealed=sealed)
 
+    retry_records: list[Record] = []
+    retry_entries: list[CostEntry] = []
+    retry_files: list[tuple[str, Path]] = []
+    folder_hashes: list[tuple[str, str]] = []
+    if retry_runs is not None or retry_cost_log is not None:
+        retry_records, retry_entries, retry_files, rh = load_retry_inputs(retry_runs, retry_cost_log,
+                                                                          model_keys=model_keys, sealed=sealed)
+        folder_hashes += rh
+        agent_records += retry_records
+
     judge_keys: tuple[str, ...] = ()
     judge_records: list[Record] = []
     if judge.is_dir():
@@ -153,15 +329,22 @@ def load_sweep_inputs(sweep_dir, *, cases_file, labels_file, judge_dir=None, cos
         return tuple(load_cost_log(p))
 
     agent_entries = entries("sweep/cost_log.jsonl", cost_log, sweep / "cost_log.jsonl")
+    if retry_records or retry_entries:
+        files += retry_files
+        if agent_entries is not None:          # the driver's own log sits beside the sweep's (different run_ids)
+            agent_entries = agent_entries + tuple(retry_entries)
     judge_entries = entries("judge/cost_log.jsonl", judge_cost_log, judge / "cost_log.jsonl") if judge.is_dir() else None
-    files += [(f"sweep/{_rel(r.source, sweep)}", Path(r.source)) for r in agent_records]
+    retry_ids = {id(r) for r in retry_records}
+    files += [(f"sweep/{_rel(r.source, sweep)}", Path(r.source)) for r in agent_records if id(r) not in retry_ids]
     files += [(f"judge/{_rel(r.source, judge)}", Path(r.source)) for r in judge_records]
 
     verdict_records: list[Record] = []
     if verdicts_dir is not None:
-        verdict_records = load_records(assert_not_sealed(verdicts_dir, sealed=sealed), sealed=sealed)
-        assert_dev_cases([r.data["case_id"] for r in verdict_records])
-        files += [(f"verdicts/{_rel(r.source, Path(verdicts_dir))}", Path(r.source)) for r in verdict_records]
+        verdict_records, vfiles, vhashes = load_verdict_folders(verdicts_dir, sealed=sealed)
+        files += vfiles
+        folder_hashes += vhashes
+    if retry_records:
+        check_retry_links(agent_records, verdict_records, retry_records)
     ranker_records: list[Record] = []
     if ranker_dir is not None:
         ranker_records = load_records(assert_not_sealed(ranker_dir, sealed=sealed), sealed=sealed)
@@ -170,7 +353,8 @@ def load_sweep_inputs(sweep_dir, *, cases_file, labels_file, judge_dir=None, cos
 
     return SweepInputs(sweep, judge if judge.is_dir() else None, manifest, summary, model_keys, judge_keys, cases,
                        labels, tuple(agent_records), tuple(judge_records), agent_entries, judge_entries,
-                       tuple(verdict_records), tuple(ranker_records), tuple(sorted(files, key=lambda t: t[0])))
+                       tuple(verdict_records), tuple(ranker_records), tuple(sorted(files, key=lambda t: t[0])),
+                       tuple(retry_records), tuple(folder_hashes))
 
 
 def load_agreement_set(label: str, verdicts_dir, cases_file=None, *, sweep_cases, sealed: SealedPaths | None = None,

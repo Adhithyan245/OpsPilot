@@ -236,7 +236,7 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
             continue  # no diagnosis, or the loop stopped before the verdict: no record to replay
         checks = verify(run) if verify is not None else ev["checks"]["checks"]
         rec = make_record(run, checks, previous_run_id=ev["attempt"]["previous_run_id"],
-                          config_path=cfg_path)
+                          config_path=cfg_path, variant=start.get("variant"))  # absent in older logs = main
         d = rec.model_dump()
         key = record_key(rec)
         orig_path = originals.get(key)

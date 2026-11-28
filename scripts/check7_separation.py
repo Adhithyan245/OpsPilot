@@ -180,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg = load_check7_config()
     # [check7] persistence_unit (#78; unset resolves to the detector default "points"), as check7() uses it
-    ocfg = with_unit(load_onset_config(), cfg.persistence_unit)
+    ocfg = with_unit(load_onset_config(), cfg.persistence_unit, cfg.persistence_duration_s)
     con = connect()
     try:
         store_ids = [r[0] for r in con.execute("SELECT case_id FROM cases").fetchall()]

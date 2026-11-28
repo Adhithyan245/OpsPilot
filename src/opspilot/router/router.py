@@ -212,12 +212,15 @@ def route(checks: list[CheckResult] | list[dict], attempt: int, cfg: RouterConfi
 
 def make_record(run_record: dict, checks: list[CheckResult] | list[dict], *,
                 previous_run_id: str | None, config_path: Path = CONFIG_PATH, arm: str = ROUTED_ARM,
-                produced_at: str | None = None) -> VerdictRecord:
+                produced_at: str | None = None, variant: str | None = None) -> VerdictRecord:
     """Verdict record (v1.2.0) for one attempt of the opspilot arm, from the agent's run record
     and that attempt's check results. The router config is read from `config_path` only, the same
     file whose hash is stamped in versions.verifier_config_sha256, so the routing rules and the
     stamped hash can't differ (Sonika's PR #10 review, point 4). Validated against it (rules 1-10).
-    `variant` is always None until task 3.3 (BARO-onset ablation; Sonika's point 5)."""
+    `variant`: None for the main arm; a name for a variant made with its own config, e.g. "full_system"
+    (checks 1-5 and 7, D15 (5); produced by opspilot.verifier.sweep_verdicts --variant full_system)."""
+    if variant is not None and (not isinstance(variant, str) or not variant or variant == "main"):
+        raise ValueError(f"variant must be None (main) or a non-empty name other than 'main', got {variant!r}")
     if arm != ROUTED_ARM:
         raise ValueError(f"the router only handles arm {ROUTED_ARM!r}; arm {arm!r} has no router "
                          f"(the BARO-agreement filter is always final)")
@@ -228,7 +231,7 @@ def make_record(run_record: dict, checks: list[CheckResult] | list[dict], *,
     data = {
         "case_id": run_record["case_id"],
         "arm": arm,
-        "variant": None,
+        "variant": variant,
         "diagnosis": {"run_id": run_record["run_id"], "attempt": attempt,
                       "model_id": run_record["model_id"], "previous_run_id": previous_run_id},
         "verdict": decision.verdict,
@@ -365,6 +368,12 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
             raise ValueError(f"attempt {attempt}: run record has repeat {run['repeat']!r}, the loop is repeat {repeat}")
         if not from_sweep:
             run["repeat"] = repeat  # the sweep's own record is left exactly as the sweep wrote it
+            # The chain in the run record itself, not only in the verdict records (#100 review): attempt k >= 2
+            # names attempt k-1's run; attempt 1 carries null. A conflicting value from diagnose is refused.
+            if run.get("previous_run_id", previous_run_id) != previous_run_id:
+                raise ValueError(f"attempt {attempt}: run record has previous_run_id {run['previous_run_id']!r}, "
+                                 f"the loop's previous run is {previous_run_id!r}")
+            run["previous_run_id"] = previous_run_id
         check_store_version(run)  # rule 7.6, every attempt, with or without audit; before saving
         if audit is not None:
             audit.check_run(run)

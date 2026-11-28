@@ -247,6 +247,42 @@ But **don't use their diagnoses for any agent or prompt iteration** (Gate 0 debu
 fixes, rejection-message changes), so the re-measurement stays clean. If PR #33's list changes
 before merging, update this list.
 
+## 2b. Held-out run (task 3.1, after M2 only)
+
+The agent sweep and the judge refuse every test case unless the M2 freeze check has passed (rule 7.4). There is
+no flag that skips the check:
+
+```bash
+python -m opspilot.agent sweep --held-out --models gpt-oss-20b --max-cost-usd 0 --out data/runs/heldout-<id>
+python -m opspilot.agent judge --held-out --sweep-dir data/runs/heldout-<id> --judge-models gpt-oss-20b --max-cost-usd 0
+```
+
+What `--held-out` does (`guards.open_held_out`, using Sonika's `opspilot.eval.sealed`, #89):
+1. **The freeze check, first.** The committed M2 freeze record (`docs/eval/m2_freeze.json`) must exist and every
+   live config hash must equal it. Otherwise the run is refused before anything else is read.
+2. **Then the case list.** Only after the check are the test case IDs read from `splits/test.csv`. That file holds
+   case IDs, dataset and system only, never labels; the labels stay sealed with Sonika and open only through her
+   loader (#89). Every test case is run: `--case`, `--cases` and `--limit` are refused, and
+   so are `--repeats` other than 1 and `--allow-unfrozen`.
+3. **Once (rule 7.5).** The first held-out sweep records its folder name in `docs/agent/held_out_sweep.json`.
+   **Commit that file as soon as the sweep starts** (like Sonika's `docs/eval/sealed_read.json`), so no clone can
+   start a second one. Re-running the same command on **the same folder** only completes cases an infrastructure
+   fault interrupted (D16 (5)). A resume needs the marker **committed and unmodified**, and the claimed folder
+   itself (its manifest must carry the claimed freeze record): a deleted folder, or one with the same name
+   elsewhere, is refused rather than re-run. A new claim is refused if the marker has git history (it was committed
+   and later deleted). A second, different held-out folder is refused. Dev and held-out runs never share a folder.
+   While a held-out sweep runs, `data/runs/held_out_sweep.lock` stops a second one in the same checkout; a crashed
+   run leaves it, and it is deleted by hand after checking no sweep is running.
+4. **The code that runs is the code that was checked.** The freeze check hashes `src/` under the checkout; the run is
+   refused if Python imports `opspilot` from anywhere else (for example an editable install pointing at another
+   checkout).
+5. **The judge** accepts a held-out sweep only with `--held-out`, and only under the same freeze record the sweep
+   ran under. It also runs once: its claim is added to the same marker (commit it again), and a resume needs the
+   sweep's `judge/` folder and the same judge models.
+
+`run_agent`, `run_judge` and `make_diagnose` (used by the main-arm driver) take the `HeldOutPass` that
+`open_held_out()` returns; without it they run dev cases only.
+
 ## 3. What to share, and how
 
 - Share the **run ID**, the **`summary.json`** and the **cost total** in the team channel.

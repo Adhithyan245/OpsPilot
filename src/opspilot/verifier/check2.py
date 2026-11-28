@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .onset import (
-    PERSISTENCE_KEY,
+    PERSISTENCE_KEYS,
     OnsetConfig,
     OnsetConfigError,
     SignalData,
@@ -52,7 +52,7 @@ from .onset import (
     load_case_times,
     load_signal,
     parse_onset_config,
-    parse_persistence_unit,
+    parse_persistence,
     scan_signals,
     search_window,
     unit_name,
@@ -82,8 +82,8 @@ def parse_check2_config(data: dict, path: Path | str = CONFIG_PATH) -> Check2Con
     if not isinstance(section, dict):
         raise Check2ConfigError(f"{path}: missing [check2] table")
     errs = []
-    if set(section) - {PERSISTENCE_KEY} != set(_KEYS):
-        errs.append(f"[check2] must have exactly {list(_KEYS)} (and may have {PERSISTENCE_KEY}), got {sorted(section)}")
+    if set(section) - PERSISTENCE_KEYS != set(_KEYS):
+        errs.append(f"[check2] must have exactly {list(_KEYS)} (and may have {sorted(PERSISTENCE_KEYS)}), got {sorted(section)}")
     elif section["signals"] != "claimed":
         errs.append(f"[check2].signals: only 'claimed' is implemented, got {section['signals']!r}")
     elif section["signal_type"] != "metric":
@@ -91,11 +91,11 @@ def parse_check2_config(data: dict, path: Path | str = CONFIG_PATH) -> Check2Con
     if errs:
         raise Check2ConfigError(f"{path}: " + "; ".join(errs))
     try:
-        unit = parse_persistence_unit(section, "[check2].persistence_unit")
+        unit, dur = parse_persistence(section, "[check2]")
     except OnsetConfigError as e:
         raise Check2ConfigError(f"{path}: {e}") from e
     return Check2Config(section["signals"], section["signal_type"],
-                        with_unit(parse_onset_config(data.get("onset"), path), unit))
+                        with_unit(parse_onset_config(data.get("onset"), path), unit, dur))
 
 
 def load_check2_config(path: Path | str = CONFIG_PATH) -> Check2Config:
@@ -166,13 +166,13 @@ def _con(tools):
     return (tools or EvidenceTools(log_calls=False)).con
 
 
-def run_check2(case_id: str, diagnosis: dict, *, tools=None, cfg: Check2Config | None = None) -> CheckResult:
+def run_check2(case_id: str, diagnosis: dict, *, tools=None, cfg: Check2Config | None = None, held_out=None) -> CheckResult:
     """Check 2 on ONE dev case, reading the store (read-only)."""
-    from opspilot.agent.guards import assert_dev_cases
+    from opspilot.agent.guards import assert_cases_allowed
 
     if not isinstance(case_id, str):
         raise TypeError("run_check2 takes one case_id")
-    assert_dev_cases([case_id])
+    assert_cases_allowed([case_id], held_out)   # a test case needs a HeldOutPass (open_held_out, #101)
     _validate(diagnosis, case_id)
     cfg = cfg or load_check2_config()
     con = _con(tools)

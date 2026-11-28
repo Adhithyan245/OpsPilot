@@ -145,7 +145,9 @@ dev case was inspected for check 5. The config pins the library's hash, so a ver
 identifies the library version.
 
 What it cannot see: the agent's own fault-signature claims are not checked. The five RE3 code-level fault types
-(`f1` to `f5`) share one entry, so check 5 cannot tell them apart. Check 5 reads `simple_metrics`, which is also
+(`f1` to `f5`) have no entry (removed before M2, D5): they had shared one signature that check 5 could not tell
+apart and that had no data on the measured RE3 cases, so check 5 is not applicable for them and the other checks
+decide. Check 5 reads `simple_metrics`, which is also
 BARO's input. That matters for rule G1a.
 
 ### Check 7: second source
@@ -464,7 +466,7 @@ verifier, any other check's fail decides first. The real test runs after M2 on t
 [PENDING: which fault types to hide, and how many, for the Stage 4 run; team]
 [RESULT: verdicts and accepted precision with hidden fault types; Table 7.4; Rohit, task 4.2]
 
-One known limit: `f1` to `f5` share one signature. Hiding one of them leaves the others' identical entries in place.
+`f1` to `f5` have no library entry (D5), so they are not applicable in every run and are not hidden.
 
 ---
 

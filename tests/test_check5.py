@@ -44,9 +44,9 @@ def _k(signal: str, values, start=10) -> SignalData:
 
 
 def test_committed_library():
-    assert sorted(C5.signatures) == ["cpu", "delay", "disk", "f1", "f2", "f3", "f4", "f5", "loss", "mem", "socket"]
-    want = {"cpu": "cpu", "mem": "mem", "disk": "diskio", "socket": "socket", "delay": "latency-90", "loss": "error",
-            **{f"f{i}": "error" for i in range(1, 6)}}
+    # RE3 f1-f5 have no entry (#37, 2026-11-27, D5 amendment)
+    assert sorted(C5.signatures) == ["cpu", "delay", "disk", "loss", "mem", "socket"]
+    want = {"cpu": "cpu", "mem": "mem", "disk": "diskio", "socket": "socket", "delay": "latency-90", "loss": "error"}
     assert {ft: s.metrics for ft, s in C5.signatures.items()} == {ft: ((m, "up"),) for ft, m in want.items()}
     assert "unknown" not in C5.signatures
     assert C5.library_sha256 == config_hash(LIB) and C5.baseline_signal_type == "simple_metric"
@@ -102,7 +102,8 @@ def test_library_hash_pin_is_enforced(tmp_path):
 
 def test_bad_check5_section_refused(tmp_path):
     with pytest.raises(Check5ConfigError, match="no_signature"):
-        load_check5_config(_copy(tmp_path, cfg_edit=lambda t: t.replace('no_signature = "abstain"', 'no_signature = "pass"')))
+        load_check5_config(_copy(tmp_path, cfg_edit=lambda t: t.replace('no_signature = "not_applicable"',
+                                                                         'no_signature = "pass"')))
 
 
 # ---------------------------------------------------------------- detector direction
@@ -171,10 +172,66 @@ def test_check5_quiet_fails():
     assert check5(_diag(ft="mem"), {"mem": _k("mem", [10] * 8)}, WIN, C5).status == "fail"
 
 
+C5_ABSTAIN = dataclasses.replace(C5, no_signature="abstain")   # the frozen pilot's setting (D12)
+
+
 @pytest.mark.parametrize("ft", ["unknown", "not-in-library"])
-def test_check5_no_signature_abstains_with_missing_evidence(ft):
+def test_check5_no_signature_is_not_applicable(ft):
+    # #37, 2026-11-27 (D5 row): a fault type with no library entry is an abstain with NO missing evidence
     r = check5(_diag(ft=ft), {}, WIN, C5)
+    assert r.status == "abstain" and r.missing_evidence == [] and r.reason.startswith("not applicable")
+
+
+@pytest.mark.parametrize("ft", ["unknown", "not-in-library"])
+def test_check5_no_signature_abstain_setting_keeps_missing_evidence(ft):
+    # the frozen pilot config (no_signature = "abstain") keeps the old behaviour
+    r = check5(_diag(ft=ft), {}, WIN, C5_ABSTAIN)
     assert r.status == "abstain" and r.missing_evidence == [f"fault signature for {ft}"]
+
+
+def test_committed_no_signature_settings():
+    assert C5.no_signature == "not_applicable"
+    assert load_check5_config(PROJECT_ROOT / "configs" / "verifier_full_system.toml").no_signature == "not_applicable"
+    # the frozen pilot (D12) still pins the pre-#37 library hash 3f720a5e..., so its [check5] section no longer loads;
+    # the pilot never runs check 5 (checks 1-3 and baro_agreement only)
+    with pytest.raises(Check5ConfigError, match="library_sha256 is 3f720a5e"):
+        load_check5_config(PROJECT_ROOT / "configs" / "verifier_pilot.toml")
+
+
+def test_no_signature_values_other_than_the_two_are_refused(tmp_path):
+    for ok in ("abstain", "not_applicable", "bad"):
+        (tmp_path / ok).mkdir()
+    for ok in ("abstain", "not_applicable"):
+        cfg = _copy(tmp_path / ok, cfg_edit=lambda t, ok=ok: t.replace('no_signature = "not_applicable"',
+                                                                       f'no_signature = "{ok}"'))
+        assert load_check5_config(cfg).no_signature == ok
+    with pytest.raises(Check5ConfigError, match=r"no_signature must be one of \['abstain', 'not_applicable'\]"):
+        load_check5_config(_copy(tmp_path / "bad", cfg_edit=lambda t: t.replace(
+            'no_signature = "not_applicable"', 'no_signature = "neutral"')))
+
+
+def test_no_signature_not_applicable_is_ignored_by_the_router():
+    from opspilot.router import decide_verdict, load_router_config
+    from opspilot.verifier.record import CheckResult, applicable_count
+    rc = load_router_config()
+    na = check5(_diag(ft="unknown"), {}, WIN, C5)
+    p = CheckResult(check_id="check1", status="pass", reason="r", evidence_ids_used=[], missing_evidence=[])
+    f = p.model_copy(update={"status": "fail"})
+    assert decide_verdict([p, p, p, na], rc) == decide_verdict([p, p, p], rc) == "accept"
+    assert decide_verdict([p, f, p, na], rc) == "reject"
+    assert applicable_count([p, p, p, na]) == 3
+    # with the old setting the same diagnosis can't be accepted
+    assert decide_verdict([p, p, p, check5(_diag(ft="unknown"), {}, WIN, C5_ABSTAIN)], rc) == "not_sure"
+    # check 5 alone, not applicable: nothing applies, so not_sure (D9 (c), accept_requires_pass)
+    assert decide_verdict([na], rc) == "not_sure"
+
+
+def test_existing_entries_are_unchanged_by_no_signature():
+    cases = [("cpu", {"cpu": _k("cpu", [50] * 5)}), ("mem", {"mem": _k("mem", [10] * 8)}),
+             ("disk", {"diskio": SignalData(None, tuple(pts([50] * 5)))}),
+             ("loss", {"error": _k("error", [50] * 5)})]
+    for ft, data in cases:
+        assert check5(_diag(ft=ft), data, WIN, C5) == check5(_diag(ft=ft), data, WIN, C5_ABSTAIN)
 
 
 def test_check5_cut_off_onset_abstains():
@@ -187,9 +244,13 @@ def test_check5_no_k_baseline_abstains():
     assert r.status == "abstain" and r.missing_evidence == ["no K baseline for svc-a diskio"]
 
 
-def test_check5_f1_to_f5_share_a_signature():
+@pytest.mark.parametrize("ft", [f"f{i}" for i in range(1, 6)])
+def test_check5_re3_code_level_types_are_not_applicable(ft):
+    # #37, 2026-11-27 (D5 amendment): f1-f5 have no entry, so even with an error onset check 5 is not applicable
     data = {"error": _k("error", [50] * 5)}
-    assert {check5(_diag(ft=f"f{i}"), data, WIN, C5).status for i in range(1, 6)} == {"pass"}
+    r = check5(_diag(ft=ft), data, WIN, C5)
+    assert r.status == "abstain" and r.missing_evidence == [] and r.reason.startswith("not applicable")
+    assert check5(_diag(ft=ft), data, WIN, C5_ABSTAIN).missing_evidence == [f"fault signature for {ft}"]
 
 
 # ---------------------------------------------------------------- store-backed: re2-tt-004 (observations)
@@ -324,9 +385,16 @@ def test_refuted_claim_fails_without_a_library_entry():
 
 def test_no_library_entry_abstain_cites_the_claims_baselines():
     """Audit trail on every status (Sonika's and Adhi's #78 point): judged claim baselines are cited here too."""
-    r = check5(_cdiag(_claim(), ft="unknown"), {}, WIN, C5ON, {KEY: ONSET})
-    assert r.status == "abstain" and r.missing_evidence == ["fault signature for unknown"]
-    assert r.evidence_ids_used[0] == "x-001/B/1" and "x-001/M/10" in r.evidence_ids_used
+    for cfg, missing in ((C5ON, []), (dataclasses.replace(C5ON, no_signature="abstain"), ["fault signature for unknown"])):
+        r = check5(_cdiag(_claim(), ft="unknown"), {}, WIN, cfg, {KEY: ONSET})
+        assert r.status == "abstain" and r.missing_evidence == missing
+        assert r.evidence_ids_used[0] == "x-001/B/1" and "x-001/M/10" in r.evidence_ids_used
+
+
+def test_not_applicable_keeps_unjudged_claims_out_of_missing_evidence():
+    # a claim check 5 can't judge is named in the reason, so the abstain stays not applicable
+    r = check5(_cdiag(_claim(), ft="unknown"), {}, WIN, C5ON, {})
+    assert r.status == "abstain" and r.missing_evidence == [] and "unjudged claims:" in r.reason
 
 
 def test_other_claim_types_are_not_judged():

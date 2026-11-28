@@ -26,6 +26,38 @@ version of each was frozen.
    and multi-source BARO (Rohit), with the deviations D-6 and D-7 cited (section 9.2).
 9. **Frozen configuration.** [RESULT: frozen verifier config hash, check set in the opspilot arm, and agent version at M2; Table 3.1; Rohit and Adhi, task 2.9]
 
+## Item 2, continued: tool backends (Pavani)
+
+The four tools read the store only; no tool can change stored evidence (the store is described in section 2.4). The
+backend also logs each call to `data/store/tool_calls/<run_id>.jsonl` with its arguments, latency, the evidence IDs it
+returned and a SHA-256 of the full result, which round 2 below uses. Check 1 does not read that log: it reads the run
+record's own `tool_calls[].evidence_ids` and `cited_but_unseen_evidence_ids` (docs/verifier/check_definitions_draft.md).
+
+The backend was optimised twice:
+
+- **Round 1: speed (PR #38).** Per-case DuckDB views, and one scan for `search_logs`. On all 144 dev cases (2,304 calls
+  covering every tool), the benchmark went from 97.3 s to 36.8 s (2.64×), with **0 of 2,304 results different**
+  by SHA-256.
+- **Compact `query_metrics` text (PR #52, interface 1.0.0 → 1.1.0).** Each series name is written once, and each point
+  as `[time, value, evidence ID]` with values to 6 significant digits. Only the text the model reads changes; the
+  stored result and evidence IDs don't. It is 3.48× smaller in characters, with 0 evidence-ID and 0 timestamp
+  differences over 1,181 results on the 144 dev cases. It was needed so qwen3-14b's 32k window could fit the results.
+- **Round 2: empty results (after Gate 1; tried in PR #75, closed unmerged; numbers in docs/data/BACKEND_ROUND2.md).** On
+  sweep a09b6f's tool-call logs, the 159 non-reserved runs (pilot cases included), the backend took 30 s in total over
+  2,249 calls, so speed is no longer a factor. But many calls came back empty:
+  - search_logs: 93%, mostly a level filter on lines that have no level (25.7% of the store's log lines have none);
+  - get_trace_path: 36%, mostly a path from a service to itself;
+  - query_metrics: 27%, even with the existing metric-name hint.
+
+  #75 tried short hints for empty search_logs and get_trace_path results, with names and counts only, so they can't
+  be cited. Rohit's before-and-after run on real Ollama (gpt-oss-20b, 5 clean pairs of non-reserved, non-pilot dev
+  cases, same seed; review on #75) showed no clear benefit: empty search_logs went from 19 of 21 to 19 of 24, and
+  runs got a little longer (91 → 102 turns). There was also a reason not to ship the log hint at all: per-service
+  WARN and ERROR counts would give the model a weak anomaly signal it cannot cite (Rohit's review on #75). So #75
+  was not merged, and the main study uses the tools as they were at Gate 1 (interface 1.1.0), the same tools the
+  Stage 1 measurements used. #75 was closed on 2026-11-28; hints that say why a result is empty, without counts,
+  are future work (section 11).
+
 ## Draws from
 
 Agent: [docs/agent/README.md](../agent/README.md), [DIAGNOSIS_SCHEMA.md](../agent/DIAGNOSIS_SCHEMA.md),

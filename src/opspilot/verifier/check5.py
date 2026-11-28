@@ -26,8 +26,12 @@ fail     a fault_signature claim is refuted (checked first, library or not); or 
          metric has a K baseline and points in the window, and none shows an onset in its direction.
 pass     no claim is refuted, and some metric of root_cause.fault_type's signature shows an onset on
          root_cause.service in its direction (up/down).
-abstain  (missing evidence) the fault type has no library entry ("unknown", or one removed for the
-         hidden-fault test); or a signature metric has no usable K baseline (store v1.2.0 has K
+abstain  (not applicable, no missing evidence) the fault type has no library entry ("unknown", the RE3
+         code-level types f1-f5 (removed on #37, 2026-11-27), or one removed for the hidden-fault test) and [check5].no_signature = "not_applicable" (#37,
+         2026-11-27: a gap in the library isn't missing evidence about the case, so the other checks
+         decide). With no_signature = "abstain" (the frozen pilot config, D12) it is an abstain with
+         missing evidence "fault signature for <type>" instead.
+abstain  (missing evidence) a signature metric has no usable K baseline (store v1.2.0 has K
          baselines, but not for series with no data in the baseline window; the verifier never
          computes them), no points, or an onset cut off by the window start, and no other one
          shows an onset.
@@ -51,7 +55,7 @@ from .onset import (
     load_case_times,
     load_signal,
     parse_onset_config,
-    parse_persistence_unit,
+    parse_persistence,
     scan_signals,
     search_window,
     unit_name,
@@ -60,9 +64,13 @@ from .onset import (
 from .record import CONFIG_PATH, PROJECT_ROOT, CheckResult, config_hash
 
 _KEYS = ("library", "library_sha256", "baseline_signal_type", "no_signature")
+# [check5].no_signature: what a fault type with no library entry gives. "abstain" = abstain with missing
+# evidence (router: not_sure; the frozen pilot config). "not_applicable" = abstain with no missing evidence
+# (router: neutral, not counted as applicable, D9 (c)); decided on #37, 2026-11-27 (D5 row).
+NO_SIGNATURE = ("abstain", "not_applicable")
 # Optional keys (2026-11-25: absent = unset = off / current behaviour, so the frozen pilot config still loads):
 # persistence_unit (absent: the detector default "points") and verify_claims (absent: false, claims not read).
-_OPTIONAL = ("persistence_unit", "verify_claims")
+_OPTIONAL = ("persistence_unit", "persistence_duration_s", "verify_claims")
 # Prefix of a refuted-claim reason (the hidden-fault test, task 4.2, tells claim fails from signature ones).
 REFUTED = "fault_signature claim refuted"
 _ENTRY_KEYS = ("metrics", "reason", "source")
@@ -156,15 +164,16 @@ def parse_check5_config(data: dict, path: Path | str = CONFIG_PATH, root: Path =
     section = data.get("check5")
     if not isinstance(section, dict) or set(section) - set(_OPTIONAL) != set(_KEYS):
         raise Check5ConfigError(f"{path}: [check5] must have exactly {list(_KEYS)} (and may have {list(_OPTIONAL)})")
-    if section["no_signature"] != "abstain":
-        raise Check5ConfigError(f"{path}: [check5].no_signature: only 'abstain' is implemented")
+    if section["no_signature"] not in NO_SIGNATURE:
+        raise Check5ConfigError(f"{path}: [check5].no_signature must be one of {list(NO_SIGNATURE)}, "
+                                f"got {section['no_signature']!r}")
     if not (isinstance(section["baseline_signal_type"], str) and section["baseline_signal_type"]):
         raise Check5ConfigError(f"{path}: [check5].baseline_signal_type must be a non-empty string")
     verify_claims = section.get("verify_claims", False)    # absent = off (current behaviour)
     if not isinstance(verify_claims, bool):
         raise Check5ConfigError(f"{path}: [check5].verify_claims must be true or false")
     try:
-        unit = parse_persistence_unit(section, "[check5].persistence_unit")
+        unit, dur = parse_persistence(section, "[check5]")
     except OnsetConfigError as e:
         raise Check5ConfigError(f"{path}: {e}") from e
     lib = Path(section["library"])
@@ -178,7 +187,7 @@ def parse_check5_config(data: dict, path: Path | str = CONFIG_PATH, root: Path =
         signatures = parse_library(tomllib.load(fh), lib)
     return Check5Config(lib, section["library_sha256"], section["baseline_signal_type"],
                         section["no_signature"], signatures,
-                        with_unit(parse_onset_config(data.get("onset"), path), unit), verify_claims)
+                        with_unit(parse_onset_config(data.get("onset"), path), unit, dur), verify_claims)
 
 
 def load_check5_config(path: Path | str = CONFIG_PATH, root: Path = PROJECT_ROOT) -> Check5Config:
@@ -236,6 +245,15 @@ def check5(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Ch
                                   f"(data present)",
                            evidence_ids_used=claims.baseline_ids, missing_evidence=claims.missing)
     sig = cfg.signatures.get(ft)
+    if sig is None and cfg.no_signature == "not_applicable":
+        # Not applicable: an abstain with NO missing evidence, so the router ignores it (rule 3, neutral) and it
+        # doesn't count as applicable (D9 (c)). Claims check 5 couldn't judge go in the reason, not in
+        # missing_evidence, which would make this a missing-evidence abstain (not_sure).
+        unjudged = f"; unjudged claims: {'; '.join(claims.missing)}" if claims.missing else ""
+        return CheckResult(check_id="check5", status="abstain",
+                           reason=f"not applicable: fault type {ft!r} has no entry in the signature library{unjudged}",
+                           evidence_ids_used=list(dict.fromkeys(claims.baseline_ids + claims.supported_ids)),
+                           missing_evidence=[])
     if sig is None:
         return CheckResult(check_id="check5", status="abstain",
                            reason=f"fault type {ft!r} has no entry in the signature library",
@@ -267,15 +285,15 @@ def check5(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Ch
                        missing_evidence=claims.missing)
 
 
-def run_check5(case_id: str, diagnosis: dict, *, tools=None, cfg: Check5Config | None = None) -> CheckResult:
+def run_check5(case_id: str, diagnosis: dict, *, tools=None, cfg: Check5Config | None = None, held_out=None) -> CheckResult:
     """Check 5 on ONE dev case, reading the store (read-only)."""
-    from opspilot.agent.guards import assert_dev_cases
+    from opspilot.agent.guards import assert_cases_allowed
 
     from .check2 import _con, _validate
 
     if not isinstance(case_id, str):
         raise TypeError("run_check5 takes one case_id")
-    assert_dev_cases([case_id])
+    assert_cases_allowed([case_id], held_out)   # a test case needs a HeldOutPass (open_held_out, #101)
     _validate(diagnosis, case_id)  # as checks 2 and 3 (Adhi's PR #15 review, point 5)
     cfg = cfg or load_check5_config()
     con = _con(tools)

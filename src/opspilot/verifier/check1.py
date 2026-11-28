@@ -246,13 +246,13 @@ def check1(diagnosis: dict, records: dict[str, dict | None], cfg: Check1Config,
 
 
 def run_check1(case_id: str, diagnosis: dict, run_record: dict | None = None, *, tools=None,
-               cfg: Check1Config | None = None) -> CheckResult:
+               cfg: Check1Config | None = None, held_out=None) -> CheckResult:
     """Check 1 on ONE dev case, reading the store (read-only)."""
-    from opspilot.agent.guards import assert_dev_cases
+    from opspilot.agent.guards import assert_cases_allowed
 
     if not isinstance(case_id, str):
         raise TypeError("run_check1 takes one case_id")
-    assert_dev_cases([case_id])
+    assert_cases_allowed([case_id], held_out)   # a test case needs a HeldOutPass (open_held_out, #101)
     if diagnosis.get("case_id") != case_id:
         raise ValueError(f"diagnosis is for {diagnosis.get('case_id')!r}, not {case_id!r}")
     if run_record is not None and (run_record.get("case_id") != case_id or run_record.get("diagnosis") != diagnosis):
