@@ -11,6 +11,7 @@ import pytest
 from opspilot.agent import config, guards
 from opspilot.agent.guards import HeldOutPass, SplitGuardError, assert_cases_allowed, open_held_out
 from opspilot.agent.loop import run_agent
+from opspilot.agent import sweep as sweep_mod
 from opspilot.agent.sweep import GuardError, load_diagnoses, main, run_judges, run_sweep
 from opspilot.eval import sealed
 from tests.test_agent import CID, FakeBackend, ScriptedSession, good_diag, turn
@@ -37,6 +38,7 @@ def splits(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "TEST_SPLIT", tmp_path / "test.csv")
     monkeypatch.setattr(config, "RUNS_DIR", tmp_path / "runs")
     monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
+    monkeypatch.setattr(sweep_mod, "_marker_path", lambda: tmp_path / "docs" / "agent" / "held_out_sweep.json")
     guards.dev_case_ids.cache_clear()
     yield tmp_path
     guards.dev_case_ids.cache_clear()
@@ -60,8 +62,10 @@ def _no_test_read(monkeypatch):
 # ----------------------------------------------------------------------------- the freeze check comes first
 def test_no_freeze_record_refuses_and_never_reads_the_test_split(splits, monkeypatch):
     _no_test_read(monkeypatch)
+    if (config.PROJECT_ROOT / "docs" / "eval" / "m2_freeze.json").exists():
+        pytest.skip("this checkout has an M2 freeze record")
     with pytest.raises(SplitGuardError, match="held-out run refused.*freeze record"):
-        open_held_out(root=splits)              # the real read_freeze_record: no docs/eval/m2_freeze.json here
+        open_held_out()                         # the real read_freeze_record: no M2 record committed before M2
 
 
 def test_a_changed_config_refuses_and_never_reads_the_test_split(splits, frozen, monkeypatch):
@@ -127,8 +131,9 @@ def test_held_out_sweep_runs_every_test_case_once_and_records_the_freeze(splits,
     assert r["status_counts"] == {"submitted": 1}
     man = json.loads((out / "manifest.json").read_text())
     assert man["held_out"]["freeze_record_sha256"] == "rec-1" and man["n_cases"] == 1
-    marker = json.loads((splits / "runs" / "held_out_sweep.json").read_text())
-    assert marker["sweep_dir"] == str(out.resolve())
+    marker = json.loads((splits / "docs" / "agent" / "held_out_sweep.json").read_text())
+    assert marker["sweep_id"] == "heldout-1"             # portable: the folder name, not a machine path
+    assert not (splits / "runs" / "held_out_sweep.lock").exists()   # the lock is released after the run
     assert _sweep(out)["status_counts"] == {}              # resuming the same folder runs nothing new
     with pytest.raises(GuardError, match="runs once"):
         _sweep(splits / "runs" / "heldout-2")               # a second held-out sweep is refused
@@ -146,7 +151,7 @@ def test_held_out_sweep_refusals(splits, frozen):
     frozen["live"]["verifier_main"] = "changed"
     with pytest.raises(GuardError, match="held-out run refused"):
         _sweep(out)
-    assert not (splits / "runs" / "held_out_sweep.json").exists()   # nothing claimed by a refused run
+    assert not (splits / "docs" / "agent" / "held_out_sweep.json").exists()   # nothing claimed by a refused run
 
 
 def test_dev_and_held_out_never_share_a_folder(splits, frozen):
@@ -183,3 +188,18 @@ def test_cli_held_out_refuses_a_case_list_or_limit(splits, frozen, capsys):
     for extra in (["--case", CID], ["--limit", "1"], ["--cases", str(splits / "test.csv")]):
         assert main(["sweep", "--held-out", "--models", "qwen3-8b", "--max-cost-usd", "0", *extra]) == 2
         assert "--held-out runs every test case" in capsys.readouterr().err
+
+
+def test_a_running_lock_refuses_a_second_held_out_sweep(splits, frozen):
+    (splits / "runs").mkdir(parents=True, exist_ok=True)
+    (splits / "runs" / "held_out_sweep.lock").write_text("x")
+    with pytest.raises(GuardError, match="another held-out sweep is running"):
+        _sweep(splits / "runs" / "heldout-1")
+    assert not (splits / "docs" / "agent" / "held_out_sweep.json").exists()
+
+
+def test_code_from_another_checkout_is_refused(splits, frozen, monkeypatch, tmp_path):
+    """The freeze check hashes <root>/src; running code from elsewhere (an editable install pointing at another
+    checkout) must not pass it (Rohit's worktree hazard)."""
+    with pytest.raises(SplitGuardError, match="running code .* is not the src/ under"):
+        open_held_out(root=tmp_path / "other-checkout")
