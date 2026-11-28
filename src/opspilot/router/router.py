@@ -368,6 +368,12 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
             raise ValueError(f"attempt {attempt}: run record has repeat {run['repeat']!r}, the loop is repeat {repeat}")
         if not from_sweep:
             run["repeat"] = repeat  # the sweep's own record is left exactly as the sweep wrote it
+            # The chain in the run record itself, not only in the verdict records (#100 review): attempt k >= 2
+            # names attempt k-1's run; attempt 1 carries null. A conflicting value from diagnose is refused.
+            if run.get("previous_run_id", previous_run_id) != previous_run_id:
+                raise ValueError(f"attempt {attempt}: run record has previous_run_id {run['previous_run_id']!r}, "
+                                 f"the loop's previous run is {previous_run_id!r}")
+            run["previous_run_id"] = previous_run_id
         check_store_version(run)  # rule 7.6, every attempt, with or without audit; before saving
         if audit is not None:
             audit.check_run(run)

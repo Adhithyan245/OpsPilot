@@ -16,6 +16,31 @@ check and BARO. It reads no label, and one held-out folder per producer is allow
 `sweep_verdicts --held-out` (full_system, baro_filter) and the new `opspilot.verifier.held_out_runs` (3.3 baro-onset,
 3.4 path-sanity, 4.2 hidden-fault). The main-arm driver's held-out mode is NOT here: the driver is PR #100, so its
 held-out mode is a follow-up stacked on #100 and #101. Doc: [HELD_OUT.md](HELD_OUT.md)). Before that: 2026-11-25 (task 4.2, `rohit/stage3-runs` from `rohit/full-system-variant`, rebased on `f84d385` 2026-11-26, PR stacked on
+**Last updated:** 2026-11-27 (#101/#103 review fixes on #100, driver 1.3.0: every retry run record carries
+`previous_run_id` at the top level (attempt 2 → attempt 1's run, attempt 3 → attempt 2's), stamped by
+`run_retry_loop`, checked by the driver on the saved file and the audit copy; `abandoned/index.jsonl` paths are
+relative to the run root. Merged up into #106.)
+Before that: 2026-11-26, latest (Adhi's #100 review, driver 1.2.0 on `rohit/main-arm-driver`: (blocker) Ollama
+unreachable is now matched anywhere in the `api_error` message as `ConnectError:` / `ConnectTimeout:`, so the
+pinned-digest form `RuntimeError: Could not read the digest … (ConnectError: …)` at the start of a retry stops the run
+as an infrastructure interruption (cause `ollama_unreachable`, no done marker, `--resume` redoes the case with the same
+seeds); tested through the real `make_diagnose` / `run_agent` / `OllamaSession` with a pinned digest and a refusing
+HTTP client. (C) a case with no stored attempt-1 run is refused up front, before anything is written, never marked
+done. (B) documented in MAIN_ARM.md: mid-reply crashes, hangs and a digest mismatch stay `api_error` outcomes.
+Sonika's three requests were checked and are in (98c584d). Merged up into #106.)
+Before that: 2026-11-26, later (Sonika's three requests on #100: retry run records must carry `repeat = 1`
+(checked); every abandonment is logged with its cause, `ollama_unreachable` / `sigint` / `sigterm` / `hard_kill`,
+and counted in `summary.json`, still the only re-run path (D16 (5) (b)); `splits/dryrun_cases.csv` committed, 53
+cases = `dev_sweep60` minus the 7 reserved, pilot included (32), SHA-256 `e2f05d81…`, one list for the sweep, the
+judge pass and the driver; it overlaps 2.9's tuning cases, so the dry run checks the pipeline, not performance.
+Driver 1.1.0. **Adhi's review on #100 requests changes** (see Open issues).)
+Before that: 2026-11-26 (main-arm multi-case driver, `rohit/main-arm-driver`, PR stacked on #92:
+`python -m opspilot.router.main_arm` runs the retry loop over a case list for one model key. Attempt 1 is read from an
+attempt-1 sweep (D16 (1)); retries go to Ollama through Adhi's `make_diagnose`, used as is; the BARO filter records
+and rankers are written under the same hash. It has one manifest per output folder and refuses a changed version on
+`--resume`. The only re-run path is an infrastructure interruption (D16 (5)). Adhi's agent-side requirements are
+checked on every retry run record. **D10 real-Ollama test passed** on `re2-tt-019`, `re2-ss-054` and `re2-ob-008`
+(section "Main-arm driver D10 test"). Doc: [MAIN_ARM.md](MAIN_ARM.md).)
 **Last updated:** 2026-11-27 UTC (task 2.9, PR [#107](https://github.com/Adhithyan245/OpsPilot/pull/107): latest
 `rohit/full-system-variant` (#92 with dev and Sonika's test fix) merged into `rohit/tuning-2-9`. Conflicts in check 7
 (my `persistence_duration_s` next to #76's specificity keys), D5 and this file, all resolved keeping both sides.
@@ -128,6 +153,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 
 | Task | What | State |
 |---|---|---|
+| 2.3 / 2.6 | Main-arm multi-case driver `router/main_arm.py` (retry loop over a case list, first-pass sharing, BARO filter + rankers, resume, D16 (5) re-run path) | **Open, #100** (`rohit/main-arm-driver`, stacked on #92). D10 real-Ollama test passed 2026-11-26. [MAIN_ARM.md](MAIN_ARM.md) |
 | 0.4 | Verdict-record schema v1.1.0 | **On dev** (#2, #3; config-hash rule #5, #8). [VERDICT_RECORD.md](VERDICT_RECORD.md) |
 | 0.4 / D9 (c) | Verdict record v1.2.0: `score` = passes over the applicable checks; router rule 4a "no check applies" | **Open, [#57](https://github.com/Adhithyan245/OpsPilot/pull/57)** (`rohit/score-applicable-checks`). Verdicts, router actions and feedback unchanged (exhaustive test); config hash unchanged (`bc5ad633…`). Sonika's harness side merged (#61); xfail removed, joinable fixtures 1.2.0; waiting for re-approval |
 | 1.6 | Check 1: evidence exists | **On dev** (#13). Provisional `[check1]` |
@@ -202,6 +228,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | [#58](https://github.com/Adhithyan245/OpsPilot/pull/58) | `rohit/feedback-negative-findings` | 2.3 | Merged 2026-11-22 (`24b8bdc`); real-Ollama test (D10) passed, result posted on #58 |
 | [#92](https://github.com/Adhithyan245/OpsPilot/pull/92) | `rohit/full-system-variant` | 2.2 / D15 (5) | **Open**, base `dev` since 2026-11-27 (#77 merged). Adhi approved at `f84d385`; Sonika requested changes (her #90 tests after the dev merge: fixed; check 5 no-library-entry: team decision, below) |
 | [#107](https://github.com/Adhithyan245/OpsPilot/pull/107) | `rohit/tuning-2-9` | 2.9 | **Open** 2026-11-27, base `rohit/full-system-variant` (#92); Sonika and Adhi requested. No candidate; D5 rows confirmed unset |
+| [#100](https://github.com/Adhithyan245/OpsPilot/pull/100) | `rohit/main-arm-driver` | 2.3 / 2.6 | **Open** 2026-11-26, base `rohit/full-system-variant` (#92); D10 passed; reviewers Adhi (agent side), Sonika |
 | [#70](https://github.com/Adhithyan245/OpsPilot/pull/70) | `rohit/replay-no-diagnosis` | 2.4 | **Open** 2026-11-22: replay of a no-diagnosis log; approved by Adhi at `b3226e4`; caught up with dev (handoff-only conflict), re-approval requested |
 | [#76](https://github.com/Adhithyan245/OpsPilot/pull/76) | `rohit/check7-strengthen` | 2.2 | Open, **held until G1a is recorded** (do not merge); review requested from Sonika |
 
@@ -338,6 +365,43 @@ from `data/runs/` (the paths in the listing count toward the digest, so run it f
     - `ollama-rerun-20261119.log`: `191e171bb7d87d599c1549f179eedea83c808e2204c1ab031a7162a35b4e8443`
     - `sweep-rerun.log`: `11972ee27c8767d0263f9c7989028f9b1d66556a3cc2a03eb43994acdd651cc7`
 
+## Main-arm driver D10 test (2026-11-26, Rohit's Mac)
+
+Ollama 0.40.11 (app binary, debug log `~/dev/ollama-d10-20261126.log`), gpt-oss-20b, digest `f38aa0c53da5…`. Code
+`rohit/main-arm-driver` at `4d8c238` for run 1 and `07c6bd1` for runs 2–4 (the only change: SIGINT restored, see
+below). Sweep a09b6f (agent 0.7.1) with `--allow-agent-mismatch` (retries on 0.8.1), root `data/verifier/d10_test/`,
+cases `re2-ob-008`, `re2-ss-054`, `re2-tt-019` (none reserved; checked by the driver). $0, 74 cost-log lines.
+
+| Run | What | Result |
+|---|---|---|
+| 0 | Ollama down | Every input check passed on the real data; stopped at the preflight, exit 3, nothing written |
+| 1 | Fresh | `re2-ob-008`: attempt 1 `invalid_submission` → `no_diagnosis`, no model call. `re2-ss-054`: reject → sent_back. `kill -INT` during attempt 2 **did nothing**; `kill -TERM` then stopped it: exit 130, `interrupted/re2-ss-054.json` kind `infrastructure` |
+| 2 | `--resume` | Run 1's partial outputs moved to `abandoned/`; case run again; SIGINT during attempt 2 worked (after the fix): exit 130, marker `infrastructure` |
+| 3 | `--resume` | Moved to `abandoned/` again and run from attempt 1: reject → **accept** (attempt 2, 59 s). `re2-tt-019`: reject → reject → **reject/final** (304 s, 234 s). 10 min |
+| 4 | `--resume` | All 3 skipped: 0 new cost-log lines, every output file unchanged (sha), no `done_now` |
+
+Checks (a scratch script, read only; all OK):
+- Each retry run: agent 0.8.1; ollama digest, seed, temperature 1.0, num_predict 5000.
+- Each retry's seed equals `run_seed("agent", case, 1, attempt)` and differs from attempt 1's.
+- Cost-log lines equal the requests: 12/12, 18/18, 29/29.
+- All 3 audit logs are complete, and `replay_audit` matches on all 3.
+- No abandoned file under `records/`.
+- `adapters.verdict_rows` accepts the output once the retry runs are loaded (9 rows).
+- Verify time is 0.1–0.3 s per attempt.
+
+Two interrupted attempts left 15 cost-log lines (13 + 2), kept as spend.
+
+Findings:
+- **SIGINT was ignored** when the driver ran as a background job of a non-interactive shell, because the job
+  inherits SIGINT as ignored. Fixed in `07c6bd1`: `main()` restores Python's handler
+  (`test_main_restores_sigint_and_maps_sigterm`). A Ctrl-C in a terminal was never affected.
+- **The same-seed check on a re-run had nothing to compare here.** Both interruptions hit attempt 2 before its run
+  record was saved, so `abandoned/index.jsonl` has empty `retry_seeds`. The re-run's seeds are still checked
+  against `run_seed(...)`, which is deterministic, so they are the seeds the interrupted attempt was given.
+- **Estimate update.** Retry attempts took 59–304 s (the sweep's attempt 1 averaged 180 s) and verification is
+  negligible. The dry-run range from the design (about 35 min to 1.9 h of agent time for gpt-oss-20b on the
+  non-reserved sweep cases) still holds.
+
 ## How to run it
 
 ```bash
@@ -371,6 +435,10 @@ python scripts/onset_counts.py
 # G1a pilot cases until configs/eval.toml [pilot] g1a_result + g1a_result_sha256 are set at Gate 1
 python scripts/tune_provisional.py --help
 
+# Main-arm driver (retry loop over a case list; Ollama for attempts 2+). Doc: MAIN_ARM.md. Reserved cases make it
+# refuse; the dry run uses a case list without them. --resume continues a folder (refused if any version changed).
+PYTHONPATH=<worktree>/src OPSPILOT_STORE_DIR=<store> python -m opspilot.router.main_arm --sweep-dir data/runs/<attempt-1 sweep> \
+    --model-key gpt-oss-20b --cases splits/dryrun_cases.csv [--resume]
 # Replay one case from its audit log (no model calls)
 python scripts/replay.py --help
 
@@ -501,6 +569,22 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
   records are in three. Could it take the option more than once?"
 - **Adhi, message:** "As agreed, #92 changes tests/test_agent.py::test_router_retry_loop_end_to_end to build its check
   results from configured_checks()['opspilot'] (commit db7eea1); nothing else in your file. Could you review it on #92?"
+- **Adhi (main-arm driver PR, agent side), message:** "The main-arm driver is up for review (stacked on #92). It
+  uses make_diagnose as is (max_cost_usd=None, $0 on Ollama; 0.0 would raise before attempt 2) and writes its own
+  cost_log.jsonl, never into the sweep folder. Before a case is marked done, each retry run record is checked:
+  agent 0.8.1 and the interface version, the ollama block (digest, seed, temperature, num_predict),
+  seed == run_seed('agent', case, 1, attempt) and not attempt 1's, and one cost-log line per request. D10 on
+  gpt-oss-20b passed all of these (seeds 1812448646 / 1010100197 / 116575944; 12/12, 18/18, 29/29 lines). For the dry
+  run I need a fresh attempt-1 sweep on 0.8.1 from your sweep command, with the reserved cases removed from the case
+  list. Could you run it, or tell me the command to use?"
+- **Sonika (main-arm driver PR), message:** "The main-arm driver writes <out>/records (opspilot + baro_filter, one
+  hash), <out>/rankers/ranker_output, <out>/runs (attempts 2+, as R5 needs) and <out>/cost_log.jsonl. main_study can't
+  read it yet: with agent runs only from <sweep>/<model>/, a sent_back attempt-1 record has no successor and R3
+  fails. Could main_study take the retry-runs folder and its cost log as inputs?
+  test_harness_chain_rule_accepts_the_output_with_retry_runs and the D10 output (9 rows) show the chains validate
+  once those runs are loaded. Second ask: your OK under R5 for the re-run path. Only an infrastructure-interrupted
+  case is run again, from scratch with the same seeds, and its partial outputs move to abandoned/ and are never
+  read."
 
 - **Sonika and Pavani (review):** message: "PR `rohit/sweep-verdicts-rank-all` fixes the sweep-verdicts runner
   (#64): it now runs BARO on every case in the sweep list, not only on cases some model submitted for. The first real
@@ -613,9 +697,22 @@ Messages to send now:
   statuses with not-applicable abstains (verdict and score unchanged); `fill=False` keeps a deliberately short record.
   Both owners review their files on #92. My own tests and fixtures are updated (check 5
   as a not-applicable abstain; fixture hashes regenerated).
-- **Main-arm dry-run driver not built (#92).** Nothing runs the retry loop over many cases yet. Whoever writes it
-  must call `load_reserved_case_ids()` first, use `configs/verifier.toml`, pass `sweep_run=` (first-pass
-  sharing), log cost, and get a real-Ollama test before merge (D10).
+- **#100: Adhi requested changes (2026-11-26, on `bdea33a`). Blocker, C and B fixed in driver 1.2.0 (see Last updated); still open: a short real run on a fresh 0.8.1 sweep, and D, E, F (H is done in #106).** His points as written: Blocking: with a pinned digest,
+  Ollama down at the start of a retry raises `RuntimeError: Could not read the digest … (ConnectError: …)`, which
+  doesn't *start with* `ConnectError`, so the case is marked `error` and `--resume` refuses. Fix: match the names
+  anywhere in the message (or walk the chain), and test it through a real `OllamaSession` with a pinned digest.
+  Before Dec 1: (C) a missing attempt-1 file is marked `no_stored_run` and skipped for good, so refuse or count it
+  up front; a short real run on a fresh 0.8.1 sweep. Non-blocking: (B) write down that a mid-reply crash or a hang
+  stays an `api_error` outcome; (D) no documented way past an `error` case; (E) a cut-off last cost-log line after
+  a hard kill makes `CostLog.entries()` raise; (F) for Sonika: count cost per accepted diagnosis only over run IDs
+  in `records/`; (H) pass `held_out=` through after #101 (Adhi offers to do it).
+- **Main-arm driver (2026-11-26, `rohit/main-arm-driver`): three things need someone else.**
+  (1) Sonika: `main_study` reads agent runs only from `<sweep>/<model>/`. A `sent_back` attempt-1 record then has
+  no successor, and R3 fails. The harness needs an input for `<out>/runs` (attempts 2+) and `<out>/cost_log.jsonl`.
+  (2) Sonika: OK under R5 for the abandon-and-rerun path (D16 (5)). The abandoned outputs sit outside every
+  folder the harness reads.
+  (3) The dry run needs a fresh attempt-1 sweep on the frozen agent (0.8.1; a09b6f is 0.7.1, so the driver
+  refuses it without `--allow-agent-mismatch`, which is for D10 only), on `splits/dryrun_cases.csv` (committed).
 - **Harness reads one `--sweep-verdicts` folder (#92 / #88).** Main-arm, baro_filter and full-system records are in
   three folders. Sonika's call.
 
@@ -741,6 +838,9 @@ to update its table in the same PR.
    before M2, after #89, #101, #92 and #93. Then (1) the main-arm driver's held-out mode on #100 (stacked on #100 + #101);
    (2) time each held-out run on three non-reserved dev cases (`--cases`) and record the runtimes; (3) team
    sign-off of the 4.2 conditions, then set `CONDITIONS_SIGNED_OFF = True` before M2.
+000. **Main-arm driver PR (`rohit/main-arm-driver`, stacked on #92):** reviews from Adhi (agent side) and Sonika.
+   Before the 2026-12-01 dry run: a fresh attempt-1 sweep on agent 0.8.1 (Adhi), a dev case list with the reserved
+   cases removed, and Sonika's retry-runs input in `main_study`. Then run the driver on gpt-oss-20b.
 
 00. **#92 (`rohit/full-system-variant`):** targets `dev`; check 5 `no_signature = "not_applicable"` built (#37);
    **merged into dev** (2026-11-28). #93 then updated task 4.2's expectations for it (below). The main-arm driver is in its own session/branch from #92. Dry run 2026-12-01 (D15).
