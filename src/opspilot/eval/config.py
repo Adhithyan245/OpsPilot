@@ -41,6 +41,11 @@ KEY_SOURCES = {
     "chance.seed":"docs/eval/metrics.md section 7 signed off 2026-11-15 (#22)",
     "coverage.target": "docs/eval/metrics.md section 6 signed off 2026-11-15 (#22) (plan section 1, [NEEDS])",
     "coverage.match_tolerance": "docs/eval/metrics.md section 6 signed off 2026-11-15 (#22)",
+    "success.precision_margin_vs_judge_points": "docs/eval/gate1_rules.md section 5 signed off 2026-11-15 (#22); D16 (3)",
+    "success.precision_margin_vs_filter_points": "docs/eval/gate1_rules.md section 5 signed off 2026-11-15 (#22); D16 (3)",
+    "success.poisoning_rise_points": "docs/eval/gate1_rules.md section 5 signed off 2026-11-15 (#22) (D9 (a))",
+    "main_study.model_key": "docs/DECISIONS.md D16 (6) (the main model, D13 (c)); configs/agent.toml [roster] frozen_keys",
+    "main_study.judge_model_key": "docs/DECISIONS.md D16 (6) (the main judge, D14 (1)); configs/agent.toml [roster] frozen_keys",
 }
 
 JUDGE_ORDERS = ("confidence_only", "tier_first")
@@ -191,6 +196,28 @@ class EvalConfig:
         v = self.require("coverage.match_tolerance")
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1:
             raise ConfigError(f"{self.source}: coverage.match_tolerance must be a number in [0, 1], got {v!r}.")
+        return float(v)
+
+    def main_model_key(self) -> str:
+        """The main-study model (D16 (6)): named by this key, never chosen by position or by result."""
+        return self._model_key("main_study.model_key")
+
+    def main_judge_model_key(self) -> str:
+        """The main-study LLM judge (D16 (6))."""
+        return self._model_key("main_study.judge_model_key")
+
+    def _model_key(self, key: str) -> str:
+        v = self.require(key)
+        if not isinstance(v, str) or not v.strip():
+            raise ConfigError(f"{self.source}: {key} must be a non-empty model key, got {v!r}.")
+        return v
+
+    def success_points(self, name: str) -> float:
+        """A [success] threshold in percentage points (gate1_rules.md section 5)."""
+        key = f"success.{name}"
+        v = self.require(key)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 100:
+            raise ConfigError(f"{self.source}: {key} must be a number of percentage points in [0, 100], got {v!r}.")
         return float(v)
 
     def judge_order(self) -> str:

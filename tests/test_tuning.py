@@ -209,13 +209,15 @@ def _file_sha(f):
 PILOT_C1_C2 = lambda: frozenset({"c1", "c2", "c-other"})  # noqa: E731
 
 
-def test_pilot_cases_stay_locked_with_the_real_eval_toml():
-    """Both keys are unset in configs/eval.toml until Gate 1, so pilot cases are refused."""
-    real = EvalConfig.load()
-    assert "g1a_result" not in real.data["pilot"] and "g1a_result_sha256" not in real.data["pilot"]
+def test_pilot_cases_unlocked_by_the_real_eval_toml_but_reserved_stay_excluded():
+    """Gate 1 is recorded: configs/eval.toml names the decision record and its hash, so pilot cases are allowed
+    for tuning (D6); reserved groups are still refused."""
+    out = tuning.g1a_result_unlock()
+    assert out["g1a_result"] == "docs/eval/gate1_decision_record.md"
     s = parse_sweep("router.on_fail", ['"reject"'], D5, TREE)
-    with pytest.raises(TuningError, match="2 case\\(s\\) are G1a pilot cases; refusing until the G1a result"):
-        _tune([s], pilot_loader=PILOT_C1_C2)
+    _tune([s], pilot_loader=PILOT_C1_C2)  # no longer refused
+    with pytest.raises(TuningError, match="reserved"):
+        _tune([s], reserved_loader=lambda: frozenset({"c1"}), pilot_loader=PILOT_C1_C2)
 
 
 @pytest.mark.parametrize("path,sha,unset", [
@@ -643,6 +645,10 @@ def test_cli_never_opens_a_reserved_cases_record(tmp_path, capsys, monkeypatch):
 
 def test_cli_refuses_pilot_cases_without_the_g1a_result(tmp_path, capsys, monkeypatch):
     mod = _cli()
+
+    def _locked(config=None):  # the real eval.toml now sets both keys; simulate them unset
+        raise TuningError("pilot.g1a_result and pilot.g1a_result_sha256 not set")
+    monkeypatch.setattr(mod, "g1a_result_unlock", _locked)
     monkeypatch.setattr(mod, "default_reserved_loader", NONE_RESERVED)
     monkeypatch.setattr(mod, "default_pilot_loader", lambda: frozenset({"c1"}))
     rec, sweep, labels = _cli_inputs(tmp_path)
