@@ -11,6 +11,13 @@ validity-only option (F5, Sonika). Same day: F9 confirmed (step 0.5 is the Ollam
 judge timing added from the Nov 22 judge pass (16,377 s over 261 calls, ~63 s per call; ~75 calls ≈ 1.3 h on the dry
 run); total estimate about 6 h.
 
+**2026-11-28 (local commit, branch `rohit/dry-run-checklist-4c` from the checklist branch above, docs only, not
+pushed):** new **step 4c**: 3.3 `baro-onset` and 4.2 `hidden-fault` in dev mode (`held_out_runs --cases`) on the 53
+dry-run cases, commands from #104's spec (`HELD_OUT.md`), so Sonika can test her `main_study` readers on Dec 1.
+Needs #104 (F10); #104 is already merged to dev (2026-11-28, `f3c1a1a`), and 0.1 now checks it. No model calls.
+Message for Sonika: "The Dec 1 dry run now also writes 3.3 BARO-onset and 4.2 hidden-fault outputs in dev mode on the
+53 cases (step 4c), under `$VDIR/stage34_dev/`. I'll send you both folder paths that day for your main_study readers."
+
 **Last updated:** 2026-11-24 (check 5 strengthening, PR #78, `rohit/check5-strengthen` from `origin/dev` `d019334`, PR **held
 open until G1a is recorded**: shared-detector `persistence_unit` (default "points"; checks 2, 3, 4, 5, 7 each
 unset, i.e. absent = "points"), check 5's fault_signature claim rule (`verify_claims`, unset = off), docs stating that check 5 shares BARO's
