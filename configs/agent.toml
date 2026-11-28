@@ -352,7 +352,8 @@ max_hops_max = 10
 
 [judge]
 # LLM-judge arm (tasks 1.5 / 2.5). Rule 7.7: the judge gets the same evidence as OpsPilot and a
-# recorded prompt-effort budget. These caps ARE that budget. Adhi's proposal; freeze at M2.
+# recorded prompt-effort budget. These caps are its run budget; the full record (one prompt version, never tuned)
+# is docs/agent/JUDGE_ARM.md (D17). Adhi's proposal; freeze at M2.
 max_tool_calls = 15
 max_turns = 20
 max_tokens = 8000

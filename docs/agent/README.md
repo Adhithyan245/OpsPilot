@@ -5,21 +5,19 @@ LLM-judge arm, model roster and cost log.
 
 | Task | What | Where | State |
 |---|---|---|---|
-| 0.4 | Diagnosis JSON schema v1 | `schemas/diagnosis.v1.json`, [DIAGNOSIS_SCHEMA.md](DIAGNOSIS_SCHEMA.md) | Done. Rohit and Sonika to review |
-| 0.5 | Tool interface (4 read-only tools) over Pavani's backend | `src/opspilot/tools/interface.py` | Done |
-| 0.6 | Agent loop on one model | `src/opspilot/agent/loop.py` | Code done and unit-tested. **Not yet run on a real case** |
-| 1.3 (prep) | Gemini 4 Carbon adapter | `GeminiSession` in `src/opspilot/agent/models.py`, roster entry in `configs/agent.toml` | Unit-tested with the real SDK types and a fake client; **not yet run against the API** |
-| Gate 0 (prep) | Free options: Gemini 3.8 Flash free tier, local Ollama model | `GeminiSession`, `OllamaSession` in `src/opspilot/agent/models.py`; roster keys `gemini-3.8-flash-free`, `ollama-local` | Unit-tested with fake clients; **not yet run against the real services** |
-| 1.3 | Freeze model roster | `configs/agent.toml [roster]` | **Blocked**: 4 of 6 candidates and the freeze date are `[NEEDS]` |
-| 1.4 | Frontier sweep on ~60 dev cases | `python -m opspilot.agent sweep` | Runner done. **Not run**: needs roster, budget, Gate 1 sign-off |
-| 1.5 | Same models as LLM judges | `python -m opspilot.agent judge`, `src/opspilot/agent/judge.py` | Runner done. **Not run** (needs 1.4) |
-| 2.5 | LLM-judge arm finalised (tuned prompt) | `src/opspilot/agent/prompts.py` | First version only. Tuning on dev happens after Gate 1 |
-| 2.6 | First-pass diagnosis sharing; second model | `sweep.load_diagnoses`, roster | Sharing done. Second model is chosen at Gate 1 (G1d) |
-| 2.3 (integration) | Agent plugged into Rohit's retry loop (`run_retry_loop`) | `src/opspilot/agent/integration.py` (`make_diagnose`) | Done and tested against the real router with scripted model turns |
-| — | Cost log and running total (rule 7.3) | `src/opspilot/agent/cost.py`, `python -m opspilot.agent costs` | Done |
-| — | DiagGuard-prompt and sanitization arms (Should) | — | **Not started**: their definitions are in the Revised Proposal, which is not in the repo |
-| — | RQ3 cost and latency analysis | — | Stage 3. Cost per case already logged; cost per *accepted* diagnosis needs Sonika's harness and Rohit's verdicts |
-| 5.2 | Diagnosis-schema documentation | [DIAGNOSIS_SCHEMA.md](DIAGNOSIS_SCHEMA.md) | Done for v1 |
+| 0.4 | Diagnosis JSON schema v1 | `schemas/diagnosis.v1.json`, [DIAGNOSIS_SCHEMA.md](DIAGNOSIS_SCHEMA.md) | Done (v1.1.0, issue #23) |
+| 0.5 | Tool interface (4 read-only tools) over Pavani's backend | `src/opspilot/tools/interface.py` | Done (interface 1.1.0, compact query_metrics text, #52). The #75 hints were tried and not merged |
+| 0.6 | Agent loop on one model | `src/opspilot/agent/loop.py` | Done; Gate 0 met (D7) |
+| 1.3 | Freeze model roster | `configs/agent.toml [roster]` | Frozen 2026-11-15: gpt-oss-20b, qwen3-14b, qwen3-8b on local Ollama, $0 (D8) |
+| 1.4 | Sweep on 60 dev cases | `python -m opspilot.agent sweep` | Done: `sweep-20261120T015320Z-a09b6f`, agent 0.7.1 (D11; the first sweep, 7812a7, was set aside) |
+| 1.5 | Same models as LLM judges | `python -m opspilot.agent judge`, `src/opspilot/agent/judge.py` | Done: 261 judge runs on a09b6f, judge 0.2.0 at `45e1baf` (D14) |
+| 2.5 | LLM-judge arm finalised | `src/opspilot/agent/prompts.py`, [JUDGE_ARM.md](JUDGE_ARM.md) | Prompt frozen as first written, not tuned; budget recorded (D17) |
+| 2.6 | First-pass diagnosis sharing | `sweep.load_diagnoses` | Sharing done. No second model: G1d gives gpt-oss-20b alone (D13 (c), D15) |
+| 2.3 (integration) | Agent plugged into Rohit's retry loop (`run_retry_loop`) | `src/opspilot/agent/integration.py` (`make_diagnose`) | Done and tested. Rohit writes the multi-case main-arm driver around it; Adhi reviews the agent side |
+| — | Cost log and running total (rule 7.3) | `src/opspilot/agent/cost.py`, `python -m opspilot.agent costs` | Done; every roster model costs $0 (D8), time is used instead (D9 (e), (f)) |
+| — | DiagGuard-prompt and sanitization arms (Should) | — | **Cut** (D15) |
+| — | RQ3 cost and latency analysis | `python -m opspilot.agent latency` | The model comparison is cut (D15: one main model). Time per case and per accepted diagnosis is still reported (D9 (f)) |
+| 5.2 | Diagnosis-schema documentation | [DIAGNOSIS_SCHEMA.md](DIAGNOSIS_SCHEMA.md) | Done for v1.1.0 |
 | — | Enterprise roadmap section | [docs/report/enterprise_roadmap.md](../report/enterprise_roadmap.md) | Draft from plan section 10 |
 
 ## Running

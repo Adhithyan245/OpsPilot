@@ -5,6 +5,27 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D17: The LLM-judge prompt is frozen as first written (task 2.5); its prompt-effort budget is recorded
+
+- **Date:** 2026-11-26 (before M2 and before any held-out run)
+- **Proposed by:** Adhi (owner of the LLM-judge arm). **Status: for team approval on this PR.**
+- **Decision:**
+  1. **The judge prompt is not tuned.** `JUDGE_SYSTEM` stays as first written on 2026-11-06 (commit `5f59d9b`,
+     before any result), and the judge arm is frozen at M2 as it is: judge 0.2.1, the same tools, interface and
+     evidence as the agent, blind to the diagnosing model, gpt-oss-20b as the G1e and main-study judge (D14).
+  2. **The prompt-effort budget (rule 7.7)** is recorded in `docs/agent/JUDGE_ARM.md`: the run budget (15 tool
+     calls, 20 turns, reply cap `min(8000, the model's cap)`, the same guard and result cap as the agent), and the
+     design effort (one prompt version, never tuned, no judge output used to change it).
+  3. **The report states the asymmetry.** OpsPilot's thresholds are tuned on dev (task 2.9); the judge's prompt is
+     not. That favours OpsPilot. It goes in the threats to validity and the deviations as a departure from task
+     2.5's "tuned prompt": any OpsPilot advantage over the judge is against an untuned judge.
+- **Why:** with M2 on 2026-12-02 (D15), a tuning round would cost Mac time in the Stage 2 window and would tune on a
+  small dev sample. A prompt written before any result, with its history recorded, is the more defensible baseline.
+- **What changes:** no code or config value. `docs/agent/JUDGE_ARM.md` is added; the comment on `[judge]` in
+  `configs/agent.toml` points to it (comment only, so the config hash doesn't change).
+
+---
+
 ## D16: Main-study analysis rules, fixed before the held-out run
 
 - **Date:** 2026-11-25 (before M2 and before any held-out run)
