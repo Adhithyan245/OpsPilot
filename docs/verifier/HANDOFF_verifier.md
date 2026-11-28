@@ -2,7 +2,10 @@
 
 **Last updated:** 2026-11-28 (#93, `rohit/stage3-runs`, now based on `dev` after #92 merged: task 4.2 follows the
 #37 rule. A removed fault type makes check 5 **not applicable** (abstain, no missing evidence), so the verdict
-falls to checks 1–3; the `PENDING_93` strict-xfail markers are gone. See [HIDDEN_FAULT.md](HIDDEN_FAULT.md).)
+falls to checks 1–3 (`verdict_without_check5` in the report), and can be accept; with `no_signature = "abstain"`
+the old rule (not_sure / reject, never accept) still applies. The `PENDING_93` strict-xfail markers are gone; the
+CLI docstring and HIDDEN_FAULT.md are updated, with a new `re2-tt-004` table (all 5 conditions ok). See
+[HIDDEN_FAULT.md](HIDDEN_FAULT.md).)
 Before that: 2026-11-25 (task 4.2, `rohit/stage3-runs` from `rohit/full-system-variant`, rebased on `f84d385` 2026-11-26, PR stacked on
 #92: the hidden-fault mechanism now routes the **full main-arm record** (checks 1, 2, 3, 5) with check 5's library
 reduced, instead of check 5 alone; must land before M2. 2026-11-26, from Pavani's and Adhi's reviews: `run_hidden_fault` refuses a reserved case (reserved list loaded first, fail closed), and the f1–f5 grouping reason is corrected (identical signatures, so one condition instead of five; check 5 reads only the claimed type's entry). Later on 2026-11-26: tests for the run-record path (Adhi's point 3), and the M2 record location is agreed (`docs/eval/m2_freeze.json`, #89). Post-M2 run scripts for 3.3, 3.4 and 4.2 are designed and
@@ -105,7 +108,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 1.6 / G1e | Sweep-verdicts runner: both arms + BARO on all 60 sweep cases, 3 models, attempt 1 only, no model calls | **On dev** (#64), choices A and B settled by D12; C (one-tree layout) agreed by Sonika on #49. First real run (2026-11-22, `bb3272a`): verdict records pass the report's checks, but only 50 of 60 cases got ranker output (the 10 with no submitted diagnosis from any model, none reserved). **Fix in an open PR** (`rohit/sweep-verdicts-rank-all`): BARO ranks every listed case, and a run that leaves one unranked writes nothing. The incomplete output is kept, renamed `…-incomplete-50rankers`; rerun after the merge. Shares `pilot.Judge` / `pilot.write_audit` with the pilot. [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md) |
 | 2.2 / D15 (5) | Main arm checks 1, 2, 3, 5; full-system variant config and producer (`--variant full_system`); BARO mode under the main config (`--arms baro_filter`); `variant` through record, audit and replay | **Open PR [#92](https://github.com/Adhithyan245/OpsPilot/pull/92), ready for review** (Sonika, Adhi; `rohit/full-system-variant`, stacked on #77, so it merges after #78 and #77). Fixture tests only; not run on real data. Full suite green. [SWEEP_VERDICTS.md](SWEEP_VERDICTS.md) |
 | 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **On dev** (#26, merged 2026-11-15, `aa3cd5c`). [TUNING.md](TUNING.md) |
-| 4.2 | Hidden-fault test | Prototype **on dev** (#25). **Full main-arm routing: open PR, stacked on #92** (`rohit/stage3-runs`): checks 1, 2, 3 run once under the real config, the arm is routed with control and reduced check 5; expected `not_sure`, or `reject` when another check fails, never `accept`. Multi-case Stage 4 script designed, not written (7 conditions incl. f1–f5 as one group, **needs team sign-off**). [HIDDEN_FAULT.md](HIDDEN_FAULT.md) |
+| 4.2 | Hidden-fault test | Prototype **on dev** (#25). **Full main-arm routing: open PR #93, based on `dev`; #37 rule since 2026-11-28** (`rohit/stage3-runs`): checks 1, 2, 3 run once under the real config, the arm is routed with control and reduced check 5; expected `not_sure`, or `reject` when another check fails, never `accept`. Multi-case Stage 4 script designed, not written (7 conditions incl. f1–f5 as one group, **needs team sign-off**). [HIDDEN_FAULT.md](HIDDEN_FAULT.md) |
 | 3.3 (prep) | BARO-onset ablation: the `baro_onset` ranker variant | **Open PR #60** (`rohit/baro-onset`, builds on D9 (d), #48 merged). BARO splits at the **earliest clean onset** of check 3's symptom signals (shared `onset.py`; cut-off signals skipped) instead of `alert_ts`; `RANKER_VERSION` 0.6.1; main arm unchanged apart from the version string. Rule in D5 (revised 2026-11-22 before 3.3 ran; Sonika's confirmation pending). On `re2-tt-004` the variant ranks: split at `istio-latency-95`'s onset 04:49:42 (`istio-latency-99` cut off, skipped). The 3.3 run itself waits for 3.1. **Agreed 2026-11-25: rankers only** (no `baro_filter` verdict variant); run script designed, not written: `baro_onset` rankings on the held-out cases, main BARO rows taken from 3.1's folder (not re-run: a second main row would be a `DuplicateKeyError`); scored in Sonika's single sealed read |
 | 3.4 | Path-check sanity (random wrong services) | Run script designed, not written (2026-11-25): `check4_vacuous.py`'s method, **label-free** on the held-out cases: check 4 on every valid service, plus a seeded service order; the first service in that order that isn't the true root is picked in Sonika's labelled pass. Frozen full-system config (`verifier_full`). Reported as exploratory |
 | — | Multi-source BARO arm | Inputs written up ([mmbaro_inputs.md](mmbaro_inputs.md)); wrapper not built |
@@ -357,7 +360,9 @@ Use dev cases only. `re2-tt-001` is a **test** case: don't use it.
 CI runs with no store. Before a PR, build the full store (docs/data/DATA_SETUP.md) or point `OPSPILOT_STORE_DIR` at an empty folder.
 CI installs `.[dev]` only, so tests that call RCAEval skip there.
 
-Last full run (2026-11-27, later, #92, after check 5 `no_signature = "not_applicable"`, `PYTHONPATH=<worktree>/src`): **1539 passed, 58 skipped, 3 xfailed, 0 failed** (no store); with `OPSPILOT_STORE_DIR` = the main checkout's store (re2-tt-004 only, not reserved): check 5, hidden fault, checks 2/3, router, audit, sweep verdicts, pilot: 308 passed, 6 xfailed. xfails = the 4 task-4.2 tests pending #93. `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`7e8e1bf2…`).
+Last full run (2026-11-28, #93 `rohit/stage3-runs` after merging dev and the #37 hidden-fault rule, `PYTHONPATH=<worktree>/src`): **1646 passed, 59 skipped, 0 failed, no xfail** (no store); with `OPSPILOT_STORE_DIR` = the main checkout's store (re2-tt-004 only, not reserved): hidden fault, check 5, checks 2/3, router, audit, sweep verdicts, pilot: 342 passed. `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`7e8e1bf2…`); no new ruff findings in changed files.
+
+Before that (2026-11-27, later, #92, after check 5 `no_signature = "not_applicable"`, `PYTHONPATH=<worktree>/src`): **1539 passed, 58 skipped, 3 xfailed, 0 failed** (no store); with `OPSPILOT_STORE_DIR` = the main checkout's store (re2-tt-004 only, not reserved): check 5, hidden fault, checks 2/3, router, audit, sweep verdicts, pilot: 308 passed, 6 xfailed. xfails = the 4 task-4.2 tests pending #93. `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`7e8e1bf2…`).
 
 Before that (2026-11-27, `rohit/full-system-variant`, #92, after merging `origin/dev` and fixing Sonika's #90 tests, `PYTHONPATH=<worktree>/src`): **1535 passed, 58 skipped, 0 failed**; `check_provisional_values.py` OK; `fixture_hashes --check` 0 stale (`0298a608…`); pilot hash `0e7d95f3…`; no new ruff findings in changed files.
 
@@ -394,6 +399,13 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 ## Who's unblocked
 
+- **Pavani and Adhi (#93 re-review, 2026-11-28), message:** "#93 is now based on dev (#92 merged) and follows #37:
+  a hidden fault type makes check 5 not applicable, so the arm's verdict is checks 1–3's verdict
+  (verdict_without_check5 in the report) and can be accept. With no_signature = "abstain" the old rule still applies
+  (tested on a temp config). The strict-xfail markers are gone; HIDDEN_FAULT.md has the new rule and a new
+  re2-tt-004 table (all 5 conditions ok; same arm verdicts as before on that case, since check 3 abstains with
+  missing evidence there). Full suite 1646 passed, 59 skipped. One thing for the Stage 4 sign-off: ok no longer
+  means 'not accepted', so I propose the 4.2 summary reports the accept rate per condition. Please re-review."
 - **Sonika and Adhi (#92 re-review, check 5 decision), message:** "#92 now builds #37's option (b): [check5]
   no_signature = "not_applicable", so a fault type with no library entry is an abstain with no missing evidence and
   the router ignores it. D5 row and amendment added; main hash is now 7e8e1bf2…, full system 5aee478a…, pilot

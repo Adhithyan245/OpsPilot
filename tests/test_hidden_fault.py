@@ -1,7 +1,7 @@
 """Hidden-fault test prototype (task 4.2). Pure tests use tiny HAND-WRITTEN series (not stand-ins for
 RCAEval data). The store-backed tests run on dev case re2-tt-004 with the hand-made diagnosis
-fixtures and skip unless it is ingested; they assert the expectation (abstain + not_sure), which is
-what task 4.2 tests, not a tuned outcome."""
+fixtures and skip unless it is ingested; they assert the expectation (since #37: check 5 not applicable,
+and the arm verdict is the other arm checks' verdict), which is what task 4.2 tests, not a tuned outcome."""
 from __future__ import annotations
 
 import hashlib
@@ -37,12 +37,6 @@ LIB_TEXT = LIBRARY_PATH.read_text(encoding="utf-8")
 
 def _sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
-
-
-# #37, 2026-11-27 (D5 row, PR #92): [check5] no_signature = "not_applicable", so a removed fault type is now an
-# abstain WITHOUT missing evidence, and these task-4.2 expectations (abstain with "fault signature for <type>",
-# not_sure) no longer hold. PR #93 owns 4.2's expectations and updates them next; strict, so this marker must go then.
-PENDING_93 = pytest.mark.xfail(strict=True, reason="4.2 expectations predate no_signature = not_applicable (#37); #93 updates them")
 
 
 @pytest.fixture(autouse=True)
@@ -84,22 +78,22 @@ def test_reduced_config_loads_and_lacks_the_entry(tmp_path):
 # ---------------------------------------------------------------- pure (hand-written data)
 
 
-@PENDING_93
-def test_removed_fault_type_abstains_and_routes_to_not_sure():
+def test_removed_fault_type_makes_check5_not_applicable():
+    # #37 (no_signature = "not_applicable"): an abstain with NO missing evidence. Alone, nothing applies -> not_sure.
     diag = _diag(ft="cpu")
     data = {"cpu": _k("cpu", [50] * 5)}
     r = hidden_fault(diag, ["cpu"], lambda cfg: check5(diag, data, WIN, cfg))
     assert r.control.status == "pass"           # the real library: the signature shows
-    assert r.reduced.status == "abstain" and r.reduced.missing_evidence == ["fault signature for cpu"]
-    assert r.verdict == "not_sure" and r.ok and r.expected == "abstain + not_sure"
+    assert r.reduced.status == "abstain" and r.reduced.missing_evidence == []
+    assert r.verdict == "not_sure" and r.ok and r.expected == "not applicable (check 5 alone: not_sure)"
 
 
-@PENDING_93
-def test_a_failing_diagnosis_also_becomes_not_sure():
+def test_a_failing_diagnosis_also_becomes_not_applicable():
     diag = _diag(ft="mem")
     data = {"mem": _k("mem", [10] * 8)}       # quiet: check 5 fails with the real library
     r = hidden_fault(diag, ["mem"], lambda cfg: check5(diag, data, WIN, cfg))
-    assert r.control.status == "fail" and r.reduced.status == "abstain" and r.verdict == "not_sure" and r.ok
+    assert r.control.status == "fail" and r.reduced.status == "abstain" and r.reduced.missing_evidence == []
+    assert r.ok
 
 
 def test_removing_another_type_changes_nothing():
@@ -109,13 +103,12 @@ def test_removing_another_type_changes_nothing():
     assert r.expected == "unchanged" and r.reduced == r.control and r.ok and r.verdict == "accept"
 
 
-@PENDING_93
 def test_shared_signature_removed_for_one_type_only():
     # f1-f5 share a signature; removing f2 must hide f2 only
     data = {"error": _k("error", [50] * 5)}
     r2 = hidden_fault(_diag(ft="f2"), ["f2"], lambda cfg: check5(_diag(ft="f2"), data, WIN, cfg))
     r3 = hidden_fault(_diag(ft="f3"), ["f2"], lambda cfg: check5(_diag(ft="f3"), data, WIN, cfg))
-    assert r2.reduced.status == "abstain" and r2.ok
+    assert r2.reduced.status == "abstain" and r2.reduced.missing_evidence == [] and r2.ok
     assert r3.reduced.status == "pass" and r3.ok
 
 
@@ -136,32 +129,83 @@ def test_main_arm_is_checks_1_2_3_5():
     assert main_arm_checks() == ["check1", "check2", "check3", "check5"]
 
 
-def test_arm_removed_type_turns_accept_into_not_sure():
+def test_arm_removed_type_falls_to_checks_1_3_accept():
+    """#37: check 5 not applicable, so checks 1-3 decide. All three pass: the arm still accepts."""
     diag = _diag(ft="cpu")
     data = {"cpu": _k("cpu", [50] * 5)}
     r = hidden_fault(diag, ["cpu"], lambda cfg: check5(diag, data, WIN, cfg), others=_others())
     assert r.arm_checks == ("check1", "check2", "check3", "check5")
-    assert r.arm_verdict_control == "accept" and r.arm_verdict_reduced == "not_sure"
-    assert r.expected == "abstain + not_sure" and r.ok
-    assert r.to_dict()["arm"]["verdict_reduced"] == "not_sure"
+    assert r.arm_verdict_control == r.arm_verdict_reduced == r.arm_verdict_without_check5 == "accept"
+    assert r.expected == "not applicable + accept (the other arm checks decide)" and r.ok
+    assert r.to_dict()["arm"]["verdict_reduced"] == r.to_dict()["arm"]["verdict_without_check5"] == "accept"
 
 
-def test_arm_removed_type_with_another_fail_is_reject_not_not_sure():
-    """Router rule 1 (any fail) decides before rule 2, so the full arm says reject, not not_sure."""
+def test_arm_removed_type_turns_a_check5_reject_into_the_checks_1_3_verdict():
+    """Check 5 failed with the real library (reject); hidden, it no longer counts, and checks 1-3 accept."""
+    diag = _diag(ft="mem")
+    data = {"mem": _k("mem", [10] * 8)}
+    r = hidden_fault(diag, ["mem"], lambda cfg: check5(diag, data, WIN, cfg), others=_others())
+    assert r.arm_verdict_control == "reject" and r.arm_verdict_reduced == "accept" and r.ok
+
+
+def test_arm_removed_type_with_another_fail_is_reject():
+    """Router rule 1 (any fail) decides: the other checks' verdict is reject."""
     diag = _diag(ft="cpu")
     data = {"cpu": _k("cpu", [50] * 5)}
     r = hidden_fault(diag, ["cpu"], lambda cfg: check5(diag, data, WIN, cfg), others=_others(check2="fail"))
-    assert r.verdict == "not_sure"                       # check 5 alone (the prototype's view)
+    assert r.verdict == "not_sure"                       # check 5 alone (the prototype's view): nothing applies
     assert r.arm_verdict_control == r.arm_verdict_reduced == "reject"
-    assert r.expected == "abstain + reject (another check fails)" and r.ok
+    assert r.expected == "not applicable + reject (the other arm checks decide)" and r.ok
 
 
-def test_arm_removed_type_next_to_a_not_applicable_abstain_is_not_sure():
+def test_arm_removed_type_next_to_a_missing_evidence_abstain_is_not_sure():
+    diag = _diag(ft="cpu")
+    data = {"cpu": _k("cpu", [50] * 5)}
+    others = {**_others(), "check3": _cr("check3", "abstain", ["onset of svc-a"])}   # missing evidence: rule 2
+    r = hidden_fault(diag, ["cpu"], lambda cfg: check5(diag, data, WIN, cfg), others=others)
+    assert r.arm_verdict_control == r.arm_verdict_reduced == "not_sure" and r.ok
+
+
+def test_arm_removed_type_next_to_a_not_applicable_abstain_is_accept():
     diag = _diag(ft="cpu")
     data = {"cpu": _k("cpu", [50] * 5)}
     others = {**_others(), "check3": _cr("check3", "abstain")}   # no missing evidence: neutral
     r = hidden_fault(diag, ["cpu"], lambda cfg: check5(diag, data, WIN, cfg), others=others)
-    assert r.arm_verdict_control == "accept" and r.arm_verdict_reduced == "not_sure" and r.ok
+    assert r.arm_verdict_control == r.arm_verdict_reduced == "accept" and r.ok
+
+
+def test_arm_ok_is_false_when_the_reduced_check5_is_not_not_applicable():
+    """The rule really checks: a run whose reduced check 5 still carries missing evidence is not ok."""
+    diag = _diag(ft="cpu")
+    r = hidden_fault(diag, ["cpu"], lambda cfg: _cr("check5", "abstain", ["fault signature for cpu"]),
+                     others=_others())
+    assert r.expected.startswith("not applicable") and not r.ok
+
+
+def _abstain_config(tmp_path) -> Path:
+    """A copy of the committed verifier.toml with the old [check5] no_signature = "abstain" (the frozen pilot's
+    setting): the old 4.2 rule still applies to it."""
+    text = CONFIG_PATH.read_text(encoding="utf-8")
+    old = 'no_signature = "not_applicable"'
+    assert text.count(old) == 1
+    cfg = tmp_path / "verifier.toml"
+    cfg.write_text(text.replace(old, 'no_signature = "abstain"'), encoding="utf-8")
+    return cfg
+
+
+def test_abstain_setting_keeps_the_old_rule_not_sure_or_reject(tmp_path):
+    cfg = _abstain_config(tmp_path)
+    diag = _diag(ft="cpu")
+    data = {"cpu": _k("cpu", [50] * 5)}
+    r = hidden_fault(diag, ["cpu"], lambda c: check5(diag, data, WIN, c), others=_others(), config_path=cfg)
+    assert r.reduced.missing_evidence == ["fault signature for cpu"]
+    assert r.arm_verdict_control == "accept" and r.arm_verdict_reduced == "not_sure"
+    assert r.expected == "abstain + not_sure" and r.ok
+    r = hidden_fault(diag, ["cpu"], lambda c: check5(diag, data, WIN, c), others=_others(check2="fail"),
+                     config_path=cfg)
+    assert r.arm_verdict_reduced == "reject" and r.expected == "abstain + reject (another check fails)" and r.ok
+    r = hidden_fault(diag, ["cpu"], lambda c: check5(diag, data, WIN, c), config_path=cfg)   # alone
+    assert r.verdict == "not_sure" and r.expected == "abstain + not_sure" and r.ok
 
 
 def test_arm_unrelated_removal_leaves_the_arm_verdict_unchanged():
@@ -210,13 +254,13 @@ def test_arm_needs_check5_in_the_arm(tmp_path):
 @pytest.mark.parametrize("ft", ["f1", "f2", "f3", "f4", "f5"])
 def test_f1_to_f5_hidden_together_as_one_group(ft):
     """The f1-f5 group (identical entries, so one condition instead of five) hidden together: every f type
-    abstains. Hiding one alone would also hide it; check 5 reads only the claimed type's entry."""
+    is not applicable. Hiding one alone would also hide it; check 5 reads only the claimed type's entry."""
     group = ["f1", "f2", "f3", "f4", "f5"]
     data = {"error": _k("error", [50] * 5)}
     diag = _diag(ft=ft)
     r = hidden_fault(diag, group, lambda cfg: check5(diag, data, WIN, cfg), others=_others())
-    assert r.control.status == "pass" and r.reduced.status == "abstain"
-    assert r.arm_verdict_reduced == "not_sure" and r.ok
+    assert r.control.status == "pass" and r.reduced.status == "abstain" and r.reduced.missing_evidence == []
+    assert r.arm_verdict_reduced == r.arm_verdict_without_check5 == "accept" and r.ok
 
 
 def test_f1_to_f5_group_leaves_other_types_unchanged():
@@ -233,14 +277,13 @@ def test_f1_to_f5_group_leaves_other_types_unchanged():
 @needs_store
 @pytest.mark.parametrize("fixture, remove", [("correct", ["disk"]), ("wrong_service", ["cpu"]),
                                              ("nonexistent_evidence", ["disk", "cpu"])])
-@PENDING_93
-def test_store_backed_removed_type_gives_not_sure(fixture, remove):
+def test_store_backed_removed_type_is_not_applicable_and_checks_1_3_decide(fixture, remove):
     diag = json.loads((FIX / f"{CASE}.{fixture}.json").read_text())
     r = run_hidden_fault(CASE, diag, remove)
     assert r.ok, r.to_dict()
-    assert r.reduced.status == "abstain" and r.verdict == "not_sure"
+    assert r.reduced.status == "abstain" and r.reduced.missing_evidence == []
     assert r.arm_checks == ("check1", "check2", "check3", "check5")
-    assert r.arm_verdict_reduced in ("not_sure", "reject") and r.arm_verdict_reduced != "accept"
+    assert r.arm_verdict_reduced == r.arm_verdict_without_check5
 
 
 @needs_store
@@ -313,6 +356,8 @@ def _spy_checks(monkeypatch):
         ft = diagnosis["root_cause"]["fault_type"]
         if ft in cfg.signatures:
             return _cr("check5", "pass")
+        if cfg.no_signature == "not_applicable":                      # #37: as check5() does
+            return _cr("check5", "abstain")
         return _cr("check5", "abstain", [f"fault signature for {ft}"])
     monkeypatch.setattr(c5mod, "run_check5", fake_check5)
     monkeypatch.setattr(pilot, "StoreContext", lambda tools=None: SimpleNamespace(tools=None, con=None))  # no store
@@ -328,7 +373,7 @@ def test_run_record_goes_to_check1_through_the_registry(monkeypatch):
     assert "check1-direct" not in by
     for cid in ("check2", "check3"):                    # the others get the same record (they read its diagnosis)
         assert by[cid] is run
-    assert r.ok and r.arm_verdict_control == "accept" and r.arm_verdict_reduced == "not_sure"
+    assert r.ok and r.arm_verdict_control == r.arm_verdict_reduced == "accept"   # checks 1-3 pass and decide
 
 
 def test_without_a_run_record_check1_gets_none(monkeypatch):
@@ -359,7 +404,7 @@ def test_cli_with_a_run_record_routes_the_full_arm():
     out = json.loads(r.stdout)
     assert out["input"]["record_type"] == "agent_run"
     assert out["arm"]["checks"] == ["check1", "check2", "check3", "check5"]
-    assert out["arm"]["verdict_reduced"] != "accept"
+    assert out["arm"]["verdict_reduced"] == out["arm"]["verdict_without_check5"]
     assert out["ok"] is True, out
 
 

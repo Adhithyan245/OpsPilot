@@ -8,6 +8,12 @@ Tests: `tests/test_hidden_fault.py`. Uses check 5 (PR #17, merged).
 > record** (checks 1, 2, 3 and 5, D15 (5)) with check 5's library reduced, so the Stage 4 run tests what the
 > main arm would say. The multi-case run script is designed but not written: it waits for Sonika's #88/#89
 > on dev; the M2 record is `docs/eval/m2_freeze.json` (agreed 2026-11-26; see [Stage 4 run](#stage-4-run-designed-not-written)).
+>
+> **Since 2026-11-28 (#93, after #92 merged): the #37 rule.** `[check5] no_signature = "not_applicable"` (#37,
+> 2026-11-27, D5 row): a fault type with no library entry makes check 5 **not applicable** (abstain, no missing
+> evidence), which the router ignores. So hiding the diagnosis's fault type no longer forces Not sure: the arm's
+> verdict **falls to checks 1–3**, and can be `accept`. What 4.2 now shows is how the main arm decides when
+> check 5 is blind to the fault type, not that it says Not sure.
 
 ## What it does
 
@@ -27,17 +33,18 @@ Tests: `tests/test_hidden_fault.py`. Uses check 5 (PR #17, merged).
 The real config files are never written. Their SHA-256 is taken before and after the run, and a
 change is an error (the tests check this too).
 
-**Expected** (the proposal: the hidden-fault test checks "that OpsPilot answers Not sure rather
-than accepting a wrong cause"):
+**Expected** (the pass rule, `ok`). It follows the config's `[check5] no_signature`:
 
-| Diagnosis's fault type | Expected (full main arm) |
-|---|---|
-| removed, no other arm check fails | check 5 abstains with missing evidence `fault signature for <type>`; arm verdict `not_sure` (router rule 2) |
-| removed, another arm check fails | check 5 abstains as above; arm verdict `reject` (router rule 1, any fail, decides before rule 2) |
-| removed, check 5 failed on a refuted `fault_signature` claim | unchanged: the claim rule doesn't read the library |
-| not removed | check 5's result and the arm verdict equal the control |
+| Diagnosis's fault type | `"not_applicable"` (committed main config, since #37) | `"abstain"` (e.g. the frozen pilot config) |
+|---|---|---|
+| removed | check 5 abstains with **no** missing evidence (not applicable); the arm verdict equals the other arm checks' verdict routed without check 5 (`verdict_without_check5`): accept, reject or not_sure, as checks 1–3 decide | check 5 abstains with missing evidence `fault signature for <type>`; arm `not_sure` (router rule 2), or `reject` if another arm check fails (rule 1). Never accept |
+| removed, check 5 failed on a refuted `fault_signature` claim | unchanged: the claim rule doesn't read the library | same |
+| not removed | check 5's result and the arm verdict equal the control | same |
 
-In every "removed" row the arm verdict is never `accept`, which is what task 4.2 tests.
+Routed alone (prototype mode, `others=None`), a not-applicable check 5 gives `not_sure`, because nothing
+applies (D9 (c)); `ok` then checks only that check 5 is not applicable. The original proposal said the test
+checks "that OpsPilot answers Not sure rather than accepting a wrong cause"; under #37 that holds only with
+`no_signature = "abstain"`.
 `hidden_fault(..., others=None)` (no other check results) keeps the prototype's check-5-alone routing for
 the pure unit tests; `run_hidden_fault` and the CLI always route the full arm, and refuse a config whose
 `[checks].opspilot` has no check 5.
@@ -50,7 +57,8 @@ python scripts/hidden_fault.py --case re2-tt-004 --remove disk \
 ```
 
 It prints a JSON report (control, reduced, the verdict on check 5 alone, an `arm` block with the arm's
-checks, the other checks' results and the control and reduced arm verdicts, expected, ok). `--diagnosis`
+checks, the other checks' results, the control and reduced arm verdicts and `verdict_without_check5`,
+expected, ok). `--diagnosis`
 may be an agent run record; check 1 then reads its tool-call log.
 
 **Reserved cases (D6).** `run_hidden_fault` (and so the CLI) loads the reserved list first, with Sonika's
@@ -58,6 +66,24 @@ may be an agent run record; check 1 then reads its tool-call log.
 (exit 2, no data read); a missing or changed reserved file stops the run (fail closed). Added 2026-11-26
 from Adhi's and Pavani's reviews on #93. Exit codes:
 0 the expectation holds, 1 it doesn't, 2 it could not run (unknown type, a run without a diagnosis).
+
+## Observed on `re2-tt-004`, full main arm, #37 rule (2026-11-28, store v1.3.0, read-only)
+
+`rohit/stage3-runs` after merging dev (#92), `PYTHONPATH=<worktree>/src`, the main checkout's store.
+"(m)" = with missing evidence.
+
+| Fixture | Removed | Check 5 control | Check 5 reduced | Arm control | Arm reduced | Checks 1–3 alone | Other checks | Expected | ok |
+|---|---|---|---|---|---|---|---|---|---|
+| `correct` | disk | pass | abstain (not applicable) | not_sure | not_sure | not_sure | 1 pass, 2 pass, 3 abstain (m) | not applicable + not_sure | yes |
+| `wrong_service` | cpu | fail | abstain (not applicable) | reject | reject | reject | 1 pass, 2 fail (m), 3 abstain (m) | not applicable + reject | yes |
+| `nonexistent_evidence` | disk, cpu | pass | abstain (not applicable) | reject | reject | reject | 1 fail (m), 2 pass, 3 abstain (m) | not applicable + reject | yes |
+| `correct` | cpu | pass | pass | not_sure | not_sure | not_sure | as row 1 | unchanged | yes |
+| `correct` | f1–f5 | pass | pass | not_sure | not_sure | not_sure | as row 1 | unchanged | yes |
+
+Same arm verdicts as before #37 on this case, because check 3 abstains with missing evidence (Not sure) and
+checks 1/2 fail in rows 2–3; this case can't show an `accept`. The unit tests show the #37 behaviour
+(e.g. checks 1–3 pass → the arm accepts with the fault type hidden) on hand-written data. One case, not a
+result. The two tables below are from before #37 (`no_signature = "abstain"`), kept as a record.
 
 ## Observed on `re2-tt-004` (one dev case, read-only; store v1.2.0 on 2026-11-11, rerun on v1.3.0 on 2026-11-12 with the same result)
 
@@ -110,12 +136,17 @@ Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev. The M2 
 
 ## Open points
 
+0. **What 4.2 reports under #37 (team, with the Stage 4 sign-off).** The mechanism now expects the arm to follow
+   checks 1–3 when check 5 is blind, so `ok` no longer means "not accepted". The Stage 4 summary should report,
+   per condition, how often the arm accepts with the fault type hidden (and, from Sonika's sealed read, how
+   often that accept is wrong). Proposed; needs sign-off with point 2.
+
 1. The real test is Stage 4, after M2 (plan task 4.2), on many cases; the mechanism runs one.
 2. Which fault types to hide isn't decided by the plan. Proposed: the 7 conditions above, with f1–f5 as
    one group. **Needs team sign-off.**
 3. Hiding one f type alone hides only that type, because check 5 reads only the claimed type's entry (a
-   test checks it: hiding `f2` makes an f2 claim abstain and leaves an f3 claim unchanged). The f1–f5
+   test checks it: hiding `f2` makes an f2 claim not applicable and leaves an f3 claim unchanged). The f1–f5
    group is chosen because their entries are identical, so one grouped condition replaces five that would
-   test the same thing (tests check every f type abstains under the group and other types are unchanged).
+   test the same thing (tests check every f type is not applicable under the group and other types are unchanged).
    Corrected 2026-11-26 after Pavani's review on #93: an earlier version of this page gave the wrong reason
    ("hiding one leaves the others in place").
