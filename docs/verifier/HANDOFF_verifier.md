@@ -4,7 +4,7 @@
 grid, case list `a685cc7a…` and rule against the new main config `ca332ccb…`. Regression guard 75/75. **The result changed:**
 the rule picks `[check2] persistence_unit = "distinct_samples"`, adopted as the pre-committed rule says (Rohit). Set in
 `verifier.toml` and the full-system copy: new hashes main `685acb46…`, full system `8e2d267c…`; pilot unchanged `0e7d95f3…`.
-D5 rows and [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) updated with both runs; fixtures regenerated; PR PRNUM into dev.)
+D5 rows and [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) updated with both runs; fixtures regenerated; PR [#120](https://github.com/Adhithyan245/OpsPilot/pull/120) into dev.)
 Before that: 2026-11-27, latest (`rohit/drop-f1-f5`, rebased on `origin/dev` `11f3a12` (#92, #93, #100, #101, #104, #106, #107 and #110 merged); **draft PR into dev, waiting on Adhi's #37
 vote**: the RE3 f1–f5 entries are removed from `configs/fault_signatures.toml` (#37: Sonika and
 Pavani agreed, Adhi pending), so they hit "no entry" and check 5 is not applicable for them. Reason cited in D5 and
@@ -582,7 +582,7 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
   `hidden_fault.CONDITIONS_SIGNED_OFF` is set, and that has to happen before M2 (it's in `src/`). Adhi: my markers
   copy yours in `data/`. If you move yours to a committed file, I'll follow."
 
-- **Sonika and Pavani (task 2.9 re-run, PR PRNUM), message:** "The 2.9 re-run against the new main config (after #92 and #111) changed the result: the pre-committed rule now picks [check2] persistence_unit = distinct_samples (2 wrong qwen diagnoses that check 5's not_applicable rule lets through are rejected again; gpt-oss unchanged; margin 2). PR PRNUM sets it in verifier.toml and the full-system copy (main hash 685acb46…, full system 8e2d267c…, pilot unchanged). Anything that pins the main hash (dry run, harness inputs) needs 685acb46… once it merges. It should land before the dry run's verifier steps. Details: docs/verifier/TUNING_2_9_RESULT.md."
+- **Sonika and Pavani (task 2.9 re-run, PR [#120](https://github.com/Adhithyan245/OpsPilot/pull/120)), message:** "The 2.9 re-run against the new main config (after #92 and #111) changed the result: the pre-committed rule now picks [check2] persistence_unit = distinct_samples (2 wrong qwen diagnoses that check 5's not_applicable rule lets through are rejected again; gpt-oss unchanged; margin 2). PR [#120](https://github.com/Adhithyan245/OpsPilot/pull/120) sets it in verifier.toml and the full-system copy (main hash 685acb46…, full system 8e2d267c…, pilot unchanged). Anything that pins the main hash (dry run, harness inputs) needs 685acb46… once it merges. It should land before the dry run's verifier steps. Details: docs/verifier/TUNING_2_9_RESULT.md."
 - **Pavani and Adhi (#93 re-review, 2026-11-28), message:** "#93 is now based on dev (#92 merged) and follows #37:
   a hidden fault type makes check 5 not applicable, so the arm's verdict is checks 1–3's verdict
   (verdict_without_check5 in the report) and can be accept. With no_signature = "abstain" the old rule still applies
@@ -918,7 +918,7 @@ to update its table in the same PR.
   label loader, output folder must not exist, write once at the end). (3) Time each on three non-reserved dev
   cases and report. Runtimes are not measured yet.
 
-0a. **Task 2.9 tuning:** #107 (first run, no candidate) is merged. **Re-run, PR PRNUM** (`rohit/tuning-2-9-rerun`, into dev;
+0a. **Task 2.9 tuning:** #107 (first run, no candidate) is merged. **Re-run, PR [#120](https://github.com/Adhithyan245/OpsPilot/pull/120)** (`rohit/tuning-2-9-rerun`, into dev;
    Sonika and Pavani requested): after #92 and #111 changed check 5 (`no_signature = "not_applicable"`, f1–f5 dropped),
    the re-run on config `ca332ccb…` (report `20261128T225931Z`, SHA-256 `53018857…`, copied into the main checkout's
    `data/verifier/tuning/`) picks check 2 on `distinct_samples`. The cause: 2 wrong qwen diagnoses now get through via
