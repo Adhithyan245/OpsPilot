@@ -456,10 +456,37 @@ def _check_chains(verdicts: list[_Verdict], by_run_id: dict[str, AgentRun], runs
     return ended
 
 
+def verifier_group_versions(items: Iterable) -> dict[tuple[str, str | None], tuple[str, str]]:
+    """§8, row 5 of the harness audit: one verifier version and one config hash per (arm, variant).
+
+    `items` are parsed verdicts or run-table rows (anything with `arm`, `variant`, `verifier_version` and the config
+    hash). Returns {(arm, variant): (verifier_version, config_sha256)}. A group with more than one value of either
+    raises MixedVersionError naming the group. Different groups may carry different hashes: the main OpsPilot arm
+    and the full-system variant are produced with different `[checks]`, so with different configs."""
+    found: dict[tuple, tuple[set, set]] = defaultdict(lambda: (set(), set()))
+    for it in items:
+        ver = getattr(it, "verifier_version", None)
+        sha = getattr(it, "config_sha256", None) or getattr(it, "verifier_config_sha256", None)
+        if ver is None and sha is None:
+            continue                                   # an abstain row with no verdict record
+        vs, hs = found[(it.arm, it.variant)]
+        vs.add(ver)
+        hs.add(sha)
+    out = {}
+    for (arm, variant), (vs, hs) in sorted(found.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
+        for name, values in (("verifier_version", vs), ("verifier_config_sha256", hs)):
+            if len(values) > 1:
+                raise MixedVersionError(f"more than one {name} among the verifier records of arm {arm!r}, variant "
+                                        f"{variant!r}: {sorted(map(str, values))}.")
+        out[(arm, variant)] = (next(iter(vs)), next(iter(hs)))
+    return out
+
+
 def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_ids: Iterable[str], *,
                  arms: Iterable[str] = VERIFIER_ARMS, model_keys=None, config_archive_dir: Path | None = None,
                  verifier_config: Path = VERIFIER_CONFIG) -> list[RunRow]:
-    """Adapter C: R1, R2, R3, R5, R6 and the single-version assertion of §8.
+    """Adapter C: R1, R2, R3, R5, R6 and the single-version assertion of §8 (one verifier version and one config
+    hash per (arm, variant), `verifier_group_versions`).
 
     `arms` are the verifier arms required for the main variant: every submitted attempt-1 agent
     diagnosis needs a record for each, else MissingRecordError. A non-submitted first pass, or a
@@ -503,10 +530,7 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
         if run.agent_confidence is None:
             raise JoinError(f"{v.source}: joined agent run has no root_cause.confidence (R2, {run.source}).")
 
-    for name, values in (("verifier_version", {v.verifier_version for v in verdicts}),
-                         ("verifier_config_sha256", {v.config_sha256 for v in verdicts})):
-        if len(values) > 1:                                                               # §8
-            raise MixedVersionError(f"more than one {name} among the verifier records: {sorted(values)}.")
+    verifier_group_versions(verdicts)                                                     # §8, per (arm, variant)
 
     ended = _check_chains(verdicts, by_run_id, runs)                                      # R3
 
@@ -519,6 +543,27 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
                                              f"(case {r.case_id}, {r.source}); a verifier crash is fixed and "
                                              "re-run, never an abstain.")
 
+    # Variants present in the input (e.g. full_system) and the arms each carries. Same diagnoses for every arm and
+    # variant (D16 (1)): every submitted first pass that has a main-arm verdict needs one in each variant that is
+    # present. The message gives counts only (a reserved case is never named).
+    variant_arms: dict[str, set[str]] = defaultdict(set)
+    for v in verdicts:
+        if v.variant is not None:
+            variant_arms[v.variant].add(v.arm)
+    have_v = {(v.arm, v.variant, v.run_id, v.attempt) for v in verdicts}
+    for variant, varms in sorted(variant_arms.items()):
+        n_main = n_miss = 0
+        for r in runs:
+            if r.attempt == 1 and r.repeat == 1 and r.status == "submitted":
+                for arm in varms:
+                    if (arm, r.run_id, 1) in have:
+                        n_main += 1
+                        n_miss += (arm, variant, r.run_id, 1) not in have_v
+        if n_miss:
+            raise MissingRecordError(f"{n_miss} of {n_main} submitted first-pass diagnosis(es) with a main-variant "
+                                     f"verdict record have no verdict record in variant {variant!r} (verdict "
+                                     "record for every diagnosis of every variant present).")
+
     rows = []
     for v in verdicts:
         run = by_run_id[v.run_id]
@@ -526,12 +571,13 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
                            run.status, v.verdict, float(v.score), run.agent_confidence, v.router_action,
                            v.verifier_version, v.config_sha256, source=v.source))
     by_slot, missing = _first_pass(runs, cases, keys)
-    for r in runs:
+    series = [(arm, None) for arm in arms] + [(a, v) for v, va in sorted(variant_arms.items()) for a in sorted(va)]
+    for r in runs:                      # every (arm, variant) gets the same abstain rows, so one row per case and model
         if r.attempt == 1 and r.status != "submitted":
-            rows += [RunRow(r.case_id, r.model_key, r.repeat, arm, None, None, r.run_id, 1, r.status, "abstain",
-                            source=r.source) for arm in arms]
+            rows += [RunRow(r.case_id, r.model_key, r.repeat, arm, variant, None, r.run_id, 1, r.status, "abstain",
+                            source=r.source) for arm, variant in series]
     for c, m in missing:
-        rows += [RunRow(c, m, 1, arm, None, None, None, 1, MISSING, "abstain") for arm in arms]
+        rows += [RunRow(c, m, 1, arm, variant, None, None, 1, MISSING, "abstain") for arm, variant in series]
     for (case, arm, variant, model_key, repeat), nxt in ended:
         # a sent_back record whose retry did not submit: the chain ends as an abstain carrying the agent's
         # status. router_action 'final' marks it as the row of record for the retry-loop analysis (§10 notes).
@@ -560,22 +606,33 @@ def check_store_versions(records: Iterable[Record], expected: str) -> None:
 
 
 def check_ranker_config_hashes(ranker_records: Iterable[Record], verdict_rows: Iterable[RunRow]) -> None:
-    """Within one input set, every ranker record's `versions.config_sha256` equals the verdict records'
-    `verifier_config_sha256` (metrics.md §8, §10): both are the hash of `configs/verifier.toml`, so
-    records built from the same config carry the same value. Stops (MixedVersionError) otherwise.
-    Nothing to compare if either side has no records."""
-    ranker_hashes: dict[str, list[str]] = defaultdict(list)
+    """Applied per variant (so per (arm, variant) group of verdict rows): the ranker records of a variant carry one
+    `versions.config_sha256`, and it equals the `verifier_config_sha256` of every verdict group with that same
+    variant (metrics.md §8, §10). Both are the hash of the verifier config the records were built from, so records
+    from the same config carry the same value. A verdict group whose variant has no ranker records (the full-system
+    variant, made with its own config) is not compared. Stops (MixedVersionError) otherwise."""
+    by_variant: dict[str | None, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
     for rec in ranker_records:
         sha = (rec.data.get("versions") or {}).get("config_sha256")
         if not isinstance(sha, str) or not sha:
             raise RecordError(f"{rec.source}: no versions.config_sha256.")
-        ranker_hashes[sha].append(rec.source)
-    verdict_hashes = {r.verifier_config_sha256 for r in verdict_rows if r.verifier_config_sha256}
-    if ranker_hashes and verdict_hashes and (set(ranker_hashes) != verdict_hashes or len(ranker_hashes) > 1):
-        raise MixedVersionError(
-            f"ranker records carry config_sha256 {sorted(ranker_hashes)} but the verdict records carry "
-            f"verifier_config_sha256 {sorted(verdict_hashes)}; they must be the same single value within one "
-            f"input set (first ranker file for each: {[v[0] for _, v in sorted(ranker_hashes.items())]}).")
+        by_variant[rec.data.get("variant")][sha].append(rec.source)
+    groups = verifier_group_versions(r for r in verdict_rows if r.verifier_config_sha256)
+    for variant, hashes in by_variant.items():
+        for (arm, gvariant), (_, vsha) in groups.items():
+            if gvariant != variant:
+                continue
+            if set(hashes) != {vsha}:
+                raise MixedVersionError(
+                    f"ranker records (variant {variant!r}) carry config_sha256 {sorted(hashes)} but the verdict "
+                    f"records of arm {arm!r}, variant {gvariant!r} carry verifier_config_sha256 {[vsha]}; they must "
+                    f"be the same single value (first ranker file for each: "
+                    f"{[v[0] for _, v in sorted(hashes.items())]}).")
+        if len(hashes) > 1:          # one config_sha256 per ranker variant, also with no verdict group (review #90)
+            raise MixedVersionError(
+                f"ranker records of variant {variant!r} carry more than one config_sha256 {sorted(hashes)} (first "
+                f"ranker file for each: {[v[0] for _, v in sorted(hashes.items())]}); a variant's records are "
+                "made from one verifier config (metrics.md §10).")
 
 
 def ranker_rows(ranker_records: Iterable[Record], case_ids: Iterable[str],

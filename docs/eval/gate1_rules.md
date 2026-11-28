@@ -78,10 +78,9 @@ cases in the list including non-submitted runs (§1, §3); `correct_i` is the pr
 (§2); coverage, accepted precision and matched coverage are as in §4 and §6; CIs are group-level
 bootstrap 95% (§7). Gate 1 runs on the **prototype** verifier (checks 1–3, task 1.6), not the final one.
 
-**Which number the rules compare.** Whether a rule compares point estimates or CI bounds is
-`[TBD: team]` (one choice for all rules). With 60 sweep cases in 41 groups the CIs will be wide, so
-this matters. Until decided, each rule is written against the point estimate and the CI is reported next
-to it.
+**Which number the rules compare.** Decided. **For Gate 1's rules (G1a to G1f), point estimates decide, with the
+CIs reported beside them** (D15 point 6; this choice was made after the Gate 1 results were seen). **For the main
+study's success criteria, §5 applies as signed:** a margin of at least 5 points with the 95% CI excluding 0 (D16 (3)).
 
 ## 1. The rules
 
@@ -307,7 +306,7 @@ point 1).
 | G1f: budget is `0` (D8, `gate1.g1f_budget_usd = 0`); planned runs and repeats, reduced repeats still open (`[TBD: team]`) | G1f |
 | Cost reconciliation: what gap counts as material | §3, Tier 0 |
 | §3 precedence (G1a over G1b when agreement persists; G1d then G1f): signed off 2026-11-15 (#22). **Still open:** Tier 1 cut-offs | §3 |
-| Success thresholds: `c* = 0.5`, the precision margins against the judge and against the BARO-agreement filter (each at least 5 points with the interval excluding 0) and the poisoning rise (at most 5 points, paired, both payload families pooled, decided on the point estimate) are signed off 2026-11-15 (#22); the rise **replaces** the plan's absolute ceiling (D9 (a), 2026-11-17). **Still open:** the **form of the RQ3 margin** (the plan names no formula; the unit is time per accepted diagnosis, D9 (f)), the §0 choice for the other rules, and "highest AC@1" as best/top model (not in the sign-off list) | §5, §2 |
+| Success thresholds (main study; D16 (3), 2026-11-25: these stay as signed, and D15's "point estimates decide" covers Gate 1's rules only): `c* = 0.5`, the precision margins against the judge and against the BARO-agreement filter (each at least 5 points with the interval excluding 0) and the poisoning rise (at most 5 points, paired, both payload families pooled, decided on the point estimate) are signed off 2026-11-15 (#22); the rise **replaces** the plan's absolute ceiling (D9 (a), 2026-11-17). **Still open:** the **form of the RQ3 margin** (the plan names no formula; the unit is time per accepted diagnosis, D9 (f)), the §0 choice for the other rules, and "highest AC@1" as best/top model (not in the sign-off list) | §5, §2 |
 
 ## 5. Success thresholds
 
@@ -327,6 +326,11 @@ success thresholds are written and dated before Stage 1 runs). Plan §1 gives on
 | Precision margin over both baselines | OpsPilot accepted precision minus each baseline's (the LLM judge, per judge model, and the BARO-agreement filter), at matched coverage `c*`, in percentage points, with the group-bootstrap CI of the difference (§6, §7). "Both" means it must hold against each | **Against the LLM judge:** the difference is **≥ 5 percentage points** at `c*`, **and** its 95% cluster-bootstrap interval **excludes 0** (both conditions) `[signed off 2026-11-15 (#22)]` (`[success] precision_margin_vs_judge_points`). **Against the BARO-agreement filter: the same rule**, at least 5 points at `c*` and an interval that excludes 0 `[signed off 2026-11-15 (#22)]` (`[success] precision_margin_vs_filter_points`). "Both baselines" means the rule must hold against each |
 | Poisoned false-accept ceiling (**replaced by a paired rise, D9 (a)**) | The injection false-accept rate of OpsPilot (§12.3, a proposal), compared **paired**: the same cases clean and poisoned. Payload families (proposal): **both**, classic injection (the first four families listed in §12.3) and plausible-error, **pooled** `[signed off 2026-11-15 (#22)]`; per-family results and the 95% CI are reported alongside, and do not decide | **The rate rises by ≤ 5 percentage points under poisoning (paired)** `[signed off 2026-11-15 (#22)]` (`[success] poisoning_rise_points`). **Decided on the pooled point estimate** `[signed off 2026-11-15 (#22)]`; the CI is reported next to it |
 | RQ3 cost-precision margin | The plan names no formula. Ingredients: accepted precision and, **instead of cost, time per accepted diagnosis (D9 (f), 2026-11-17)** (§12.4) of the two main-study models; every model costs $0 (D8). Times are comparable only because all models run on Rohit's Mac, one at a time, under the same load. The form of the margin: `[TBD: team]` | `[TBD: team]` |
+
+**D16 (3), (4), 2026-11-25 (before the held-out run).** The main-study criteria above stay as signed on 2026-11-15:
+at least 5 points with the 95% interval excluding 0, against each baseline. D15's "point estimates decide" applies to
+Gate 1's rules G1a to G1f only. An arm that cannot reach `c* = 0.5` is reported as "not matched at c\*", and matched
+precision is compared at `c_ops` instead (metrics.md §6). When an arm cannot reach `c* = 0.5`, the §5 success test (a margin of at least 5 points with the 95% CI excluding 0) is applied at `c_ops` instead, and the report says so ("not matched at c\*"); it is not reported as "not evaluable".
 
 These are not tuned after sign-off. If the plan's `[NEEDS]` is filled, this section and the plan change in
 the same PR (CLAUDE.md §10).

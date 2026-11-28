@@ -321,8 +321,13 @@ library_sha256 = "3f720a5ed19209d3d8428593d51e950b9c4fb07a01270405616edca16584f8
 # for it. Never computed here.
 baseline_signal_type = "simple_metric"
 # A fault type without a library entry (e.g. "unknown", or one removed for the hidden-fault test,
-# task 4.2): abstain with missing evidence, so the router gives not_sure.
-no_signature = "abstain"
+# task 4.2): "not_applicable" = abstain with NO missing evidence, so the router ignores check 5 and the
+# other checks decide. Decided on #37, 2026-11-27, before M2 (D5 row; Sonika's proposal, agreed by
+# Pavani, Adhi and Rohit): a gap in the library isn't missing evidence about the case. Was "abstain"
+# (missing evidence -> not_sure), which configs/verifier_pilot.toml keeps (frozen, D12). RE3 f1-f5 HAVE
+# entries, so this doesn't change them: they still abstain with missing evidence when K `error` has no
+# baseline or points (docs/verifier/CHECK5_STRENGTHEN.md (c)).
+no_signature = "not_applicable"
 # Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
 # (onset.py). UNSET ([NEEDS]): the key is absent, which means the detector default "points", the
 # behaviour since #15 (unset = current behaviour, as for #76 and #77). To be chosen at task 2.9 together
@@ -370,3 +375,16 @@ none_supporting = "fail"
 # for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24; docs/verifier/CHECK5_STRENGTHEN.md section 4).
 # Provisional D5 row (value `unset`).
 # persistence_unit = <unset, [NEEDS]: task 2.9>    # "points" | "distinct_samples"
+# Specificity (task 2.2 strengthening; docs/verifier/CHECK7_STRENGTHEN.md; Rohit, 2026-11-24). A pass can
+# also require the root cause to be specific among the case's valid services: its onset rank (when its
+# min_families-th family confirms) and/or its metrics magnitude rank (largest anomalous share after
+# alert_ts) must be at most ceil(fraction * number of valid services), so the rule scales from Online
+# Boutique (11) to Train Ticket (68).
+# UNSET ([NEEDS]): the keys are absent, which means the condition is OFF, i.e. check 7's current behaviour
+# (unset = off = current behaviour, as #77 and #78; no starting values, Rohit, 2026-11-24). Task 2.9 turns
+# it on with real values, tuned on dev with the #26 harness, frozen at M2. Provisional D5 rows (value
+# `unset`). A rule without the keys it needs, or values without a rule, is refused at load.
+# specificity_rule = <unset, [NEEDS]: task 2.9>                  # "either" | "both" | "onset" | "magnitude"
+# specificity_onset_fraction = <unset, [NEEDS]: task 2.9>        # 0 < f <= 1
+# specificity_magnitude_fraction = <unset, [NEEDS]: task 2.9>    # 0 < f <= 1
+# not_specific = <unset, [NEEDS]: task 2.9>                      # "abstain" | "fail"

@@ -24,9 +24,13 @@ behind, check and delete it by hand.
 M2 freeze: at M2, run `python scripts/m2_freeze_record.py` and commit `docs/eval/m2_freeze.json`. The loader
 reads the frozen hashes from that committed, unmodified file and computes the live hashes itself from
 `configs/agent.toml` (agent and `[judge]` separately), `configs/verifier.toml`,
-`configs/verifier_full_system.toml` and `configs/verifier_pilot.toml`. Code is frozen too: the record also
-holds a hash of every git-tracked file under `src/` (working-tree content, sorted by path; untracked files
-ignored) and the agent, judge, verifier, ranker, interface, store-schema and harness versions, read from where
+`configs/verifier_full_system.toml`, `configs/verifier_pilot.toml` and `configs/eval.toml` (parsed, so
+comment-only edits keep the hash; `configs/ingest.toml` is not frozen). `verifier_full_system.toml` arrives with
+#92; until it is on the branch the freeze record cannot be written (it refuses, by design). Code is frozen too: the record also
+holds a hash of every git-tracked file under `src/` (working-tree content, sorted by path). Untracked files
+under `src/` are not ignored: the freeze check and the freeze-record script refuse if any exist, or if a
+git-ignored file there has an importable name (`.py`), and name the paths; `__pycache__/` and `.pyc` do not
+refuse and the agent, judge, verifier, ranker, interface, store-schema and harness versions, read from where
 the code defines them (`opspilot.eval.sealed.VERSION_SOURCES`). Any difference refuses and names what changed.
 Commit everything before running the freeze script, so the record's `harness_commit` is not `-dirty`.
 

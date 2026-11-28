@@ -1,7 +1,8 @@
 """The main-study driver (harness audit row 14): a thin layer over what `gate1_report` already assembles.
 
     python scripts/main_study.py --sweep data/runs/<sweep_id> --out <folder> \\
-        [--judge-dir DIR] [--sweep-verdicts DIR] [--ranker-dir DIR] [--n-resamples B] [--cases ...] [--labels ...]
+        [--judge-dir DIR] [--sweep-verdicts DIR ...] [--retry-runs DIR --retry-cost-log FILE ...] [--ranker-dir DIR] \\
+        [--n-resamples B] [--cases ...] [--labels ...]
 
 It reuses the Gate 1 loaders (`load_sweep_inputs`), the run table (`build_sweep`), the cluster bootstrap
 (`bootstrap_metrics`, `bootstrap_costs`), the risk-coverage curves (`risk_coverage`) and the file-hash provenance
@@ -18,9 +19,36 @@ points go to a CSV.
 Written into `--out`: main_study_report.md, main_study_report.json, main_study_arms.csv,
 main_study_differences.csv, main_study_curves.csv.
 
+**Several verdict folders.** `--sweep-verdicts` can be repeated (the main-arm records, the full-system records, ...).
+The records of all folders are read together and grouped by their own (arm, variant), so the coverage checks apply
+across them. A repeated (arm, variant, case, model, attempt) in two folders is refused (counts only). Provenance
+lists each folder's hash. One `--sweep-verdicts` works exactly as before.
+
+**Retry input.** The main-arm driver (`opspilot.router.main_arm`, docs/verifier/MAIN_ARM.md) leaves attempt 1 in the
+sweep (`<sweep>/<model>/<case>.json`) and attempts 2+ in `<out>/runs/<case>/<run_id>.json`, with its own
+`<out>/cost_log.jsonl`. `--retry-runs <out>/runs --retry-cost-log <out>/cost_log.jsonl` (a pair per driver output;
+repeatable) loads them so the chain rules (R3) find every attempt, and adds a `retry_chains` section with the time
+per case summed over each chain. `abandoned/` is never read, and an input inside it, a folder holding it, or a chain
+linking into it is refused. Without a retry input nothing changes: the primary analysis is attempt 1 only.
+
+**Retry-loop analysis (audit row 4; `retry_analysis`).** With a retry input the report also carries a `retry_loop`
+section, separate from and never mixed into the attempt-1 headline (metrics.md §1): for the OpsPilot main arm
+(variant null, repeat 1) the row of record per case is the chain's last verdict record, `router.action = "final"`
+(metrics.md §10 notes, §9 R3 (d)): the attempt the router accepted, or the last attempt if every one was sent back or
+the budget ran out. If the last retry did not submit (R3 (c)(ii)) the row of record is the `abstain` row carrying the
+agent's status: no final diagnosis, AC@1 0, not covered, still in N. Reported per model: AC@1 and AC@1-strict of the
+final diagnosis, coverage and selective precision of the final verdicts (cluster-bootstrap CIs), cases retried and the
+chain-length distribution, time per case summed over the chain, and the paired change from attempt 1 to the final
+attempt (corrected, lost, and the differences, on the same resamples). Without a retry input the section says
+"not run".
+
 **Dev data only for now.** `final_test` is always False here. The pieces the held-out run needs are hooks that
-raise "not implemented yet" (`load_sealed_inputs`, `config_hashes_per_arm_variant`, `retry_analysis`,
-`evaluate_success`); nothing guesses in their place.
+raise "not implemented yet" (`load_sealed_inputs`, `config_hashes_per_arm_variant`); nothing guesses in their
+place.
+
+**Success criteria (audit row 12).** `success.evaluate_success` applies gate1_rules.md section 5 (D16 (3), (4), (6)) to
+the bootstrap results: one verdict per criterion (met / not met / not computable / not run), never a single pass/fail.
+The driver has no poisoning results, so the poisoning criterion reads "not run".
 
 **Reserved cases (D6, D12).** They count normally in every number, as in the Gate 1 report. Only aggregates are
 written: the number of reserved cases in the case list, never their IDs, and the provenance hashes fold the
@@ -35,21 +63,28 @@ import argparse
 import csv
 import json
 import sys
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .bootstrap import BootstrapResult, Estimate, MetricKey, bootstrap_costs, bootstrap_metrics
+import numpy as np
+
+from .bootstrap import (BootstrapResult, Estimate, MetricKey, _bootstrap, _ratio, bootstrap_costs, bootstrap_metrics,
+                        percentile_interval)
+from .correctness import row_credit
 from .config import EVAL_CONFIG, EvalConfig
 from .curves import risk_coverage
-from .errors import ConfigError, HarnessError, JoinError, CostError
+from .errors import ChainError, ConfigError, CostError, HarnessError, JoinError
 from .gate1.inputs import ReservedInfo, SweepInputs, SweepLayoutError, check_output_dir, load_reserved, load_sweep_inputs
 from .gate1.render import dumps_json, provenance
 from .gate1.validity import AGENT_TOML, build_sweep, run_validity
-from .cost import arm_costs
+from .cost import arm_costs, chain_time_per_case
 from .guards import PROJECT_ROOT, SealedPaths
 from .io import DEV_LABELS
 from .services import valid_services_by_case
+from .success import evaluate_success
+from .table import RunTable
 
 REPORT_SCHEMA = "main_study_report.v1"
 DEFAULT_CASES = PROJECT_ROOT / "splits" / "dev_sweep60.csv"
@@ -86,16 +121,6 @@ def load_sealed_inputs(*args, **kwargs):
 def config_hashes_per_arm_variant(*args, **kwargs):
     """Audit row 5: a config hash recorded per (arm, variant), asserted frozen at M2."""
     raise NotImplementedError("not implemented yet: per-(arm, variant) config hashes (harness audit row 5).")
-
-
-def retry_analysis(*args, **kwargs):
-    """Audit row 4: the retry-loop (final attempt) analysis, separate from the primary attempt-1 analysis."""
-    raise NotImplementedError("not implemented yet: the retry analysis (harness audit row 4).")
-
-
-def evaluate_success(*args, **kwargs):
-    """Audit row 12: the success evaluator (the thresholds in CLAUDE.md §1, still [NEEDS])."""
-    raise NotImplementedError("not implemented yet: the success evaluator (harness audit row 12).")
 
 
 # ---------------------------------------------------------------------------------------------- results
@@ -185,6 +210,120 @@ def curve_rows(comparisons) -> list[dict]:
     return sorted(rows, key=lambda r: (r["model_key"], r["arm"], r["variant"] or "", r["judge_model_key"] or "", r["point"]))
 
 
+def retry_chain_summary(ri, inputs: SweepInputs, cases) -> list[dict]:
+    """Per model, the main OpsPilot arm's retry chains and the time per case summed over each chain (#90's
+    `chain_time_per_case`, attempts = the chain's length). Counts and times only; the retry-loop metrics themselves
+    are `retry_analysis`. None where a latency or an attempt is missing (never 0)."""
+    n_retry_runs = Counter(r.data.get("model_key") for r in inputs.retry_records)
+    out = []
+    for m in inputs.model_keys:
+        length = chain_lengths(ri.table, m, cases)
+        out.append({"model_key": m, "arm": "opspilot", "variant": None, "n_cases": len(cases),
+                    "n_retry_runs_loaded": n_retry_runs.get(m, 0),
+                    "n_cases_retried": sum(v > 1 for v in length.values()),
+                    "time_per_case_attempt_1_s": chain_time_per_case(ri.runs, cases, m, attempts=1),
+                    "time_per_case_chain_s": chain_time_per_case(ri.runs, cases, m, attempts=length)})
+    return out
+
+
+RETRY_TITLE = "Retry loop (separate analysis; not the headline)"
+# (column, harness metric name, arm); the four quantities compared between attempt 1 and the final attempt
+RETRY_METRICS = (("ac1", "ac1", "agent_alone"), ("ac1_strict", "ac1_strict", "agent_alone"),
+                 ("coverage", "coverage", "opspilot"), ("selective_precision", "accepted_precision", "opspilot"))
+
+
+def chain_lengths(table, model_key: str, cases) -> dict[str, int]:
+    """Attempts per case in the main OpsPilot arm's chain (repeat 1): the highest attempt with a verdict row, the
+    abstain row of a retry that did not submit included (R3 (c)(ii)); 1 where there is no retry."""
+    length = {c: 1 for c in cases}
+    for row in table.rows(model_key=model_key, arm="opspilot", variant=None, repeat=1):
+        length[row.case_id] = max(length.get(row.case_id, 1), row.attempt)
+    return length
+
+
+def _paired(final: BootstrapResult, kf: MetricKey, first: BootstrapResult, k1: MetricKey) -> Estimate:
+    """Final minus attempt 1 on the same resamples (both bootstraps use one seed, case list and grouping)."""
+    ef, e1 = final.estimates[kf], first.estimates[k1]
+    point = None if ef.point is None or e1.point is None else ef.point - e1.point
+    if kf not in final.samples or k1 not in first.samples:
+        return Estimate(point, None, None, "no resamples (too few groups)")
+    (cf, nf), (c1, n1) = final.samples[kf], first.samples[k1]
+    cluster, note = percentile_interval(cf - c1, final.settings)
+    case, note2 = percentile_interval(nf - n1, final.settings)
+    return Estimate(point, cluster, case, note or note2)
+
+
+def retry_analysis(ri, inputs: SweepInputs, cases, valid, config: EvalConfig, attempt1: BootstrapResult) -> dict:
+    """Audit row 4: the retry-loop (final attempt) analysis of the main OpsPilot arm, separate from the primary
+    attempt-1 analysis (module docstring; metrics.md §1, §9 R3, §10 notes). `attempt1` is the primary bootstrap of
+    the same cases, so the attempt-1 numbers and the paired changes use its resamples. Without a retry input:
+    {"status": "not run"}. A chain whose last record is not `final` is a ChainError (R3 should have caught it)."""
+    if not inputs.retry_records:
+        return {"title": RETRY_TITLE, "status": "not run", "models": [],
+                "reason": "no retry input (--retry-runs with --retry-cost-log)"}
+    cases, labels, models = list(cases), inputs.labels, []
+    for m in inputs.model_keys:
+        last = {}
+        for r in ri.table.rows(model_key=m, arm="opspilot", variant=None, repeat=1):
+            if r.case_id not in last or r.attempt > last[r.case_id].attempt:
+                last[r.case_id] = r
+        if not last:
+            continue                                   # no main-arm verdicts for this model: nothing to analyse
+        agent = {(r.case_id, r.attempt): r for r in ri.table.rows(model_key=m, arm="agent_alone", repeat=1)}
+        final_rows, first_credit, final_credit = [], [], []
+        for c in cases:
+            v = last[c]
+            if v.attempt > 1 and v.router_action != "final":
+                raise ChainError(f"retry analysis: the last record of a chain (model {m!r}, attempt {v.attempt}) is "
+                                 f"{v.router_action!r}, not 'final'.")
+            a1, af = agent.get((c, 1)), agent.get((c, v.attempt))
+            if a1 is None or af is None:
+                raise JoinError(f"retry analysis: no agent run row for attempt {1 if a1 is None else v.attempt} "
+                                f"of a chain (model {m!r}).")
+            first_credit.append(row_credit(a1, ri.answers, labels, valid)[0].ac1)
+            final_credit.append(row_credit(af, ri.answers, labels, valid)[0].ac1)
+            # re-keyed as attempt 1 of a table of final rows, so the one set of metric definitions scores it
+            final_rows += [replace(af, attempt=1), replace(v, attempt=1)]
+        final_boot = bootstrap_metrics(RunTable(final_rows), cases, ri.answers, labels, valid, config,
+                                       scope="retry loop, final attempt")
+        first, fin = np.array(first_credit) == 1, np.array(final_credit) == 1
+        corrected, lost = ~first & fin, first & ~fin
+
+        def counts(W):
+            nb = W.sum(axis=1)
+            return {MetricKey(m, "opspilot", None, None, k): _ratio(W @ x.astype(float), nb)
+                    for k, x in (("corrected_share", corrected), ("lost_share", lost))}
+        moves = _bootstrap("retry loop, attempt 1 to final", cases, labels, config.bootstrap_settings(), counts)
+
+        length = chain_lengths(ri.table, m, cases)
+        ends = [last[c] for c in cases if length[c] > 1]
+        key = lambda col, name, arm, res: res.estimates[MetricKey(m, arm, None, None, name)]    # noqa: E731
+        models.append({
+            "model_key": m, "arm": "opspilot", "variant": None, "n_cases": len(cases),
+            "n_cases_retried": len(ends),
+            "chain_length_distribution": {str(k): v for k, v in sorted(Counter(length.values()).items())},
+            "n_chains_ending_not_accepted": sum(v.decision != "accept" for v in ends),
+            "n_chains_ending_unsubmitted": sum(v.decision == "abstain" for v in ends),
+            "time_per_case_attempt_1_s": chain_time_per_case(ri.runs, cases, m, attempts=1),
+            "time_per_case_chain_s": chain_time_per_case(ri.runs, cases, m, attempts=length),
+            "attempt_1": {col: _est(key(col, name, arm, attempt1)) for col, name, arm in RETRY_METRICS},
+            "final": {col: _est(key(col, name, arm, final_boot)) for col, name, arm in RETRY_METRICS},
+            "change": {**{col: _est(_paired(final_boot, MetricKey(m, arm, None, None, name), attempt1,
+                                            MetricKey(m, arm, None, None, name))) for col, name, arm in RETRY_METRICS},
+                       "corrected_share": _est(moves.estimates[MetricKey(m, "opspilot", None, None, "corrected_share")]),
+                       "lost_share": _est(moves.estimates[MetricKey(m, "opspilot", None, None, "lost_share")])},
+            "moves": {"n_wrong_at_attempt_1": int((~first).sum()), "n_right_at_attempt_1": int(first.sum()),
+                      "n_corrected": int(corrected.sum()), "n_lost": int(lost.sum()),
+                      "n_still_wrong": int((~first & ~fin).sum()), "n_still_right": int((first & fin).sum())},
+        })
+    return {"title": RETRY_TITLE, "status": "run", "models": models,
+            "bootstrap": {"n_resamples": attempt1.settings.n_resamples, "seed": attempt1.settings.seed},
+            "note": ("Separate analysis of the full retry loop; the headline numbers above are attempt 1 only. Final "
+                     "attempt = the chain's last verdict record (router.action 'final', metrics.md section 10 notes). "
+                     "A chain whose last retry did not submit counts as no diagnosis (AC@1 0, not covered, still in N). "
+                     "Time per case is a point value, summed over every attempt of the chain.")}
+
+
 def with_resamples(config: EvalConfig, n_resamples: int | None) -> EvalConfig:
     """The config with B replaced (a smoke-test run). Everything else, the seed included, is the signed-off value."""
     if n_resamples is None:
@@ -199,7 +338,7 @@ def with_resamples(config: EvalConfig, n_resamples: int | None) -> EvalConfig:
 
 def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABELS, config_path=EVAL_CONFIG,
                    judge_dir=None, cost_log=None, judge_cost_log=None, ranker_dir=None, sweep_verdicts=None,
-                   n_resamples=None, store=None, con=None, agent_toml=AGENT_TOML, reserved_file=None,
+                   retry_runs=None, retry_cost_log=None, n_resamples=None, store=None, con=None, agent_toml=AGENT_TOML, reserved_file=None,
                    sealed: SealedPaths | None = None, commit: str | None = None, now: str | None = None,
                    config_archive_dir=None, final_test: bool = False) -> int:
     if final_test is not False:
@@ -209,7 +348,8 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     config = with_resamples(base_config, n_resamples)
     inputs: SweepInputs = load_sweep_inputs(sweep, cases_file=cases_file, labels_file=labels_file,
                                             judge_dir=judge_dir, cost_log=cost_log, judge_cost_log=judge_cost_log,
-                                            verdicts_dir=sweep_verdicts, ranker_dir=ranker_dir, sealed=sealed)
+                                            verdicts_dir=sweep_verdicts, ranker_dir=ranker_dir,
+                                            retry_runs=retry_runs, retry_cost_log=retry_cost_log, sealed=sealed)
     own = con is None
     if own:
         from opspilot.ingest.store import connect
@@ -241,6 +381,7 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     keys = series_keys(ri.table)
     arms = arm_summaries(keys, boot, cost_boot, cost_reason)
     diffs = paired_differences(keys, boot)
+    success = evaluate_success(boot, config, poisoning=None)        # audit row 12; no poisoning results here
     curves = curve_rows(comparisons)
     reserved: ReservedInfo = load_reserved(config, inputs.cases, reserved_file)
     n_reserved = len(reserved.ids & set(cases)) if reserved.available else None
@@ -260,8 +401,11 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
                      "note": "reserved cases count normally in every number; aggregates only, never listed (D6, D12)"
                              + ("" if reserved.available else f"; reserved file unavailable: {reserved.reason}")},
         "input_checks": [{"id": c.id, "title": c.title, "status": c.status, "detail": c.detail} for c in checks],
-        "arms": arms, "paired_differences": diffs, "time_note": cost_reason,
+        "arms": arms, "paired_differences": diffs, "success": success, "time_note": cost_reason,
     }
+    if inputs.retry_records:
+        report["retry_chains"] = retry_chain_summary(ri, inputs, cases)
+    report["retry_loop"] = retry_analysis(ri, inputs, cases, valid, config, boot)
     check_ids = {"cases": len(cases), "models": list(inputs.model_keys), "judge_models": list(inputs.judge_keys)}
     report["inputs"] = check_ids
 
@@ -338,11 +482,69 @@ def render_markdown(rep: dict) -> str:
         ref = d["reference_arm"] + (f" ({d['reference_judge_model_key']})" if d["reference_judge_model_key"] else "")
         L.append(f"| {d['model_key']} | {d['opspilot_variant'] or ''} | {ref} | "
                  + " | ".join(_fmt(d["metrics"][c]) for c in dcols) + " |")
+    L += render_success(rep["success"])
     L += ["", "Curve data: `main_study_curves.csv`. Full numbers, case-level intervals and provenance hashes: "
           "`main_study_report.json`, `main_study_arms.csv`, `main_study_differences.csv`.", ""]
+    if rep.get("retry_chains"):
+        L += ["## Retry chains (main OpsPilot arm; attempts 2+ from the main-arm driver)", "",
+              "| model | cases | cases retried | retry runs | time/case, attempt 1 (s) | time/case, whole chain (s) |",
+              "|---|---|---|---|---|---|"]
+        for r in rep["retry_chains"]:
+            f = lambda x: "n/a" if x is None else f"{x:.3f}"   # noqa: E731
+            L.append(f"| {r['model_key']} | {r['n_cases']} | {r['n_cases_retried']} | {r['n_retry_runs_loaded']} | "
+                     f"{f(r['time_per_case_attempt_1_s'])} | {f(r['time_per_case_chain_s'])} |")
+        L += ["", "The primary analysis above is attempt 1 only; the retry-loop analysis is its own section below.", ""]
     if rep.get("time_note"):
         L += [f"Time per case not computed: {rep['time_note']}", ""]
+    L += render_retry(rep["retry_loop"])
     return "\n".join(L)
+
+
+def render_retry(rl: dict) -> list[str]:
+    L = [f"## {rl['title']}", ""]
+    if rl["status"] != "run":
+        return L + [f"Not run: {rl['reason']}.", ""]
+    L += [rl["note"], ""]
+    cols = [c for c, _, _ in RETRY_METRICS]
+    f3 = lambda x: "n/a" if x is None else f"{x:.3f}"   # noqa: E731
+    for r in rl["models"]:
+        dist = ", ".join(f"{k} attempt(s): {v}" for k, v in r["chain_length_distribution"].items())
+        mv = r["moves"]
+        L += [f"### {r['model_key']}", "",
+              f"Cases {r['n_cases']}; retried {r['n_cases_retried']} (chain lengths: {dist}); chains ending not "
+              f"accepted {r['n_chains_ending_not_accepted']}, ending with no submitted diagnosis "
+              f"{r['n_chains_ending_unsubmitted']}. Time per case: attempt 1 {f3(r['time_per_case_attempt_1_s'])} s, "
+              f"whole chain {f3(r['time_per_case_chain_s'])} s.", "",
+              "| | " + " | ".join(cols) + " |", "|" + "---|" * (1 + len(cols))]
+        for label, key in (("attempt 1", "attempt_1"), ("final attempt", "final"), ("change (final minus attempt 1)", "change")):
+            L.append(f"| {label} | " + " | ".join(_fmt(r[key][c]) for c in cols) + " |")
+        L += ["", f"Of {mv['n_wrong_at_attempt_1']} wrong attempt-1 diagnoses, {mv['n_corrected']} were corrected "
+                  f"({_fmt(r['change']['corrected_share'])} of all cases); of {mv['n_right_at_attempt_1']} right ones, "
+                  f"{mv['n_lost']} were lost ({_fmt(r['change']['lost_share'])} of all cases). Intervals are 95% "
+                  "cluster-bootstrap, paired on the same resamples.", ""]
+    return L
+
+
+def _fmt_points(m: dict | None) -> str:
+    if not m or m["point"] is None:
+        return "n/a"
+    ci = f" [{m['ci_lo']:.2f}, {m['ci_hi']:.2f}]" if m.get("ci_lo") is not None else " (no CI)"
+    return f"{m['point']:.2f}{ci}"
+
+
+def render_success(s: dict) -> list[str]:
+    L = ["", "## Success criteria (gate1_rules.md §5; D16)", "",
+         f"Main model `{s['main_model_key']}`, main judge `{s['main_judge_model_key']}` (`configs/eval.toml "
+         f"[main_study]`, D16 (6)); c* = {s['c_star']:g}. Differences in percentage points, 95% cluster-bootstrap "
+         "intervals. One verdict per criterion; there is no overall pass/fail. On dev data these are a rehearsal, "
+         "not results.", "",
+         "| criterion | verdict | compared at | value (points) | threshold | reason |", "|---|---|---|---|---|---|"]
+    for c in s["criteria"]:
+        at = {"c_star": "c*", "c_ops": "c_ops (not matched at c*)", None: ""}[c["comparison_point"]]
+        val = _fmt_points(c.get("difference_points") if "difference_points" in c else c.get("rise_points"))
+        L.append(f"| {c['title']} | **{c['verdict'].replace('_', ' ')}** | {at} | {val} | "
+                 f"{c['threshold_points']:g} | {c['reason']} |")
+    return L
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -353,7 +555,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cost-log", help="default: <sweep>/cost_log.jsonl")
     ap.add_argument("--judge-cost-log", help="default: <judge-dir>/cost_log.jsonl")
     ap.add_argument("--ranker-dir", help="BARO / multi-source BARO ranker output (optional)")
-    ap.add_argument("--sweep-verdicts", help="OpsPilot and BARO-filter verdict records on the sweep cases")
+    ap.add_argument("--sweep-verdicts", action="append",
+                    help="OpsPilot and BARO-filter verdict records on the sweep cases; repeat for several folders "
+                         "(main arm, full system, ...), grouped by each record's (arm, variant)")
+    ap.add_argument("--retry-runs", action="append",
+                    help="the main-arm driver's <out>/runs (attempts 2+); repeat per driver output, with --retry-cost-log")
+    ap.add_argument("--retry-cost-log", action="append", help="the main-arm driver's <out>/cost_log.jsonl (one per --retry-runs)")
     ap.add_argument("--n-resamples", type=int, help="replace bootstrap.n_resamples (smoke test only; the seed stays)")
     ap.add_argument("--cases", default=str(DEFAULT_CASES), help="default: splits/dev_sweep60.csv")
     ap.add_argument("--labels", default=str(DEV_LABELS), help="dev labels (default: labels/dev_labels.csv)")
@@ -365,7 +572,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         code = run_main_study(sweep=a.sweep, out=a.out, cases_file=a.cases, labels_file=a.labels, config_path=a.config,
                               judge_dir=a.judge_dir, cost_log=a.cost_log, judge_cost_log=a.judge_cost_log,
-                              ranker_dir=a.ranker_dir, sweep_verdicts=a.sweep_verdicts, n_resamples=a.n_resamples,
+                              ranker_dir=a.ranker_dir, sweep_verdicts=a.sweep_verdicts,
+                              retry_runs=a.retry_runs, retry_cost_log=a.retry_cost_log, n_resamples=a.n_resamples,
                               store=a.store, agent_toml=Path(a.agent_toml), reserved_file=a.reserved_file)
     except HarnessError as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)

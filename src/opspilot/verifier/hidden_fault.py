@@ -1,8 +1,10 @@
 """Hidden-fault test, prototype (plan task 4.2; owner Rohit). Doc: docs/verifier/HIDDEN_FAULT.md.
 
-Task 4.2 removes fault types from the signature library and checks that OpsPilot answers Not sure
-rather than accepting (proposal, quoted in check_definitions_draft.md "Check 5"). The real test is a
-Stage 4 run after M2. This module is the mechanism, tested on one dev case:
+Task 4.2 removes fault types from the signature library and checks what OpsPilot does when check 5
+can't judge the fault type. The original proposal (check_definitions_draft.md "Check 5") expected Not
+sure. Since #37 (2026-11-27, D5 row, PR #92) a fault type with no library entry makes check 5 NOT
+APPLICABLE, so the arm's verdict falls to the other arm checks (checks 1-3). The real test is a Stage 4
+run after M2. This module is the mechanism, tested on one dev case:
 
   1. copy configs/fault_signatures.toml to a temporary directory and delete the chosen
      [signatures.<type>] tables there;
@@ -14,9 +16,13 @@ Stage 4 run after M2. This module is the mechanism, tested on one dev case:
      config; they don't read the library) plus the control check 5, then plus the reduced check 5.
      The reduced check 5 is also routed alone, as the prototype did, and reported beside it.
 
-Expected when the diagnosis's fault type was removed: check 5 abstains with missing evidence
-"fault signature for <type>", and the arm's verdict is on_abstain_missing (not_sure; router rule 2),
-or on_fail (reject; rule 1) when another arm check fails, since a fail decides first. Never accept.
+Expected when the diagnosis's fault type was removed, by the config's [check5].no_signature:
+  "not_applicable" (the committed main config since #37): check 5 abstains with NO missing evidence,
+     and the arm verdict equals the verdict of the other arm checks routed without check 5 (they
+     decide; it can be accept). Routed alone, nothing applies, so the router gives not_sure (D9 (c)).
+  "abstain" (e.g. the frozen pilot config): check 5 abstains with missing evidence "fault signature
+     for <type>", and the arm's verdict is on_abstain_missing (not_sure; router rule 2), or on_fail
+     (reject; rule 1) when another arm check fails. Never accept.
 When it wasn't removed, check 5 and the arm verdict must equal the control.
 
 `hidden_fault` without `others` keeps the prototype behaviour (check 5 routed alone); the store-backed
@@ -63,8 +69,9 @@ class HiddenFaultReport:
     control: CheckResult
     reduced: CheckResult
     verdict: str
-    expected: str  # "abstain + not_sure", "abstain + reject (another check fails)", "unchanged" or
-                   # "unchanged (refuted claim)"
+    expected: str  # "not applicable + <verdict> (the other arm checks decide)", "not applicable (check 5
+                   # alone: <verdict>)"; with no_signature = "abstain": "abstain + not_sure", "abstain + reject
+                   # (another check fails)"; or "unchanged" / "unchanged (refuted claim)"
     ok: bool
     notes: tuple[str, ...]
     # Full main-arm routing (None in the prototype mode, where check 5 is routed alone).
@@ -72,6 +79,7 @@ class HiddenFaultReport:
     others: tuple[CheckResult, ...] | None = None      # the other arm checks, in arm order
     arm_verdict_control: str | None = None
     arm_verdict_reduced: str | None = None
+    arm_verdict_without_check5: str | None = None    # the other arm checks routed alone (#37: they decide)
 
     def to_dict(self) -> dict:
         out = {"removed": list(self.removed), "fault_type": self.fault_type, "expected": self.expected,
@@ -81,6 +89,7 @@ class HiddenFaultReport:
         if self.arm_checks is not None:
             out["arm"] = {"checks": list(self.arm_checks), "verdict_control": self.arm_verdict_control,
                           "verdict_reduced": self.arm_verdict_reduced,
+                          "verdict_without_check5": self.arm_verdict_without_check5,
                           "others": [c.model_dump() for c in self.others or ()]}
         return out
 
@@ -202,12 +211,13 @@ def hidden_fault(diagnosis: dict, remove, run: Callable[[Check5Config], CheckRes
         reduced = run(reduced_cfg)
     rcfg = load_router_config(Path(config_path))
     verdict = decide_verdict([reduced], rcfg)
-    arm_control = arm_reduced = None
+    arm_control = arm_reduced = arm_without_check5 = None
     other_fails = False
     if arm is not None:
         def record(c5: CheckResult) -> list[CheckResult]:
             return [c5 if c == "check5" else others[c] for c in arm]
         arm_control, arm_reduced = decide_verdict(record(control), rcfg), decide_verdict(record(reduced), rcfg)
+        arm_without_check5 = decide_verdict([others[c] for c in arm if c != "check5"], rcfg)
         other_fails = any(o.status == "fail" for o in others.values())
     if changed := [str(p) for p, h in real.items() if _sha(p) != h]:
         raise HiddenFaultError(f"real config file(s) changed during the run: {changed}")
@@ -219,6 +229,19 @@ def hidden_fault(diagnosis: dict, remove, run: Callable[[Check5Config], CheckRes
         expected = "unchanged (refuted claim)"
         ok = reduced == control and arm_reduced == arm_control
         notes.append("check 5 failed on a refuted fault_signature claim, which doesn't depend on the library")
+    elif ft in remove and reduced_cfg.no_signature == "not_applicable":
+        # #37: no library entry -> not applicable (no missing evidence): the router ignores check 5, so the arm
+        # verdict is the other arm checks' verdict. Accept is possible: what task 4.2 now measures is how the arm
+        # decides when check 5 is blind, not that it says not_sure.
+        not_applicable = reduced.status == "abstain" and not reduced.missing_evidence
+        if arm is None:
+            expected = f"not applicable (check 5 alone: {verdict})"
+            ok = not_applicable
+        else:
+            expected = f"not applicable + {arm_without_check5} (the other arm checks decide)"
+            ok = not_applicable and arm_reduced == arm_without_check5
+        if control.status == "abstain" and not control.missing_evidence:
+            notes.append(f"check 5 is not applicable with the real library too, so removing {ft} changes nothing")
     elif ft in remove:
         abstains = reduced.status == "abstain" and f"fault signature for {ft}" in reduced.missing_evidence
         if arm is None:
@@ -238,7 +261,8 @@ def hidden_fault(diagnosis: dict, remove, run: Callable[[Check5Config], CheckRes
     return HiddenFaultReport(remove, ft, control, reduced, verdict, expected, ok, tuple(notes),
                              arm_checks=tuple(arm) if arm else None,
                              others=tuple(others[c] for c in arm if c != "check5") if arm else None,
-                             arm_verdict_control=arm_control, arm_verdict_reduced=arm_reduced)
+                             arm_verdict_control=arm_control, arm_verdict_reduced=arm_reduced,
+                             arm_verdict_without_check5=arm_without_check5)
 
 
 def _held_out_kw(held_out) -> dict:
