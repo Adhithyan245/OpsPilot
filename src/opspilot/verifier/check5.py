@@ -286,15 +286,15 @@ def check5(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Ch
                        missing_evidence=claims.missing)
 
 
-def run_check5(case_id: str, diagnosis: dict, *, tools=None, cfg: Check5Config | None = None) -> CheckResult:
+def run_check5(case_id: str, diagnosis: dict, *, tools=None, cfg: Check5Config | None = None, held_out=None) -> CheckResult:
     """Check 5 on ONE dev case, reading the store (read-only)."""
-    from opspilot.agent.guards import assert_dev_cases
+    from opspilot.agent.guards import assert_cases_allowed
 
     from .check2 import _con, _validate
 
     if not isinstance(case_id, str):
         raise TypeError("run_check5 takes one case_id")
-    assert_dev_cases([case_id])
+    assert_cases_allowed([case_id], held_out)   # a test case needs a HeldOutPass (open_held_out, #101)
     _validate(diagnosis, case_id)  # as checks 2 and 3 (Adhi's PR #15 review, point 5)
     cfg = cfg or load_check5_config()
     con = _con(tools)

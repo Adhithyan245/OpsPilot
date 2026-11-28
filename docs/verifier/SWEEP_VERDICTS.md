@@ -44,6 +44,14 @@ Adhi's `agent.integration.make_diagnose`, `sweep_run=` for first-pass sharing). 
 Adhi. **Open for Sonika:** `main_study --sweep-verdicts` reads one folder, and the main arm's records, the
 `baro_filter` mode's records and the full-system records are in three folders.
 
+## Held-out mode (`--held-out`, after M2)
+
+With `--variant full_system` or `--arms baro_filter` only. The M2 freeze check runs first (Adhi's
+`open_held_out`, #101), then the reserved list. The sweep must be the agent's held-out sweep under the same
+freeze record. Every test case is judged (BARO ranks all of them), and the output goes to
+`<verifier dir>/heldout/sweep_verdicts-<mode>-<sha12>/`, with one held-out folder per mode. `--cases` and the
+reserved flag are refused. Details: [HELD_OUT.md](HELD_OUT.md).
+
 ## G1e (the default mode)
 
 **Status (2026-11-21):** built and tested on fixtures, plus the real checks 1–3 and real BARO on

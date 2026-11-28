@@ -533,14 +533,14 @@ def _validate(diagnosis: dict, case_id: str) -> None:
 
 
 def run_check7(case_id: str, diagnosis: dict, *, con=None, cfg: Check7Config | None = None,
-               onset_cfg: OnsetConfig | None = None) -> CheckResult:
+               onset_cfg: OnsetConfig | None = None, held_out=None) -> CheckResult:
     """Check 7 on ONE dev case, reading the store (read-only)."""
-    from opspilot.agent.guards import assert_dev_cases
+    from opspilot.agent.guards import assert_cases_allowed
     from opspilot.ingest import config as ingest_config
 
     if not isinstance(case_id, str):
         raise TypeError("run_check7 takes one case_id")
-    assert_dev_cases([case_id])
+    assert_cases_allowed([case_id], held_out)   # a test case needs a HeldOutPass (open_held_out, #101)
     _validate(diagnosis, case_id)
     cfg = cfg or load_check7_config()
     onset_cfg = onset_cfg or load_onset_config()

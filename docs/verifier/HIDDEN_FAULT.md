@@ -129,10 +129,13 @@ Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev. The M2 
   record (`docs/eval/m2_freeze.json`, via `read_freeze_record()` and `assert_frozen()`) before any case is
   read; the reserved list is loaded first and any reserved case refuses the run
   (`run_hidden_fault` already refuses a reserved case for one-case runs; see Usage).
-- **Output:** `data/verifier/heldout/4.2-hidden-fault-<sha12>/<condition>/<case>/<run_id>.json` plus a
-  summary of the label-free fields. Runtime: not measured yet; to be timed on three non-reserved dev cases.
-- **Known gap for the held-out run:** every `run_checkN` asserts a dev case (`assert_dev_cases`). A held-out
-  path (gated on the M2 freeze check) is needed for 3.1 and for this run; not built.
+- **Built (rohit/verifier-held-out):** `python -m opspilot.verifier.held_out_runs hidden-fault --held-out
+  --sweep-dir <held-out sweep> --model-key <k>`. The freeze check comes first (Adhi's `open_held_out`, #101), then
+  the reserved list. Every check gets the held-out pass. Output:
+  `data/verifier/heldout/hidden-fault-<sha12>/results/<condition>/<model_key>/<case>.json` plus `summary.json`
+  (label-free). It refuses until `hidden_fault.CONDITIONS_SIGNED_OFF` is set (before M2). Doc:
+  [HELD_OUT.md](HELD_OUT.md). Runtime: not measured yet; to be timed on three non-reserved dev cases
+  (`--cases`).
 
 ## Open points
 
