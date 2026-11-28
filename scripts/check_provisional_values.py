@@ -17,7 +17,11 @@ The check runs both ways:
 Sources: with no --ref, every row is checked against this checkout's configs/. A row whose key isn't
 in them is reported as absent (its PR isn't merged here); that is an error only for pr "dev".
 --ref PR=GITREF checks the rows of that PR against `git show GITREF:configs/...` instead, and
-walks those files for completeness too. Read-only. Exit 0 when everything matches, 1 otherwise,
+walks those files for completeness too.
+
+A value cell `unset` (the bare word, no backticks) records a provisional value that is still [NEEDS]
+(e.g. a new threshold to be tuned at task 2.9): the key must be ABSENT from the config it is checked
+against, and setting it there without changing the row is an error. Read-only. Exit 0 when everything matches, 1 otherwise,
 2 when the tables can't be read.
 """
 from __future__ import annotations
@@ -35,15 +39,32 @@ ROOT = Path(__file__).resolve().parents[1]
 DECISIONS = ROOT / "docs" / "DECISIONS.md"
 CONFIG_FILES = {"verifier.toml": "configs/verifier.toml",
                 "fault_signatures.toml": "configs/fault_signatures.toml",
-                # The task 1.7 pilot copy of verifier.toml (max_retries = 0); the pilot runner refuses
-                # any other difference (opspilot.verifier.pilot.check_pilot_config).
-                "verifier_pilot.toml": "configs/verifier_pilot.toml"}
+                # The task 1.7 pilot config (max_retries = 0), frozen at config hash 0e7d95f3… (D12, PR #78);
+                # the pilot runner refuses any other hash (opspilot.verifier.pilot.check_pilot_config).
+                "verifier_pilot.toml": "configs/verifier_pilot.toml",
+                # The D15 (5) full-system copy (checks 1-5 and 7, max_retries = 0); its runner refuses any other
+                # difference (opspilot.verifier.pilot.check_full_system_config).
+                "verifier_full_system.toml": "configs/verifier_full_system.toml"}
+# A row's pr cell before its change is in a PR (2026-11-26, task 2.9): accepted, listed as a warning on every run,
+# and replaced by the PR number when the change lands in a PR. Absent keys are reported as for a PR row.
+PR_TODO = "TODO"
 VALUES_HEADER = ["file", "section", "key", "value", "kind", "pr", "what it does"]
 SCOPE_HEADER = ["file", "section", "key", "scope", "why"]
 KINDS = ("number", "behaviour")
 SCOPES = ("covered", "excluded")
 TOP = "(top)"      # keys at the top level of a file
 TABLE = "(table)"  # a row whose value is the whole section
+
+
+UNSET_CELL = "unset"
+
+
+class _Unset:
+    def __repr__(self) -> str:
+        return "unset"
+
+
+UNSET = _Unset()   # a row's value when D5 records it as unset ([NEEDS]); the key must be absent
 
 
 class TableError(ValueError):
@@ -100,15 +121,18 @@ def parse_values(text: str) -> list[Row]:
         if len(r) != len(VALUES_HEADER):
             raise TableError(f"provisional-values row has {len(r)} cells: {r}")
         f, sec, key, val, kind, pr, what = r
-        if f not in CONFIG_FILES or kind not in KINDS or not what or not re.fullmatch(r"dev|\d+", pr):
+        if f not in CONFIG_FILES or kind not in KINDS or not what or not re.fullmatch(rf"dev|\d+|{PR_TODO}", pr):
             raise TableError(f"bad provisional-values row: {r}")
         m = re.fullmatch(r"`(.*)`", val)
-        if not m:
+        if val == UNSET_CELL:
+            value = UNSET
+        elif not m:
             raise TableError(f"value must be a TOML literal in backticks: {r}")
-        try:
-            value = tomllib.loads("v = " + m.group(1))["v"]
-        except tomllib.TOMLDecodeError as e:
-            raise TableError(f"value is not a TOML literal: {r} ({e})") from e
+        else:
+            try:
+                value = tomllib.loads("v = " + m.group(1))["v"]
+            except tomllib.TOMLDecodeError as e:
+                raise TableError(f"value is not a TOML literal: {r} ({e})") from e
         if (f, sec, key) in seen:
             raise TableError(f"duplicate row {(f, sec, key)}")
         seen.add((f, sec, key))
@@ -191,7 +215,10 @@ def check(doc_text: str, sources: dict[str, dict[str, dict | None]], default: st
         conf = sources[name].get(r.file)
         got = _MISSING if conf is None else _lookup(conf, r.section, r.key)
         where = f"{r.file} [{r.section}] {r.key} (pr {r.pr}, checked on {name})"
-        if got is _MISSING:
+        if r.value is UNSET:
+            if got is not _MISSING:
+                res.errors.append(f"mismatch: {where}: D5 says unset ([NEEDS]), config has {got!r}")
+        elif got is _MISSING:
             (res.errors if r.pr == "dev" or name != default else res.absent).append(f"absent: {where}")
         elif got != r.value:
             res.errors.append(f"mismatch: {where}: D5 says {r.value!r}, config has {got!r}")
@@ -236,6 +263,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"D5 table error: {e}", file=sys.stderr)
         return 2
     print(f"{res.rows} rows; sources: {', '.join(sources)}")
+    for r in parse_values(Path(args.decisions).read_text(encoding="utf-8")):
+        if r.pr == PR_TODO:
+            print(f"  (TODO: pr not yet known; set it when this lands in a PR) {r.file} [{r.section}] {r.key}")
     for a in res.absent:
         print(f"  (not on this checkout) {a}")
     for e in res.errors:

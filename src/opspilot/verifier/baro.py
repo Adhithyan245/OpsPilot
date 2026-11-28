@@ -428,14 +428,14 @@ def _iso(unix: int | None) -> str | None:
 
 
 def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None, *,
-             variant: str | None = None, onset_cfg=None) -> dict:
+             variant: str | None = None, onset_cfg=None, held_out=None) -> dict:
     """The complete format-neutral ranking for ONE dev case (plan §6).
 
     variant None: the main arm, split at cases.alert_ts (unchanged). variant "baro_onset" (task 3.3,
     D9 (d)): split at the case onset from baro_onset.load_case_onset (check 3's symptom onset through
     onset.py; the earliest clean onset, cut-off signals skipped), the window centred on it; no onset
     on full data -> status no_anomaly; no clean onset otherwise -> abstain; never alert_ts. onset_cfg: a Check3Config (tests); default [check3] of configs/verifier.toml."""
-    from opspilot.agent.guards import assert_dev_cases
+    from opspilot.agent.guards import assert_cases_allowed
     from opspilot.ingest import config as ingest_config
 
     from . import baro_onset
@@ -444,7 +444,7 @@ def run_baro(case_id: str, con=None, cfg: BaroConfig | None = None, baro_fn=None
         raise TypeError("run_baro takes one case_id; multi-case runs wait for D4 (rule V4)")
     if variant not in (None, baro_onset.VARIANT):
         raise ValueError(f"variant must be None (main) or {baro_onset.VARIANT!r}, got {variant!r}")
-    assert_dev_cases([case_id])
+    assert_cases_allowed([case_id], held_out)   # a test case needs a HeldOutPass (open_held_out, #101)
     cfg = cfg or load_baro_config()
     if baro_fn is None:
         check_rcaeval_version(cfg)

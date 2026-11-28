@@ -15,8 +15,9 @@ Order. Each step refuses (exit 2) if its input is missing or wrong:
      Every case is checked against the reserved IDs; any overlap -> refuse.
   3. The sweep's `manifest.json` must exist, be an agent sweep and list every requested model
      key. Its hash, agent_version and roster_frozen go into the summary.
-  4. The pilot config `configs/verifier_pilot.toml` is verifier.toml with [router]
-     max_retries = 0, so a rejected attempt 1 is final (R3). Any other difference -> refuse.
+  4. The pilot config `configs/verifier_pilot.toml` is frozen at config hash 0e7d95f3… (D12, PR #78):
+     [router] max_retries = 0, so a rejected attempt 1 is final (R3), and [checks].opspilot = checks 1-3
+     (the Stage 1 prototype). Any other hash -> refuse (`check_pilot_config`).
      It is archived with `archive_config`, and its hash is the one hash on every output of
      both arms.
   5. Per model key (a required parameter, never discovered) and per case, in case-ID order:
@@ -55,7 +56,12 @@ from pathlib import Path
 
 from opspilot.audit.config_archive import archive_config
 from opspilot.audit.paths import to_portable, verifier_dir
-from opspilot.verifier.record import CONFIG_PATH, CheckResult, config_hash, configured_checks
+from opspilot.verifier.record import (
+    CONFIG_PATH,
+    CheckResult,
+    config_hash,
+    configured_checks,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 PILOT_CASES = ROOT / "splits" / "pilot_cases.json"
@@ -63,6 +69,19 @@ PILOT_CONFIG = ROOT / "configs" / "verifier_pilot.toml"
 # The one key the pilot config changes, and its value. Sonika's answer on PR #30
 # (https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702); D5 row.
 PILOT_OVERRIDES = {("router", "max_retries"): 0}
+# FROZEN pilot config (Sonika, 2026-11-25): Gate 1 records are validated against this config hash
+# (record.config_hash, the parsed content), recorded in D12 and docs/eval/gate1_rules.md (G1e). The pilot config is
+# no longer kept in step with verifier.toml; keeping in step applies only to the configs derived from verifier.toml
+# (verifier_full_system.toml, check_full_system_config). New verifier.toml keys are optional (absent = unset = off /
+# current behaviour), so this file still loads. Its [checks].opspilot is checks 1-3 (the G1e prototype); verifier.toml's
+# main arm is checks 1, 2, 3 and 5 since D15 (5).
+PILOT_CONFIG_SHA256 = "0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55"
+# The full-system variant (D15 (5)): checks 1 to 5 and 7, no retries (the stored first pass only, no
+# model calls). Records carry variant = FULL_SYSTEM. D5 row for max_retries.
+FULL_SYSTEM = "full_system"
+FULL_SYSTEM_CONFIG = ROOT / "configs" / "verifier_full_system.toml"
+FULL_SYSTEM_OVERRIDES = {("router", "max_retries"): 0,
+                         ("checks", "opspilot"): ["check1", "check2", "check3", "check4", "check5", "check7"]}
 SUMMARY_FORMAT_VERSION = "2.0.0"
 MARKER = "first pass, no retries"
 # G1a's denominator as decided in docs/eval/gate1_rules.md (G1a row) and opspilot.eval.agreement.
@@ -137,34 +156,60 @@ def _parsed(path: Path) -> dict:
         return tomllib.load(fh)
 
 
-def check_pilot_config(pilot_path: Path | str = PILOT_CONFIG, base_path: Path | str = CONFIG_PATH) -> None:
-    """Refuse unless the pilot config equals the verifier config except PILOT_OVERRIDES, which must
-    hold exactly their pilot values."""
-    pilot, base = _parsed(Path(pilot_path)), _parsed(Path(base_path))
+def check_derived_config(path: Path | str, base_path: Path | str, overrides: dict[tuple[str, str], object], *,
+                         what: str) -> None:
+    """Refuse unless the config at `path` equals `base_path` except the `overrides` keys, each of which must
+    be present and hold exactly its value (a pinned value, so an edit to it is refused too)."""
+    derived, base = _parsed(Path(path)), _parsed(Path(base_path))
     errs = []
-    for (sec, key), want in PILOT_OVERRIDES.items():
-        got = pilot.get(sec, {}).get(key, "<missing>")
+    for (sec, key), want in overrides.items():
+        got = derived.get(sec, {}).get(key, "<missing>")
         if got != want or isinstance(got, bool):
-            errs.append(f"[{sec}] {key} must be {want!r} in the pilot config, got {got!r}")
-        if sec in pilot and key in pilot[sec] and key in base.get(sec, {}):
-            pilot = copy.deepcopy(pilot)
-            pilot[sec][key] = base[sec][key]
-    if pilot != base:
-        diff = sorted(k for k in set(pilot) | set(base) if pilot.get(k) != base.get(k))
-        errs.append(f"sections differ from {base_path} beyond {sorted(f'{s}.{k}' for s, k in PILOT_OVERRIDES)}: {diff}")
+            errs.append(f"[{sec}] {key} must be {want!r} in the {what} config, got {got!r}")
+        if sec in derived and key in derived[sec] and key in base.get(sec, {}):
+            derived = copy.deepcopy(derived)
+            derived[sec][key] = base[sec][key]
+    if derived != base:
+        diff = sorted(k for k in set(derived) | set(base) if derived.get(k) != base.get(k))
+        errs.append(f"sections differ from {base_path} beyond {sorted(f'{s}.{k}' for s, k in overrides)}: {diff}")
     if errs:
-        raise PilotError(f"{pilot_path} is not a pilot copy of {base_path}: " + "; ".join(errs)
-                         + ". Copy verifier.toml again and set max_retries = 0.")
+        sets = ", ".join(f"[{s}] {k} = {v!r}" for (s, k), v in overrides.items())
+        raise PilotError(f"{path} is not a {what} copy of {base_path}: " + "; ".join(errs)
+                         + f". Copy verifier.toml again and set {sets}.")
+
+
+def check_pilot_config(pilot_path: Path | str = PILOT_CONFIG) -> None:
+    """Refuse unless the pilot config is the frozen one: its config hash equals PILOT_CONFIG_SHA256 (and so
+    max_retries = 0, PILOT_OVERRIDES). It is not compared with verifier.toml any more."""
+    pilot_path = Path(pilot_path)
+    got = config_hash(pilot_path)
+    if got != PILOT_CONFIG_SHA256:
+        raise PilotError(f"{pilot_path} has config hash {got}, but the pilot config is frozen at {PILOT_CONFIG_SHA256} "
+                         "(Gate 1 records are validated against it; D12). Restore configs/verifier_pilot.toml from "
+                         "dev; don't edit it.")
+    pilot = _parsed(pilot_path)
+    for (sec, key), want in PILOT_OVERRIDES.items():   # holds for the frozen file; kept as a readable guard
+        got_v = pilot.get(sec, {}).get(key, "<missing>")
+        if got_v != want or isinstance(got_v, bool):
+            raise PilotError(f"[{sec}] {key} must be {want!r} in the pilot config, got {got_v!r}")
+
+
+def check_full_system_config(path: Path | str = FULL_SYSTEM_CONFIG, base_path: Path | str = CONFIG_PATH) -> None:
+    """Refuse unless the full-system config equals the verifier config except FULL_SYSTEM_OVERRIDES."""
+    check_derived_config(path, base_path, FULL_SYSTEM_OVERRIDES, what="full-system")
 
 
 # ---------------------------------------------------------------- checks
 
 
 class StoreContext:
-    """One read-only store connection for a whole pilot run, opened on first use."""
+    """One read-only store connection for a whole pilot run, opened on first use. `held_out` is the
+    HeldOutPass of a held-out run (opspilot.agent.guards.open_held_out, #101), passed to every check and
+    to BARO; None (every dev run) keeps the dev-only guard."""
 
-    def __init__(self, tools=None):
+    def __init__(self, tools=None, held_out=None):
         self._tools = tools
+        self.held_out = held_out
 
     @property
     def tools(self):
@@ -183,36 +228,40 @@ CheckFn = Callable[[str, dict, Path, StoreContext], CheckResult]
 
 def _c1(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check1 import load_check1_config, run_check1
-    return run_check1(case_id, run["diagnosis"], run, tools=ctx.tools, cfg=load_check1_config(cfg_path))
+    return run_check1(case_id, run["diagnosis"], run, tools=ctx.tools, cfg=load_check1_config(cfg_path),
+                      held_out=getattr(ctx, "held_out", None))
 
 
 def _c2(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check2 import load_check2_config, run_check2
-    return run_check2(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check2_config(cfg_path))
+    return run_check2(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check2_config(cfg_path),
+                      held_out=getattr(ctx, "held_out", None))
 
 
 def _c3(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check3 import load_check3_config, run_check3
-    return run_check3(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check3_config(cfg_path))
+    return run_check3(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check3_config(cfg_path),
+                      held_out=getattr(ctx, "held_out", None))
 
 
 def _c4(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check4 import load_check4_config, run_check4
     from opspilot.verifier.onset import load_onset_config
     return run_check4(case_id, run["diagnosis"], con=ctx.con, cfg=load_check4_config(cfg_path),
-                      onset_cfg=load_onset_config(cfg_path))
+                      onset_cfg=load_onset_config(cfg_path), held_out=getattr(ctx, "held_out", None))
 
 
 def _c5(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check5 import load_check5_config, run_check5
-    return run_check5(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check5_config(cfg_path))
+    return run_check5(case_id, run["diagnosis"], tools=ctx.tools, cfg=load_check5_config(cfg_path),
+                      held_out=getattr(ctx, "held_out", None))
 
 
 def _c7(case_id, run, cfg_path, ctx):
     from opspilot.verifier.check7 import load_check7_config, run_check7
     from opspilot.verifier.onset import load_onset_config
     return run_check7(case_id, run["diagnosis"], con=ctx.con, cfg=load_check7_config(cfg_path),
-                      onset_cfg=load_onset_config(cfg_path))
+                      onset_cfg=load_onset_config(cfg_path), held_out=getattr(ctx, "held_out", None))
 
 
 # Every check on dev, each with its config read from the pilot config. Which ones run is
@@ -223,7 +272,7 @@ CHECKS: dict[str, CheckFn] = {"check1": _c1, "check2": _c2, "check3": _c3, "chec
 
 def _real_baro(case_id, cfg, ctx):
     from opspilot.verifier.baro import run_baro
-    return run_baro(case_id, con=ctx.con, cfg=cfg)
+    return run_baro(case_id, con=ctx.con, cfg=cfg, held_out=getattr(ctx, "held_out", None))
 
 
 # ---------------------------------------------------------------- run
@@ -262,7 +311,7 @@ def _write_once(obj: dict, path: Path) -> Path:
 def _same_ranker_file(path: Path, obj: dict) -> bool:
     with open(path, encoding="utf-8") as fh:
         old = json.load(fh)
-    strip = lambda d: {k: v for k, v in d.items() if k != "produced_at"}  # noqa: E731
+    strip = lambda d: {k: v for k, v in d.items() if k != "produced_at"}
     return strip(old) == strip(obj)
 
 
@@ -323,22 +372,41 @@ class Judge:
     def judge(self, cid: str, run: dict):
         """(baro_filter record dict, check results, opspilot VerdictRecord) for one submitted run.
         Every record must carry the config hash and be final (max_retries = 0, R3)."""
-        from opspilot.router.router import make_record
+        bf = self.judge_baro_filter(cid, run)
+        results, ops = self.judge_opspilot(cid, run)
+        return bf, results, ops
+
+    def judge_baro_filter(self, cid: str, run: dict) -> dict:
+        """The baro_filter record (always final; it has no router) for one submitted run."""
         from opspilot.verifier.baro_filter import record_from_agent_run
+        self._check_store(run)
+        bf = record_from_agent_run(run, self.rank(cid), cfg=self.bcfg, config_path=self.config_path)
+        self._check_record("baro_filter", cid, bf)
+        return bf
+
+    def judge_opspilot(self, cid: str, run: dict, variant: str | None = None):
+        """(check results, opspilot VerdictRecord) for one submitted run, stamped with `variant`. It must be
+        final, so the config must have max_retries = 0 (R3)."""
+        from opspilot.router.router import make_record
+        self._check_store(run)
+        results = [self.registry[c](cid, run, self.config_path, self.ctx) for c in self.check_ids]
+        ops = make_record(run, results, previous_run_id=None, config_path=self.config_path, variant=variant)
+        self._check_record("opspilot", cid, ops.model_dump())
+        return results, ops
+
+    @staticmethod
+    def _check_store(run: dict) -> None:
         try:
             check_store_version(run)                   # rule 7.6; the audit log refuses it too
         except ValueError as e:
             raise PilotError(str(e)) from e
-        bf = record_from_agent_run(run, self.rank(cid), cfg=self.bcfg, config_path=self.config_path)
-        results = [self.registry[c](cid, run, self.config_path, self.ctx) for c in self.check_ids]
-        ops = make_record(run, results, previous_run_id=None, config_path=self.config_path)
-        for arm, d in (("baro_filter", bf), ("opspilot", ops.model_dump())):
-            if d["versions"]["verifier_config_sha256"] != self.sha:
-                raise PilotError(f"{arm} record for {cid} carries another config hash; refusing")
-            if d["router"]["action"] != "final":
-                raise PilotError(f"{arm} record for {cid} is {d['router']['action']!r}, not final; "
-                                 f"the {self.what} config must have max_retries = 0 (R3)")
-        return bf, results, ops
+
+    def _check_record(self, arm: str, cid: str, d: dict) -> None:
+        if d["versions"]["verifier_config_sha256"] != self.sha:
+            raise PilotError(f"{arm} record for {cid} carries another config hash; refusing")
+        if d["router"]["action"] != "final":
+            raise PilotError(f"{arm} record for {cid} is {d['router']['action']!r}, not final; "
+                             f"the {self.what} config must have max_retries = 0 (R3)")
 
     def write_rankers(self) -> list[Path]:
         """Write the ranker files; one that already exists must match (apart from produced_at)."""
@@ -358,13 +426,14 @@ def check_store_version(run: dict):
 
 
 def write_audit(run: dict, run_path: Path, results, rec, *, audit_root: Path, records_dir: Path, config_path: Path,
-                router_cfg, sha: str, log_path: Path | None = None) -> list[Path]:
+                router_cfg, sha: str, log_path: Path | None = None, variant: str | None = None) -> list[Path]:
     """One attempt-1 audit log (loop_start, attempt, checks, verdict, loop_end 'final') and the
     original opspilot record, so scripts/replay.py can replay it (rule 7.6). No retry is logged:
-    the record is final. `log_path` moves the log file (the sweep runner groups logs by model)."""
+    the record is final. `log_path` moves the log file (the sweep runner groups logs by model). `variant` is
+    logged at loop_start, so replay rebuilds the record with it; it must be the record's own."""
     from opspilot.audit.log import AuditLog
     from opspilot.audit.records import record_filename, record_key
-    log = AuditLog(run["case_id"], root=audit_root, config_path=config_path)
+    log = AuditLog(run["case_id"], root=audit_root, config_path=config_path, variant=variant)
     log.records_dir = Path(records_dir)          # originals go next to the other verdicts, never records/
     if log_path is not None:
         log.path = Path(log_path) / run["case_id"] / f"{log.loop_id}.jsonl"
@@ -382,7 +451,7 @@ def write_audit(run: dict, run_path: Path, results, rec, *, audit_root: Path, re
 
 def run_pilot(*, model_keys: list[str], sweep_dir: Path | str,
               pilot_cases_path: Path | str = PILOT_CASES, config_path: Path | str = PILOT_CONFIG,
-              base_config_path: Path | str = CONFIG_PATH, eval_config_path=None, reserved_path=None,
+              eval_config_path=None, reserved_path=None,
               root: Path | str | None = None, checks: dict[str, CheckFn] | None = None,
               baro: Callable | None = None, store: StoreContext | None = None,
               baro_config=None) -> PilotResult:
@@ -409,7 +478,7 @@ def run_pilot(*, model_keys: list[str], sweep_dir: Path | str,
 
     # 4. The pilot config: checked, archived once, one hash for both arms.
     config_path = Path(config_path)
-    check_pilot_config(config_path, base_config_path)
+    check_pilot_config(config_path)
     sha = archive_config(config_path, root)
     check_ids = configured_checks(config_path)["opspilot"]
     registry = CHECKS if checks is None else checks

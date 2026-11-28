@@ -61,8 +61,12 @@ Exit 0 prints the per-model counts and folders. Exit 2 prints `REFUSED: ...`.
    and list every requested model key. Its SHA-256, `agent_version`, `roster_frozen` and
    start/resume times go into each summary, so a smoke sweep (`roster_frozen = false`) is
    visible. Every run must carry the manifest's `agent_version`.
-4. **Pilot config.** `configs/verifier_pilot.toml` is `verifier.toml` with `[router]
-   max_retries = 0`. `check_pilot_config` and a test refuse any other difference. The file is
+4. **Pilot config.** `configs/verifier_pilot.toml` was `verifier.toml` with `[router]
+   max_retries = 0`. **Frozen since 2026-11-25 (Sonika; PR #78):** the file is dev's version at config hash `0e7d95f3…`
+   (D12), and `check_pilot_config` checks that hash; it is no longer kept in step with `verifier.toml`.
+   New `verifier.toml` keys are optional (absent = unset = off / current behaviour), so every check still
+   loads it. Its `[checks].opspilot` stays checks 1–3 (the G1e prototype), while `verifier.toml`'s main arm is
+   checks 1, 2, 3 and 5 since D15 (5) (PR #92). (The file's own "KEEP IN SYNC" comment is left as it was, so the file stays byte-identical to dev.) `check_pilot_config` and a test refuse any other hash. The file is
    archived with `archive_config`, and its hash is the one hash on every record and ranker
    output of both arms. It's re-hashed before writing, so a change mid-run causes a refusal.
 5. **Checks.** The OpsPilot arm runs `[checks].opspilot` as configured (checks 1–3 until Gate 1).
@@ -137,6 +141,6 @@ re2-tt-004 is ingested and RCAEval is installed.
 
 ## Open points
 
-- `verifier_pilot.toml` must be re-copied whenever `verifier.toml` changes; the test fails until
-  it is.
+- ~~`verifier_pilot.toml` must be re-copied whenever `verifier.toml` changes.~~ No longer: it is frozen at
+  config hash `0e7d95f3…` (2026-11-25, PR #78).
 - The pilot model is `[TBD: team]` (sync agenda item 33). The runner takes it as `--model-key`.

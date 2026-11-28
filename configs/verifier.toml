@@ -12,9 +12,10 @@
 # sonika/week1: a pass count is only comparable across records that list the same checks).
 # Changing a list changes the config hash, so records made with different lists are told apart.
 [checks]
-# Stage 1: the "Checks 1-3 prototype" (docs/PROJECT_PLAN.md §3, task 1.6). Checks 4, 5 and 7
-# are added after Gate 1 (tasks 2.1-2.2), in the order rule G1c sets.
-opspilot = ["check1", "check2", "check3"]
+# Main OpsPilot arm: checks 1, 2, 3 and 5 (D15 (5), docs/DECISIONS.md, 2026-11-25; Stage 2, task 2.2).
+# Stage 1 ran the "Checks 1-3 prototype" (task 1.6), kept in configs/verifier_pilot.toml (D12). The
+# full system (checks 1-5 and 7) is a secondary variant with its own file, configs/verifier_full_system.toml.
+opspilot = ["check1", "check2", "check3", "check5"]
 # The BARO-agreement filter has one check (verdict record rule 6).
 baro_filter = ["baro_agreement"]
 
@@ -142,6 +143,32 @@ no_traces = "abstain"
 # Root cause = symptom service: not applicable (no path to judge; the agent prompt, v0.3.0, says
 # to give no path claim then). Same as check 3. Adhi's PR #16 review, point 1; Rohit, 2026-11-11.
 same_service = "abstain"
+# Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
+# (onset.py). UNSET ([NEEDS]): the key is absent, which means the detector default "points", the
+# behaviour since #15 (unset = current behaviour, as for #76 and #77). To be chosen at task 2.9 together
+# for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24; docs/verifier/CHECK5_STRENGTHEN.md section 4).
+# Provisional D5 row (value `unset`).
+# persistence_unit = <unset, [NEEDS]: task 2.9>    # "points" | "distinct_samples"
+# --- Strengthening after G1a (task 2.1; docs/verifier/CHECK4_STRENGTHEN.md; Rohit, 2026-11-24). Three rules,
+# each OFF, and each new value UNSET: it is [NEEDS] until task 2.9 tunes it on dev with the #26 harness
+# (provisional D5 rows), frozen at M2. A rule switched on with its value unset stops the run (fail closed).
+# C, specificity guard: a would-be pass becomes a not-applicable abstain when more than max_anomalous_share
+# of the judged call-graph services (services on a call/entry_call edge, normal or anomalous) show an
+# onset, because then "every hop anomalous" can't tell a right path from a wrong one.
+specificity_guard = false
+# max_anomalous_share = <unset, [NEEDS]: task 2.9>     # a share in [0, 1]
+# B1, root before its off-path neighbours: fail if the root's onset is later than the onset of any
+# anomalous call-graph neighbour of the root that is not on the claimed path, by more than
+# neighbour_margin_s. A neighbour whose onset is cut off at the window start is missing evidence.
+root_before_neighbours = false
+# neighbour_margin_s = <unset, [NEEDS]: task 2.9>      # seconds, >= 0
+# A, onset order along the path: on full paths of at least onset_order_min_hops hops, each service's
+# onset must be no later than the next service's (towards the symptom) + onset_order_margin_s, else
+# fail. min hops = 2: a 1-hop path [root, symptom] is exactly check 2's comparison, so A starts where
+# it adds something (Rohit, 2026-11-24; a logic choice, not tuned).
+onset_order = false
+onset_order_min_hops = 2
+# onset_order_margin_s = <unset, [NEEDS]: task 2.9>    # seconds, >= 0
 
 # BARO-agreement filter (task 1.6) and the single-source BARO ranking it reads.
 # Plan: docs/verifier/baro_filter_plan.md. Code: src/opspilot/verifier/baro.py, baro_filter.py.
@@ -252,6 +279,12 @@ signals = "claimed"
 # Metric baselines and series only (B signal_type 'metric', M rows), not simple_metrics (K),
 # which is BARO's input (Rohit, 2026-11-11).
 signal_type = "metric"
+# Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
+# (onset.py). UNSET ([NEEDS]): the key is absent, which means the detector default "points", the
+# behaviour since #15 (unset = current behaviour, as for #76 and #77). To be chosen at task 2.9 together
+# for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24; docs/verifier/CHECK5_STRENGTHEN.md section 4).
+# Provisional D5 row (value `unset`).
+# persistence_unit = <unset, [NEEDS]: task 2.9>    # "points" | "distinct_samples"
 
 # Check 3: the root-cause onset comes before the symptom service's own detected onset, not
 # alert_ts (which is the injection time, verifier_interfaces.md I6). Code: check3.py.
@@ -266,6 +299,12 @@ symptom_signals = ["istio-latency-50", "istio-latency-90", "istio-latency-95", "
 clock_skew_margin_s = 15
 # Root cause == symptom service: "abstain" (not applicable, no missing evidence; Rohit, 2026-11-11).
 same_service = "abstain"
+# Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
+# (onset.py). UNSET ([NEEDS]): the key is absent, which means the detector default "points", the
+# behaviour since #15 (unset = current behaviour, as for #76 and #77). To be chosen at task 2.9 together
+# for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24; docs/verifier/CHECK5_STRENGTHEN.md section 4).
+# Provisional D5 row (value `unset`).
+# persistence_unit = <unset, [NEEDS]: task 2.9>    # "points" | "distinct_samples"
 
 # Check 5: the claimed fault type's signature shows on the root-cause service (task 2.2,
 # pre-Gate-1 prototype). Code: check5.py. Doc: docs/verifier/CHECK5.md. DRAFT definition
@@ -282,8 +321,25 @@ library_sha256 = "3f720a5ed19209d3d8428593d51e950b9c4fb07a01270405616edca16584f8
 # for it. Never computed here.
 baseline_signal_type = "simple_metric"
 # A fault type without a library entry (e.g. "unknown", or one removed for the hidden-fault test,
-# task 4.2): abstain with missing evidence, so the router gives not_sure.
-no_signature = "abstain"
+# task 4.2): "not_applicable" = abstain with NO missing evidence, so the router ignores check 5 and the
+# other checks decide. Decided on #37, 2026-11-27, before M2 (D5 row; Sonika's proposal, agreed by
+# Pavani, Adhi and Rohit): a gap in the library isn't missing evidence about the case. Was "abstain"
+# (missing evidence -> not_sure), which configs/verifier_pilot.toml keeps (frozen, D12). RE3 f1-f5 HAVE
+# entries, so this doesn't change them: they still abstain with missing evidence when K `error` has no
+# baseline or points (docs/verifier/CHECK5_STRENGTHEN.md (c)).
+no_signature = "not_applicable"
+# Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
+# (onset.py). UNSET ([NEEDS]): the key is absent, which means the detector default "points", the
+# behaviour since #15 (unset = current behaviour, as for #76 and #77). To be chosen at task 2.9 together
+# for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24; docs/verifier/CHECK5_STRENGTHEN.md section 4).
+# Provisional D5 row (value `unset`).
+# persistence_unit = <unset, [NEEDS]: task 2.9>    # "points" | "distinct_samples"
+# Claim rule: a fault_signature claim naming a signal fails check 5 when that M signal has a baseline
+# and points on the claimed service and shows no onset (CHECK5_STRENGTHEN.md section 5 (d); Rohit,
+# 2026-11-24). UNSET ([NEEDS]): the key is absent, which means off (claims not read; current behaviour), so
+# neither this file's hash nor the frozen pilot's moves (Sonika's #78 review, 2026-11-25). Switched on at
+# task 2.9 at the earliest. Provisional D5 row (value `unset`).
+# verify_claims = <unset, [NEEDS]: task 2.9>    # true | false
 
 # Check 7: second source agrees (task 2.2). Code: src/opspilot/verifier/check7.py.
 # PRE-GATE-1 PROTOTYPE: the plan puts task 2.2 after Gate 1 (Stage 2); rule G1c may reorder or
@@ -313,3 +369,22 @@ min_families = 2
 one_supporting = "abstain"
 # Families exist (at least min_families), but none supports: "fail". Rohit, 2026-11-11.
 none_supporting = "fail"
+# Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
+# (onset.py). UNSET ([NEEDS]): the key is absent, which means the detector default "points", the
+# behaviour since #15 (unset = current behaviour, as for #76 and #77). To be chosen at task 2.9 together
+# for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24; docs/verifier/CHECK5_STRENGTHEN.md section 4).
+# Provisional D5 row (value `unset`).
+# persistence_unit = <unset, [NEEDS]: task 2.9>    # "points" | "distinct_samples"
+# Specificity (task 2.2 strengthening; docs/verifier/CHECK7_STRENGTHEN.md; Rohit, 2026-11-24). A pass can
+# also require the root cause to be specific among the case's valid services: its onset rank (when its
+# min_families-th family confirms) and/or its metrics magnitude rank (largest anomalous share after
+# alert_ts) must be at most ceil(fraction * number of valid services), so the rule scales from Online
+# Boutique (11) to Train Ticket (68).
+# UNSET ([NEEDS]): the keys are absent, which means the condition is OFF, i.e. check 7's current behaviour
+# (unset = off = current behaviour, as #77 and #78; no starting values, Rohit, 2026-11-24). Task 2.9 turns
+# it on with real values, tuned on dev with the #26 harness, frozen at M2. Provisional D5 rows (value
+# `unset`). A rule without the keys it needs, or values without a rule, is refused at load.
+# specificity_rule = <unset, [NEEDS]: task 2.9>                  # "either" | "both" | "onset" | "magnitude"
+# specificity_onset_fraction = <unset, [NEEDS]: task 2.9>        # 0 < f <= 1
+# specificity_magnitude_fraction = <unset, [NEEDS]: task 2.9>    # 0 < f <= 1
+# not_specific = <unset, [NEEDS]: task 2.9>                      # "abstain" | "fail"

@@ -43,19 +43,24 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .onset import (
+    PERSISTENCE_KEYS,
     OnsetConfig,
+    OnsetConfigError,
     SignalData,
     Window,
     describe,
     load_case_times,
     load_signal,
     parse_onset_config,
+    parse_persistence,
     scan_signals,
     search_window,
+    unit_name,
+    with_unit,
 )
 from .record import CONFIG_PATH, CheckResult
 
-_KEYS = ("signals", "signal_type")
+_KEYS = ("signals", "signal_type")  # plus the optional persistence_unit (onset.PERSISTENCE_KEY)
 # Marks a quiet signal (data present, no onset) in missing_evidence; Sonika's failure-mode coding
 # (docs/eval/metrics.md section 12.5) looks for "(negative finding)". Same text as check 3.
 _NEGATIVE = "data present, no onset (negative finding)"
@@ -69,7 +74,7 @@ class Check2ConfigError(ValueError):
 class Check2Config:
     signals: str
     signal_type: str
-    onset: OnsetConfig
+    onset: OnsetConfig  # [onset], with [check2].persistence_unit applied (with_unit)
 
 
 def parse_check2_config(data: dict, path: Path | str = CONFIG_PATH) -> Check2Config:
@@ -77,15 +82,20 @@ def parse_check2_config(data: dict, path: Path | str = CONFIG_PATH) -> Check2Con
     if not isinstance(section, dict):
         raise Check2ConfigError(f"{path}: missing [check2] table")
     errs = []
-    if set(section) != set(_KEYS):
-        errs.append(f"[check2] must have exactly {list(_KEYS)}, got {sorted(section)}")
+    if set(section) - PERSISTENCE_KEYS != set(_KEYS):
+        errs.append(f"[check2] must have exactly {list(_KEYS)} (and may have {sorted(PERSISTENCE_KEYS)}), got {sorted(section)}")
     elif section["signals"] != "claimed":
         errs.append(f"[check2].signals: only 'claimed' is implemented, got {section['signals']!r}")
     elif section["signal_type"] != "metric":
         errs.append(f"[check2].signal_type: only 'metric' is implemented, got {section['signal_type']!r}")
     if errs:
         raise Check2ConfigError(f"{path}: " + "; ".join(errs))
-    return Check2Config(section["signals"], section["signal_type"], parse_onset_config(data.get("onset"), path))
+    try:
+        unit, dur = parse_persistence(section, "[check2]")
+    except OnsetConfigError as e:
+        raise Check2ConfigError(f"{path}: {e}") from e
+    return Check2Config(section["signals"], section["signal_type"],
+                        with_unit(parse_onset_config(data.get("onset"), path), unit, dur))
 
 
 def load_check2_config(path: Path | str = CONFIG_PATH) -> Check2Config:
@@ -144,7 +154,7 @@ def check2(diagnosis: dict, data: dict[str, SignalData], window: Window, cfg: Ch
                                   f"have an onset cut off by the window start, in {window}",
                            evidence_ids_used=scan.baseline_ids, missing_evidence=scan.missing)
     return CheckResult(check_id="check2", status="fail",
-                       reason=f"{rc}: no run of {cfg.onset.persistence_points} anomalous points in {window} "
+                       reason=f"{rc}: no run of {cfg.onset.persistence_points} anomalous {unit_name(cfg.onset)} in {window} "
                               f"for claimed signal(s) {scan.quiet}",
                        evidence_ids_used=scan.baseline_ids,
                        missing_evidence=[(f"root-cause onset for {rc} (signals {signals}) in {window}: "
@@ -156,13 +166,13 @@ def _con(tools):
     return (tools or EvidenceTools(log_calls=False)).con
 
 
-def run_check2(case_id: str, diagnosis: dict, *, tools=None, cfg: Check2Config | None = None) -> CheckResult:
+def run_check2(case_id: str, diagnosis: dict, *, tools=None, cfg: Check2Config | None = None, held_out=None) -> CheckResult:
     """Check 2 on ONE dev case, reading the store (read-only)."""
-    from opspilot.agent.guards import assert_dev_cases
+    from opspilot.agent.guards import assert_cases_allowed
 
     if not isinstance(case_id, str):
         raise TypeError("run_check2 takes one case_id")
-    assert_dev_cases([case_id])
+    assert_cases_allowed([case_id], held_out)   # a test case needs a HeldOutPass (open_held_out, #101)
     _validate(diagnosis, case_id)
     cfg = cfg or load_check2_config()
     con = _con(tools)

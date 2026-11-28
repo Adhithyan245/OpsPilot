@@ -17,7 +17,7 @@ from opspilot.verifier.check2 import check2
 from opspilot.verifier.check3 import check3
 from opspilot.verifier.check7 import check7, load_check7_config
 from opspilot.verifier.onset import SignalData, load_onset_config
-from tests.test_check7 import ALL, _series
+from tests.test_check7 import ALL, _p, _peers, _series
 from tests.test_check7 import WIN as WIN7
 from tests.test_check7 import _diag as _diag7
 from tests.test_checks_2_3 import C2, C3, CUT, HOT, QUIET, _hand, _sym
@@ -26,6 +26,10 @@ from tests.test_onset import WIN, b, pts
 QUIET2 = SignalData(b(signal="sig2"), tuple(pts([10] * 10)))
 C7 = load_check7_config()
 O7 = load_onset_config()
+# TEST VALUES ONLY: the committed specificity keys are unset (off); these turn specificity on (check7.py).
+C7S = dataclasses.replace(C7, specificity_rule="either", specificity_onset_fraction=1.0,
+                          specificity_magnitude_fraction=1.0, not_specific="abstain")
+SRC2 = {"metrics": True, "spans": True, "logs": False}
 
 
 def _classes(r) -> list[str]:
@@ -71,9 +75,14 @@ CHECK7 = [
      ["negative_other"]),
     ("one supporting: cut off + quiet", [("metrics", True), ("spans", "cut"), ("logs", False)], ALL, "abstain",
      ["gap", "negative_other", "gap"]),
-    ("none supporting, one cut off", [("metrics", False), ("spans", "cut")], ALL, "abstain",
+    ("none supporting, one cut off", [("metrics", False), ("spans", "cut")], SRC2, "abstain",
      ["gap", "negative_other", "gap"]),
-    ("none supporting: fail", [("metrics", False), ("spans", False)], ALL, "fail", ["negative"]),
+    ("none supporting: fail", [("metrics", False), ("spans", False)], SRC2, "fail", ["negative"]),
+    # #41 follow-up (b): logs is a source with no series for the service: a gap, so the fail is not M2 evidence
+    ("none supporting: fail, a source without series", [("metrics", False), ("spans", False)], ALL, "fail",
+     ["gap", "negative_other"]),
+    ("one supporting: a source without series", [("metrics", True), ("spans", False)], ALL, "abstain",
+     ["gap", "negative_other"]),
     ("too few families", [("metrics", False)], {"metrics": True, "spans": False, "logs": False}, "abstain", []),
 ]
 
@@ -84,12 +93,25 @@ def _mk(spec):
 
 @pytest.mark.parametrize("name,spec,sources,status,classes", CHECK7, ids=[c[0] for c in CHECK7])
 def test_check7_items_classify(name, spec, sources, status, classes):
-    r = check7(_diag7(), _mk(spec), sources, WIN7, O7, C7)
+    r = check7(_diag7(), _mk(spec), sources, WIN7, O7, C7S, _peers())
     assert r.status == status and _classes(r) == classes, r.missing_evidence
 
 
+def test_check7_not_specific_item_classifies_as_a_gap_today():
+    """Specificity (CHECK7_STRENGTHEN.md): a would-be pass that is not specific gets one extra item, "an onset
+    specific to X (...): not specific". Sonika's classifier counts it as a gap (no negative-finding mark), and
+    m6_candidate would read the quiet-families "besides" item as single-source. Flagged to Sonika on the PR;
+    recorded here so a change on either side shows up."""
+    from opspilot.eval.failure_modes import m6_candidate
+    cfg = dataclasses.replace(C7S, specificity_onset_fraction=0.5, specificity_magnitude_fraction=0.5)
+    r = check7(_diag7(), _mk([("metrics", True), ("spans", True), ("logs", False)]), ALL, WIN7, O7, cfg,
+               _peers(_p("svc", 50, 0.1), [_p("a", 10, 0.9)], 2))
+    assert r.status == "abstain" and _classes(r) == ["negative_other", "gap"]
+    assert m6_candidate(r.status, r.missing_evidence) is True
+
+
 def test_check7_none_supporting_as_abstain_is_not_root_cause_side():
-    r = check7(_diag7(), _mk([("metrics", False), ("spans", False)]), ALL, WIN7, O7,
+    r = check7(_diag7(), _mk([("metrics", False), ("spans", False)]), SRC2, WIN7, O7,
                dataclasses.replace(C7, none_supporting="abstain"))
     assert r.status == "abstain" and _classes(r) == ["negative_other"]
 
@@ -97,5 +119,5 @@ def test_check7_none_supporting_as_abstain_is_not_root_cause_side():
 @pytest.mark.parametrize("spec,sources", [(c[1], c[2]) for c in CHECK7], ids=[c[0] for c in CHECK7])
 def test_check7_writes_at_most_one_negative_item(spec, sources):
     # Sonika's #41 NB2: one item for all quiet families, not one per family
-    r = check7(_diag7(), _mk(spec), sources, WIN7, O7, C7)
+    r = check7(_diag7(), _mk(spec), sources, WIN7, O7, C7S, _peers())
     assert sum(c != "gap" for c in _classes(r)) <= 1

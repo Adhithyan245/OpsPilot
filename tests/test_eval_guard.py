@@ -61,8 +61,11 @@ def test_flag_must_be_exactly_true(tree):
     for bad in ("yes", 1, "True", None):
         with pytest.raises(SealedAccessError):
             assert_not_sealed(p, final_test=bad, sealed=sealed)
-    assert assert_not_sealed(p, final_test=True, sealed=sealed) == p
-    assert "secret-1" in open_text(p, final_test=True, sealed=sealed).read()
+    # the flag no longer opens sealed paths: only opspilot.eval.sealed.load_sealed_test_labels does
+    with pytest.raises(SealedAccessError, match="load_sealed_test_labels"):
+        assert_not_sealed(p, final_test=True, sealed=sealed)
+    with pytest.raises(SealedAccessError, match="load_sealed_test_labels"):
+        open_text(p, final_test=True, sealed=sealed)
 
 
 def test_traversal_symlink_hardlink_and_case(tree):
@@ -180,8 +183,9 @@ def test_every_splits_test_star_name_is_sealed(tree):
             assert_not_sealed(root / "splits" / p, sealed=sealed)
         with pytest.raises(SealedAccessError):
             open_text(root / "splits" / p, sealed=sealed)
-    # with the explicit final-test flag the classification is lifted (the one switch)
-    assert assert_not_sealed(root / "splits" / "test_labels.csv", final_test=True, sealed=sealed)
+    # the final-test flag does not lift the classification (the sealed loader is the only way in)
+    with pytest.raises(SealedAccessError):
+        assert_not_sealed(root / "splits" / "test_labels.csv", final_test=True, sealed=sealed)
     # dev, reserved and manifest files are not sealed
     for p in ("dev.csv", "dev_sweep60.csv", "split_manifest.json", "reserved_remeasure.json"):
         assert not is_sealed(root / "splits" / p, sealed), p
@@ -260,8 +264,9 @@ def test_every_splits_test_star_name_is_sealed(tree):
             assert_not_sealed(root / "splits" / p, sealed=sealed)
         with pytest.raises(SealedAccessError):
             open_text(root / "splits" / p, sealed=sealed)
-    # with the explicit final-test flag the classification is lifted (the one switch)
-    assert assert_not_sealed(root / "splits" / "test_labels.csv", final_test=True, sealed=sealed)
+    # the final-test flag does not lift the classification (the sealed loader is the only way in)
+    with pytest.raises(SealedAccessError):
+        assert_not_sealed(root / "splits" / "test_labels.csv", final_test=True, sealed=sealed)
     # dev, reserved and manifest files are not sealed
     for p in ("dev.csv", "dev_sweep60.csv", "split_manifest.json", "reserved_remeasure.json"):
         assert not is_sealed(root / "splits" / p, sealed), p

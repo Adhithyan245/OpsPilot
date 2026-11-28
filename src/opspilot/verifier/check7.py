@@ -44,24 +44,57 @@ listed on the "fewer than min_families" abstain: that abstain can have no data g
 item there would turn a neutral abstain into a not_sure verdict. Routing is unchanged on every
 other status: the router reads missing_evidence only on abstain, and those abstains already list
 items.
+
+A family the case has a source for but with no baselined series for X in the window ("a baselined
+<family> series for X in W") is listed as missing on EVERY status, not only on the "fewer than
+min_families" abstain (Sonika's #41 follow-up, option (b) in docs/verifier/CHECK7_STRENGTHEN.md). No
+status changes; a fail that lists it is no longer root-cause side (the M2 item needs nothing missing).
+
+Specificity (task 2.2 strengthening, docs/verifier/CHECK7_STRENGTHEN.md). On re2-tt-004 latency rose on
+many services, so 2+ families also supported a wrong root cause. A would-be pass (min_families
+families support X) must also be specific to X among the case's valid services (the store's
+valid_services view minus [baro.valid_services] exclude, the pinned D-7 rule). Every service, X
+included, gets a claim-free profile from the same signals ([check7] metric/span/log signals, no claimed
+signals, so services are compared like for like):
+  confirmation  the time the service's min_families-th family shows its earliest real onset;
+  magnitude     the largest share of anomalous points from alert_ts to the window end over its judged
+                metrics-family signals.
+X's onset rank is 1 + the services confirmed strictly earlier; its magnitude rank is 1 + the services
+with a strictly larger magnitude (none if X has none or a zero magnitude). A rank counts when it is at
+most ceil(fraction * n_valid) (specificity_onset_fraction / specificity_magnitude_fraction), so the rule
+scales with the number of valid services. specificity_rule combines them ("either", "both", "onset",
+"magnitude"); a would-be pass that is not specific gets not_specific ("abstain" or "fail").
+All four keys are UNSET ([NEEDS]: absent from [check7]; provisional D5 rows with value `unset`, tuned at
+task 2.9 with the harness). Same convention as #78's persistence_unit and #77's check 4: unset = OFF =
+current behaviour. With specificity_rule unset, check 7 passes exactly as before (same status, reason,
+evidence and missing evidence; peers are not read). Task 2.9 turns it on with real values. A half-set
+configuration (a rule without the keys it needs, or values without a rule) is refused at load.
+The [onset] persistence issue (5 one-second points vs ~15 s istio steps) affects check 7 too; it is
+left to the shared detector, decided with check 2 at task 2.9 (design note section 2).
 """
 from __future__ import annotations
 
 import math
 import sys
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from .onset import (
+    DEFAULT_PERSISTENCE_UNIT,
     Baseline,
     OnsetConfig,
+    OnsetConfigError,
     Point,
     Window,
     detect_onset,
+    is_anomalous,
     load_onset_config,
+    parse_persistence,
     search_window,
+    with_unit,
 )
 from .record import CONFIG_PATH, CheckResult, config_hash
 
@@ -84,6 +117,40 @@ class Check7Config:
     one_supporting: str
     none_supporting: str
     config_sha256: str
+    # [check7].persistence_unit, resolved (absent = unset -> the detector default "points"); applied in check7()
+    persistence_unit: str = DEFAULT_PERSISTENCE_UNIT
+    persistence_duration_s: float | None = None   # T with "samples_or_duration" ([check7].persistence_duration_s)
+    # Specificity: None = unset ([NEEDS], key absent). specificity_rule unset = the condition is OFF, i.e. check
+    # 7's behaviour before it was added (same convention as #78's persistence_unit and #77's check 4).
+    specificity_rule: str | None = None
+    specificity_onset_fraction: float | None = None
+    specificity_magnitude_fraction: float | None = None
+    not_specific: str | None = None
+
+    @property
+    def specificity_on(self) -> bool:
+        return self.specificity_rule is not None
+
+    def needed_specificity_keys(self) -> list[str]:
+        """The keys the chosen rule needs besides specificity_rule itself (empty when the condition is off)."""
+        rule = self.specificity_rule
+        if rule is None:
+            return []
+        need = ["not_specific"]
+        if rule in ("either", "both", "onset"):
+            need.append("specificity_onset_fraction")
+        if rule in ("either", "both", "magnitude"):
+            need.append("specificity_magnitude_fraction")
+        return need
+
+
+SPECIFICITY_KEYS = ("specificity_rule", "specificity_onset_fraction", "specificity_magnitude_fraction",
+                    "not_specific")
+REQUIRED_KEYS = frozenset({"metric_signals", "root_cause_claimed_signals", "span_signals", "log_signals",
+                           "min_families", "one_supporting", "none_supporting"})
+# Optional: absent = unset ([NEEDS]) = off / current behaviour (D5 value `unset`; as #77 and #78).
+OPTIONAL_KEYS = frozenset({"persistence_unit", "persistence_duration_s", *SPECIFICITY_KEYS})
+SPECIFICITY_RULES = ("either", "both", "onset", "magnitude")
 
 
 def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
@@ -91,10 +158,9 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         c = tomllib.load(fh).get("check7")
     if not isinstance(c, dict):
         raise Check7ConfigError(f"{path}: missing [check7] table")
-    keys = {"metric_signals", "root_cause_claimed_signals", "span_signals", "log_signals", "min_families",
-            "one_supporting", "none_supporting"}
-    if set(c) != keys:
-        raise Check7ConfigError(f"{path}: [check7] must have exactly {sorted(keys)}, got {sorted(c)}")
+    if not REQUIRED_KEYS <= set(c) or not set(c) <= REQUIRED_KEYS | OPTIONAL_KEYS:
+        raise Check7ConfigError(f"{path}: [check7] must have exactly {sorted(REQUIRED_KEYS)}, plus optionally "
+                                f"{sorted(OPTIONAL_KEYS)} (absent = unset = off/current behaviour), got {sorted(c)}")
     errs = []
 
     def names(k, allowed=None):
@@ -116,10 +182,37 @@ def load_check7_config(path: Path = CONFIG_PATH) -> Check7Config:
         errs.append("one_supporting must be 'abstain' or 'fail'")
     if c["none_supporting"] not in {"abstain", "fail"}:
         errs.append("none_supporting must be 'abstain' or 'fail'")
+    unit, dur = DEFAULT_PERSISTENCE_UNIT, None
+    try:
+        unit, dur = parse_persistence(c, "[check7]")
+    except OnsetConfigError as e:
+        errs.append(str(e))
+    spec = {k: c.get(k) for k in SPECIFICITY_KEYS}
+    if spec["specificity_rule"] is not None and spec["specificity_rule"] not in SPECIFICITY_RULES:
+        errs.append(f"specificity_rule must be absent (off) or one of {list(SPECIFICITY_RULES)}, "
+                    f"got {spec['specificity_rule']!r}")
+    if spec["not_specific"] is not None and spec["not_specific"] not in {"abstain", "fail"}:
+        errs.append("not_specific must be absent, 'abstain' or 'fail'")
+    for k in ("specificity_onset_fraction", "specificity_magnitude_fraction"):
+        v = spec[k]
+        if v is not None and not (isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+                                  and 0 < v <= 1):
+            errs.append(f"{k} must be absent or a fraction of the case's valid services, 0 < {k} <= 1, got {v!r}")
+        elif v is not None:
+            spec[k] = float(v)
+    if spec["specificity_rule"] is None:
+        if extra := [k for k in SPECIFICITY_KEYS if spec[k] is not None]:
+            errs.append(f"{extra} set while specificity_rule is unset (off): set the rule too, or leave them "
+                        "unset")
+    elif spec["specificity_rule"] in SPECIFICITY_RULES:
+        probe = Check7Config((), False, (), (), 2, "abstain", "fail", "", "points", **spec)
+        if missing := [k for k in probe.needed_specificity_keys() if spec[k] is None]:
+            errs.append(f"specificity_rule = {spec['specificity_rule']!r} needs {missing}, which are unset")
     if errs:
         raise Check7ConfigError(f"{path}: [check7]: " + "; ".join(errs))
     return Check7Config(tuple(c["metric_signals"]), c["root_cause_claimed_signals"], tuple(c["span_signals"]),
-                        tuple(c["log_signals"]), mf, c["one_supporting"], c["none_supporting"], config_hash(path))
+                        tuple(c["log_signals"]), mf, c["one_supporting"], c["none_supporting"], config_hash(path),
+                        unit, dur, **spec)
 
 
 def metric_signals_for(diagnosis: dict, cfg: Check7Config) -> list[str]:
@@ -152,18 +245,25 @@ class Series:
     baseline_problem: str | None = None    # why baseline is None although a row exists (NULL / non-finite stat)
 
 
-def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], window: Window,
-           onset_cfg: OnsetConfig, cfg: Check7Config) -> CheckResult:
-    """Pure core. `sources[family]` says whether the case has that source at all (cases.has_*).
+@dataclass
+class Judgement:
+    """What the families show for one service (shared by check7() and the separation script)."""
+    exists: dict[str, bool]
+    support: dict[str, str]                  # family -> description of its earliest real onset
+    support_ts: dict[str, datetime]          # family -> that onset's time
+    unknown: set[str]
+    used: list[str]
+    missing: list[str]
+    judged_signals: dict[str, list[str]]
+    no_data: list[str]                       # families with a source but no baselined series in the window
 
-    Per family: a series is *judged* when it has a usable baseline and points in the window. A family
-    *supports* the root cause with a real onset; an onset cut off at the window's first point
-    (onset.py, PR #15) or an unusable baseline (NULL / non-finite statistic) is missing evidence, so
-    that family is *unknown* rather than quiet. missing_evidence is kept on every status, and
-    evidence_ids_used cites every judged baseline row plus each supporting onset's run (Adhi's PR #18
-    review, point 3: an audit trail on every status)."""
-    root = diagnosis["root_cause"]["service"]
-    exists, support, unknown, used, missing = {}, {}, set(), [], []
+
+def judge_families(root: str, series: list[Series], sources: dict[str, bool], window: Window,
+                   onset_cfg: OnsetConfig) -> Judgement:
+    """Per family: a series is *judged* when it has a usable baseline and points in the window. A family
+    *supports* with a real onset; a cut-off onset or an unusable baseline makes it *unknown*. A family with a
+    source but no judged series is listed as missing (#41 follow-up (b)), on every status."""
+    exists, support, support_ts, unknown, used, missing = {}, {}, {}, set(), [], []
     judged_signals: dict[str, list[str]] = {}
     for fam in FAMILIES:
         fam_series = [s for s in series if s.family == fam]
@@ -189,11 +289,112 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
         if real:
             first = min(real, key=lambda o: (o.ts, o.signal))
             support[fam] = f"{fam}: {first.signal} onset {first.ts.isoformat()} ({first.rule})"
+            support_ts[fam] = first.ts
             used.extend(e for e in first.evidence_ids if e)
+    no_data = [f for f in FAMILIES if sources.get(f, False) and not exists[f]]
+    missing.extend(f"a baselined {f} series for {root} in {window}" for f in no_data)
+    return Judgement(exists, support, support_ts, unknown, used, missing, judged_signals, no_data)
+
+
+# ---------------------------------------------------------------- specificity
+
+
+@dataclass(frozen=True)
+class Profile:
+    """One service's claim-free profile, compared across the case's valid services (module docstring)."""
+    service: str
+    confirmation: datetime | None    # the min_families-th family's earliest real onset; None if fewer support
+    magnitude: float                 # largest anomalous share after alert_ts over judged metrics-family signals
+    evidence_ids: tuple[str, ...] = ()   # the baseline rows judged for this profile
+
+
+def profile(service: str, series: list[Series], sources: dict[str, bool], window: Window, alert_ts: datetime,
+            onset_cfg: OnsetConfig, cfg: Check7Config) -> Profile:
+    """Onsets use [check7] persistence_unit (#78), as check7() does; the magnitude counts every point."""
+    onset_cfg = with_unit(onset_cfg, cfg.persistence_unit, cfg.persistence_duration_s)
+    j = judge_families(service, series, sources, window, onset_cfg)
+    times = sorted(j.support_ts.values())
+    confirmation = times[cfg.min_families - 1] if len(times) >= cfg.min_families else None
+    magnitude = 0.0
+    for s in series:
+        if s.family != "metrics" or s.baseline is None or not sources.get("metrics", False):
+            continue
+        post = [p for p in s.points if alert_ts <= p.ts <= window.end]
+        if post:
+            magnitude = max(magnitude, sum(is_anomalous(p.value, s.baseline, onset_cfg) for p in post) / len(post))
+    ids = tuple(dict.fromkeys(s.baseline.evidence_id for s in series
+                              if s.baseline is not None and j.exists.get(s.family, False)
+                              and any(window.start <= p.ts <= window.end for p in s.points)))
+    return Profile(service, confirmation, magnitude, ids)
+
+
+def ranks(root: Profile, others: list[Profile]) -> tuple[int | None, int | None]:
+    """(onset rank, magnitude rank) of `root` among `others` (root excluded from them). Ties share the
+    better rank. None when the root has no confirmation / a zero magnitude."""
+    onset = (None if root.confirmation is None else
+             1 + sum(o.confirmation is not None and o.confirmation < root.confirmation for o in others))
+    mag = None if root.magnitude <= 0 else 1 + sum(o.magnitude > root.magnitude for o in others)
+    return onset, mag
+
+
+def rank_limit(fraction: float, n_valid: int) -> int:
+    """ceil(fraction * n_valid), rounded first so 0.1 * 30 is 3, not 4."""
+    return max(1, math.ceil(round(fraction * n_valid, 9)))
+
+
+@dataclass
+class Specificity:
+    specific: bool
+    detail: str
+    item: str                        # missing_evidence item when not specific
+    evidence_ids: list[str] = field(default_factory=list)
+
+
+def specificity(root: Profile, others: list[Profile], n_valid: int, cfg: Check7Config) -> Specificity:
+    if not cfg.specificity_on or [k for k in cfg.needed_specificity_keys() if getattr(cfg, k) is None]:
+        raise Check7ConfigError("specificity() needs specificity_rule and the keys it uses set")
+    rule = cfg.specificity_rule
+    onset_rank, mag_rank = ranks(root, others)
+    parts, ok, ahead = [], {}, set()
+    if rule in ("either", "both", "onset"):
+        lim = rank_limit(cfg.specificity_onset_fraction, n_valid)
+        ok["onset"] = onset_rank is not None and onset_rank <= lim
+        parts.append(f"onset rank {onset_rank if onset_rank is not None else 'none'} (needs <= {lim})")
+        if root.confirmation is not None:
+            ahead |= {o for o in others if o.confirmation is not None and o.confirmation < root.confirmation}
+    if rule in ("either", "both", "magnitude"):
+        lim = rank_limit(cfg.specificity_magnitude_fraction, n_valid)
+        ok["magnitude"] = mag_rank is not None and mag_rank <= lim
+        parts.append(f"metrics magnitude rank {mag_rank if mag_rank is not None else 'none'} (needs <= {lim})")
+        ahead |= {o for o in others if o.magnitude > root.magnitude}
+    specific = any(ok.values()) if rule == "either" else all(ok.values())
+    detail = f"specificity ({rule}) among {n_valid} valid services: " + ", ".join(parts)
+    item = f"an onset specific to {root.service} ({detail}): not specific"
+    ids = [*root.evidence_ids, *(e for o in sorted(ahead, key=lambda p: p.service) for e in o.evidence_ids)]
+    return Specificity(specific, detail, item, list(dict.fromkeys(ids)))
+
+
+# The peers a would-be pass is compared with: (the root's claim-free profile, the other valid services'
+# profiles, the number of valid services). Called only when a pass needs it.
+Peers = Callable[[], tuple[Profile, list[Profile], int]]
+
+
+def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], window: Window,
+           onset_cfg: OnsetConfig, cfg: Check7Config, peers: Peers | None = None) -> CheckResult:
+    """Pure core. `sources[family]` says whether the case has that source at all (cases.has_*).
+
+    missing_evidence is kept on every status, and evidence_ids_used cites every judged baseline row plus
+    each supporting onset's run (Adhi's PR #18 review, point 3: an audit trail on every status). A would-be
+    pass also needs specificity (module docstring) when specificity_rule is set: `peers` is called then.
+    With specificity_rule unset (off) the pass is returned as before specificity existed."""
+    onset_cfg = with_unit(onset_cfg, cfg.persistence_unit, cfg.persistence_duration_s)       # [check7] persistence_unit (#78)
+    root = diagnosis["root_cause"]["service"]
+    j = judge_families(root, series, sources, window, onset_cfg)
+    exists, support, unknown, used, missing = j.exists, j.support, j.unknown, j.used, j.missing
+    judged_signals = j.judged_signals
 
     have = [f for f in FAMILIES if exists[f]]
     lacking_source = [f for f in FAMILIES if not sources.get(f, False)]
-    no_data = [f for f in FAMILIES if sources.get(f, False) and not exists[f]]
     note = (f"; no {', '.join(lacking_source)} in this case" if lacking_source else "")
 
     def res(status, reason, extra=()):
@@ -203,8 +404,7 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
 
     if len(have) < cfg.min_families:
         return res("abstain", f"only {len(have)} signal family/families can be judged for {root} "
-                              f"({', '.join(have) or 'none'}), fewer than {cfg.min_families}{note}",
-                   [f"a baselined {f} series for {root} in {window}" for f in no_data])
+                              f"({', '.join(have) or 'none'}), fewer than {cfg.min_families}{note}")
     quiet = [f for f in have if f not in support and f not in unknown]
     unsure = [f for f in have if f not in support and f in unknown]
 
@@ -220,8 +420,19 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
         return [f"quiet families {fams} for {root} (signals {sigs}) in {window}{besides}: {_NEGATIVE} for {sigs}"]
 
     if len(support) >= cfg.min_families:
-        return res("pass", f"{len(support)} families support {root}: " + "; ".join(support.values()),
-                   negative(quiet))
+        if not cfg.specificity_on:          # unset = off: check 7's behaviour before specificity (D5)
+            return res("pass", f"{len(support)} families support {root}: " + "; ".join(support.values()),
+                       negative(quiet))
+        if peers is None:
+            raise ValueError("check7: a would-be pass needs `peers` (the case's valid-service profiles)")
+        root_profile, others, n_valid = peers()
+        spec = specificity(root_profile, others, n_valid, cfg)
+        used.extend(spec.evidence_ids)
+        reason = f"{len(support)} families support {root}: " + "; ".join(support.values())
+        if spec.specific:
+            return res("pass", f"{reason}; specific: {spec.detail}", negative(quiet))
+        return res(cfg.not_specific, f"{reason}; but not specific to {root}: {spec.detail}",
+                   [*negative(quiet), spec.item])
     tail = (f"; {', '.join(unsure)} can't be judged (cut-off onset or unusable baseline)" if unsure else "") + note
     if support:
         reason = (f"only one family supports {root} ({next(iter(support.values()))}); "
@@ -233,7 +444,8 @@ def check7(diagnosis: dict, series: list[Series], sources: dict[str, bool], wind
         # root cause may have been anomalous, so the quiet families are not root-cause-side (B1).
         return res("abstain", f"no family shows a real onset for {root}{tail}",
                    [*negative(quiet), *(f"an onset in {f} for {root}" for f in unsure)])
-    # Every judged family is quiet. Root-cause side (M2 evidence) only on a fail with no data gap at all.
+    # Every judged family is quiet. Root-cause side (M2 evidence) only on a fail with no data gap at all
+    # (a family with a source but no baselined series is a gap too: #41 follow-up).
     return res(cfg.none_supporting, f"none of the {len(have)} judged families ({', '.join(have)}) shows an onset "
                                     f"for {root}{note}",
                negative(have, root_side=cfg.none_supporting == "fail" and not missing))
@@ -321,14 +533,14 @@ def _validate(diagnosis: dict, case_id: str) -> None:
 
 
 def run_check7(case_id: str, diagnosis: dict, *, con=None, cfg: Check7Config | None = None,
-               onset_cfg: OnsetConfig | None = None) -> CheckResult:
+               onset_cfg: OnsetConfig | None = None, held_out=None) -> CheckResult:
     """Check 7 on ONE dev case, reading the store (read-only)."""
-    from opspilot.agent.guards import assert_dev_cases
+    from opspilot.agent.guards import assert_cases_allowed
     from opspilot.ingest import config as ingest_config
 
     if not isinstance(case_id, str):
         raise TypeError("run_check7 takes one case_id")
-    assert_dev_cases([case_id])
+    assert_cases_allowed([case_id], held_out)   # a test case needs a HeldOutPass (open_held_out, #101)
     _validate(diagnosis, case_id)
     cfg = cfg or load_check7_config()
     onset_cfg = onset_cfg or load_onset_config()
@@ -344,11 +556,39 @@ def run_check7(case_id: str, diagnosis: dict, *, con=None, cfg: Check7Config | N
                                evidence_ids_used=[], missing_evidence=[f"case {case_id} in the evidence store"])
         window = search_window(row[0], onset_cfg)
         sources = {"metrics": bool(row[1]), "spans": bool(row[2]), "logs": bool(row[3])}
-        series = load_series(con, case_id, diagnosis, window, cfg, int(ingest_config.RATE_BIN_S))
-        return check7(diagnosis, series, sources, window, onset_cfg, cfg)
+        bin_s = int(ingest_config.RATE_BIN_S)
+        series = load_series(con, case_id, diagnosis, window, cfg, bin_s)
+        root = diagnosis["root_cause"]["service"]
+        return check7(diagnosis, series, sources, window, onset_cfg, cfg,
+                      peers=lambda: case_peers(con, case_id, root, window, row[0], sources, cfg, onset_cfg, bin_s))
     finally:
         if own:
             con.close()
+
+
+def valid_services(con, case_id: str) -> list[str]:
+    """The case's valid services: the store's valid_services view minus [baro.valid_services] exclude for
+    its dataset (the pinned D-7 rule, checked against configs/eval.toml by load_baro_config)."""
+    from .baro import load_baro_config
+
+    dataset = con.execute("SELECT dataset FROM cases WHERE case_id = ?", [case_id]).fetchone()[0]
+    excluded = load_baro_config().excluded_for(dataset)
+    view = [r[0] for r in con.execute("SELECT service FROM valid_services WHERE case_id = ? ORDER BY service",
+                                      [case_id]).fetchall()]
+    if not view:
+        raise ValueError(f"{case_id}: no rows in the store's valid_services view; refusing to judge specificity "
+                         "against an empty list")
+    return [s for s in view if s not in excluded]
+
+
+def case_peers(con, case_id: str, root: str, window: Window, alert_ts: datetime, sources: dict[str, bool],
+               cfg: Check7Config, onset_cfg: OnsetConfig, bin_s: int) -> tuple[Profile, list[Profile], int]:
+    """Claim-free profiles of the root and every other valid service of the case (read-only)."""
+    def prof(svc):
+        s = load_series(con, case_id, {"root_cause": {"service": svc}, "claims": []}, window, cfg, bin_s)
+        return profile(svc, s, sources, window, alert_ts, onset_cfg, cfg)
+    valid = valid_services(con, case_id)
+    return prof(root), [prof(s) for s in valid if s != root], len(valid)
 
 
 def main(argv: list[str] | None = None) -> int:

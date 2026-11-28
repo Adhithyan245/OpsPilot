@@ -310,3 +310,36 @@ def test_time_is_reported_beside_cost_and_cost_is_unchanged():
     entries, runs = spend_scenario()
     m1 = {r.model_key: r for r in agent_spend(entries, runs, CASES)}["m1"]
     assert (m1.main_usd, m1.cost_per_case) == A((.50, .10))
+
+
+# ------------------------------------------- row 9: time per case summed over a retry chain (D9 (e)/(f))
+
+def _chain_runs(latencies, case="c1"):
+    return ad.parse_agent_runs([agent(case, attempt=i + 1, latency=t) for i, t in enumerate(latencies)])
+
+
+def test_chain_time_sums_every_attempt_of_a_three_attempt_chain():
+    from opspilot.eval.cost import chain_latency_s, chain_time_per_case
+    runs = _chain_runs([10.0, 20.0, 5.0], "c1") + _chain_runs([4.0, 6.0, 8.0], "c2")
+    assert chain_latency_s(runs, "c1", "m1", attempts=3) == A(35.0)
+    # N = 2: (35 + 18) / 2
+    assert chain_time_per_case(runs, ["c1", "c2"], "m1", attempts=3) == A(26.5)
+    # per-case chain lengths: c1 stopped at attempt 2, c2 ran all 3
+    assert chain_time_per_case(runs, ["c1", "c2"], "m1", attempts={"c1": 2, "c2": 3}) == A((30.0 + 18.0) / 2)
+    # the primary analysis is attempt 1 only, unchanged
+    assert chain_time_per_case(runs, ["c1", "c2"], "m1") == A((10.0 + 4.0) / 2)
+
+
+def test_a_missing_attempt_makes_chain_time_not_computable_never_zero():
+    from opspilot.eval.cost import chain_latency_s, chain_time_per_case
+    gap = [agent("c1", attempt=1, latency=10.0), agent("c1", attempt=3, latency=5.0)]      # attempt 2 not saved
+    runs = ad.parse_agent_runs(gap)
+    assert chain_latency_s(runs, "c1", "m1", attempts=3) is None
+    assert chain_time_per_case(runs, ["c1"], "m1", attempts=3) is None
+    assert chain_time_per_case(runs, ["c1"], "m1", attempts=1) == A(10.0)                  # attempt 1 is there
+    full = _chain_runs([10.0, 20.0, 5.0], "c1")
+    assert chain_time_per_case(full, ["c1", "c2"], "m1", attempts=3) is None               # c2 has no run at all
+    assert chain_time_per_case(full, ["c1"], "m1", attempts={}) is None                    # no chain length given
+    assert chain_time_per_case(full, ["c1"], "m1", attempts=4) is None                     # attempt 4 missing
+    nolat = ad.parse_agent_runs([agent("c1", attempt=1, latency=1.0), agent("c1", attempt=2)])
+    assert chain_time_per_case(nolat, ["c1"], "m1", attempts=2) is None                    # no latency_s

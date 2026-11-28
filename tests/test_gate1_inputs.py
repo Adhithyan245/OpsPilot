@@ -213,3 +213,19 @@ def test_a_missing_or_undated_sign_off_fails_tier_0_and_taints_everything(sw, tm
 def test_a_real_dated_sign_off_passes_tier_0(sw, tmp_path):
     _, _, v = validity(sw, tmp_path)
     assert v.signed_off and v.valid_for_decisions
+
+
+def test_no_full_system_records_is_information_not_a_failure(sw, tmp_path):
+    import dataclasses
+    from .eval_helpers import verdict
+    inputs = load(sw)
+    vs = tuple(verdict(r, "opspilot") for r in inputs.agent_records
+               if r.data["status"] == "submitted" and r.data["model_key"] == "m1"
+               and r.data.get("attempt", 1) == 1)
+    inputs = dataclasses.replace(inputs, verdict_records=vs)
+    built = build_sweep(inputs, CFG)
+    agent_toml = write_agent_toml(tmp_path / "agent.toml", signed_off=True, date="2026-01-02")
+    v = run_validity(inputs, built, CFG, agent_toml=agent_toml)
+    c = by_id(v)["verdict_variants"]
+    assert built.verdict_included and c.status == "info" and "variant absent" in c.detail
+    assert "verdicts_complete" not in by_id(v)

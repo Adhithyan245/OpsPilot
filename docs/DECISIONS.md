@@ -26,6 +26,48 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 
 ---
 
+## D16: Main-study analysis rules, fixed before the held-out run
+
+- **Date:** 2026-11-25 (before M2 and before any held-out run)
+- **Proposed by:** Sonika (#37, 2026-11-25, comment 7181365542). **Agreed by Pavani on #37.** **Pending:** Adhi's and
+  Rohit's approval of this PR. Recorded by Sonika.
+- **Decision:**
+  1. **Headline = attempt 1** (metrics.md §1, as signed). Every arm (OpsPilot with checks 1, 2, 3 and 5; the LLM
+     judge; the BARO filter) judges the **same diagnoses** with the **same denominators**. The retry loop is a
+     **separate, labelled analysis** of the full system, not part of the headline.
+  2. **Full-system variant.** The full system (checks 1 to 5 and 7, D15 (5)) is a **second verifier config** with
+     `max_retries = 0`, its own config hash, **frozen at M2**, and reported as **exploratory** (D15). The harness
+     accepts **one config hash per (arm, variant)**.
+  3. **Success criteria stay as signed** in gate1_rules.md §5 (2026-11-15, before any results): a precision margin of
+     **at least 5 points with the 95% interval excluding 0**, against the judge and against the BARO-agreement filter.
+     D15's "point estimates decide" covers **Gate 1's rules only**, not these criteria.
+  4. **An arm that cannot reach `c* = 0.5`** is reported as **"not matched at c\*"**, and matched precision is
+     compared at **`c_ops`** instead. Evidence from the dress rehearsal (#88): gpt-oss-20b submits on 46.7% of cases,
+     so matched precision at `c*` was undefined in most resamples.
+     An arm ‘cannot reach c*’ if its matched precision at c* is undefined on the original sample, or undefined in
+     more than the configured max_undefined_fraction (5%) of the bootstrap resamples, the same rule the CIs use;
+     implemented in src/opspilot/eval/success.py (#94).
+     ‘Not matched at c*’ also covers an arm that reaches c* but whose realised coverage is outside the match tolerance (coverage.match_tolerance, 5 points) of the other arm’s there; such a comparison also falls back to c_ops, where the tolerance applies again, and is ‘not computable’ only if it fails there too (#94).
+     When an arm cannot reach `c* = 0.5`, the §5 success test (a margin of at least 5 points with the 95% CI excluding 0) is applied at `c_ops` instead, and the report says so ("not matched at c\*"); it is not reported as "not evaluable".
+  5. **The test runs once.** No agent or judge run is re-run. Every run counts as recorded: `api_error` and guard
+     stops as non-submitted, judge failures as abstains (D14), and the report flags them. There are **two
+     exceptions** to "no re-runs", both outcome-blind: (a) a **crash of a deterministic component**, the verifier
+     or the ranker (BARO), is fixed and re-run, since it gives the same verdict or ranking for the same evidence
+     (metrics.md §9 R5, §10); a ranker `error` record (the ranker ran but could not rank the case) counts as recorded; (b) a case with
+     no saved run record, because the process was interrupted by an infrastructure fault (a crash, a kill, a machine restart), is completed from scratch with the same seed: completing an unfinished case is not re-running a recorded one. The trigger must be infrastructure only, never anything about the case's content or result. The interrupted partial output is moved to `abandoned/`, kept and never read by any analysis, and every abandonment is counted and reported.
+  6. **Main model and judge.** gpt-oss-20b is the main model (D13 (c)) and the main judge (D14), **named by a config
+     key** (`gpt-oss-20b`, `configs/agent.toml`), not by position or by result. **Task 3.3's metric** is the AC@1 and
+     AC@3 of the BARO-onset ranking **minus** those of main BARO, with **paired cluster-bootstrap CIs**.
+- **Why:** these rules are written before the held-out run so that none is chosen after seeing it (CLAUDE.md rules
+  7.2, 7.4, 7.5). Point 3 keeps D15's after-the-results choice from loosening the thresholds signed before Stage 1.
+  Point 4 comes from the rehearsal showing that a fixed `c*` is undefined for an arm that submits on fewer than half
+  the cases. Point 5 separates agent and judge runs, which are not deterministic and not re-run, from the verifier,
+  which is.
+- **What changes:** metrics.md (§3 rule 5, §6, §9 R5, §10, §11) and gate1_rules.md (§4, §5) are updated in this PR to
+  cite D16. No threshold value changes.
+
+---
+
 ## D15: Deadline Dec 8; scope cuts; checks 4 and 7 in a secondary variant; Gate 1 signed off in writing
 
 - **Date:** 2026-11-25
@@ -63,7 +105,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
      - **Main OpsPilot arm:** checks 1, 2, 3 and 5. The results report this arm. On dev today
        `[checks].opspilot` is still checks 1, 2 and 3; Rohit adds check 5 when it lands in Stage 2, before M2.
      - **Secondary variant:** the full system (checks 1 to 5 and 7, with 4 and 7 untuned and their guards off; the
-       guard flags are on #76 and #77, held until G1a is recorded), run on the same diagnoses. It makes no model calls and is reported as exploratory, next to the negative findings.
+       guard flags are on #76 and #77, whose hold ended when the Gate 1 record with G1a merged, #81), run on the same diagnoses. It makes no model calls and is reported as exploratory, next to the negative findings.
   6. **Gate 1 is signed off in writing**, by each member's approval of #81 (the Gate 1 decision record), instead of
      in a meeting. This is a deviation from the plan's shared duty to attend the Gate 1 meeting, and the report's
      deviations section says so. The record also states the team decisions made at sign-off, including that point
@@ -83,8 +125,9 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   2026-11-23, after Rohit's post-judge check). **Agreed on #37 by all four:** items 4 and 5 by Sonika, Pavani
   and Rohit; the judge setup failures by Pavani and Rohit, and by Sonika on 2026-11-24, who withdrew her earlier
   suggestion to rerun the 8 gpt-oss 500s. Recorded by Adhi.
-- **The judge pass (task 1.5):** on `sweep-20261120T015320Z-a09b6f`, judge 0.2.0, run from dev `42cc73c` (`45e1baf`
-  plus #71, which changed only failure-mode files in `eval/`), Ollama 0.40.11, on Rohit's Mac. Every submitted
+- **The judge pass (task 1.5):** on `sweep-20261120T015320Z-a09b6f`, judge 0.2.0, run from dev `45e1baf` (agent 0.8.0;
+  corrected by Rohit on #81: `42cc73c`, which adds only #71's failure-mode files in `eval/`, is where he later ran
+  the latency table), Ollama 0.40.11, on Rohit's Mac. Every submitted
   attempt-1 diagnosis (87) × the three roster models = 261 judge runs, reserved cases included (D12). Statuses, from
   Rohit's setup check on #37 (read-only; no verdict read): gpt-oss-20b 77 submitted, 8 api_error, 2
   invalid_submission; qwen3-14b 70 submitted, 15 api_error, 1 no_submission, 1 max_tokens; qwen3-8b 83 submitted,
@@ -461,7 +504,30 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   once the team approves it on that PR, as D5's own PR #19 was approved):* `verifier_pilot.toml` is
   a copy of `verifier.toml` whose only covered key is `[router] max_retries` (its own row). Every
   other key is excluded because it must equal `verifier.toml`, which the pilot runner and
-  `tests/test_pilot.py` enforce. Excluded (not provisional
+  `tests/test_pilot.py` enforce. *Amendment (PR #78, 2026-11-25, Sonika's requirement):* `verifier_pilot.toml`
+  is **frozen** at config hash `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55` (D12; Gate 1
+  records are validated against it). The pilot runner and `tests/test_pilot.py` now check that hash instead of
+  equality with `verifier.toml`; keeping in step applies only to configs derived from `verifier.toml`. New
+  `verifier.toml` keys are optional, with absent = unset = off / current behaviour, so the frozen file still
+  loads. Its keys stay excluded here (no new rows).
+  *Amendment (PR #92, D15 (5); adds a fourth file, changes no value of the other three; in force only once the
+  team approves it on that PR):* `verifier_full_system.toml`, the full-system variant (checks 1 to 5 and 7), is
+  a copy of `verifier.toml` with two changes: `[checks].opspilot` (excluded, as every arm list) and `[router]
+  max_retries = 0` (its own row; covered). Every other key is excluded because it must equal `verifier.toml`,
+  which `opspilot.verifier.pilot.check_full_system_config` and `tests/test_sweep_verdicts.py` enforce. The frozen
+  pilot keeps `[checks].opspilot` = checks 1 to 3 (the G1e prototype, D12) while `verifier.toml`'s main arm is
+  checks 1, 2, 3 and 5 (D15 (5)); its hash does not move.
+  *Amendment (#37, 2026-11-27, after tuning, before M2; built on PR #92):* `[check5] no_signature` changes from
+  `"abstain"` to `"not_applicable"` in `verifier.toml` (and so in `verifier_full_system.toml`). A fault type with
+  no library entry now gives a check 5 abstain with **no** missing evidence, which the router ignores (neutral)
+  and which doesn't count as applicable (D9 (c)), so the other checks decide. Proposed by Sonika on #37 after
+  the #92 review; Pavani, Adhi and Rohit agreed. Reason: a gap in the library isn't missing evidence about the
+  case, and with `"abstain"` the main arm (D15 (5)) could never accept such a diagnosis. **Scope, corrected on
+  #92:** it applies to `unknown` and any type without an entry. The RE3 code-level types f1-f5 **have** entries
+  (`error` up), so it does not change them: they still abstain with missing evidence (Not sure) when K `error` has
+  no baseline or points (`docs/verifier/CHECK5_STRENGTHEN.md` (c)). The #37 discussion assumed f1-f5 had no
+  entry (about 25% of cases). The frozen pilot keeps `"abstain"`. Task 4.2's expectations (#93) follow next.
+  Excluded (not provisional
   verifier choices, or owned elsewhere):
   - `[checks]` arm lists, which follow the plan (task 1.6; checks 4, 5, 7 are added after Gate 1);
   - `[baro.valid_services]`, a pinned copy of Sonika's rule in `configs/eval.toml` (D-7, hers);
@@ -515,6 +581,25 @@ Newest first. Each entry says who decided, what, why, and what happens next.
   never accepts it (rule 4a gives `not_sure`), and 0.0 ranks it last in its tier. Kind:
   `behaviour`, PROVISIONAL until M2 like every value here. It is a code rule, not a config key,
   so it has no row in the `provisional-values` table and does not change the config hash.
+  *Added by the check 5 strengthening PR #78 (`rohit/check5-strengthen`, task 2.2; Rohit, 2026-11-24; in force once
+  the team approves that PR, as above). Design and measurements: `docs/verifier/CHECK5_STRENGTHEN.md` (dev cases
+  only, reserved and pilot cases excluded):*
+  - **`persistence_unit`** (`[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`): what "consecutive" counts
+    in the shared detector, `"points"` or `"distinct_samples"` (consecutive equal values collapsed first). Every
+    row is `unset`: the choice is **not made** (condition 1 is kept: this records an open choice, it doesn't
+    set one), and the key is absent from the config. **Unset means off / current behaviour**, the same rule as
+    the unset keys of #76 and #77: here the detector default `"points"`, the behaviour since #15, so no
+    verdict changes. Chosen at task 2.9 for all five checks together. The `baro_onset` case-onset rule (above)
+    has no setting of its own and stays on `"points"` until the team decides otherwise.
+  - **`[check5] verify_claims`**: the narrow fault_signature claim rule (design note section 5 (d)). An optional
+    key, **unset** (absent = off, current behaviour; Sonika's #78 review, 2026-11-25), so neither `verifier.toml`'s
+    hash nor the frozen pilot's (`0e7d95f3…`) moves. Switched on at task 2.9 at the earliest. When on, a
+    refuted claim fails check 5 whatever the library says, so the hidden-fault test (task 4.2) expects
+    "unchanged" for it.
+  - **Proposed answers to the two open choices below** (Rohit; measured on 22 cases; the team decides): keep
+    abstain on K series with no baseline (counting them as zero would turn 5 of 22 correct diagnoses into
+    fails), and keep the f1–f5 entries as they are: f1 and f4 can't be told apart from trusted stored evidence,
+    f2, f3 and f5 had no allowed case, and the stack traces RCAEval names are in untrusted log fields.
 - **Open behaviour choices, not decided by this entry** (each needs a team decision before it can
   become a value):
   - whether a K series with no data before the fault (so no K baseline; 185 series across the 360
@@ -525,7 +610,11 @@ Newest first. Each entry says who decided, what, why, and what happens next.
     causes are found from stack traces in the service's logs, which points to logs instead. Kept
     open for task 2.9 (Adhi's PR #17 review).
 - **Format for the harness:** the table between the `provisional-values` markers is one row per
-  value, with a fixed header. `value` is the TOML literal in backticks, `kind` is `number` or
+  value, with a fixed header. `value` is the TOML literal in backticks, or the bare word `unset` for a
+  provisional value that is still `[NEEDS]` (its key must then be absent from the config). **Unset always
+  means off / current behaviour:** an unset key never changes a verdict; a rule that needs an unset value
+  stays off (switching it on with the value unset is a config error). Used by the strengthening PRs #78
+  (`persistence_unit`), #77 (check 4) and #76 (check 7); `kind` is `number` or
   `behaviour` (a string rule such as `"alert_ts - 15 s"` is `behaviour`), and `pr` is `dev` or
   the PR number. `file` + `section` + `key` is unique; `(top)` is a file's top level and
   `(table)` a row whose value is the whole section. The `provisional-scope` table is one row per
@@ -560,8 +649,10 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | fault_signatures.toml | signatures.* | * | covered | one signature per fault type |
 | fault_signatures.toml | signatures.* | reason | excluded | free text |
 | fault_signatures.toml | signatures.* | source | excluded | provenance label (every entry "hypothesis") |
-| verifier_pilot.toml | * | * | excluded | task 1.7 pilot copy of verifier.toml; the pilot runner refuses any difference other than the router max_retries row |
+| verifier_pilot.toml | * | * | excluded | task 1.7 pilot config, frozen at config hash 0e7d95f3… (D12; PR #78): the pilot runner refuses any other hash |
 | verifier_pilot.toml | router | max_retries | covered | the pilot's one change (Sonika's answer: https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702) |
+| verifier_full_system.toml | * | * | excluded | D15 (5) full-system copy of verifier.toml; the runner refuses any difference other than [checks].opspilot and the router max_retries row |
+| verifier_full_system.toml | router | max_retries | covered | the full-system variant's retry setting (D15 (5)) |
 <!-- provisional-scope:end -->
 
 <!-- provisional-values:begin -->
@@ -575,6 +666,7 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | router | on_all_pass | `"accept"` | behaviour | dev | Every remaining check passes: accept (rule 4) |
 | verifier.toml | router | accept_requires_pass | `true` | behaviour | dev | Accept needs at least one applicable check (rule 4a, reworded by D9 (c); same verdicts as "at least one passing check"); all not-applicable abstains give not_sure |
 | verifier_pilot.toml | router | max_retries | `0` | number | 30 | Pilot (task 1.7) only: no retries, so a rejected attempt 1 is final and R3 holds (Sonika's answer: https://github.com/Adhithyan245/OpsPilot/pull/30#pullrequestreview-5884474702) |
+| verifier_full_system.toml | router | max_retries | `0` | number | 92 | Full-system variant (D15 (5)) only: it judges the stored first pass with no model calls, so a rejected attempt 1 is final and R3 holds |
 | verifier.toml | baro | source_table | `"simple_metrics"` | behaviour | dev | Single-source BARO reads the store's simple_metrics (K) table (Q7b) |
 | verifier.toml | baro | package | `"RCAEval"` | behaviour | dev | BARO comes from the RCAEval package on PyPI (Q7c) |
 | verifier.toml | baro | rcaeval_version | `"1.12.0"` | behaviour | dev | Refuses to run with any other installed RCAEval version (Q7c) |
@@ -607,9 +699,13 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | onset | search_end_after_alert_s | `600` | number | dev | Where the onset search ends, seconds after alert_ts |
 | verifier.toml | check2 | signals | `"claimed"` | behaviour | dev | Check 2 scans only the signals named in anomaly claims about the root cause |
 | verifier.toml | check2 | signal_type | `"metric"` | behaviour | dev | Metric baselines and series only, never simple_metrics (BARO's input) |
+| verifier.toml | check2 | persistence_unit | unset | behaviour | 78 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. Persistence unit of the shared detector for this check ("points", "distinct_samples" or "samples_or_duration", the last added 2026-11-26 for task 2.9: N distinct samples or T s continuously anomalous); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check2 | persistence_duration_s | unset | number | 107 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. T in seconds for persistence_unit "samples_or_duration" (a run also qualifies once it stays anomalous this long); [NEEDS]: key absent, and refused unless persistence_unit is "samples_or_duration" (which then requires it). Added 2026-11-26 (Rohit, task 2.9, from a #78 finding); chosen at task 2.9 for checks 2, 3, 5; checks 4 and 7 untuned (D15 (5)). Grid candidates (Rohit, 2026-11-26, chosen before any tuning run): one T shared by checks 2, 3 and 5, unset, `30` or `60` s. 60 s = the failure-mode coding criterion's "continuously outside for at least 60 s" (rule 9, consistency correction 2 in docs/eval/gate1_decision_record.md; Sonika and Pavani, agreed before applying it); 30 s = about twice the istio-latency series' 90th-percentile step length (8–14 s by system, Pavani's measurements on #79, docs/data/STORE_SCHEMA.md "Metric series repeat values in steps") |
 | verifier.toml | check3 | symptom_signals | `["istio-latency-50", "istio-latency-90", "istio-latency-95", "istio-latency-99", "istio-error-total"]` | behaviour | dev | Symptom onset = earliest onset over these metrics of the symptom service |
 | verifier.toml | check3 | clock_skew_margin_s | `15` | number | dev | Pass if the root-cause onset is no later than the symptom onset plus this |
 | verifier.toml | check3 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable (abstain, no missing evidence) |
+| verifier.toml | check3 | persistence_unit | unset | behaviour | 78 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. Persistence unit of the shared detector for this check ("points", "distinct_samples" or "samples_or_duration", the last added 2026-11-26 for task 2.9: N distinct samples or T s continuously anomalous); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (both sides of check 3) |
+| verifier.toml | check3 | persistence_duration_s | unset | number | 107 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. T in seconds for persistence_unit "samples_or_duration" (a run also qualifies once it stays anomalous this long); [NEEDS]: key absent, and refused unless persistence_unit is "samples_or_duration" (which then requires it). Added 2026-11-26 (Rohit, task 2.9, from a #78 finding); chosen at task 2.9 for checks 2, 3, 5; checks 4 and 7 untuned (D15 (5)). Grid candidates (Rohit, 2026-11-26, chosen before any tuning run): one T shared by checks 2, 3 and 5, unset, `30` or `60` s. 60 s = the failure-mode coding criterion's "continuously outside for at least 60 s" (rule 9, consistency correction 2 in docs/eval/gate1_decision_record.md; Sonika and Pavani, agreed before applying it); 30 s = about twice the istio-latency series' 90th-percentile step length (8–14 s by system, Pavani's measurements on #79, docs/data/STORE_SCHEMA.md "Metric series repeat values in steps") |
 | verifier.toml | check4 | edge_types | `["call", "entry_call"]` | behaviour | dev | Edge types that count for a hop; shared_host never counts |
 | verifier.toml | check4 | direction | `"dst_to_src"` | behaviour | dev | Path runs root cause to symptom, so hop (a, b) needs an edge from b to a |
 | verifier.toml | check4 | require_endpoints | `true` | behaviour | dev | The path must start at the root cause and end at the symptom service |
@@ -617,8 +713,20 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check4 | root_cause_claimed_signals | `true` | behaviour | dev | The root-cause hop may also use the signals in its anomaly claims |
 | verifier.toml | check4 | no_traces | `"abstain"` | behaviour | dev | Cases without traces (Sock Shop): not applicable |
 | verifier.toml | check4 | same_service | `"abstain"` | behaviour | dev | Root cause = symptom service: not applicable, as check 3 |
+| verifier.toml | check4 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points", "distinct_samples" or "samples_or_duration", the last added 2026-11-26 for task 2.9: N distinct samples or T s continuously anomalous); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check4 | persistence_duration_s | unset | number | 107 | T in seconds for persistence_unit "samples_or_duration" (a run also qualifies once it stays anomalous this long); [NEEDS]: key absent, and refused unless persistence_unit is "samples_or_duration" (which then requires it). Added 2026-11-26 (Rohit, task 2.9, from a #78 finding); chosen at task 2.9 for checks 2, 3, 5; checks 4 and 7 untuned (D15 (5)) |
+| verifier.toml | check4 | specificity_guard | `false` | behaviour | 77 | Rule C (CHECK4_STRENGTHEN.md): off. When on, a would-be pass is a not-applicable abstain if more than max_anomalous_share of the judged call-graph services (on a call/entry_call edge, normal or anomalous) show an onset |
+| verifier.toml | check4 | max_anomalous_share | unset | number | 77 | Rule C's share, [NEEDS]: stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2 |
+| verifier.toml | check4 | root_before_neighbours | `false` | behaviour | 77 | Rule B1: off. When on, fail if the root's onset is later than an anomalous off-path call-graph neighbour's by more than neighbour_margin_s; a cut-off neighbour is missing evidence |
+| verifier.toml | check4 | neighbour_margin_s | unset | number | 77 | Rule B1's margin in seconds, [NEEDS]: stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2 |
+| verifier.toml | check4 | onset_order | `false` | behaviour | 77 | Rule A: off. When on, on full paths of at least onset_order_min_hops hops, each onset must be no later than the next service's (towards the symptom) + onset_order_margin_s |
+| verifier.toml | check4 | onset_order_min_hops | `2` | behaviour | 77 | Rule A starts at 2 hops: a 1-hop path is exactly check 2's comparison (logic choice, not tuned) |
+| verifier.toml | check4 | onset_order_margin_s | unset | number | 77 | Rule A's margin in seconds, [NEEDS]: stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2 |
 | verifier.toml | check5 | baseline_signal_type | `"simple_metric"` | behaviour | dev | The baselines.signal_type of K baselines; matches Pavani's rows in store v1.2.0 |
-| verifier.toml | check5 | no_signature | `"abstain"` | behaviour | dev | A fault type with no library entry (unknown, or removed for task 4.2): abstain with missing evidence |
+| verifier.toml | check5 | no_signature | `"not_applicable"` | behaviour | 92 | A fault type with no library entry (unknown, or removed for task 4.2): abstain with no missing evidence (not applicable; the router ignores it). Was `"abstain"` (missing evidence, not_sure). Decided on #37, 2026-11-27, after tuning, before M2: a library gap isn't missing evidence about the case, and otherwise such diagnoses could never be accepted. RE3 f1-f5 have entries and are unchanged (D5 amendment above) |
+| verifier.toml | check5 | persistence_unit | unset | behaviour | 78 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. Persistence unit of the shared detector for this check ("points", "distinct_samples" or "samples_or_duration", the last added 2026-11-26 for task 2.9: N distinct samples or T s continuously anomalous); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 (signature and claim rule) |
+| verifier.toml | check5 | persistence_duration_s | unset | number | 107 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. T in seconds for persistence_unit "samples_or_duration" (a run also qualifies once it stays anomalous this long); [NEEDS]: key absent, and refused unless persistence_unit is "samples_or_duration" (which then requires it). Added 2026-11-26 (Rohit, task 2.9, from a #78 finding); chosen at task 2.9 for checks 2, 3, 5; checks 4 and 7 untuned (D15 (5)). Grid candidates (Rohit, 2026-11-26, chosen before any tuning run): one T shared by checks 2, 3 and 5, unset, `30` or `60` s. 60 s = the failure-mode coding criterion's "continuously outside for at least 60 s" (rule 9, consistency correction 2 in docs/eval/gate1_decision_record.md; Sonika and Pavani, agreed before applying it); 30 s = about twice the istio-latency series' 90th-percentile step length (8–14 s by system, Pavani's measurements on #79, docs/data/STORE_SCHEMA.md "Metric series repeat values in steps") |
+| verifier.toml | check5 | verify_claims | unset | behaviour | 78 | **Confirmed unset (current behaviour) at task 2.9: no setting beat the reference under the pre-committed rule** (Stage A run 2026-11-27 UTC, report `20261127T021726Z`; case list `configs/tuning_2_9_cases.txt` SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`, 53 cases; verifier.toml config hash `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`; grid fixed in commit `1c2a828`; docs/verifier/TUNING_2_9_RESULT.md). Still PROVISIONAL until M2. Claim rule (off while unset: claims not read, current behaviour). When on, a fault_signature claim naming a signal fails check 5 when that M signal has a baseline and points on the claimed service and no onset; unjudgeable claims are missing evidence only. [NEEDS], decided at task 2.9 |
 | fault_signatures.toml | (top) | table | `"simple_metrics"` | behaviour | dev | Signatures are read from simple_metrics (K), the same series BARO ranks |
 | fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | dev | cpu fault: CPU usage up on the root cause |
 | fault_signatures.toml | signatures.mem | metrics | `[{ signal = "mem", direction = "up" }]` | behaviour | dev | mem fault: memory up on the root cause |
@@ -638,6 +746,12 @@ Newest first. Each entry says who decided, what, why, and what happens next.
 | verifier.toml | check7 | min_families | `2` | number | dev | Families that must support the root cause for a pass |
 | verifier.toml | check7 | one_supporting | `"abstain"` | behaviour | dev | Only one family supports: abstain, not fail |
 | verifier.toml | check7 | none_supporting | `"fail"` | behaviour | dev | Enough families exist but none supports: fail |
+| verifier.toml | check7 | persistence_unit | unset | behaviour | 78 | Persistence unit of the shared detector for this check ("points", "distinct_samples" or "samples_or_duration", the last added 2026-11-26 for task 2.9: N distinct samples or T s continuously anomalous); unset ([NEEDS]): key absent, so the detector default "points" applies (current behaviour, no change from #15). Chosen at task 2.9 with checks 2, 3, 4, 5, 7 |
+| verifier.toml | check7 | persistence_duration_s | unset | number | 107 | T in seconds for persistence_unit "samples_or_duration" (a run also qualifies once it stays anomalous this long); [NEEDS]: key absent, and refused unless persistence_unit is "samples_or_duration" (which then requires it). Added 2026-11-26 (Rohit, task 2.9, from a #78 finding); chosen at task 2.9 for checks 2, 3, 5; checks 4 and 7 untuned (D15 (5)) |
+| verifier.toml | check7 | specificity_rule | unset | behaviour | 76 | How onset and magnitude specificity combine for a pass ("either", "both", "onset", "magnitude"). Unset ([NEEDS], key absent) = specificity OFF = current check 7 behaviour. It stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2 |
+| verifier.toml | check7 | specificity_onset_fraction | unset | number | 76 | Onset rank must be at most ceil(fraction x valid services). Unset ([NEEDS]) = not used: specificity off, current behaviour. It stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2 |
+| verifier.toml | check7 | specificity_magnitude_fraction | unset | number | 76 | Metrics magnitude rank must be at most ceil(fraction x valid services). Unset ([NEEDS]) = not used: specificity off, current behaviour. It stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2 |
+| verifier.toml | check7 | not_specific | unset | behaviour | 76 | A would-be pass that is not specific: "abstain" or "fail". Unset ([NEEDS]) = not used: specificity off, current behaviour. It stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2 |
 <!-- provisional-values:end -->
 
 ---

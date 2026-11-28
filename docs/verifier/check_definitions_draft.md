@@ -160,6 +160,15 @@ random-wrong-service control measures it on held-out data. One case, hand-made d
 observation, not a rate. Also noted: both services on the correct path have their onset at
 04:47:46, the first point of the search window, so their anomalous run may have started earlier.
 
+**Strengthening after G1a (2026-11-24, branch `rohit/check4-strengthen`, PR #77; G1a recorded, #81
+merged).** Measured on the 15 traced dev cases in the store that are neither reserved nor pilot: the
+correct root passes 12/15 (RE3-TT 3 abstain) and 151 of 207 wrong services with a path also pass.
+Three rules added, each **off**, with values **unset**; per D15 each stays off (unset) this term per D15; runs untuned with guards off in the secondary variant through M2: A onset order (paths of ≥ 2
+hops), B1 root before its off-path neighbours, C specificity guard (abstain, not applicable, when most
+call-graph services are anomalous). B2 (root first overall) was not built: it mirrors BARO's ranking.
+RE3-TT keeps abstaining (ts-ui-dashboard has `entry_call` edges but no metrics). Details, numbers and
+reasons: [CHECK4_STRENGTHEN.md](CHECK4_STRENGTHEN.md); script `scripts/check4_vacuous.py`.
+
 ## Check 5: fault signature match
 
 | | |
@@ -213,6 +222,19 @@ spans: `span_latency_us` at 04:49:31; logs quiet). `wrong_service` → **pass** 
 at 04:49:05; logs quiet). As for check 4, latency rises on many services during the fault, so a
 second source confirms the wrong root cause's latency too. Recorded with the vacuous-path finding
 for task 3.4 (see "Check 4 as built"; Adhi's PR #18 point 5); not tuned.
+
+**Strengthened (2026-11-24, `rohit/check7-strengthen`; design and measurements in
+[CHECK7_STRENGTHEN.md](CHECK7_STRENGTHEN.md)):**
+- **Specificity:** a would-be pass must also be specific to the root cause among the case's valid
+  services, by onset rank and/or metrics magnitude rank, each at most a fraction of the number of
+  valid services.
+- **All four new `[check7]` keys are unset (absent):** unset means specificity is off, which is check 7's
+  current behaviour. They're provisional D5 rows. Specificity stays off (unset) this term per D15; checks 4 and 7 run untuned with guards off in the secondary variant through M2.
+- **#41 follow-up:** a family with a source but no baselined series is listed as missing on every
+  status.
+- **Persistence unchanged:** it stays in the shared detector, for 2.9.
+
+Check 7 is still not in `[checks]`.
 
 ## Not covered here
 

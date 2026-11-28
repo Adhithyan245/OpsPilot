@@ -40,6 +40,10 @@ def _c(check_id: str, status: str, missing: list[str] | None = None) -> dict:
             "evidence_ids_used": [], "missing_evidence": missing or []}
 
 
+# Check 5 is in the main arm (D15 (5)); not applicable here, so neutral for the router.
+C5 = _c("check5", "abstain")
+
+
 P, F = "pass", "fail"
 
 
@@ -497,7 +501,7 @@ def test_retry_loop_on_joinable_runs():
 def test_retry_loop_always_reject_stops_after_three_attempts():
     a1 = _read(JOIN / "agent_run.a1.json")
     agent = FakeAgent([a1])
-    recs = run_retry_loop("re2-tt-004", agent, lambda run: [_c("check1", F), _c("check2", P), _c("check3", P)])
+    recs = run_retry_loop("re2-tt-004", agent, lambda run: [_c("check1", F), _c("check2", P), _c("check3", P), C5])
     assert [(r.diagnosis.attempt, r.verdict, r.router.action) for r in recs] == \
         [(1, "reject", "sent_back"), (2, "reject", "sent_back"), (3, "reject", "final")]
     assert len(agent.calls) == 3
@@ -508,7 +512,7 @@ def test_retry_loop_always_reject_stops_after_three_attempts():
 def test_retry_loop_not_sure_is_not_retried():
     agent = FakeAgent([_read(JOIN / "agent_run.a1.json")])
     recs = run_retry_loop("re2-tt-004", agent,
-                          lambda run: [_c("check1", P), _c("check2", P), _c("check3", "abstain", MISSING)])
+                          lambda run: [_c("check1", P), _c("check2", P), _c("check3", "abstain", MISSING), C5])
     assert [(r.verdict, r.router.action) for r in recs] == [("not_sure", "final")]
     assert len(agent.calls) == 1
 
@@ -543,7 +547,7 @@ def test_every_attempt_run_record_is_saved_even_without_a_diagnosis(_verifier_ro
     a1 = _read(JOIN / "agent_run.a1.json")
     attempt2 = dict(a1, run_id="example-agent-run-a1-try2", status=status, diagnosis=None)
     agent = FakeAgent([a1, attempt2])
-    recs = run_retry_loop("re2-tt-004", agent, lambda run: [_c("check1", F), _c("check2", P), _c("check3", P)])
+    recs = run_retry_loop("re2-tt-004", agent, lambda run: [_c("check1", F), _c("check2", P), _c("check3", P), C5])
     assert [(r.diagnosis.attempt, r.router.action) for r in recs] == [(1, "sent_back")]   # attempt 2: no record
     saved = _runs(_verifier_root)
     assert set(saved) == {a1["run_id"], "example-agent-run-a1-try2"}
@@ -558,7 +562,7 @@ def test_records_are_written_as_they_are_made(_verifier_root):
             raise RuntimeError("agent crashed")
         return copy.deepcopy(a1)
     with pytest.raises(RuntimeError, match="agent crashed"):
-        run_retry_loop("re2-tt-004", crashing, lambda run: [_c("check1", F), _c("check2", P), _c("check3", P)])
+        run_retry_loop("re2-tt-004", crashing, lambda run: [_c("check1", F), _c("check2", P), _c("check3", P), C5])
     assert set(_runs(_verifier_root)) == {a1["run_id"]}
     (rec,) = list((_verifier_root / "records" / "re2-tt-004").glob("*.json"))
     assert json.loads(rec.read_text())["router"]["action"] == "sent_back"
@@ -568,14 +572,14 @@ def test_attempt_may_not_reuse_a_run_id():
     a1 = _read(JOIN / "agent_run.a1.json")
     with pytest.raises(ValueError, match="reuses run_id"):
         run_retry_loop("re2-tt-004", lambda attempt, fb, prev: dict(copy.deepcopy(a1), attempt=attempt),
-                       lambda run: [_c("check1", F), _c("check2", P), _c("check3", P)])
+                       lambda run: [_c("check1", F), _c("check2", P), _c("check3", P), C5])
 
 
 def test_model_key_must_not_change_across_attempts():
     a1 = _read(JOIN / "agent_run.a1.json")
     other = dict(a1, run_id="x-try2", model_key="another-model")
     with pytest.raises(ValueError, match="model_key"):
-        run_retry_loop("re2-tt-004", FakeAgent([a1, other]), lambda run: [_c("check1", F), _c("check2", P), _c("check3", P)])
+        run_retry_loop("re2-tt-004", FakeAgent([a1, other]), lambda run: [_c("check1", F), _c("check2", P), _c("check3", P), C5])
 
 
 def test_repeat_is_stamped_on_every_attempt_and_must_match(_verifier_root):

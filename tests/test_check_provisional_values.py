@@ -23,6 +23,7 @@ DOC = """
 | verifier.toml | router | max_retries | `2` | number | dev | retries |
 | verifier.toml | router | send_back | `["reject"]` | behaviour | dev | what goes back |
 | verifier.toml | checkx | rule | `"abstain"` | behaviour | 42 | a rule on an open PR |
+| verifier.toml | checkx | threshold | unset | number | 42 | a [NEEDS] value, tuned later |
 | verifier.toml | checkx.map | (table) | `{ A = "ts" }` | behaviour | 42 | a whole-section row |
 | fault_signatures.toml | signatures.cpu | metrics | `[{ signal = "cpu", direction = "up" }]` | behaviour | 42 | cpu |
 <!-- provisional-values:end -->
@@ -76,6 +77,17 @@ def test_ok_with_the_pr_branch_given():
     res = cpv.check(DOC, {"tree": _src(DEV), "42": _src(PR42, LIB)})
     assert res.ok, res.errors
     assert res.absent == []
+
+
+def test_unset_row_needs_the_key_absent():
+    assert cpv.check(DOC, {"tree": _src(DEV), "42": _src(PR42, LIB)}).ok          # absent: fine
+    res = cpv.check(DOC, {"tree": _src(DEV), "42": _src(PR42.replace('pin = "abc"\n', 'pin = "abc"\nthreshold = 0.5\n'), LIB)})
+    assert any("mismatch" in e and "threshold" in e and "unset" in e for e in res.errors)
+
+
+def test_unset_row_absent_is_not_reported_as_absent():
+    res = cpv.check(DOC, {"tree": _src(DEV)})
+    assert not any("threshold" in a for a in res.absent)
 
 
 def test_value_mismatch_fails():
@@ -151,3 +163,29 @@ def test_cli_exit_codes(tmp_path, capsys):
     bad = tmp_path / "D.md"
     bad.write_text("no tables here")
     assert cpv.main(["--decisions", str(bad)]) == 2
+
+
+def test_the_full_system_copy_is_checked_and_its_max_retries_is_a_row():
+    # PR #92 (D15 (5)): verifier_full_system.toml is walked like the pilot copy; its max_retries is a row.
+    assert cpv.CONFIG_FILES["verifier_full_system.toml"] == "configs/verifier_full_system.toml"
+    text = cpv.DECISIONS.read_text(encoding="utf-8")
+    (r,) = [r for r in cpv.parse_values(text) if r.file == "verifier_full_system.toml"]
+    assert (r.section, r.key, r.value, r.kind) == ("router", "max_retries", 0, "number")
+    sources = {"tree": cpv._load_tree(ROOT)}
+    sources["tree"]["verifier_full_system.toml"]["router"]["max_retries"] = 1
+    res = cpv.check(text, sources)
+    assert not res.ok and any("verifier_full_system.toml" in e and "max_retries" in e for e in res.errors), res.errors
+
+
+def test_a_todo_pr_is_accepted_and_listed(tmp_path, capsys):
+    """A row whose change isn't in a PR yet says pr TODO (task 2.9, 2026-11-26); every run lists it.
+    On a copy of D5: the real rows now carry their PR number (#107)."""
+    text = cpv.DECISIONS.read_text(encoding="utf-8")
+    real = "| verifier.toml | check2 | persistence_duration_s | unset | number | 107 |"
+    assert real in text
+    d = tmp_path / "D.md"
+    d.write_text(text.replace(real, real.replace("| 107 |", f"| {cpv.PR_TODO} |")), encoding="utf-8")
+    rows = [r for r in cpv.parse_values(d.read_text(encoding="utf-8")) if r.pr == cpv.PR_TODO]
+    assert [(r.section, r.key) for r in rows] == [("check2", "persistence_duration_s")]
+    assert cpv.main(["--decisions", str(d)]) == 0
+    assert "(TODO: pr not yet known" in capsys.readouterr().out
