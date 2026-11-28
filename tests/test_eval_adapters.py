@@ -654,21 +654,27 @@ def test_a_second_attempt_1_run_is_a_harness_error():
 
 # ------------------------------------------- row 5: one verifier config hash per (arm, variant)
 
-def _second_config(tmp_path):
-    """A config with its own [checks].opspilot (four checks), archived under its own hash: the shape of the
-    full-system variant's config. Rule 9 holds for records validated against it."""
-    from opspilot.verifier.record import CONFIG_PATH
+def _second_config(tmp_path, extra=""):
+    """A config with its own [checks].opspilot (the committed main list plus one more check), archived under its
+    own hash: the shape of the full-system variant's config. Built from the live main config, so it follows any
+    change to that list. Returns (hash, its opspilot check list); records built with `check_ids=` that list satisfy
+    rule 9 against it. `extra` is appended to the TOML (a third config with the same [checks] but another hash)."""
+    from opspilot.verifier.record import CONFIG_PATH, configured_checks
+    main = configured_checks()["opspilot"]
+    old = "opspilot = [" + ", ".join(f'"{c}"' for c in main) + "]"
     text = CONFIG_PATH.read_text()
-    old = 'opspilot = ["check1", "check2", "check3"]'
-    assert old in text
-    return archive_config(tmp_path / "configs", text.replace(old, 'opspilot = ["check1", "check2", "check3", "check4"]'))
+    assert text.count(old) == 1, old
+    ids = main + [next(f"check{i}" for i in range(1, 8) if f"check{i}" not in main)]
+    new = "opspilot = [" + ", ".join(f'"{c}"' for c in ids) + "]"
+    return archive_config(tmp_path / "configs", text.replace(old, new) + extra), ids
 
 
 def test_two_arm_variant_groups_with_different_hashes_pass(tmp_path):
     a, runs = setup_one()
-    h2 = _second_config(tmp_path)
+    h2, ids2 = _second_config(tmp_path)
     assert h2 != HASH
-    recs = [verdict(a), verdict(a, variant="full_system", sha=h2, checks=("pass", "pass", "pass", "fail"))]
+    recs = [verdict(a), verdict(a, variant="full_system", sha=h2, check_ids=ids2,
+                                checks=("pass", "pass", "pass", "fail"))]
     rows = ad.verdict_rows(recs, runs, ["c1"], arms=["opspilot"], config_archive_dir=tmp_path / "configs")
     prov = RunTable(rows).verifier_provenance()
     assert prov == {("opspilot", None): {"verifier_version": "0.1.0", "verifier_config_sha256": HASH},
@@ -680,27 +686,27 @@ def test_two_arm_variant_groups_with_different_hashes_pass(tmp_path):
 def test_mixed_hash_within_one_group_raises_even_if_another_group_differs(tmp_path):
     a, b = agent("c1"), agent("c2")
     runs = ad.parse_agent_runs([a, b])
-    h2 = _second_config(tmp_path)
+    h2, ids2 = _second_config(tmp_path)
     four = ("pass", "pass", "pass", "fail")
-    ok = [verdict(a), verdict(a, variant="full_system", sha=h2, checks=four)]
+    ok = [verdict(a), verdict(a, variant="full_system", sha=h2, check_ids=ids2, checks=four)]
     # the full-system group now holds two hashes (c1 with h2, c2 with the main hash... which fails rule 9 first),
     # so use a third config with the same [checks] as h2
-    from opspilot.verifier.record import CONFIG_PATH
-    h3 = archive_config(tmp_path / "configs", CONFIG_PATH.read_text().replace(
-        'opspilot = ["check1", "check2", "check3"]', 'opspilot = ["check1", "check2", "check3", "check4"]') + "\n[extra]\nk = 1\n")
+    h3, ids3 = _second_config(tmp_path, extra="\n[extra]\nk = 1\n")
+    assert ids3 == ids2
     assert len({HASH, h2, h3}) == 3
     with pytest.raises(MixedVersionError, match=r"verifier_config_sha256.*arm 'opspilot', variant 'full_system'"):
-        ad.verdict_rows(ok + [verdict(b, variant="full_system", sha=h3, checks=four)], runs, CASES, arms=["opspilot"],
-                        config_archive_dir=tmp_path / "configs")
-    with pytest.raises(MixedVersionError, match=r"verifier_version.*variant 'full_system'"):
-        ad.verdict_rows(ok + [verdict(b, variant="full_system", sha=h2, checks=four, ver="0.2.0")], runs, CASES,
+        ad.verdict_rows(ok + [verdict(b, variant="full_system", sha=h3, check_ids=ids3, checks=four)], runs, CASES,
                         arms=["opspilot"], config_archive_dir=tmp_path / "configs")
+    with pytest.raises(MixedVersionError, match=r"verifier_version.*variant 'full_system'"):
+        ad.verdict_rows(ok + [verdict(b, variant="full_system", sha=h2, check_ids=ids2, checks=four, ver="0.2.0")],
+                        runs, CASES, arms=["opspilot"], config_archive_dir=tmp_path / "configs")
 
 
 def test_ranker_check_is_per_variant_and_skips_a_group_with_no_ranker(tmp_path):
     a, runs = setup_one()
-    h2 = _second_config(tmp_path)
-    vrows = ad.verdict_rows([verdict(a), verdict(a, variant="full_system", sha=h2, checks=("pass",) * 4)],
+    h2, ids2 = _second_config(tmp_path)
+    vrows = ad.verdict_rows([verdict(a), verdict(a, variant="full_system", sha=h2, check_ids=ids2,
+                                              checks=("pass",) * 4)],
                             runs, CASES[:1], arms=["opspilot"], config_archive_dir=tmp_path / "configs")
     good = [ranker("c1")]                                    # hash = committed config = the main group's
     ad.check_ranker_config_hashes(good, vrows)               # the full-system group has no ranker: not compared

@@ -163,3 +163,15 @@ def test_cli_exit_codes(tmp_path, capsys):
     bad = tmp_path / "D.md"
     bad.write_text("no tables here")
     assert cpv.main(["--decisions", str(bad)]) == 2
+
+
+def test_the_full_system_copy_is_checked_and_its_max_retries_is_a_row():
+    # PR #92 (D15 (5)): verifier_full_system.toml is walked like the pilot copy; its max_retries is a row.
+    assert cpv.CONFIG_FILES["verifier_full_system.toml"] == "configs/verifier_full_system.toml"
+    text = cpv.DECISIONS.read_text(encoding="utf-8")
+    (r,) = [r for r in cpv.parse_values(text) if r.file == "verifier_full_system.toml"]
+    assert (r.section, r.key, r.value, r.kind) == ("router", "max_retries", 0, "number")
+    sources = {"tree": cpv._load_tree(ROOT)}
+    sources["tree"]["verifier_full_system.toml"]["router"]["max_retries"] = 1
+    res = cpv.check(text, sources)
+    assert not res.ok and any("verifier_full_system.toml" in e and "max_retries" in e for e in res.errors), res.errors

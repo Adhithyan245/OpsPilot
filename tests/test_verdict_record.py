@@ -380,7 +380,8 @@ def _cfg(tmp_path, body: str) -> Path:
 
 
 def test_committed_config_lists_checks():
-    assert configured_checks() == {"opspilot": ["check1", "check2", "check3"],
+    # Main arm: checks 1, 2, 3 and 5 (D15 (5)).
+    assert configured_checks() == {"opspilot": ["check1", "check2", "check3", "check5"],
                                    "baro_filter": ["baro_agreement"]}
 
 
@@ -392,7 +393,7 @@ def test_fixtures_list_every_configured_check(valid, joinable):
 
 @pytest.mark.parametrize("mutate, fragment", [
     (lambda r: (r["checks"].pop(), r.update(missing_evidence=union_missing_evidence(r["checks"]))),
-     "missing ['check3']"),
+     "missing ['check5']"),
     (lambda r: r["checks"].append({"check_id": "check4", "status": "abstain", "reason": "x",
                                    "evidence_ids_used": [], "missing_evidence": []}),
      "not configured ['check4']"),
@@ -414,7 +415,7 @@ def test_abstain_keeps_a_check_that_cannot_run(valid):
 
 
 def test_validate_against_the_config_a_record_was_made_with(valid, tmp_path):
-    later = _cfg(tmp_path, '[checks]\nopspilot = ["check1", "check2", "check3", "check4"]\n'
+    later = _cfg(tmp_path, '[checks]\nopspilot = ["check1", "check2", "check3", "check5", "check4"]\n'
                            'baro_filter = ["baro_agreement"]\n')
     assert any("missing ['check4']" in e for e in validate_verdict_record(valid, config_path=later))
     valid["versions"]["verifier_config_sha256"] = config_hash(later)
@@ -457,7 +458,7 @@ def test_all_zero_config_hash_fails(valid):
 
 def test_mismatched_config_hash_fails(valid, tmp_path):
     # Same [checks] lists, different contents: rule 9 passes, rule 10 must still fail.
-    other = _cfg(tmp_path, '[checks]\nopspilot = ["check1", "check2", "check3"]\n'
+    other = _cfg(tmp_path, '[checks]\nopspilot = ["check1", "check2", "check3", "check5"]\n'
                            'baro_filter = ["baro_agreement"]\n[unrelated]\nk = 1\n')
     assert configured_checks(other) == configured_checks(CONFIG_PATH)
     assert config_hash(other) != config_hash(CONFIG_PATH)
@@ -526,7 +527,7 @@ def test_fixture_hash_regeneration(tmp_path):
     for src in (FIXTURES / "verdict_record.valid.json", JOIN / "verdict_record.baro_filter.a1.json"):
         (root / "sub" / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
     (root / "no_hash.json").write_text('{"a": 1}\n', encoding="utf-8")
-    cfg = _cfg(tmp_path, '[checks]\nopspilot = ["check1", "check2", "check3"]\n'
+    cfg = _cfg(tmp_path, '[checks]\nopspilot = ["check1", "check2", "check3", "check5"]\n'
                          'baro_filter = ["baro_agreement"]\n[unrelated]\nk = 1\n')
     want = config_hash(cfg)
     assert len(stale_fixtures(root, cfg)) == 2

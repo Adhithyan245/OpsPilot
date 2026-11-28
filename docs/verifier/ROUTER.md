@@ -76,7 +76,8 @@ run_retry_loop(case_id, diagnose, verify, audit=None, root=None, repeat=1,
 - `make_record` reads the router config **only from `config_path`**, the same file whose hash it
   stamps in `versions.verifier_config_sha256`, so the routing rules and the stamped hash can't
   differ (Sonika's PR #10 review, point 4; there is no separate `cfg` argument). `variant` is
-  always `None` until task 3.3 (BARO-onset ablation; her point 5).
+  `None` for the main arm (the retry loop always passes `None`). `variant="full_system"` is set only by
+  `sweep_verdicts --variant full_system` (D15 (5), PR #92), with its own config; `""` and `"main"` are refused.
 - `make_record` builds the `opspilot` arm only; `arm="baro_filter"` raises. The BARO-agreement
   filter has no router (its records are always `final`).
 - `run_retry_loop` handles **one case**. `diagnose(attempt, feedback, previous_diagnosis)` returns
@@ -132,6 +133,7 @@ run_retry_loop(case_id, diagnose, verify, audit=None, root=None, repeat=1,
 4. **Runs without a diagnosis** (`invalid_submission`, `turn_limit`, `cost_limit`, ...) get no
    verdict record and are not retried. **Answered by Sonika (PR #10 review):** no record is needed;
    their run record is, and the loop now always saves it. Her harness amends R3(c) on her side.
-5. **`variant` is always `None`** until task 3.3 (BARO-onset ablation). Sonika noted it as fine.
+5. **`variant`** is `None` from the retry loop; only the full-system runner sets one (PR #92). Sonika noted
+   the original `None` as fine.
 5. **Real checks don't exist yet** (checks 1–3, task 1.6). The router has only been run on
    hand-made check results.

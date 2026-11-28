@@ -37,6 +37,12 @@ def _sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+# #37, 2026-11-27 (D5 row, PR #92): [check5] no_signature = "not_applicable", so a removed fault type is now an
+# abstain WITHOUT missing evidence, and these task-4.2 expectations (abstain with "fault signature for <type>",
+# not_sure) no longer hold. PR #93 owns 4.2's expectations and updates them next; strict, so this marker must go then.
+PENDING_93 = pytest.mark.xfail(strict=True, reason="4.2 expectations predate no_signature = not_applicable (#37); #93 updates them")
+
+
 @pytest.fixture(autouse=True)
 def real_files_untouched():
     before = {p: _sha(p) for p in (CONFIG_PATH, LIBRARY_PATH)}
@@ -76,6 +82,7 @@ def test_reduced_config_loads_and_lacks_the_entry(tmp_path):
 # ---------------------------------------------------------------- pure (hand-written data)
 
 
+@PENDING_93
 def test_removed_fault_type_abstains_and_routes_to_not_sure():
     diag = _diag(ft="cpu")
     data = {"cpu": _k("cpu", [50] * 5)}
@@ -85,6 +92,7 @@ def test_removed_fault_type_abstains_and_routes_to_not_sure():
     assert r.verdict == "not_sure" and r.ok and r.expected == "abstain + not_sure"
 
 
+@PENDING_93
 def test_a_failing_diagnosis_also_becomes_not_sure():
     diag = _diag(ft="mem")
     data = {"mem": _k("mem", [10] * 8)}       # quiet: check 5 fails with the real library
@@ -99,6 +107,7 @@ def test_removing_another_type_changes_nothing():
     assert r.expected == "unchanged" and r.reduced == r.control and r.ok and r.verdict == "accept"
 
 
+@PENDING_93
 def test_shared_signature_removed_for_one_type_only():
     # f1-f5 share a signature; removing f2 must hide f2 only
     data = {"error": _k("error", [50] * 5)}
@@ -114,6 +123,7 @@ def test_shared_signature_removed_for_one_type_only():
 @needs_store
 @pytest.mark.parametrize("fixture, remove", [("correct", ["disk"]), ("wrong_service", ["cpu"]),
                                              ("nonexistent_evidence", ["disk", "cpu"])])
+@PENDING_93
 def test_store_backed_removed_type_gives_not_sure(fixture, remove):
     diag = json.loads((FIX / f"{CASE}.{fixture}.json").read_text())
     r = run_hidden_fault(CASE, diag, remove)

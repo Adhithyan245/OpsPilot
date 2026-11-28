@@ -30,8 +30,9 @@ point 4).
 > signature evidence is not independent of the BARO-agreement filter, and renaming K to M would change
 > nothing. Kept on K by decision (Rohit, 2026-11-24).
 
-> **Strengthening (2026-11-24, PR held open until G1a is recorded):** design, measurements and
-> decisions in [CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md). Check 5 is still not in any `[checks]` arm.
+> **Strengthening (2026-11-24, PR #78; G1a is recorded, #81 merged):** design, measurements and
+> decisions in [CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md). Check 5 is in the main arm (checks 1, 2, 3, 5; D15 (5),
+> PR #92) and in the full-system variant; the frozen pilot config keeps checks 1–3.
 
 ## Rule
 
@@ -59,7 +60,10 @@ For the diagnosis's `root_cause` (`service`, `fault_type`):
 |---|---|
 | pass | Some metric of the fault type's signature shows an onset on the root-cause service, **in the signature's direction** (`up`: the run lies above the baseline median; `down`: below) |
 | fail | Every signature metric has a K baseline and points in the search window, and none shows an onset in its direction |
-| abstain (missing evidence) | The fault type has no library entry (`unknown`, or one removed for the hidden-fault test, task 4.2), giving `fault signature for <type>`, so the router gives not_sure as the hidden-fault test expects; or a signature metric has no usable K baseline (`no K baseline for …`), no points, or an onset cut off by the window start, and no other one shows an onset |
+| abstain (not applicable) | The fault type has no library entry (`unknown`, or one removed for the hidden-fault test, task 4.2) and `[check5] no_signature = "not_applicable"` (the committed `verifier.toml` since #92): no missing evidence, so the router ignores check 5 (neutral) and it doesn't count as applicable (D9 (c)); the other checks decide. Claims it couldn't judge are named in the reason. Decided on #37, 2026-11-27, before M2 (D5 row): a library gap isn't missing evidence about the case. With `no_signature = "abstain"` (the frozen pilot config, D12) it is an abstain with missing evidence `fault signature for <type>` (not_sure) instead. Task 4.2's expectations are updated in #93 |
+| abstain (missing evidence) | A signature metric has no usable K baseline (`no K baseline for …`), no points, or an onset cut off by the window start, and no other one shows an onset |
+
+**RE3 f1-f5 are not "no entry" cases.** They have library entries (`error` up). On the measured RE3 root causes K `error` has no baseline or no points, so check 5 abstains **with** missing evidence and the router gives not_sure, under either `no_signature` setting ([CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md) (c)). The #37 decision assumed they had no entry; the correction is on #92 and #37.
 
 Onsets use `[onset]` unchanged (robust z / band / constant rules, 5 points, window
 `[alert_ts − 15 s, alert_ts + 600 s]`). The only addition is the optional `direction` in

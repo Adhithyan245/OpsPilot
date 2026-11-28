@@ -7,7 +7,7 @@ Append-only JSONL at <root>/audit/<case_id>/<loop_id>.jsonl. Every line is one e
 seq (0, 1, 2, ...), ts (UTC), event, case_id, loop_id and versions (verifier_version,
 store_schema_version, verifier_config_sha256). Events, in order:
 
-    loop_start   router config; the config file is archived under its hash
+    loop_start   router config and variant (None = main); the config file is archived under its hash
     attempt      the full agent run record, previous_run_id, feedback_in, saved_by ('loop' or
                  'sweep'), run_record_path                                   (one per attempt)
     checks       every check result for that attempt, in order
@@ -61,10 +61,11 @@ def check_store_version(run_record: dict) -> str:
 
 class AuditLog:
     def __init__(self, case_id: str, root: Path | str | None = None,
-                 config_path: Path | str = CONFIG_PATH, loop_id: str | None = None):
+                 config_path: Path | str = CONFIG_PATH, loop_id: str | None = None, variant: str | None = None):
         if not isinstance(case_id, str) or not case_id:
             raise ValueError("an audit log covers exactly one case_id (a non-empty string)")
         self.case_id, self.root, self.config_path = case_id, root, Path(config_path)
+        self.variant = variant           # logged at loop_start; replay rebuilds records with it
         self.loop_id = loop_id or (f"{case_id}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-"
                                    f"{uuid.uuid4().hex[:6]}")
         self.path = audit_dir(root) / case_id / f"{self.loop_id}.jsonl"
@@ -95,7 +96,7 @@ class AuditLog:
         # The verifier root, so replay finds runs/, records/ and configs/ without being told
         # (Sonika's PR #12 point 4). Repo-relative when inside the repo (point 5).
         self._emit("loop_start", router_config=asdict(router_config),
-                   verifier_root=to_portable(verifier_dir(self.root)))
+                   verifier_root=to_portable(verifier_dir(self.root)), variant=self.variant)
 
     def check_run(self, run_record: dict) -> str:
         """Refuse a run for another case, or whose store_schema_version is missing or differs from
@@ -124,6 +125,8 @@ class AuditLog:
         """Write the original record to <root>/records and log its verdict event."""
         if rec.case_id != self.case_id:
             raise ValueError(f"audit log for {self.case_id!r} got a record for {rec.case_id!r}")
+        if rec.variant != self.variant:
+            raise ValueError(f"audit log for variant {self.variant!r} got a record for variant {rec.variant!r}")
         (path,) = write_records([rec], self.records_dir)
         self._emit("verdict", attempt=rec.diagnosis.attempt, key=list(record_key(rec)),
                    record=rec.model_dump(), record_path=str(path))

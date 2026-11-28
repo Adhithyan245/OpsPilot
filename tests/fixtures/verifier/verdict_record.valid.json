@@ -43,6 +43,13 @@
         "symptom onset for ts-ui-dashboard",
         "baseline for ts-order-service container-fs-writes-bytes-total"
       ]
+    },
+    {
+      "check_id": "check5",
+      "status": "abstain",
+      "reason": "Illustrative: check 5 does not apply (no fault_signature claim to check).",
+      "evidence_ids_used": [],
+      "missing_evidence": []
     }
   ],
   "missing_evidence": [
@@ -55,7 +62,7 @@
   },
   "versions": {
     "verifier_version": "0.1.0",
-    "verifier_config_sha256": "4009916bee6227862084c1e0fb62ab9cbcf4e74c345d89b58779dbd21060324e",
+    "verifier_config_sha256": "7e8e1bf273264699ae57ff62771f4967f7808e97d5ae34fae97c172e40a5486b",
     "store_schema_version": "1.3.0",
     "diagnosis_schema_version": "1.0.0"
   },
