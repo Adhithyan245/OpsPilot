@@ -1,6 +1,18 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-27, later (#106: the held-out driver's own run-once claim, because
+**Last updated:** 2026-11-27, latest (`rohit/drop-f1-f5`, rebased on `origin/dev` `11f3a12` (#92, #93, #100, #101, #104, #106, #107 and #110 merged); **draft PR into dev, waiting on Adhi's #37
+vote**: the RE3 f1–f5 entries are removed from `configs/fault_signatures.toml` (#37: Sonika and
+Pavani agreed, Adhi pending), so they hit "no entry" and check 5 is not applicable for them. Reason cited in D5 and
+CHECK5.md: #110's count (15 of 22 non-reserved RE3 f1–f5 dev cases have no K `error` series on the root cause) and the
+strengthening run (check 5 abstained on 4 of 4 RE3 root causes). New hashes: library
+`cf65d16d…` (was `3f720a5e…`), main `ca332ccb…`, full system `5b18d9b2…`; pilot unchanged `0e7d95f3…`. The pilot still
+pins the old library hash, so its `[check5]` section no longer loads (hash mismatch); the pilot runs checks 1–3 and
+`baro_agreement` only, so `check_pilot_config` and pilot runs are unaffected, and two tests now assert the refusal. D5
+amendment (the five rows removed, the f1–f5 open choice closed), CHECK5.md, HIDDEN_FAULT.md, my report section, fixture
+hashes. Task 4.2 (#93, merged): the proposed `f1-f5` condition is dropped from `hidden_fault.CONDITIONS` (6
+conditions left, still not signed off) and its two group tests removed. Sonika's report section 9 (`09_deviations_limitations.md` lines 108–110) still lists the f1–f5 signal as open:
+hers to update.)
+Before that: 2026-11-27, later (#106: the held-out driver's own run-once claim, because
 `make_diagnose(held_out=...)` skips the agent sweep's marker and lock: a committed marker
 `docs/verifier/held_out/main_arm-<model_key>.json` naming the folder only, written right after the manifest
 (**commit it as soon as the held-out run starts**); resume only if the marker is committed unchanged in HEAD and the
@@ -549,6 +561,12 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 
 ## Who's unblocked
 
+- **Adhi, Sonika and Pavani (f1–f5 PR, once pushed), message:** "Draft PR from rohit/drop-f1-f5 removes the f1–f5 entries
+  from fault_signatures.toml, as agreed on #37 (Sonika, Pavani; Adhi, please confirm). RE3 code-level diagnoses now
+  hit 'no entry', so check 5 is not applicable and the other checks decide. Hashes: library cf65d16d…, main
+  ca332ccb…, full system 5b18d9b2…; pilot unchanged at 0e7d95f3…. The pilot can no longer load check 5 (it pins the
+  old library hash) but never runs it. D5 amendment added. Sonika: section 9 of the report (lines 108–110) still
+  lists the f1–f5 signal as open."
 - **Sonika and Adhi (2026-11-26, held-out verifier mode):** message: "My verifier held-out mode is up
   (`rohit/verifier-held-out`, PR into #93; it contains #89 and #101 until they're on dev). It uses Adhi's
   `open_held_out` unchanged: freeze check first, then test IDs, then the reserved list, and the pass goes to every
@@ -856,6 +874,10 @@ dev until M2, never sets a `[NEEDS]` value, and requires any PR that changes a p
 to update its table in the same PR.
 
 ## Next step
+
+000. **`rohit/drop-f1-f5` (draft PR into `dev`, reviewers Sonika, Adhi, Pavani):** mark ready once Adhi's #37 vote is
+   recorded. #93 was already merged, so this PR also drops the f1–f5 hidden-fault condition.
+
 
 0000. **Main-arm held-out mode ([#106](https://github.com/Adhithyan245/OpsPilot/pull/106), `rohit/main-arm-held-out`, on #100 + #104):** review by Adhi (agent side:
    `make_diagnose(..., held_out=)`) and Sonika (freeze and run-once); land before M2 (2026-12-02), after #89, #101,

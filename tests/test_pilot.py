@@ -153,16 +153,19 @@ def test_committed_pilot_config_is_frozen_with_max_retries_0():
 
 
 def test_pilot_config_is_not_kept_in_step_with_verifier_toml():
-    """verifier.toml may move on (new optional keys) while the pilot stays frozen, and every check still loads it."""
+    """verifier.toml may move on (new optional keys) while the pilot stays frozen. Every check the pilot runs, and
+    checks 4 and 7, still load it. Check 5 doesn't: the pilot pins the pre-#37 library hash 3f720a5e... and the
+    f1-f5 entries were removed (#37, 2026-11-27, D5 amendment); the pilot never runs check 5."""
     assert config_hash(CONFIG_PATH) != config_hash(P.PILOT_CONFIG)
     from opspilot.verifier.check2 import load_check2_config
     from opspilot.verifier.check3 import load_check3_config
     from opspilot.verifier.check4 import load_check4_config
-    from opspilot.verifier.check5 import load_check5_config
+    from opspilot.verifier.check5 import Check5ConfigError, load_check5_config
     from opspilot.verifier.check7 import load_check7_config
 
-    c5 = load_check5_config(P.PILOT_CONFIG)
-    assert c5.verify_claims is False and c5.onset.persistence_unit == "points"     # absent = off / current
+    assert "check5" not in {c for arm in tomllib.loads(P.PILOT_CONFIG.read_text())["checks"].values() for c in arm}
+    with pytest.raises(Check5ConfigError, match="library_sha256 is 3f720a5e"):
+        load_check5_config(P.PILOT_CONFIG)
     assert load_check2_config(P.PILOT_CONFIG).onset.persistence_unit == "points"
     assert load_check3_config(P.PILOT_CONFIG).persistence_unit == "points"
     assert load_check4_config(P.PILOT_CONFIG).persistence_unit == "points"

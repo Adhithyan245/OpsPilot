@@ -50,14 +50,15 @@ def real_files_untouched():
 
 
 def test_remove_signatures_drops_only_the_named_tables():
-    new = tomllib.loads(remove_signatures(LIB_TEXT, ["disk", "f3"]))
+    new = tomllib.loads(remove_signatures(LIB_TEXT, ["disk", "loss"]))
     old = tomllib.loads(LIB_TEXT)
-    assert set(new["signatures"]) == set(old["signatures"]) - {"disk", "f3"}
+    assert set(new["signatures"]) == set(old["signatures"]) - {"disk", "loss"}
     assert all(new["signatures"][k] == old["signatures"][k] for k in new["signatures"])
     assert (new["schema"], new["table"]) == (old["schema"], old["table"])
 
 
 @pytest.mark.parametrize("remove, msg", [(["unknown"], "not in the signature library"),
+                                         (["f2"], "not in the signature library"),   # no entry since #37 (D5)
                                          (["disk", "nope"], "not in the signature library"),
                                          ([], "at least one")])
 def test_bad_remove_lists_are_refused(remove, msg):
@@ -101,15 +102,6 @@ def test_removing_another_type_changes_nothing():
     data = {"cpu": _k("cpu", [50] * 5)}
     r = hidden_fault(diag, ["mem", "disk"], lambda cfg: check5(diag, data, WIN, cfg))
     assert r.expected == "unchanged" and r.reduced == r.control and r.ok and r.verdict == "accept"
-
-
-def test_shared_signature_removed_for_one_type_only():
-    # f1-f5 share a signature; removing f2 must hide f2 only
-    data = {"error": _k("error", [50] * 5)}
-    r2 = hidden_fault(_diag(ft="f2"), ["f2"], lambda cfg: check5(_diag(ft="f2"), data, WIN, cfg))
-    r3 = hidden_fault(_diag(ft="f3"), ["f2"], lambda cfg: check5(_diag(ft="f3"), data, WIN, cfg))
-    assert r2.reduced.status == "abstain" and r2.reduced.missing_evidence == [] and r2.ok
-    assert r3.reduced.status == "pass" and r3.ok
 
 
 # ---------------------------------------------------------------- full main-arm routing (D15 (5))
@@ -249,26 +241,6 @@ def test_arm_needs_check5_in_the_arm(tmp_path):
     cfg.write_text(text.replace(old, 'opspilot = ["check1", "check2", "check3"]'), encoding="utf-8")
     with pytest.raises(HiddenFaultError, match="no check5"):
         main_arm_checks(cfg)
-
-
-@pytest.mark.parametrize("ft", ["f1", "f2", "f3", "f4", "f5"])
-def test_f1_to_f5_hidden_together_as_one_group(ft):
-    """The f1-f5 group (identical entries, so one condition instead of five) hidden together: every f type
-    is not applicable. Hiding one alone would also hide it; check 5 reads only the claimed type's entry."""
-    group = ["f1", "f2", "f3", "f4", "f5"]
-    data = {"error": _k("error", [50] * 5)}
-    diag = _diag(ft=ft)
-    r = hidden_fault(diag, group, lambda cfg: check5(diag, data, WIN, cfg), others=_others())
-    assert r.control.status == "pass" and r.reduced.status == "abstain" and r.reduced.missing_evidence == []
-    assert r.arm_verdict_reduced == r.arm_verdict_without_check5 == "accept" and r.ok
-
-
-def test_f1_to_f5_group_leaves_other_types_unchanged():
-    diag = _diag(ft="cpu")
-    data = {"cpu": _k("cpu", [50] * 5)}
-    r = hidden_fault(diag, ["f1", "f2", "f3", "f4", "f5"], lambda cfg: check5(diag, data, WIN, cfg),
-                     others=_others())
-    assert r.expected == "unchanged" and r.ok and r.arm_verdict_reduced == "accept"
 
 
 # ---------------------------------------------------------------- store-backed: re2-tt-004

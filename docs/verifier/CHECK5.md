@@ -60,10 +60,10 @@ For the diagnosis's `root_cause` (`service`, `fault_type`):
 |---|---|
 | pass | Some metric of the fault type's signature shows an onset on the root-cause service, **in the signature's direction** (`up`: the run lies above the baseline median; `down`: below) |
 | fail | Every signature metric has a K baseline and points in the search window, and none shows an onset in its direction |
-| abstain (not applicable) | The fault type has no library entry (`unknown`, or one removed for the hidden-fault test, task 4.2) and `[check5] no_signature = "not_applicable"` (the committed `verifier.toml` since #92): no missing evidence, so the router ignores check 5 (neutral) and it doesn't count as applicable (D9 (c)); the other checks decide. Claims it couldn't judge are named in the reason. Decided on #37, 2026-11-27, before M2 (D5 row): a library gap isn't missing evidence about the case. With `no_signature = "abstain"` (the frozen pilot config, D12) it is an abstain with missing evidence `fault signature for <type>` (not_sure) instead. Task 4.2's expectations are updated in #93 |
+| abstain (not applicable) | The fault type has no library entry (`unknown`, the RE3 code-level types f1–f5, or one removed for the hidden-fault test, task 4.2) and `[check5] no_signature = "not_applicable"` (the committed `verifier.toml` since #92): no missing evidence, so the router ignores check 5 (neutral) and it doesn't count as applicable (D9 (c)); the other checks decide. Claims it couldn't judge are named in the reason. Decided on #37, 2026-11-27, before M2 (D5 row): a library gap isn't missing evidence about the case. With `no_signature = "abstain"` (the frozen pilot config, D12) it is an abstain with missing evidence `fault signature for <type>` (not_sure) instead. Task 4.2's expectations are updated in #93 |
 | abstain (missing evidence) | A signature metric has no usable K baseline (`no K baseline for …`), no points, or an onset cut off by the window start, and no other one shows an onset |
 
-**RE3 f1-f5 are not "no entry" cases.** They have library entries (`error` up). On the measured RE3 root causes K `error` has no baseline or no points, so check 5 abstains **with** missing evidence and the router gives not_sure, under either `no_signature` setting ([CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md) (c)). The #37 decision assumed they had no entry; the correction is on #92 and #37.
+**RE3 f1–f5 are "no entry" cases** (#37, 2026-11-27, before M2; D5 amendment, agreed by Sonika and Pavani, Adhi's agreement pending). Their entries (all `error` up) were removed, so under `no_signature = "not_applicable"` check 5 is not applicable for them and the other checks decide. Reason: the five shared one signature, so check 5 couldn't tell them apart, and the data is mostly missing: on 15 of the 22 non-reserved RE3 f1–f5 dev cases the root-cause service has no K `error` series at all (Pavani's count, #110, [STORE_SCHEMA.md](../data/STORE_SCHEMA.md) "Most services have no K `error` series"), and in the strengthening run K `error` had no baseline or no points on all 4 RE3 root causes measured (f1 ×3, f4 ×1; no f2, f3 or f5 case), so check 5 abstained on 4 of 4 ([CHECK5_STRENGTHEN.md](CHECK5_STRENGTHEN.md) (c)). Trade-off: the main arm can now accept an RE3 diagnosis with no fault-type evidence from check 5. The frozen pilot config (D12) still pins the old library hash (`3f720a5e…`), so its `[check5]` section no longer loads; the pilot never runs check 5 (checks 1 to 3 and `baro_agreement` only).
 
 Onsets use `[onset]` unchanged (robust z / band / constant rules, 5 points, window
 `[alert_ts − 15 s, alert_ts + 600 s]`). The only addition is the optional `direction` in
@@ -97,7 +97,6 @@ change that waits on the team decision on provisional values (D5, PR #19).
 | socket | `socket` up | hypothesis (what the K `socket` metric counts is not checked) |
 | delay | `latency-90` up | hypothesis |
 | loss | `error` up | hypothesis |
-| f1–f5 | `error` up | hypothesis (see open point 6) |
 
 K names are the same on every system (STORE_SCHEMA.md). The library uses at most two metrics per
 entry and no case data. `[check5].library_sha256` pins the library's parsed-content hash, so a verdict
@@ -139,16 +138,17 @@ IDs `re2-tt-004/B/1900`, `re2-tt-004/K/261651`, ...), `wrong_service` **fail**, 
    allowed dev cases every root-cause series without a baseline also had no points in the window, and
    counting a missing series as zero would turn 5 of 22 correct diagnoses into fails
    (CHECK5_STRENGTHEN.md section 5 (b)).
-2. **f1–f5 share one signature** (`error` up), so check 5 cannot tell those fault types apart, and it
+2. **f1–f5 have no entry** (removed on #37, 2026-11-27; see the box under the status table). They had shared one
+   signature (`error` up), so check 5 couldn't tell those fault types apart, and it
    **can't tell them apart from trusted evidence at all**: on the allowed cases (f1 and f4 only; no f2,
    f3 or f5), K `error` is absent, trusted `span_error_rate` and `log_rate` show nothing, and cpu, mem,
    socket and latency move the same way for f1 and f4. The stack traces RCAEval points to are in
-   `logs.message`, `template` and `error`, which the store tags **untrusted**. The entries are kept
-   (they abstain, so the router gives not_sure). Kept by decision (Rohit, 2026-11-24).
+   `logs.message`, `template` and `error`, which the store tags **untrusted**. Kept on 2026-11-24 (Rohit);
+   removed on #37, 2026-11-27 (D5 amendment), so they are not applicable instead of not_sure.
 3. **K is BARO's input**, and K equals M point for point (box above). Check 2 avoids K to stay
    independent of BARO; check 5 reads the series BARO ranks. Relevant to Gate 1 rule G1a.
    Kept by decision (Rohit, 2026-11-24).
-4. **K `error` exists for only 16 of 68 entities in `re2-tt-004`**, so `loss` and f1–f5 will often
+4. **K `error` exists for only 16 of 68 entities in `re2-tt-004`**, so `loss` will often
    abstain for missing data.
 5. Whether `delay` should also list `latency-50`, and `loss` also `latency-90`: kept to one metric
    each for now (Rohit, 2026-11-11).
@@ -160,5 +160,5 @@ IDs `re2-tt-004/B/1900`, `re2-tt-004/K/261651`, ...), `wrong_service` **fail**, 
    addresses this; the choice is made at task 2.9.
 8. **Open for task 2.9 (Adhi's PR #17 review):** RCAEval (arXiv 2412.17015, section 3.2) says the
    RE3 code-level root causes are found from stack traces in the service's logs. That points to
-   logs, not the K `error` metric, so the f1–f5 entries may be the wrong kind of signal. Not
-   changed now (rule 0.2, waits on PR #19).
+   logs, not the K `error` metric, so the f1–f5 entries may be the wrong kind of signal. Closed on
+   #37, 2026-11-27: the f1–f5 entries are removed (point 2).

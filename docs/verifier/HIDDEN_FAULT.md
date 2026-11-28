@@ -83,7 +83,9 @@ from Adhi's and Pavani's reviews on #93. Exit codes:
 Same arm verdicts as before #37 on this case, because check 3 abstains with missing evidence (Not sure) and
 checks 1/2 fail in rows 2–3; this case can't show an `accept`. The unit tests show the #37 behaviour
 (e.g. checks 1–3 pass → the arm accepts with the fault type hidden) on hand-written data. One case, not a
-result. The two tables below are from before #37 (`no_signature = "abstain"`), kept as a record.
+result. The `f1–f5` row predates the removal of the f1–f5 entries (#37, 2026-11-27, D5 amendment): with today's
+library that condition can't be run. The two tables below are from before #37 (`no_signature = "abstain"`), kept as
+a record.
 
 ## Observed on `re2-tt-004` (one dev case, read-only; store v1.2.0 on 2026-11-11, rerun on v1.3.0 on 2026-11-12 with the same result)
 
@@ -117,14 +119,10 @@ Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev. The M2 
 - **Inputs:** the held-out (3.1) submitted attempt-1 diagnoses. Label-free: the expectation uses the
   diagnosis's own fault type. Whether a run "accepted a wrong cause when its true fault was hidden" is
   scored in Sonika's single sealed read, so the run must finish before she opens the labels.
-- **Conditions (proposed, needs team sign-off):** 7, each hidden on its own: `cpu`, `mem`, `disk`,
-  `socket`, `delay`, `loss`, and **`f1`–`f5` together as one group**. Why the group: f1–f5 have one
-  identical signature (the same metric entry, `error` up; only the `reason` text differs), so hiding them
-  one at a time would give five conditions that test the same thing; one grouped condition covers every
-  f-claim at once. Hiding one f type alone *would* hide it: check 5 reads only the claimed fault type's
-  entry (`cfg.signatures.get(ft)`), so the others' entries play no part. For the same reason `loss`,
-  whose entry is also `error` up, stays its own condition: hiding `loss` doesn't touch an f-claim, and the
-  f1–f5 group doesn't touch a `loss` claim.
+- **Conditions (proposed, needs team sign-off):** 6, each hidden on its own: `cpu`, `mem`, `disk`,
+  `socket`, `delay`, `loss`. The f1–f5 group proposed in #93 is dropped: f1–f5 have no library entry since #37,
+  2026-11-27 (D5 amendment), so there is nothing to hide. Check 5 reads only the claimed fault type's entry
+  (`cfg.signatures.get(ft)`), so hiding `loss` (also `error` up) touches only a `loss` claim.
 - **Config:** the frozen main arm, `configs/verifier.toml` (`verifier_main` hash), checked against the M2
   record (`docs/eval/m2_freeze.json`, via `read_freeze_record()` and `assert_frozen()`) before any case is
   read; the reserved list is loaded first and any reserved case refuses the run
@@ -145,11 +143,8 @@ Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev. The M2 
    often that accept is wrong). Proposed; needs sign-off with point 2.
 
 1. The real test is Stage 4, after M2 (plan task 4.2), on many cases; the mechanism runs one.
-2. Which fault types to hide isn't decided by the plan. Proposed: the 7 conditions above, with f1–f5 as
-   one group. **Needs team sign-off.**
-3. Hiding one f type alone hides only that type, because check 5 reads only the claimed type's entry (a
-   test checks it: hiding `f2` makes an f2 claim not applicable and leaves an f3 claim unchanged). The f1–f5
-   group is chosen because their entries are identical, so one grouped condition replaces five that would
-   test the same thing (tests check every f type is not applicable under the group and other types are unchanged).
-   Corrected 2026-11-26 after Pavani's review on #93: an earlier version of this page gave the wrong reason
-   ("hiding one leaves the others in place").
+2. Which fault types to hide isn't decided by the plan. Proposed: the 6 conditions above. **Needs team
+   sign-off.**
+3. f1–f5 have no library entry since #37, 2026-11-27 (D5 amendment; PR from `rohit/drop-f1-f5`), so they can't be
+   hidden: an f1–f5 diagnosis is already "no entry" (not applicable) in the control run. The proposed f1–f5 group
+   condition (#93) is dropped from `CONDITIONS`.
