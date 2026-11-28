@@ -77,6 +77,7 @@ def provenance(inputs: SweepInputs, config: EvalConfig, validity: Validity, extr
         "manifest": inputs.manifest, "summary": inputs.summary,
         "n_cases": len(inputs.cases), "models": list(inputs.model_keys), "judge_models": list(inputs.judge_keys),
         "input_files": file_hashes(files, reserved_ids),
+        **({"input_folders": dict(inputs.input_folders)} if inputs.input_folders else {}),
         "sign_off": next((c.detail for c in validity.checks if c.id == "sign_off"), None)}
 
 
