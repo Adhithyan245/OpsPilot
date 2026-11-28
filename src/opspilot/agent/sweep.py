@@ -91,6 +91,65 @@ def _default_backend(run_id: str):
 # Rule 7.5's run-once marker. Committed, like Sonika's docs/eval/sealed_read.json, so a fresh clone can't start a
 # second held-out sweep: the operator commits it right after the sweep starts. Paths are portable (folder name only).
 HELD_OUT_MARKER_REL = Path("docs") / "agent" / "held_out_sweep.json"
+
+
+def _saved_run_ids(folders) -> set[str]:
+    out = set()
+    for folder in folders:
+        for p in Path(folder).glob("*.json"):
+            try:
+                rid = json.loads(p.read_text(encoding="utf-8")).get("run_id")
+            except (OSError, json.JSONDecodeError):
+                continue
+            if rid:
+                out.add(rid)
+    return out
+
+
+def abandon_interrupted(base: Path, cost_log: CostLog, saved_run_ids: set[str],
+                        log: Callable[[str], None] = print) -> int:
+    """D16 (5)(b). A run that wrote cost-log lines but has no saved record was interrupted (a crash, a kill, a
+    machine restart; or a budget stop). Its case is completed from scratch on resume, with the same seed. Before
+    that, its partial output is set aside: its tool-call log moves to <base>/abandoned/<run_id>/, and an entry
+    (case, model, role, model calls, cost, latency) is appended to <base>/abandoned/index.jsonl, which no analysis
+    reads. The cost log is never changed (rule 7.3). Idempotent: a run already in the index is skipped. Returns how
+    many runs were newly abandoned."""
+    from opspilot.ingest import config as ingest_config
+    index = base / "abandoned" / "index.jsonl"
+    done = set()
+    if index.exists():
+        done = {json.loads(ln)["run_id"] for ln in index.read_text(encoding="utf-8").splitlines() if ln.strip()}
+    orphans: dict[str, list[dict]] = {}
+    for e in cost_log.entries():
+        rid = e.get("run_id")
+        if rid and rid not in saved_run_ids and rid not in done:
+            orphans.setdefault(rid, []).append(e)
+    cut = cost_log.cut_last_line() and "cut_cost_line" not in done
+    for rid, es in orphans.items():
+        dest = base / "abandoned" / rid
+        dest.mkdir(parents=True, exist_ok=True)
+        tool_log = ingest_config.STORE_DIR / "tool_calls" / f"{rid}.jsonl"
+        moved = None
+        if tool_log.exists():
+            moved = str(dest / tool_log.name)
+            os.replace(tool_log, moved)
+        entry = {"run_id": rid, "case_id": es[0].get("case_id"), "model_key": es[0].get("model_key"),
+                 "role": es[0].get("role"), "n_model_calls": len(es),
+                 "cost_usd": round(sum(x.get("cost_usd") or 0 for x in es), 6),
+                 "latency_s": round(sum(x.get("latency_s") or 0 for x in es), 3),
+                 "cause": "no saved run record (interrupted, or a budget stop)", "tool_call_log": moved,
+                 "detected_at": datetime.now(UTC).isoformat()}
+        index.parent.mkdir(parents=True, exist_ok=True)
+        with open(index, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")
+        log(f"abandoned {rid} ({entry['case_id']}, {entry['model_key']}): {len(es)} model call(s) set aside")
+    if cut:
+        index.parent.mkdir(parents=True, exist_ok=True)
+        with open(index, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"run_id": "cut_cost_line", "cause": "the cost log's last line is cut off (a hard "
+                                 "kill mid-write); skipped when reading, file unchanged",
+                                 "detected_at": datetime.now(UTC).isoformat()}) + "\n")
+    return len(orphans)
 HELD_OUT_LOCK = "held_out_sweep.lock"     # under config.RUNS_DIR while a held-out sweep runs (data/, not committed)
 
 
@@ -200,6 +259,8 @@ def run_sweep(*, case_ids: list[str] | None, model_keys: list[str], out_dir: Pat
                     "resumed_at": old.get("resumed_at", []) + [datetime.now(UTC).isoformat()]}
     with open(mpath, "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=2)
+    n_abandoned = abandon_interrupted(out_dir, cost_log,
+                                      _saved_run_ids(out_dir / s.key for s in specs), log)
 
     counts: dict[str, int] = {}
     stopped = None
@@ -236,6 +297,7 @@ def run_sweep(*, case_ids: list[str] | None, model_keys: list[str], out_dir: Pat
         if stopped:
             break
     summary = {"out_dir": str(out_dir), "status_counts": counts, "spent_usd": spent, "stopped": stopped,
+               "abandoned_now": n_abandoned,
                "finished_at": datetime.now(UTC).isoformat()}
     with open(out_dir / "summary.json", "w", encoding="utf-8") as fh:
         json.dump(summary, fh, indent=2)
@@ -373,6 +435,8 @@ def run_judges(*, sweep_dir: Path, judge_keys: list[str], max_cost_usd: float,
     specs = check_guards([d["case_id"] for d in diags], judge_keys, allow_unfrozen,
                          n_runs=len(diags) * len(judge_keys), held_out=ticket)
     cost_log = CostLog(sweep_dir / "judge" / "cost_log.jsonl")
+    n_abandoned = abandon_interrupted(sweep_dir / "judge", cost_log,
+                                      _saved_run_ids(sweep_dir / "judge" / s.key for s in specs), log)
     spent, counts, stopped = cost_log.total(), {}, None
     for spec in specs:
         for d in diags:
@@ -398,7 +462,7 @@ def run_judges(*, sweep_dir: Path, judge_keys: list[str], max_cost_usd: float,
             break
     if stopped:
         log(f"STOPPED: {stopped}")
-    return {"status_counts": counts, "spent_usd": spent, "stopped": stopped}
+    return {"status_counts": counts, "spent_usd": spent, "stopped": stopped, "abandoned_now": n_abandoned}
 
 
 def main(argv: list[str] | None = None) -> int:

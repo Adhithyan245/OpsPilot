@@ -247,6 +247,22 @@ But **don't use their diagnoses for any agent or prompt iteration** (Gate 0 debu
 fixes, rejection-message changes), so the re-measurement stays clean. If PR #33's list changes
 before merging, update this list.
 
+## 2a. Interrupted runs (D16 (5)(b))
+
+A sweep or judge pass that is stopped (Ctrl-C, a crash, a machine restart) is resumed with **the same command on
+the same folder**. On resume, every run that wrote cost-log lines but has no saved record is **set aside** before its
+case is completed from scratch with the same seed:
+- its tool-call log moves to `<sweep>/abandoned/<run_id>/` (judge pass: `<sweep>/judge/abandoned/`);
+- an entry goes to `abandoned/index.jsonl`: case, model, role, model calls, cost and latency. Nothing reads it for
+  analysis; it is there to count and report every abandonment;
+- the cost log is never changed (rule 7.3), so analyses must count cost and time only over run IDs with a saved
+  record;
+- the run's summary reports `abandoned_now`.
+
+Records are written atomically, so a kill mid-write never leaves a half-written record that a resume would take as
+done. A cut-off last cost-log line (a kill mid-write) is skipped when reading and noted once in the index; a corrupt
+line anywhere else still stops the run.
+
 ## 2b. Held-out run (task 3.1, after M2 only)
 
 The agent sweep and the judge refuse every test case unless the M2 freeze check has passed (rule 7.4). There is

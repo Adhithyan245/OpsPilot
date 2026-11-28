@@ -276,7 +276,11 @@ def run_agent(case_id: str, *, backend: Any, spec: ModelSpec, run_id: str | None
 
 def save_record(record: dict, path) -> None:
     from pathlib import Path
+    import os
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", encoding="utf-8") as fh:
+    # Atomic: a kill mid-write must not leave a half-written record that a resume would take as done (D16 (5)).
+    tmp = p.with_name(p.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(record, fh, indent=2, default=str)
+    os.replace(tmp, p)
