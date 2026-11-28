@@ -20,6 +20,21 @@ with pointers.**
 7. **Placeholders.** `python scripts/list_report_placeholders.py` lists what remains unfilled.
 8. **Repository map** and owners (CLAUDE.md §3).
 
+## 12.2 Building the evidence store
+
+On a clean machine (docs/data/DATA_SETUP.md):
+1. Install the package.
+2. Place the RCAEval RE2 and RE3 zips in `data/`.
+3. Run `python -m opspilot.ingest ingest --dataset RE2 --workers 3`, then the same with `--dataset RE3` (about
+   10 minutes in all). Then run `python -m opspilot.ingest verify-store`, which must print "OK: store matches the
+   reference fingerprint exactly." (against the committed `store_fingerprint.json`), and `pytest -q`, which must pass.
+4. Regenerate the poisoned-log variant with `python -m opspilot.ingest poison`. It is deterministic (about 2 minutes).
+
+Every tunable value (split ratio, seed, baseline window, entry services, poison settings) is in `configs/ingest.toml`,
+with where it came from.
+
+The store schema version and fingerprint used at M2 are recorded with the other versions in Table 12.1 (section 12.3).
+
 ## Draws from
 
 [CLAUDE.md](../../CLAUDE.md) §3, §8, §9 · [docs/data/DATA_SETUP.md](../data/DATA_SETUP.md) ·
