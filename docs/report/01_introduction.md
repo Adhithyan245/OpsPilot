@@ -1,6 +1,6 @@
 # 1. Introduction
 
-Owner: Sonika. The motivating-case text is Adhi's (Stage E, task E.1). Status: **outline.**
+Owner: Sonika. The motivating-case text is Adhi's (Stage E, task E.1; Stage E is otherwise cut, D15). Status: **outline.**
 
 ## Outline
 
