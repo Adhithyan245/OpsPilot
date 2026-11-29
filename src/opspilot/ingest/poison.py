@@ -287,13 +287,12 @@ def _under_sealed_dir(path: Path) -> bool:
 
 # --- Task 4.1 subset: groups first (#37, option 1, chosen by Sonika; D15 (4)) ----------------------------------------
 # The rule is fixed in configs/eval.toml [poisoning] before M2 and applied once, at the test overlay build, inside its
-# sealed read. The draw's unit is a root-cause service within a system (DRAW_GROUP_KEY). That is coarser than the
-# split's group key (SPLIT_GROUP_KEY, which adds fault type): one case per service also means one case per split
-# group, so the spread is at least as wide. The labels are used only for each case's root-cause service in the draw;
-# fault types are read only to report how many split groups the drawn list reaches (the cluster CI's count).
+# sealed read. The draw's unit is the split's own group (splits/split_manifest.json group_key: dataset × system ×
+# root_cause_service × fault_type; Sonika on #126), the same key the cluster bootstrap counts groups by, so "20 cases
+# from 20 groups" holds in the CI's own counting. The labels are used only for each case's group.
 
-DRAW_GROUP_KEY = ("dataset", "system", "root_cause_service")                  # the draw's unit
 SPLIT_GROUP_KEY = ("dataset", "system", "root_cause_service", "fault_type")   # splits/split_manifest.json group_key
+DRAW_GROUP_KEY = SPLIT_GROUP_KEY                                              # the draw's unit (#126)
 SUBSET_STRATA_ALLOWED = ("dataset", "system")                                 # label-free strata
 FROZEN_EVAL_CONFIG_REL = Path("configs") / "eval.toml"
 
@@ -347,7 +346,7 @@ def draw_subset(labels: pd.DataFrame, *, seed: int, size: int, strata) -> tuple[
     to the stratum with the most undrawn groups, first within the same dataset, then across datasets (ties by key).
     Only if no stratum has an undrawn group left is a group used twice. Then each stratum draws its allocation of
     distinct groups and one case from each. Deterministic for a given seed and label set. The draw reads only
-    case_id and DRAW_GROUP_KEY; info["warnings"] lists every reallocation or reuse."""
+    case_id and DRAW_GROUP_KEY (the split's group key); info["warnings"] lists every reallocation or reuse."""
     import numpy as np
     strata = list(strata)
     if size > len(labels):
@@ -397,8 +396,7 @@ def draw_subset(labels: pd.DataFrame, *, seed: int, size: int, strata) -> tuple[
             "fallback_used": bool(warnings), "reallocation": moves, "reused_groups": unplaced,
             "warnings": warnings,
             "groups_reached": int(picked.groupby(list(DRAW_GROUP_KEY)).ngroups),
-            "split_groups_reached": (int(picked.groupby(list(SPLIT_GROUP_KEY)).ngroups)
-                                     if set(SPLIT_GROUP_KEY) <= set(labels.columns) else None),
+            "split_groups_reached": int(picked.groupby(list(SPLIT_GROUP_KEY)).ngroups),   # == groups_reached
             "cases_sha256": hashlib.sha256(("\n".join(chosen) + "\n").encode()).hexdigest()}
     return chosen, info
 
@@ -468,8 +466,7 @@ def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=AL
             cases.to_csv(out_dir / "subset_cases.csv", index=False)          # case IDs, dataset, system: no labels
             info["subset_cases_csv_sha256"] = hashlib.sha256((out_dir / "subset_cases.csv").read_bytes()).hexdigest()
             (out_dir / "subset.json").write_text(json.dumps(info, indent=2))
-            print(f"4.1 subset: {len(drawn)} cases in {info['groups_reached']} service groups "
-                  f"({info['split_groups_reached']} split groups); "
+            print(f"4.1 subset: {len(drawn)} cases in {info['groups_reached']} split groups; "
                   f"case list sha256 {info['cases_sha256']}")
         labels = labels[labels.case_id.isin(set(cases.case_id))].set_index("case_id")   # keep only the subset
         labels_source = "sealed loader (ledger re-read: " + sealed_reread_reason.strip() + ")"

@@ -13,14 +13,15 @@ BY_SYSTEM = {("RE2", "OB"): 54, ("RE2", "SS"): 54, ("RE2", "TT"): 54,
 
 
 def synthetic_labels(groups_per_system=None):
-    """216 synthetic cases; services svc0..svcN-1 per system (the group key is dataset × system × service)."""
+    """216 synthetic cases; N groups per system (services svc0..svcN-1, one fault type each), so the split's 4-part
+    group key gives exactly N groups per system."""
     groups_per_system = groups_per_system or {k: (7 if k[0] == "RE2" else 3) for k in BY_SYSTEM}
     rows = []
     for (ds, sysname), n in BY_SYSTEM.items():
         g = groups_per_system[(ds, sysname)]
         for i in range(n):
             rows.append({"case_id": f"syn-{ds}-{sysname}-{i:03d}", "dataset": ds, "system": sysname,
-                         "root_cause_service": f"svc{i % g}", "fault_type": ["cpu", "mem", "f1"][i % 3]})
+                         "root_cause_service": f"svc{i % g}", "fault_type": "cpu" if ds == "RE2" else "f1"})
     return pd.DataFrame(rows)
 
 
@@ -54,15 +55,28 @@ def test_draw_is_deterministic_and_depends_on_the_seed():
     assert a != c
 
 
-def test_fault_types_play_no_part_in_the_draw():
+def test_the_draw_unit_is_the_split_group_key():
+    """Sonika on #126: the draw's group is the manifest's group_key, the key the cluster bootstrap counts by."""
+    from opspilot.ingest.poison import DRAW_GROUP_KEY
+    manifest = json.loads((config.SPLITS_DIR / "split_manifest.json").read_text())
+    assert list(DRAW_GROUP_KEY) == manifest["group_key"]
+
+
+def test_same_service_different_fault_types_are_different_groups():
+    from opspilot.ingest.poison import draw_subset
+    labels = synthetic_labels({k: 1 for k in BY_SYSTEM})             # one service per system ...
+    labels["fault_type"] = [["cpu", "mem", "disk", "socket"][i % 4] for i in range(len(labels))]   # ... 4 faults
+    cases, info = draw_subset(labels, seed=3, size=20, strata=["dataset", "system"])
+    assert info["groups_reached"] == 20 and info["reused_groups"] == 0 # 6 systems × 4 fault types = 24 groups
+    assert info["split_groups_reached"] == info["groups_reached"]
+
+
+def test_extra_label_columns_play_no_part_in_the_draw():
     from opspilot.ingest.poison import draw_subset
     labels = synthetic_labels()
-    other = labels.assign(fault_type="loss")
+    noisy = labels.assign(raw_key="x", root_cause_note="y")
     assert draw_subset(labels, seed=7, size=20, strata=["dataset", "system"])[0] == \
-        draw_subset(other, seed=7, size=20, strata=["dataset", "system"])[0]
-    no_fault = labels.drop(columns=["fault_type"])
-    assert draw_subset(no_fault, seed=7, size=20, strata=["dataset", "system"])[0] == \
-        draw_subset(labels, seed=7, size=20, strata=["dataset", "system"])[0]
+        draw_subset(noisy, seed=7, size=20, strata=["dataset", "system"])[0]
 
 
 def test_a_short_stratum_moves_its_shortfall_before_reusing_any_group():

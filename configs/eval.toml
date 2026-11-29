@@ -165,9 +165,9 @@ judge_model_key = "gpt-oss-20b"   # the LLM judge the "OpsPilot minus judge" cri
 # (#37): Pavani's proposal (2026-11-28 US Eastern / 2026-11-29 UTC), option 1 "groups first" chosen by Sonika in the
 # team chat (2026-11-28 US Eastern / 2026-11-29 UTC; she asked Pavani to add this block in the draw PR, #126).
 # Applied once, by `python -m opspilot.ingest poison --allow-test --subset-from-config`, inside the overlay build's
-# sealed read. The draw's unit is a root-cause service within a system (dataset × system × root_cause_service), one
-# case per unit; that is coarser than the split's group key (which adds fault_type), so every drawn case is also in a
-# different split group. A stratum short of groups moves its shortfall to other strata before any group is reused,
+# sealed read. The draw's unit is the split's own group (splits/split_manifest.json group_key: dataset × system ×
+# root_cause_service × fault_type; Sonika on #126), one case per group, the key the cluster bootstrap counts groups
+# by. A stratum short of groups moves its shortfall to other strata before any group is reused,
 # with a WARNING. The drawn list, its SHA-256 and the groups reached are recorded in <out>/subset.json, under
 # data/sealed/. Code: src/opspilot/ingest/poison.py draw_subset().
 subset_seed = 20261118                 # next unused seed in this series (eval 20261112-20261116, agent 20261117); arbitrary
