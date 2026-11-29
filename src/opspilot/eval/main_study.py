@@ -49,10 +49,18 @@ the returned keys are the case list, and `--cases` / `--labels` are not read. A 
 `--sealed-reread-reason "<why>"` is given (recorded in the ledger). The report then says it is a held-out analysis and
 states the labels' SHA-256 and the ledger entry (which read it was, its time, harness commit and reason). The loader
 writes the label-free read marker `docs/eval/sealed_read.json` on the first read: commit it. The read is recorded as
-soon as the labels are loaded, and that is the last step before the analysis: the sweep, every verdict folder,
-rankers, retry runs, cost logs, the store lookup and all input checks are loaded and validated first (the case list
-is then that of the records, with no labels), so a setup mistake never uses the read. The loaded labels' keys must
-equal that case set, else the run is refused (after the read, which is already recorded).
+soon as the labels are loaded, and that is the last step before the analysis. Before it, in this order: (1)
+`opspilot.agent.guards.open_held_out()` (the M2 freeze check, then the test case IDs only, never labels) gives the
+ticket; (2) the sweep, every verdict folder, rankers, retry runs, cost logs, the store lookup and all input checks
+are loaded and validated; (3) the records' case set (agent and judge records) must equal the ticket's case IDs, no
+verdict or ranker record may be for another case, and every input must be a held-out input under the ticket's
+freeze record: the sweep manifest's `held_out.freeze_record_sha256`, and for each verdict, ranker and retry folder
+the `held_out_manifest.json` (verifier producers) or `driver_manifest.json` `held_out` block (main-arm driver) of
+the folder or of one of its two parents (messages give counts and folder numbers, never case IDs); (4) with
+`--final-test`, any failed input check refuses (exit 2, nothing written). So a setup mistake, a failing run or the
+wrong inputs never use the read. After the read the ledger entry (returned by the loader) must carry the ticket's
+freeze record hash and the manifest's labels hash, and the labels' keys must equal the ticket's case IDs. The case
+list is then sorted, so the bootstrap does not depend on the label file's row order.
 
 **Verifier provenance.** The report's provenance lists each (arm, variant)'s verifier version and config hash
 (`config_hashes_per_arm_variant`, from the run table's `verifier_provenance`, #90), in dev and held-out runs alike.
@@ -142,13 +150,78 @@ def load_sealed_inputs(*, reread_reason: str | None = None, loader_args: dict | 
     from . import sealed as _sealed
     args = dict(loader_args or {})
     labels = _sealed.load_sealed_test_labels(final_test=True, allow_reread_reason=reread_reason, **args)
-    ledger_path = Path(args["ledger_path"]) if args.get("ledger_path") is not None \
-        else Path(args.get("root", PROJECT_ROOT)) / _sealed.LEDGER_REL
-    reads = _sealed._read_ledger(ledger_path)["reads"]
-    if not reads:
-        raise HarnessError(f"the sealed loader returned labels but {ledger_path} has no read recorded; refusing.")
-    entry = reads[-1]
-    return SealedInputs(labels, tuple(labels), entry["labels_sha256"], len(reads), dict(entry))
+    entry = labels.ledger_entry                    # taken by the loader under its lock: no second look at the ledger
+    manifest_path = Path(args["manifest_path"]) if args.get("manifest_path") is not None \
+        else Path(args.get("root", PROJECT_ROOT)) / _sealed.MANIFEST_REL
+    want = json.loads(manifest_path.read_text(encoding="utf-8")).get("sealed_test_labels_sha256")
+    if not isinstance(entry.get("labels_sha256"), str) or entry["labels_sha256"] != want:
+        raise HarnessError(f"the ledger entry of this read has labels_sha256 {entry.get('labels_sha256')!r}, not the "
+                           f"manifest's sealed_test_labels_sha256; refusing (read {labels.read_number} is recorded).")
+    return SealedInputs(labels, tuple(sorted(labels)), entry["labels_sha256"], labels.read_number, dict(entry))
+
+
+# ---------------------------------------------------------------------------------------------- held-out inputs
+
+FOLDER_MANIFESTS = ("held_out_manifest.json", "driver_manifest.json")
+
+
+def _paths(x) -> list:
+    return [] if x is None else list(x) if isinstance(x, (list, tuple)) else [x]
+
+
+def _folder_freeze_hash(folder) -> str | None:
+    """The freeze record hash a held-out producer's folder was run under: the nearest `held_out_manifest.json`
+    (verifier producers: `freeze_record_sha256`) or `driver_manifest.json` (main-arm driver: `held_out.freeze_record_sha256`)
+    in the folder or its two parents (`<out>/verdicts/<model>`, `<out>/records`, `<out>/runs`, `<out>/rankers/ranker_output`).
+    None if there is none, or it names no freeze record (a dev folder)."""
+    d = Path(folder).resolve()
+    for cand in (d, d.parent, d.parent.parent):
+        for name in FOLDER_MANIFESTS:
+            f = cand / name
+            if f.is_file():
+                try:
+                    m = json.loads(f.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as e:
+                    raise HarnessError(f"{f}: unreadable held-out manifest ({e}); refusing.") from e
+                ho = m.get("held_out") if name == "driver_manifest.json" and isinstance(m, dict) else m
+                h = ho.get("freeze_record_sha256") if isinstance(ho, dict) else None
+                return h if isinstance(h, str) else None
+    return None
+
+
+def check_held_out_inputs(inputs: SweepInputs, ticket, *, sweep_verdicts=None, ranker_dir=None, retry_runs=None) -> None:
+    """Before the sealed read: every input is the held-out run under `ticket` (from `open_held_out`). The agent and
+    judge records' case set equals the ticket's case IDs; verdict and ranker records are for ticket cases only;
+    the sweep manifest and every verdict, ranker and retry folder carry the ticket's freeze record hash. Counts and
+    folder numbers only in the messages, never case IDs. Raises HarnessError."""
+    want = set(ticket.case_ids)
+    got = set(inputs.cases)
+    if got != want:
+        raise JoinError(f"held-out inputs refused before the sealed read: the sweep records cover {len(got)} cases, the "
+                        f"held-out case list {len(want)}; {len(want - got)} missing from the records, "
+                        f"{len(got - want)} not in the held-out list.")
+    for what, recs in (("verdict", inputs.verdict_records), ("ranker", inputs.ranker_records)):
+        stray = {r.data.get("case_id") for r in recs} - want
+        if stray:
+            raise JoinError(f"held-out inputs refused before the sealed read: {len(stray)} case(s) of the {what} records "
+                            "are not in the held-out case list.")
+    ho = (inputs.manifest or {}).get("held_out")
+    if not isinstance(ho, dict):
+        raise HarnessError("held-out inputs refused before the sealed read: the sweep manifest has no 'held_out' block "
+                           "(a dev sweep); a held-out analysis uses the agent's held-out sweep only.")
+    if ho.get("freeze_record_sha256") != ticket.freeze_record_sha256:
+        raise HarnessError("held-out inputs refused before the sealed read: the sweep ran under another M2 freeze "
+                           "record than the one in force.")
+    for what, folders in (("--sweep-verdicts", sweep_verdicts), ("--ranker-dir", ranker_dir), ("--retry-runs", retry_runs)):
+        for i, f in enumerate(_paths(folders), 1):
+            h = _folder_freeze_hash(f)
+            if h is None:
+                raise HarnessError(f"held-out inputs refused before the sealed read: {what} #{i} is not a held-out "
+                                   f"folder (no {' / '.join(FOLDER_MANIFESTS)} naming a freeze record in it or its "
+                                   "two parents).")
+            if h != ticket.freeze_record_sha256:
+                raise HarnessError(f"held-out inputs refused before the sealed read: {what} #{i} was produced under "
+                                   "another M2 freeze record than the one in force.")
 
 
 def config_hashes_per_arm_variant(table: RunTable) -> list[dict]:
@@ -387,6 +460,14 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     if sealed_loader_args and not final_test:
         raise ConfigError("sealed_loader_args only goes with final_test=True.")
     out_dir = check_output_dir(out, sealed)      # first: a refused output folder must not use up the sealed read
+    ticket = None
+    if final_test:
+        # The M2 freeze check, then the test case IDs only (never labels), before any input is read.
+        from opspilot.agent.guards import SplitGuardError, open_held_out
+        try:
+            ticket = open_held_out(root=(sealed_loader_args or {}).get("root"))
+        except SplitGuardError as e:
+            raise HarnessError(f"held-out analysis refused: {e}") from e
     base_config = EvalConfig.load(config_path)
     config = with_resamples(base_config, n_resamples)
     # Held-out: everything that does not need the sealed labels is loaded and validated first (labels pending: the
@@ -396,6 +477,9 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
                                             verdicts_dir=sweep_verdicts, ranker_dir=ranker_dir,
                                             retry_runs=retry_runs, retry_cost_log=retry_cost_log, sealed=sealed,
                                             final_test=final_test)
+    if ticket is not None:
+        check_held_out_inputs(inputs, ticket, sweep_verdicts=sweep_verdicts, ranker_dir=ranker_dir,
+                              retry_runs=retry_runs)
     own = con is None
     if own:
         from opspilot.ingest.store import connect
@@ -416,12 +500,19 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     reserved: ReservedInfo = load_reserved(config, inputs.cases, reserved_file)
     held = None
     if final_test:
+        if failed:                                  # a failing run must not use up the single read
+            raise HarnessError(f"held-out analysis refused before the sealed read: {len(failed)} input check(s) failed "
+                               f"({', '.join(c.id for c in failed)}); fix the inputs (the read is unused).")
         # the last step before the analysis: the only place the sealed labels are read (and a read is recorded)
         held = load_sealed_inputs(reread_reason=sealed_reread_reason, loader_args=sealed_loader_args)
-        if set(held.cases) != set(inputs.cases):
+        got_freeze = held.ledger_entry.get("m2_freeze_record_sha256")
+        if got_freeze != ticket.freeze_record_sha256:
+            raise HarnessError("the ledger entry of this read names another M2 freeze record than the one the inputs "
+                               f"were checked against; the read is already recorded (read {held.read_number}).")
+        if set(held.cases) != set(inputs.cases) or set(held.cases) != set(ticket.case_ids):
             raise JoinError(f"the sealed test cases ({len(held.cases)}) are not the cases of the sweep records "
                             f"({len(inputs.cases)}); the read is already recorded in the ledger (read {held.read_number}).")
-        inputs = replace(inputs, cases=held.cases, labels=held.labels)
+        inputs = replace(inputs, cases=tuple(sorted(held.cases)), labels=held.labels)
 
     ri, cases = built.run_inputs, list(inputs.cases)
     boot = bootstrap_metrics(ri.table, cases, ri.answers, inputs.labels, valid, config, scope="main study, attempt 1")

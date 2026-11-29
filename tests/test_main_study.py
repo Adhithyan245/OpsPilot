@@ -218,34 +218,56 @@ def test_default_b_is_the_signed_off_value(env):
 
 # ---------------------------------------------------------------------------------------------- held-out run
 # Fake sealed files and a fake git repo in a temporary folder (tests/test_eval_sealed.py's helpers); the real
-# splits/test*, data/sealed/ and data/*.zip are never touched.
+# splits/test*, data/sealed/ and data/*.zip are never touched. The freeze check is the real one, run on the fake
+# repo (`open_held_out(root=repo)`); only the "running code is that src/" test is pointed at the fake src/.
 
-def _held_out(env):
+def _held_out(env, monkeypatch, *, held_manifests=True):
     """A fake repo whose sealed test labels are the synthetic sweep's labels (so the sweep's records are the
-    held-out run), and whose dev labels are other cases in other groups."""
+    held-out run), whose test split lists the same cases (IDs only), and whose dev labels are other cases in other
+    groups. The sweep manifest and the verdict folder are stamped as held-out under the repo's freeze record."""
+    import opspilot
+    from opspilot.agent import guards
+    from opspilot.eval import sealed
     from .test_eval_sealed import HEADER, _make
     body = env.sw.labels_csv.read_text()
     assert body.startswith(HEADER), "the synthetic labels use the loader's columns"
     dev = HEADER + "d1,RE9,ZZ,svc-none,none\n"
     paths = _make(env.root / "repo", test_csv=body, dev_csv=dev, n_test=len(CASES))
+    repo = paths["root"]
+    (repo / "splits" / "test.csv").write_text("case_id\n" + "".join(f"{c}\n" for c in CASES), encoding="utf-8")
+    monkeypatch.setattr(opspilot, "__file__", str(repo / "src" / "opspilot" / "__init__.py"))
+    monkeypatch.setattr(guards, "dev_case_ids", lambda: frozenset({"d1"}))
+    paths["freeze_sha"] = sealed.read_freeze_record(repo)[1]
+    if held_manifests:
+        stamp_sweep(env, paths["freeze_sha"])
+        (env.root / "held_out_manifest.json").write_text(json.dumps({"freeze_record_sha256": paths["freeze_sha"]}))
     return paths
 
 
+def stamp_sweep(env, freeze_sha):
+    mp = env.sw.sweep / "manifest.json"
+    m = json.loads(mp.read_text())
+    m["held_out"] = {"freeze_record_sha256": freeze_sha}
+    mp.write_text(json.dumps(m))
+
+
 NO_DEV = dict(cases_file="does-not-exist.csv", labels_file="does-not-exist.csv")   # --final-test must not read them
+LOADER_KEYS = ("root", "labels_path", "manifest_path", "dev_labels_path", "ledger_path", "commit")
 
 
 def go_final(env, paths, **kw):
-    return env.go(final_test=True, sealed_loader_args=paths, **NO_DEV, **kw)
+    return env.go(final_test=True, sealed_loader_args={k: paths[k] for k in LOADER_KEYS}, **NO_DEV, **kw)
 
 
-def test_held_out_run_reads_labels_through_the_loader_and_records_the_read(env):
-    paths = _held_out(env)
+def test_held_out_run_reads_labels_through_the_loader_and_records_the_read(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
     code, out = go_final(env, paths)
     assert code == 0
     rep = env.report(out)
     want = hashlib.sha256(paths["labels_path"].read_bytes()).hexdigest()
     (entry,) = json.loads(paths["ledger_path"].read_text())["reads"]          # the loader recorded the read
     assert entry["labels_sha256"] == want and entry["reread_reason"] is None
+    assert entry["m2_freeze_record_sha256"] == paths["freeze_sha"]
     assert (paths["root"] / "docs" / "eval" / "sealed_read.json").is_file()
     assert rep["final_test"] is True and rep["inputs"]["cases"] == len(CASES)
     ho = rep["held_out"]
@@ -258,8 +280,28 @@ def test_held_out_run_reads_labels_through_the_loader_and_records_the_read(env):
     assert arm(rep, "m2", "opspilot")["selective_precision"]["point"] == 1.0
 
 
-def test_second_held_out_run_is_refused_without_a_reason_and_recorded_with_one(env):
-    paths = _held_out(env)
+def test_the_loader_returns_its_ledger_entry_and_the_labels_stay_a_dict(env, monkeypatch):
+    from opspilot.eval import sealed
+    paths = _held_out(env, monkeypatch)
+    labels = sealed.load_sealed_test_labels(final_test=True, **{k: paths[k] for k in LOADER_KEYS})
+    assert isinstance(labels, dict) and set(labels) == set(CASES)
+    (entry,) = json.loads(paths["ledger_path"].read_text())["reads"]
+    assert labels.ledger_entry == entry and labels.read_number == 1
+
+
+def test_held_out_cases_are_sorted_whatever_the_label_order(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    lines = paths["labels_path"].read_text().splitlines(keepends=True)
+    shuffled = lines[0] + "".join(reversed(lines[1:]))
+    paths["labels_path"].write_text(shuffled, newline="")                                     # order only
+    man = json.loads(paths["manifest_path"].read_text())
+    man["sealed_test_labels_sha256"] = hashlib.sha256(paths["labels_path"].read_bytes()).hexdigest()
+    paths["manifest_path"].write_text(json.dumps(man))
+    assert main_study.load_sealed_inputs(loader_args={k: paths[k] for k in LOADER_KEYS}).cases == tuple(sorted(CASES))
+
+
+def test_second_held_out_run_is_refused_without_a_reason_and_recorded_with_one(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
     assert go_final(env, paths)[0] == 0
     from opspilot.eval.sealed import AlreadyReadError
     with pytest.raises(AlreadyReadError, match="already read"):
@@ -274,18 +316,24 @@ def test_second_held_out_run_is_refused_without_a_reason_and_recorded_with_one(e
     assert "re-render the frozen report" in (out / "main_study_report.md").read_text()
 
 
-def test_held_out_run_refuses_when_the_freeze_check_fails_and_reads_nothing(env):
-    paths = _held_out(env)
-    from opspilot.eval import sealed
+def test_held_out_run_refuses_when_the_freeze_check_fails_and_reads_nothing(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
     (paths["root"] / "configs" / "eval.toml").write_text("[coverage]\ntarget = 0.9\n")   # drift after the freeze
-    with pytest.raises(sealed.FreezeError):
+    with pytest.raises(HarnessError, match="freeze"):
         go_final(env, paths)
     assert not paths["ledger_path"].exists()
 
 
-def test_a_bad_input_fails_before_the_sealed_read_is_used(env):
+def test_the_freeze_check_comes_before_any_input_is_read(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    (paths["root"] / "configs" / "eval.toml").write_text("[coverage]\ntarget = 0.9\n")
+    with pytest.raises(HarnessError, match="freeze"):                                        # not a layout error
+        go_final(env, paths, sweep=env.root / "no-such-sweep")
+
+
+def test_a_bad_input_fails_before_the_sealed_read_is_used(env, monkeypatch):
     from opspilot.eval.sealed import LEDGER_REL
-    paths = _held_out(env)
+    paths = _held_out(env, monkeypatch)
     marker = paths["root"] / "docs" / "eval" / "sealed_read.json"
     good = env.sw.sweep
     for kw in (dict(sweep=env.root / "no-such-sweep"),                               # a bad sweep folder
@@ -299,13 +347,148 @@ def test_a_bad_input_fails_before_the_sealed_read_is_used(env):
     assert len(json.loads(paths["ledger_path"].read_text())["reads"]) == 1
 
 
-def test_labels_for_other_cases_than_the_records_are_refused_after_the_read(env):
-    from .test_eval_sealed import HEADER, _make
-    paths = _make(env.root / "repo", test_csv=HEADER + "x1,RE2,OB,svc-b,mem\nx2,RE2,TT,svc-c,disk\n",
-                  dev_csv=HEADER + "d1,RE9,ZZ,svc-none,none\n", n_test=2)
+def test_a_failed_input_check_refuses_before_the_read(env, monkeypatch):
+    """An incomplete judge pass: every case is still there, one judge record is not (the dev run exits 1)."""
+    paths = _held_out(env, monkeypatch)
+    (env.sw.judge_dir / "j1" / f"{env.sw.runs['m2', 'c1'].data['run_id']}.json").unlink()
+    code, _ = env.go()                                                                # same inputs as dev: exit 1
+    assert code == 1
+    marker = paths["root"] / "docs" / "eval" / "sealed_read.json"
+    with pytest.raises(HarnessError, match="input check.*failed"):
+        go_final(env, paths, out=env.root / "held-out-report")
+    assert not paths["ledger_path"].exists() and not marker.exists()
+    assert not (env.root / "held-out-report").exists()                                # nothing written
+
+
+def test_a_sweep_that_is_not_held_out_is_refused_before_the_read(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    mp = env.sw.sweep / "manifest.json"
+    m = json.loads(mp.read_text())
+    del m["held_out"]                                                                 # a dev sweep
+    mp.write_text(json.dumps(m))
+    with pytest.raises(HarnessError, match="no 'held_out' block"):
+        go_final(env, paths)
+    assert not paths["ledger_path"].exists()
+
+
+def test_a_non_held_out_verdict_folder_is_refused_before_the_read(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    (env.root / "held_out_manifest.json").unlink()                                    # a dev verdict folder
+    with pytest.raises(HarnessError, match=r"--sweep-verdicts #1 is not a held-out folder"):
+        go_final(env, paths)
+    assert not paths["ledger_path"].exists()
+
+
+def test_a_mismatched_freeze_hash_is_refused_before_the_read(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    marker = paths["root"] / "docs" / "eval" / "sealed_read.json"
+    other = "0" * 64
+    # the verdict folder under another freeze record
+    (env.root / "held_out_manifest.json").write_text(json.dumps({"freeze_record_sha256": other}))
+    with pytest.raises(HarnessError, match=r"--sweep-verdicts #1 .*another M2 freeze record"):
+        go_final(env, paths)
+    # a main-arm style folder (driver_manifest.json with a held_out block) under another record
+    (env.root / "held_out_manifest.json").unlink()
+    (env.root / "driver_manifest.json").write_text(json.dumps({"held_out": {"freeze_record_sha256": other}}))
+    with pytest.raises(HarnessError, match=r"--sweep-verdicts #1 .*another M2 freeze record"):
+        go_final(env, paths)
+    # the sweep under another freeze record
+    (env.root / "driver_manifest.json").write_text(json.dumps({"held_out": {"freeze_record_sha256": paths["freeze_sha"]}}))
+    stamp_sweep(env, other)
+    with pytest.raises(HarnessError, match="sweep ran under another M2 freeze record"):
+        go_final(env, paths)
+    assert not paths["ledger_path"].exists() and not marker.exists()
+    stamp_sweep(env, paths["freeze_sha"])
+    assert go_final(env, paths)[0] == 0                                               # the read was never used
+
+
+def test_a_missing_or_extra_case_is_refused_before_the_read(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    split = paths["root"] / "splits" / "test.csv"
+    split.write_text(split.read_text() + "c7\n")                                     # the held-out list has one more
+    with pytest.raises(JoinError, match=r"1 missing from the records, 0 not in the held-out list"):
+        go_final(env, paths)
+    split.write_text("case_id\n" + "".join(f"{c}\n" for c in CASES[:-1]))            # the records have one more
+    with pytest.raises(JoinError, match=r"0 missing from the records, 1 not in the held-out list"):
+        go_final(env, paths)
+    assert not paths["ledger_path"].exists()
+    split.write_text("case_id\n" + "".join(f"{c}\n" for c in CASES))
+    assert go_final(env, paths)[0] == 0
+
+
+def test_labels_for_other_cases_than_the_records_are_refused_after_the_read(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    other = "case_id,dataset,system,root_cause_service,fault_type\nx1,RE2,OB,svc-b,mem\nx2,RE2,TT,svc-c,disk\n"
+    paths["labels_path"].write_text(other, newline="")
+    man = json.loads(paths["manifest_path"].read_text())
+    man.update(sealed_test_labels_sha256=hashlib.sha256(paths["labels_path"].read_bytes()).hexdigest(), n_test=2)
+    paths["manifest_path"].write_text(json.dumps(man))
     with pytest.raises(JoinError, match="already recorded"):
         go_final(env, paths)
     assert len(json.loads(paths["ledger_path"].read_text())["reads"]) == 1
+
+
+def test_a_ledger_entry_under_another_freeze_record_is_refused_after_the_read(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    real = main_study.load_sealed_inputs
+
+    def forged(**kw):
+        held = real(**kw)
+        return main_study.replace(held, ledger_entry={**held.ledger_entry, "m2_freeze_record_sha256": "f" * 64})
+    monkeypatch.setattr(main_study, "load_sealed_inputs", forged)
+    with pytest.raises(HarnessError, match="another M2 freeze record"):
+        go_final(env, paths)
+
+
+def test_a_ledger_entry_with_another_labels_hash_is_refused(env, monkeypatch):
+    from opspilot.eval import sealed
+    paths = _held_out(env, monkeypatch)
+    real = sealed.load_sealed_test_labels
+
+    def forged(**kw):
+        labels = real(**kw)
+        labels.ledger_entry = {**labels.ledger_entry, "labels_sha256": "e" * 64}
+        return labels
+    monkeypatch.setattr(sealed, "load_sealed_test_labels", forged)
+    with pytest.raises(HarnessError, match="manifest's sealed_test_labels_sha256"):
+        go_final(env, paths)
+
+
+def test_rehearsal_of_the_whole_final_test_path(env, monkeypatch, tmp_path):
+    """Held-out-shaped synthetic folders, fake sealed labels and a fake freeze record in a temp git repo, from the
+    freeze check to the report. Layouts as the producers write them: a verifier folder
+    `<out>/verdicts/<model>` + `<out>/held_out_manifest.json` (BARO filter), a main-arm driver folder
+    `<out>/records` + `<out>/driver_manifest.json` (OpsPilot), and the agent's held-out sweep manifest."""
+    import shutil
+    import subprocess
+    paths = _held_out(env, monkeypatch, held_manifests=False)
+    repo, freeze = paths["root"], paths["freeze_sha"]
+    assert subprocess.run(["git", "-C", str(repo), "rev-parse", "--is-inside-work-tree"], capture_output=True,
+                          text=True).stdout.strip() == "true"
+    stamp_sweep(env, freeze)
+    verifier = env.root / "verifier_out"
+    main_arm = env.root / "main_arm_out"
+    (verifier / "verdicts" / "m2").mkdir(parents=True)
+    (main_arm / "records").mkdir(parents=True)
+    for f in env.verdicts.glob("*.json"):
+        shutil.move(f, (main_arm / "records" if f.name.startswith("opspilot.") else verifier / "verdicts" / "m2") / f.name)
+    (verifier / "held_out_manifest.json").write_text(json.dumps({"producer": "sweep_verdicts", "freeze_record_sha256": freeze}))
+    (main_arm / "driver_manifest.json").write_text(json.dumps({"held_out": {"freeze_record_sha256": freeze}}))
+
+    code, out = go_final(env, paths, sweep_verdicts=[verifier / "verdicts" / "m2", main_arm / "records"])
+    assert code == 0
+    assert sorted(p.name for p in out.iterdir()) == sorted(OUT_FILES)
+    rep = env.report(out)
+    (entry,) = json.loads(paths["ledger_path"].read_text())["reads"]
+    assert entry["m2_freeze_record_sha256"] == freeze == rep["held_out"]["ledger_entry"]["m2_freeze_record_sha256"]
+    assert rep["final_test"] is True and rep["inputs"]["cases"] == len(CASES) and rep["held_out"]["n_cases"] == len(CASES)
+    assert {r["arm"] for r in rep["arms"]} >= {"agent_alone", "llm_judge", "opspilot", "baro_filter"}
+    assert arm(rep, "m2", "opspilot")["selective_precision"]["point"] == 1.0
+    md = (out / "main_study_report.md").read_text()
+    assert "Held-out analysis" in md and "read number 1" in md and freeze in md
+    for secret in ("svc-b", "svc-c"):                                                 # the report is label-free
+        assert secret not in md
+    assert (repo / "docs" / "eval" / "sealed_read.json").is_file()
 
 
 def test_reread_reason_and_loader_args_need_final_test(env):
