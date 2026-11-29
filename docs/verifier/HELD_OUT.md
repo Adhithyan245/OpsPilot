@@ -70,7 +70,7 @@ mode.
 Check 4's pure core runs on **every valid service** of each test case, along the shortest directed call path
 to the symptom service (the same judgement as the dev measurement `scripts/check4_vacuous.py`; the helpers
 moved unchanged to `opspilot.verifier.path_sanity`). The true root cause and the plan's "random wrong
-services" are picked in Sonika's single sealed read, so there is no seed or sample size to decide here.
+services" are picked in Sonika's sealed read (recorded re-reads allowed, per her #37 correction), so there is no seed or sample size to decide here.
 Cases without traces are recorded with `services: null`.
 
 ### 3.3: status counts

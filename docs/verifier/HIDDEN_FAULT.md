@@ -118,7 +118,7 @@ Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev. The M2 
 
 - **Inputs:** the held-out (3.1) submitted attempt-1 diagnoses. Label-free: the expectation uses the
   diagnosis's own fault type. Whether a run "accepted a wrong cause when its true fault was hidden" is
-  scored in Sonika's single sealed read, so the run must finish before she opens the labels.
+  scored in Sonika's sealed read (read 1 for 4.2 on Dec 4; any re-read is recorded, per her #37 correction), so the run must finish before she opens the labels.
 - **Conditions (signed off on issue #37 by Adhi, Pavani, Sonika and Rohit, 2026-11-28):** six, each hidden on
   its own: `cpu`, `mem`, `disk`, `socket`, `delay`, `loss` (`hidden_fault.CONDITIONS`,
   `CONDITIONS_SIGNED_OFF = True`). There is **no f1–f5 condition**: on #37 the team also agreed to drop the
@@ -127,8 +127,8 @@ Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev. The M2 
   is superseded.
 - **Reporting rule (#37):** per condition, the arm's **accept rate** on the diagnoses whose claimed fault type was
   hidden: `n_accept / n_hidden_type`, routed with the reduced library (`summary.json` → `by_condition`, beside
-  `n_accept_control` from the full library). `accepted` lists those accepts by model key, case, run ID, claimed root-cause service and claimed fault type, and every per-diagnosis record carries `claimed_root_cause_service`, so an accept can be judged against the label without opening the sweep's run file. **How
-  many of those accepts are wrong comes from Sonika's single sealed read** (`load_sealed_test_labels`), joined on
+  `n_accept_control` from the full library). `accepted` lists those accepts by model key, case, run ID, claimed root-cause service and claimed fault type, and every per-diagnosis record carries `claimed_root_cause_service` and `claimed_fault_type` (the same value as its `fault_type`, which stays for existing readers), so an accept can be judged against the label without opening the sweep's run file. **How
+  many of those accepts are wrong comes from Sonika's sealed read (read 1 for 4.2 on Dec 4; any re-read is recorded, per her #37 correction)** (`load_sealed_test_labels`), joined on
   `accepted`. The run itself reads no label.
 - **Config:** the frozen main arm, `configs/verifier.toml` (`verifier_main` hash), checked against the M2
   record (`docs/eval/m2_freeze.json`, via `read_freeze_record()` and `assert_frozen()`) before any case is

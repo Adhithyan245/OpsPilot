@@ -51,7 +51,7 @@ LIBRARY_PATH = PROJECT_ROOT / "configs" / "fault_signatures.toml"
 # library (PR #111), so f1-f5 diagnoses already have no entry (check 5 not applicable) and cannot be "hidden".
 # Kept in src/ so the M2 freeze record's src/ tree hash (#89) freezes them; any change after M2 fails the freeze
 # check. Reporting rule (#37): per condition, the arm's accept rate on the diagnoses whose claimed fault type was
-# hidden; how many of those accepts are wrong comes from Sonika's single sealed read (held_out_runs summary).
+# hidden; how many of those accepts are wrong comes from Sonika's sealed read (held_out_runs summary).
 CONDITIONS: dict[str, tuple[str, ...]] = {
     "cpu": ("cpu",), "mem": ("mem",), "disk": ("disk",), "socket": ("socket",), "delay": ("delay",),
     "loss": ("loss",),

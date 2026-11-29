@@ -272,7 +272,9 @@ def _run_hidden_fault_set(*, held_out: bool, sweep_dir, model_keys: list[str], c
                 d = rep.to_dict()
                 claimed = run["diagnosis"]["root_cause"]["service"]   # so an accept can be judged without the sweep
                 d.update({"case_id": cid, "model_key": mk, "run_id": run["run_id"], "condition": name,
-                          "claimed_root_cause_service": claimed})
+                          "claimed_root_cause_service": claimed,
+                          # same value as `fault_type` (kept for existing readers), under the name `accepted` uses
+                          "claimed_fault_type": rep.fault_type})
                 counts[f"{name}:{'ok' if rep.ok else 'not_ok'}"] += 1
                 bc = by_cond[name]
                 bc["n_diagnoses"] += 1
@@ -293,7 +295,8 @@ def _run_hidden_fault_set(*, held_out: bool, sweep_dir, model_keys: list[str], c
         counts=dict(counts), by_condition=by_cond,
         reporting_rule=("#37: per condition, the arm's accept rate = n_accept / n_hidden_type (diagnoses whose claimed "
                         "fault type was hidden, routed with the reduced library). Which accepts are wrong comes from "
-                        "Sonika's single sealed read (load_sealed_test_labels), joined on `accepted`.")))
+                        "Sonika's sealed read (load_sealed_test_labels; read 1 for 4.2, any re-read recorded), "
+                        "joined on `accepted`.")))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -599,6 +599,7 @@ def test_hidden_fault_held_out_once_signed_off(world, tmp_path, monkeypatch):
     rec = json.loads((out / "results" / "cpu" / MK / f"{TEST_IDS[1]}.json").read_text())
     assert (rec["case_id"], rec["model_key"], rec["run_id"], rec["condition"], rec["claimed_root_cause_service"]) == \
         (TEST_IDS[1], MK, f"run-{MK}-{TEST_IDS[1]}", "cpu", "ts-order-service")
+    assert rec["claimed_fault_type"] == CLAIMED[TEST_IDS[1]]       # one name for the claimed type, as in `accepted`
     assert (bc["mem"]["n_hidden_type"], bc["mem"]["n_accept"], bc["mem"]["accept_rate"]) == (1, 0, 0.0)
     assert (bc["disk"]["n_hidden_type"], bc["disk"]["accept_rate"]) == (0, None)   # no diagnosis claimed disk
     _commit_markers(world)
