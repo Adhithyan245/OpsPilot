@@ -1,7 +1,8 @@
 # Failure-mode coding of wrong sweep runs (task 1.8, rule G1c)
 
 Owner: Sonika. Codebook version **1** (`CODEBOOK_VERSION = 1`, unchanged). Calibration changed only wording, and so did the
-five follow-ups added during Sonika's primary coding (§4, "Follow-ups after calibration").
+five follow-ups added during Sonika's primary coding (§4, "Follow-ups after calibration"). Four more notes were added
+after Gate 1 (§4, "Follow-ups added after Gate 1"); the codebook version is still 1.
 Status: **finalised after calibration, 2026-11-21**, for team sign-off together with decision D13 (agreement
 threshold, adjudication). Rohit confirmed the mode → check mapping on #62 (re-checked against dev at 65197d9);
 his corrections are applied in §1. Sizes marked `[TBD: team]` are not decided. Nothing in this file is a result,
@@ -60,7 +61,8 @@ Rohit's sign-off on #62 (against dev at 65197d9) adds the per-mode limits first;
   service without those signals also abstains. (Rohit's note: check 4 also fails when an **endpoint** of the path is
   quiet, not only a middle hop. So check 4 failures are expected on `M2` rows in the cross-tab; rule 11 stays as it is.)
 - **M5 / check 5.** RE3 `f1`–`f5` share one signature ("error up"), so a right-service, wrong-f-type RE3 run **cannot be
-  caught**. `loss` and `f1`–`f5` also often abstain for missing data (K error is sparse; 166 series have no baseline).
+  caught**. (Added after Gate 1, 2026-11-28: since #111, f1–f5 have **no check 5 library entry** at all; check 5 abstains
+  on them rather than comparing against a shared signature. A claimed type of `unknown` has no entry either, on purpose.) `loss` and `f1`–`f5` also often abstain for missing data (K error is sparse; 166 series have no baseline).
 - **M6 / check 7.** The #41 follow-up on check 7 is still open on dev: a family with a source but no baselined series
   is skipped without being listed as missing, so two quiet families can still produce a root-cause (M2) item. Rohit
   fixes it before check 7 joins `[checks].opspilot`.
@@ -302,6 +304,39 @@ is `final_mode` if set, else `primary_mode`.
      1) will show as check 1 **passes** in the mode × check cross-tab (§5). That is expected, not a coding issue.
   5. **Disclosure.** Both coders used AI assistance under the same written rules. Each code is the coder's own final
      judgement, and the agreement check measures consistency between the two coders' final judgements.
+### Follow-ups added after Gate 1 (2026-11-28)
+
+These record, in the codebook, what the Gate 1 decision record (`gate1_decision_record.md`, G1c, failure-mode process)
+already describes. Each was added **after Gate 1**; none changes a mode, a rule's wording in §2 beyond what is quoted
+here, or the independent codes and κ. `CODEBOOK_VERSION` stays 1 (see the end of this list).
+
+1. **Rule A (consistency correction 1; agreed by the two coders in the team chat on 2026-11-23, after an audit listed
+   the candidate runs and before any `final_mode` was changed; not posted on GitHub beforehand).** It sharpens rule 7:
+   > M1 is primary only when no claim about the blamed service cites evidence from the claimed signal (never returned, another signal or service, or only alert/baseline/edge); if at least one does, even with normal values (as calibration 2e9bbb), the data-based mode stays primary, with M1 as a secondary.
+
+   It moved four runs to M1 (`4740d5`, `a2a590`, `8d69ec`, `bcd558`).
+2. **Operational rule 9 (consistency correction 2, 2026-11-24).** Rule 9's "sustained shift" has this operational form,
+   agreed by Sonika, Pavani and Rohit and posted on #37 before it was applied. It is deliberately independent of check
+   2's robust-z rule. As posted:
+   > A **sustained shift** is a stretch of consecutive points **outside the baseline's [min, max]**, on one side (either direction), within **the injection to +10 min**, that **either** contains **at least 4 distinct values**, **or** stays outside the range **continuously for at least 60 s**; on a **claimed signal of the blamed service** (any of its signals if no claim names one, rule 2).
+
+   Applied mechanically to the 19 runs whose effective code was M2: 9 changed (`4b250f` to M3; `2e9bbb`, `f5dca8`,
+   `51b07b`, `6389e5`, `330a1a`, `146e4d`, `89515e`, `36349b` to M7), 10 stayed M2. **Sensitivity:** `36349b` and
+   `6389e5` move only on 3 to 5 s CPU dips; with a 15 s minimum span they would stay M2, so a 15 s minimum changes two
+   runs (residual 40% instead of 43%). The G1c conclusions are the same either way.
+3. **Claimed fault type `unknown` in the uncatchable rule (Rohit, #68).** In `uncatchable_mask`
+   (`src/opspilot/eval/failure_modes_g1c.py`), a claimed type of `unknown` counts like f1–f5 on the claimed side:
+   check 5 cannot judge it (no library entry), so an RE3 f-labelled strict-only run claiming `unknown` is
+   uncatchable. A claim with its own signature (e.g. `cpu`) still makes the run catchable. Test:
+   `test_a_claimed_unknown_is_uncatchable_like_f1_to_f5_on_the_claimed_side`.
+4. **f1–f5 have no check 5 library entry (since #111).** Removed on #37 before M2 (`configs/fault_signatures.toml`).
+   This is why the uncatchable rule treats f1–f5 claims as unjudgeable; see the M5 caveat in §1.
+
+`CODEBOOK_VERSION` stays 1: items 1, 2 and 4 are wording (the corrections were applied to `final_mode` and the
+adjudication log, not to the independent codes), and item 3 changes how the G1c side count is computed, not any mode,
+CSV column or the codebook's record format (the check in `failure_modes.py` that rejects a mismatched version is
+untouched).
+
 - **Agreement reported (stage 2):** raw agreement and Cohen's κ on the primary mode, and the same **at the check level**
   (the mapped check, with `none` for `M7`/`M8`) — the check level is what G1c uses. CIs by the group bootstrap.
   **Acceptance threshold (decision D13, for team sign-off): Cohen's κ ≥ 0.6 at the check level**, the level G1c uses
