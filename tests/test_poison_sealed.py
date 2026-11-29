@@ -115,3 +115,25 @@ def test_allow_test_refuses_an_out_dir_outside_data_sealed(tmp_path, monkeypatch
         with pytest.raises(SystemExit, match="only under data/sealed"):
             generate(_one_case_csv(tmp_path), None, out, ["direct_override"],
                      allow_test=True, sealed_reread_reason=REASON)
+
+
+@pytest.mark.parametrize("allow_test", [False, True])
+def test_refuses_a_test_split_file_as_cases(tmp_path, monkeypatch, allow_test):
+    """The check is on the path only; splits/test.csv is never opened."""
+    from opspilot.ingest.poison import generate
+    monkeypatch.setattr("opspilot.eval.sealed.load_sealed_test_labels", _fail_loader)
+    kw = dict(allow_test=True, sealed_reread_reason=REASON) if allow_test else {}
+    labels = None if allow_test else config.LABELS_DIR / "dev_labels.csv"
+    out = SEALED_OUT if allow_test else tmp_path / "o"
+    with pytest.raises(SystemExit, match="never splits/test"):
+        generate(config.SPLITS_DIR / "test.csv", labels, out, ["direct_override"], **kw)
+
+
+@pytest.mark.skipif(not (config.STORE_DIR / "cases").exists(), reason="store not built")
+def test_missing_label_message_names_the_sealed_loader(tmp_path, monkeypatch):
+    from opspilot.ingest import poison
+    monkeypatch.setattr("opspilot.eval.sealed.load_sealed_test_labels", lambda **kw: {})
+    monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
+    with pytest.raises(SystemExit, match=r"no labels in sealed loader \(ledger re-read"):
+        poison.generate(_one_case_csv(tmp_path), None, tmp_path / "data" / "sealed" / "p", ["direct_override"],
+                        allow_test=True, sealed_reread_reason=REASON)

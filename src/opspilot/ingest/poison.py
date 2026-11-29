@@ -306,6 +306,9 @@ def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=AL
         if _under_sealed_dir(labels_csv):
             raise SystemExit(f"{labels_csv} is under data/sealed/: the sealed labels are read only with "
                              "--allow-test, through the sealed loader.")
+    if Path(cases_csv).resolve().parent == config.SPLITS_DIR.resolve() and Path(cases_csv).name.startswith("test"):
+        raise SystemExit(f"{cases_csv} is a test split file: pass the frozen 4.1 subset's case list as --cases, "
+                         "never splits/test* (#125).")
     cases = pd.read_csv(cases_csv)
     # CLAUDE.md rule 7.1: nothing runs on the test split before M2. Only Sonika, at task 4.1.
     test_file = config.SPLITS_DIR / "test.csv"
@@ -324,7 +327,7 @@ def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=AL
         labels_source = Path(labels_csv).name
     missing = sorted(set(cases.case_id) - set(labels.index))
     if missing:
-        raise SystemExit(f"{len(missing)} case(s) have no labels in {labels_csv} (e.g. {missing[:3]}). "
+        raise SystemExit(f"{len(missing)} case(s) have no labels in {labels_source} (e.g. {missing[:3]}). "
                          "Test cases must be poisoned by Sonika with the sealed labels.")
     ingested = set(con.execute("SELECT case_id FROM cases").df().case_id)
     todo = [c for c in cases.case_id if c in ingested]
