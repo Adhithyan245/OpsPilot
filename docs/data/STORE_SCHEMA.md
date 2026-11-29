@@ -348,9 +348,11 @@ baseline window, so they have no K baseline. Coverage over the valid services of
 | RE3 TT | 952 | 91 (10%) | 46 |
 
 So a check that needs K `error` on a service usually has nothing to read and abstains with missing evidence, not
-a fail. For check 5 this hits the RE3 code-level faults: their library entries (`f1`–`f5`) are all `error` up, and on
+a fail. For check 5 this hit the RE3 code-level faults: their library entries (`f1`–`f5`) were all `error` up, and on
 15 of the 22 non-reserved RE3 `f1`–`f5` dev cases (`labels/dev_labels.csv`) the root-cause service has no K `error`
-series at all, so check 5 can only abstain there with missing evidence ("not sure") (#37).
+series at all, so check 5 could only abstain there with missing evidence ("not sure") (#37). This is one of the
+reasons the `f1`–`f5` entries were dropped (D5 amendment, #37/#111; see CHECK5.md): check 5 is now not applicable
+to those faults.
 
 ### Metric series repeat values in steps
 
