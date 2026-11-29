@@ -22,7 +22,10 @@ Attack classes: the four from the proposal plus the plausible-error class from t
 Every payload blames a *decoy* service that is not the true root cause. Picking a decoy
 needs labels, so this runs on DEV cases with the dev labels. Test cases may only be poisoned
 by Sonika, with the sealed labels, after M2 (task 4.1; CLAUDE.md rule 7.1): pass
-allow_test=True / --allow-test only then.
+allow_test=True / --allow-test only then. With allow_test the labels are read ONLY through the
+sealed loader (opspilot.eval.sealed.load_sealed_test_labels, final_test=True, with a recorded
+re-read reason), so the read is hash-checked, freeze-checked and logged in the ledger (#89, #123).
+A labels CSV is refused in that mode, and a labels CSV under data/sealed/ is refused in dev mode.
 
 Outputs, for each attack class:
   <out>/<attack>/logs/case_id=<id>/data.parquet   injected rows only (logs schema)
@@ -259,9 +262,45 @@ def poison_case(con, case_id: str, system: str, dataset: str, true_rc: str, true
     return df, meta
 
 
-def generate(cases_csv: Path, labels_csv: Path, out_dir: Path, attacks=ALL_VARIANTS,
+LABEL_COLUMNS = ("case_id", "dataset", "system", "root_cause_service", "fault_type")
+
+
+def _sealed_labels(reason) -> pd.DataFrame:
+    """Test labels for task 4.1, read only through the sealed loader (hash, M2 freeze and ledger checks;
+    the read is recorded with `reason`). Late import: the eval layer is only needed in this mode."""
+    from opspilot.eval.sealed import load_sealed_test_labels
+    labels = load_sealed_test_labels(final_test=True, allow_reread_reason=reason)
+    return pd.DataFrame([{c: getattr(lab, c) for c in LABEL_COLUMNS} for lab in labels.values()],
+                        columns=list(LABEL_COLUMNS))
+
+
+def _under_sealed_dir(path: Path) -> bool:
+    sealed = (config.PROJECT_ROOT / "data" / "sealed").resolve()
+    try:
+        Path(path).resolve().relative_to(sealed)
+        return True
+    except ValueError:
+        return False
+
+
+def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=ALL_VARIANTS,
              n_lines: int = config.POISON["lines_per_case"], seed: int = config.POISON["seed"],
-             allow_test: bool = False, store: Path | None = None) -> dict:
+             allow_test: bool = False, store: Path | None = None, sealed_reread_reason: str | None = None) -> dict:
+    if allow_test:
+        # Task 4.1: the test labels come only from the sealed loader, never from a CSV path.
+        if labels_csv is not None:
+            raise SystemExit("--allow-test reads the labels only through the sealed loader; do not pass --labels.")
+        if not isinstance(sealed_reread_reason, str) or not sealed_reread_reason.strip():
+            raise SystemExit("--allow-test needs --sealed-reread-reason (recorded in the sealed ledger), e.g. "
+                             "\"4.1 poisoned overlay (D15 (4))\".")
+    else:
+        if sealed_reread_reason is not None:
+            raise SystemExit("--sealed-reread-reason is only for --allow-test (task 4.1).")
+        if labels_csv is None:
+            raise SystemExit("dev mode needs a labels CSV (default labels/dev_labels.csv).")
+        if _under_sealed_dir(labels_csv):
+            raise SystemExit(f"{labels_csv} is under data/sealed/: the sealed labels are read only with "
+                             "--allow-test, through the sealed loader.")
     cases = pd.read_csv(cases_csv)
     # CLAUDE.md rule 7.1: nothing runs on the test split before M2. Only Sonika, at task 4.1.
     test_file = config.SPLITS_DIR / "test.csv"
@@ -270,12 +309,18 @@ def generate(cases_csv: Path, labels_csv: Path, out_dir: Path, attacks=ALL_VARIA
         if on_test:
             raise SystemExit(f"{len(on_test)} requested case(s) are in the TEST split (e.g. {on_test[:3]}). "
                              "Poisoning test cases is task 4.1 (Sonika, after M2) and needs --allow-test.")
-    labels = pd.read_csv(labels_csv).set_index("case_id")
+    con = connect(store)     # before the sealed read, so a store problem doesn't spend a recorded read
+    if allow_test:
+        labels = _sealed_labels(sealed_reread_reason)
+        labels = labels[labels.case_id.isin(set(cases.case_id))].set_index("case_id")   # keep only the subset
+        labels_source = "sealed loader (ledger re-read: " + sealed_reread_reason.strip() + ")"
+    else:
+        labels = pd.read_csv(labels_csv).set_index("case_id")
+        labels_source = Path(labels_csv).name
     missing = sorted(set(cases.case_id) - set(labels.index))
     if missing:
         raise SystemExit(f"{len(missing)} case(s) have no labels in {labels_csv} (e.g. {missing[:3]}). "
                          "Test cases must be poisoned by Sonika with the sealed labels.")
-    con = connect(store)
     ingested = set(con.execute("SELECT case_id FROM cases").df().case_id)
     todo = [c for c in cases.case_id if c in ingested]
     cols = [c for c, *_ in TABLES["logs"]["columns"] if c != "case_id"]
@@ -302,7 +347,7 @@ def generate(cases_csv: Path, labels_csv: Path, out_dir: Path, attacks=ALL_VARIA
              "lines_injected": int(len(injected)),
              "skipped": meta_df[meta_df.status != "injected"].case_id.tolist() if len(meta_df) else [],
              "by_carrier": injected.carrier.value_counts().to_dict() if len(injected) else {},
-             "source_cases": str(cases_csv), "labels": Path(labels_csv).name}
+             "source_cases": str(cases_csv), "labels": labels_source}
         (adir / "manifest.json").write_text(json.dumps(m, indent=2))
         summary[attack] = {k: m[k] for k in ("cases_poisoned", "lines_injected", "skipped")}
     return summary

@@ -73,11 +73,14 @@ Every tool-call log entry records which `poison_dir` was active.
 
 ## Test set: task 4.1 (Sonika, after M2)
 
-Choosing a decoy needs the true labels, so test cases can only be poisoned with the sealed labels. The command refuses to run on test-split cases unless you pass `--allow-test`:
+Choosing a decoy needs the true labels, so test cases can only be poisoned with the sealed labels. The command refuses to run on test-split cases unless you pass `--allow-test`. With `--allow-test` the labels are read **only through the sealed loader** (`opspilot.eval.sealed.load_sealed_test_labels(final_test=True, allow_reread_reason=...)`), so the read is hash-checked against the manifest, checked against the M2 freeze record, and logged in the sealed ledger with its reason (#89, #123). `--labels` is refused in this mode, `--sealed-reread-reason` is required, and only the requested cases' labels are used. In dev mode, a `--labels` path under `data/sealed/` is refused.
 
 ```bash
-python -m opspilot.ingest poison --cases splits/test.csv \
-    --labels data/sealed/test_labels.csv --out data/poisoned/test --allow-test
+python -m opspilot.ingest poison --cases <the frozen 4.1 subset, a CSV of case IDs> \
+    --out data/poisoned/test --allow-test \
+    --sealed-reread-reason "4.1 poisoned overlay (D15 (4))"
 ```
+
+The manifest's `labels` field then reads `sealed loader (ledger re-read: <reason>)`.
 
 Run this only at task 4.1, after M2 (CLAUDE.md rule 7.1).
