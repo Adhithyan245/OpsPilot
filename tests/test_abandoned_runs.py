@@ -108,3 +108,36 @@ def test_the_tool_log_moves_across_volumes(tmp_path, store, monkeypatch):
     assert abandon_interrupted(tmp_path / "sweep", CostLog(log), set(), log=lambda m: None) == 1
     assert (tmp_path / "sweep" / "abandoned" / "agent-x" / "agent-x.jsonl").exists()
     assert not (store / "tool_calls" / "agent-x.jsonl").exists()
+
+
+def test_a_resume_with_other_models_keeps_the_first_models_finished_runs(tmp_path, store, monkeypatch):
+    """Rohit (#114): --models A to completion, then --models B into the same folder. A's finished runs are saved
+    records, not orphans, so nothing is set aside."""
+    import dataclasses
+    monkeypatch.setattr(config, "GATE1_SIGNED_OFF", True)
+    monkeypatch.setitem(config.MODELS, "fake", SPEC)
+    monkeypatch.setitem(config.MODELS, "fake2", dataclasses.replace(SPEC, key="fake2"))
+    dev = read_case_ids(config.SPLITS_DIR / "dev_sweep60.csv")[:1]
+    out = tmp_path / "sweep"
+    kw = dict(case_ids=dev, out_dir=out, max_cost_usd=1.0, allow_unfrozen=True,
+              backend_factory=lambda rid: FakeBackend(), log=lambda m: None)
+    run_sweep(model_keys=["fake"], session_factory=make_factory_from(dev, 0), **kw)
+    s2 = run_sweep(model_keys=["fake2"], session_factory=make_factory_from(dev, 0), **kw)
+    assert s2["abandoned_now"] == 0 and not (out / "abandoned" / "index.jsonl").exists()
+
+
+def test_a_cut_off_index_line_is_dropped_and_its_run_set_aside_again(tmp_path, store):
+    """Rohit (#114): a kill during the index append. The cut entry is dropped, the run is set aside again (its
+    tool-call log already in abandoned/), and the next append starts on a fresh line."""
+    base = tmp_path / "s"
+    log = base / "cost_log.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(_line("agent-cut"))
+    (base / "abandoned" / "agent-cut").mkdir(parents=True)
+    (base / "abandoned" / "agent-cut" / "agent-cut.jsonl").write_text('{"tool": "query_metrics"}\n')
+    (base / "abandoned" / "index.jsonl").write_text('{"run_id": "agent-cut", "case')        # cut mid-append
+    assert abandon_interrupted(base, CostLog(log), set(), log=lambda m: None) == 1
+    idx = [json.loads(x) for x in (base / "abandoned" / "index.jsonl").read_text().splitlines()]
+    assert [e["run_id"] for e in idx] == ["agent-cut"]
+    assert idx[0]["tool_call_log"].endswith("agent-cut.jsonl")                              # found where it was moved
+    assert abandon_interrupted(base, CostLog(log), set(), log=lambda m: None) == 0

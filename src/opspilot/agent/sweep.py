@@ -121,6 +121,13 @@ def abandon_interrupted(base: Path, cost_log: CostLog, saved_run_ids: set[str],
     index = base / "abandoned" / "index.jsonl"
     done = set()
     if index.exists():
+        # A kill during an index append leaves a cut-off last line (Rohit, #114). The index is this function's own
+        # bookkeeping: the cut entry is dropped (its run is simply set aside again below), so the next append
+        # starts on a fresh line. Any other unreadable line still raises.
+        data = index.read_bytes()
+        if data and not data.endswith(b"\n"):
+            with open(index, "r+b") as fh:
+                fh.truncate(data.rfind(b"\n") + 1)
         done = {json.loads(ln)["run_id"] for ln in index.read_text(encoding="utf-8").splitlines() if ln.strip()}
     orphans: dict[str, list[dict]] = {}
     for e in cost_log.entries():
@@ -133,7 +140,9 @@ def abandon_interrupted(base: Path, cost_log: CostLog, saved_run_ids: set[str],
         dest.mkdir(parents=True, exist_ok=True)
         tool_log = ingest_config.STORE_DIR / "tool_calls" / f"{rid}.jsonl"
         moved = None
-        if tool_log.exists():
+        if (dest / tool_log.name).exists():          # moved before an earlier, cut-off index entry
+            moved = str(dest / tool_log.name)
+        elif tool_log.exists():
             moved = str(dest / tool_log.name)
             # shutil.move, not os.replace: data/store is often a symlink to another volume, and a rename across
             # volumes fails (Errno 18) exactly on the resume after a crash (Pavani, #114).
@@ -341,7 +350,7 @@ def run_sweep(*, case_ids: list[str] | None, model_keys: list[str], out_dir: Pat
     with open(mpath, "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=2)
     n_abandoned = abandon_interrupted(out_dir, cost_log,
-                                      _saved_run_ids(out_dir / s.key for s in specs), log)
+                                      _saved_run_ids(p for p in out_dir.iterdir() if p.is_dir()), log)
 
     counts: dict[str, int] = {}
     stopped = None
@@ -518,7 +527,8 @@ def run_judges(*, sweep_dir: Path, judge_keys: list[str], max_cost_usd: float,
                          n_runs=len(diags) * len(judge_keys), held_out=ticket)
     cost_log = CostLog(sweep_dir / "judge" / "cost_log.jsonl")
     n_abandoned = abandon_interrupted(sweep_dir / "judge", cost_log,
-                                      _saved_run_ids(sweep_dir / "judge" / s.key for s in specs), log)
+                                      _saved_run_ids(p for p in (sweep_dir / "judge").iterdir() if p.is_dir())
+                                      if (sweep_dir / "judge").is_dir() else set(), log)
     spent, counts, stopped = cost_log.total(), {}, None
     for spec in specs:
         for d in diags:
