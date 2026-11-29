@@ -260,8 +260,10 @@ case is completed from scratch with the same seed:
 - the run's summary reports `abandoned_now`.
 
 Records are written atomically, so a kill mid-write never leaves a half-written record that a resume would take as
-done. A cut-off last cost-log line (a kill mid-write) is skipped when reading and noted once in the index; a corrupt
-line anywhere else still stops the run.
+done. A cut-off last cost-log line (a kill mid-write) is handled by the same rule as the main-arm driver (#121,
+agreed on #127): on the next run it is logged in `abandoned/index.jsonl` (bytes, SHA-256, where it went), saved byte
+for byte to `cost_log.cutoff-<stamp>.txt` next to the cost log, then cut from the log, so the next append starts on a
+fresh line. Complete lines are never touched; a corrupt line anywhere else still stops the run.
 
 ## 2b. Held-out run (task 3.1, after M2 only)
 

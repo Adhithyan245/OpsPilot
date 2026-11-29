@@ -40,16 +40,27 @@ def test_an_interrupted_run_is_set_aside_and_counted_once(tmp_path, store):
     assert abandon_interrupted(tmp_path / "sweep", CostLog(log), {"agent-done"}, log=lambda m: None) == 0
 
 
-def test_a_cut_off_last_cost_line_is_skipped_and_recorded_but_a_corrupt_middle_line_raises(tmp_path, store):
+def test_a_cut_off_last_cost_line_is_moved_out_and_cut_but_a_corrupt_middle_line_raises(tmp_path, store):
+    """#127: one rule with the main-arm driver (#121). The fragment is logged, saved byte for byte and cut, so the
+    next append starts on a fresh line."""
+    import hashlib
     log = tmp_path / "s" / "cost_log.jsonl"
     log.parent.mkdir(parents=True)
-    log.write_text(_line("agent-a") + '{"run_id": "agent-b", "cost_u')                  # killed mid-write
+    frag = b'{"run_id": "agent-b", "cost_u'
+    log.write_bytes(_line("agent-a").encode() + frag)                                  # killed mid-write
     c = CostLog(log)
     assert [e["run_id"] for e in c.entries()] == ["agent-a"] and c.cut_last_line()
     abandon_interrupted(tmp_path / "s", c, {"agent-a"}, log=lambda m: None)
-    abandon_interrupted(tmp_path / "s", c, {"agent-a"}, log=lambda m: None)
-    idx = (tmp_path / "s" / "abandoned" / "index.jsonl").read_text()
-    assert idx.count("cut_cost_line") == 1
+    assert log.read_bytes() == _line("agent-a").encode()                                # complete lines kept
+    entry = [json.loads(x) for x in (tmp_path / "s" / "abandoned" / "index.jsonl").read_text().splitlines()
+             if "cut_cost_line" in x][0]
+    assert entry["bytes"] == len(frag) and entry["sha256"] == hashlib.sha256(frag).hexdigest()
+    assert (tmp_path / "s" / entry["moved_to"]).read_bytes() == frag
+    abandon_interrupted(tmp_path / "s", c, {"agent-a"}, log=lambda m: None)            # nothing left to cut
+    assert (tmp_path / "s" / "abandoned" / "index.jsonl").read_text().count("cut_cost_line") == 1
+    with open(log, "a", encoding="utf-8") as fh:                                       # the next append is a line
+        fh.write(_line("agent-c"))
+    assert [e["run_id"] for e in c.entries()] == ["agent-a", "agent-c"]
     log.write_text('{"run_id": "agent-b", "cost_u\n' + _line("agent-a"))
     with pytest.raises(json.JSONDecodeError):
         CostLog(log).entries()

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import shutil
@@ -126,7 +127,7 @@ def abandon_interrupted(base: Path, cost_log: CostLog, saved_run_ids: set[str],
         rid = e.get("run_id")
         if rid and rid not in saved_run_ids and rid not in done:
             orphans.setdefault(rid, []).append(e)
-    cut = cost_log.cut_last_line() and "cut_cost_line" not in done
+    cut = _cut_cost_log_fragment(base, cost_log.path, index)
     for rid, es in orphans.items():
         dest = base / "abandoned" / rid
         dest.mkdir(parents=True, exist_ok=True)
@@ -148,12 +149,35 @@ def abandon_interrupted(base: Path, cost_log: CostLog, saved_run_ids: set[str],
             fh.write(json.dumps(entry) + "\n")
         log(f"abandoned {rid} ({entry['case_id']}, {entry['model_key']}): {len(es)} model call(s) set aside")
     if cut:
-        index.parent.mkdir(parents=True, exist_ok=True)
-        with open(index, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"run_id": "cut_cost_line", "cause": "the cost log's last line is cut off (a hard "
-                                 "kill mid-write); skipped when reading, file unchanged",
-                                 "detected_at": datetime.now(UTC).isoformat()}) + "\n")
+        log(f"cost log: a cut-off last line ({cut['bytes']} bytes) moved to {cut['moved_to']}")
     return len(orphans)
+
+
+def _cut_cost_log_fragment(base: Path, cost_path: Path, index: Path) -> dict | None:
+    """The same rule as the main-arm driver (#121, agreed on #127): a kill mid-write can leave the cost log's last
+    line without its newline, and the next append would glue onto it. The fragment (the bytes after the last
+    newline) is logged in abandoned/index.jsonl first (bytes, SHA-256, where it goes), then saved byte for byte to
+    <base>/cost_log.cutoff-<stamp>.txt, then cut from the log. Complete lines are never touched. A crash after the
+    index line and before the cut leaves the fragment in place; the next resume logs and cuts it again."""
+    if not cost_path.is_file():
+        return None
+    data = cost_path.read_bytes()
+    if not data or data.endswith(b"\n"):
+        return None
+    keep = data.rfind(b"\n") + 1
+    frag = data[keep:]
+    dest = base / f"cost_log.cutoff-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.txt"
+    info = {"run_id": "cut_cost_line", "bytes": len(frag), "sha256": hashlib.sha256(frag).hexdigest(),
+            "moved_to": dest.name, "cause": "the cost log's last line was cut off (a hard kill mid-write)",
+            "detected_at": datetime.now(UTC).isoformat()}
+    index.parent.mkdir(parents=True, exist_ok=True)
+    with open(index, "a", encoding="utf-8") as fh:      # logged before the file is saved or the log is cut
+        fh.write(json.dumps(info) + "\n")
+    with open(dest, "xb") as fh:                         # saved before the log is cut
+        fh.write(frag)
+    with open(cost_path, "r+b") as fh:
+        fh.truncate(keep)
+    return info
 HELD_OUT_LOCK = "held_out_sweep.lock"     # under config.RUNS_DIR while a held-out sweep runs (data/, not committed)
 
 
