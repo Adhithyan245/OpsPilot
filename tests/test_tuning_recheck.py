@@ -25,8 +25,16 @@ from opspilot.verifier.tuning import (
     recheck,
 )
 
-D5 = (PROJECT_ROOT / "docs" / "DECISIONS.md").read_text(encoding="utf-8")
-TREE = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+_D5_LIVE = (PROJECT_ROOT / "docs" / "DECISIONS.md").read_text(encoding="utf-8")
+_C2_ROW = "| verifier.toml | check2 | persistence_unit | "
+# D5 as at the grid's base: check 2's row unset, like BASE_TEXT below.
+D5 = "\n".join(l.replace(_C2_ROW + '`"distinct_samples"`', _C2_ROW + "unset", 1) if l.startswith(_C2_ROW) else l
+                for l in _D5_LIVE.split("\n"))
+# The 2.9 grid's base: every tuned key unset, as when the grid was fixed (1c2a828). Task 2.9 then set
+# [check2] persistence_unit in the live config (re-run, 2026-11-28; TUNING_2_9_RESULT.md), so these fixture tests
+# build that base by removing it; they test the harness, not the chosen value.
+BASE_TEXT = config_with(CONFIG_PATH.read_text(encoding="utf-8"), {("check2", "persistence_unit"): UNSET})
+TREE = tomllib.loads(BASE_TEXT)
 DEV = frozenset({"c1", "c2", "c3", "c4"})
 CASES = sorted(DEV)
 
@@ -102,7 +110,16 @@ def _sweeps(*specs):
 UNITS = ("unset", '"distinct_samples"')
 
 
+@pytest.fixture(scope="module", autouse=True)
+def base_config(tmp_path_factory):
+    """BASE_TEXT on disk: the reference setting of these fixture runs (the grid's all-unset base)."""
+    global BASE_PATH
+    BASE_PATH = tmp_path_factory.mktemp("base") / "verifier.toml"
+    BASE_PATH.write_text(BASE_TEXT, encoding="utf-8")
+
+
 def _recheck(sweeps, checks=None, **kw):
+    kw.setdefault("config_path", BASE_PATH)
     kw.setdefault("reserved_loader", frozenset)
     kw.setdefault("pilot_loader", frozenset)
     kw.setdefault("case_ids", CASES)
@@ -154,7 +171,7 @@ def test_verify_claims_takes_unset_and_booleans():
 
 
 def test_config_with_inserts_an_absent_key_and_changes_nothing_else():
-    text = CONFIG_PATH.read_text()
+    text = BASE_TEXT
     assert "persistence_unit" not in tomllib.loads(text)["check2"]
     new = tomllib.loads(config_with(text, {("check2", "persistence_unit"): "distinct_samples"}))
     assert new["check2"].pop("persistence_unit") == "distinct_samples"
@@ -162,7 +179,7 @@ def test_config_with_inserts_an_absent_key_and_changes_nothing_else():
 
 
 def test_config_with_unset_removes_a_key_and_is_a_no_op_when_absent():
-    text = CONFIG_PATH.read_text()
+    text = BASE_TEXT
     assert config_with(text, {("check3", "persistence_unit"): UNSET}) == text
     added = config_with(text, {("check3", "persistence_unit"): "distinct_samples"})
     assert tomllib.loads(config_with(added, {("check3", "persistence_unit"): UNSET})) == tomllib.loads(text)
@@ -170,7 +187,7 @@ def test_config_with_unset_removes_a_key_and_is_a_no_op_when_absent():
 
 def test_config_with_refuses_an_unknown_section():
     with pytest.raises(TuningError, match="could not find \\[nope\\]"):
-        config_with(CONFIG_PATH.read_text(), {("nope", "persistence_unit"): "points"})
+        config_with(BASE_TEXT, {("nope", "persistence_unit"): "points"})
 
 
 # ---------------------------------------------------------------- metrics and the selection rule (by hand)
@@ -392,7 +409,7 @@ def test_real_check_loaders_read_a_swept_temp_config(tmp_path, unit):
     overrides = {(s, "persistence_unit"): unit for s in ("check2", "check3", "check5")}
     overrides[("check5", "verify_claims")] = False
     cfg = tmp_path / "verifier.toml"
-    cfg.write_text(config_with(CONFIG_PATH.read_text(), overrides))
+    cfg.write_text(config_with(BASE_TEXT, overrides), encoding="utf-8")
     want = "points" if unit is UNSET else unit
     c2, c3, c5 = load_check2_config(cfg), load_check3_config(cfg), load_check5_config(cfg)
     assert c5.verify_claims is False and c5.onset.persistence_unit == want
@@ -457,7 +474,7 @@ def test_real_check_loaders_read_samples_or_duration_from_a_temp_config(tmp_path
         overrides[(s, "persistence_unit")] = "samples_or_duration"
         overrides[(s, "persistence_duration_s")] = 20
     cfg = tmp_path / "verifier.toml"
-    cfg.write_text(config_with(CONFIG_PATH.read_text(), overrides))
+    cfg.write_text(config_with(BASE_TEXT, overrides), encoding="utf-8")
     c2, c3, c5 = load_check2_config(cfg), load_check3_config(cfg), load_check5_config(cfg)
     assert (c2.onset.persistence_unit, c2.onset.persistence_duration_s) == ("samples_or_duration", 20.0)
     assert (c3.persistence_unit, c3.persistence_duration_s) == ("samples_or_duration", 20.0)

@@ -279,12 +279,12 @@ signals = "claimed"
 # Metric baselines and series only (B signal_type 'metric', M rows), not simple_metrics (K),
 # which is BARO's input (Rohit, 2026-11-11).
 signal_type = "metric"
-# Persistence unit of the shared [onset] detector for this check: "points" or "distinct_samples"
-# (onset.py). UNSET ([NEEDS]): the key is absent, which means the detector default "points", the
-# behaviour since #15 (unset = current behaviour, as for #76 and #77). To be chosen at task 2.9 together
-# for checks 2, 3, 4, 5 and 7 (Rohit, 2026-11-24; docs/verifier/CHECK5_STRENGTHEN.md section 4).
-# Provisional D5 row (value `unset`).
-# persistence_unit = <unset, [NEEDS]: task 2.9>    # "points" | "distinct_samples"
+# Persistence unit of the shared [onset] detector for this check ("points", "distinct_samples" or
+# "samples_or_duration"; onset.py). Chosen at task 2.9 (2026-11-28) by the pre-committed selection rule
+# on the re-run against config ca332ccb… (case list a685cc7a…, report SHA-256 53018857…);
+# docs/verifier/TUNING_2_9_RESULT.md. PROVISIONAL (D5 row) until M2. Known risk: distinct_samples can miss
+# a series that steps to a level and holds it (re2-tt-077, #78).
+persistence_unit = "distinct_samples"
 
 # Check 3: the root-cause onset comes before the symptom service's own detected onset, not
 # alert_ts (which is the injection time, verifier_interfaces.md I6). Code: check3.py.

@@ -1,6 +1,11 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-27, latest (`rohit/drop-f1-f5`, rebased on `origin/dev` `11f3a12` (#92, #93, #100, #101, #104, #106, #107 and #110 merged); **draft PR into dev, waiting on Adhi's #37
+**Last updated:** 2026-11-29 UTC (#120 review fixes: per-model tables, before-run record, D5 amendment draft for sign-off, Windows test encoding; see item 0a). Before that: 2026-11-28 UTC (task 2.9 **re-run** on `rohit/tuning-2-9-rerun`, from dev `87802f6` with #107 and #111: same
+grid, case list `a685cc7a…` and rule against the new main config `ca332ccb…`. Regression guard 75/75 on checks 1–3. **The result changed:**
+the rule picks `[check2] persistence_unit = "distinct_samples"`, adopted as the pre-committed rule says (Rohit). Set in
+`verifier.toml` and the full-system copy: new hashes main `685acb46…`, full system `8e2d267c…`; pilot unchanged `0e7d95f3…`.
+D5 rows and [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) updated with both runs; fixtures regenerated; PR [#120](https://github.com/Adhithyan245/OpsPilot/pull/120) into dev.)
+Before that: 2026-11-27, latest (`rohit/drop-f1-f5`, rebased on `origin/dev` `11f3a12` (#92, #93, #100, #101, #104, #106, #107 and #110 merged); **draft PR into dev, waiting on Adhi's #37
 vote**: the RE3 f1–f5 entries are removed from `configs/fault_signatures.toml` (#37: Sonika and
 Pavani agreed, Adhi pending), so they hit "no entry" and check 5 is not applicable for them. Reason cited in D5 and
 CHECK5.md: #110's count (15 of 22 non-reserved RE3 f1–f5 dev cases have no K `error` series on the root cause) and the
@@ -88,7 +93,7 @@ agreed with Rohit, not written; see [Next step](#next-step)). Before that: 2026-
 behaviour), D5 rows marked, [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md).)
 (current behaviour). D5 rows marked, [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) added, `rohit/tuning-2-9` pushed, PR
 [#107](https://github.com/Adhithyan245/OpsPilot/pull/107) open, stacked on #92 (base `rohit/full-system-variant`), with Sonika and Adhi requested.
-Before that, the Stage A run itself: `origin/dev` merged into `rohit/tuning-2-9` only for #99, guard 75/75.)
+Before that, the Stage A run itself: `origin/dev` merged into `rohit/tuning-2-9` only for #99, guard 75/75 on checks 1–3.)
 Before that: 2026-11-27 (#92 unblocked: #77 and #78 merged, so #92 now targets `dev`; `origin/dev` merged in
 **Last updated:** 2026-11-28 (#93, `rohit/stage3-runs`, now based on `dev` after #92 merged: task 4.2 follows the
 #37 rule. A removed fault type makes check 5 **not applicable** (abstain, no missing evidence), so the verdict
@@ -577,7 +582,7 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
   `hidden_fault.CONDITIONS_SIGNED_OFF` is set, and that has to happen before M2 (it's in `src/`). Adhi: my markers
   copy yours in `data/`. If you move yours to a committed file, I'll follow."
 
-- **Sonika and Adhi (task 2.9, #107), message:** "#107 records task 2.9 for the main arm: no setting beat the reference under the pre-committed rule, so persistence_unit (checks 2, 3, 5), the shared T and verify_claims stay unset and verifier.toml is unchanged (0298a608…). The D5 rows say so and stay PROVISIONAL until M2. Details in docs/verifier/TUNING_2_9_RESULT.md. It is merged up with #92, so the diff is only the 2.9 work."
+- **Sonika and Pavani (task 2.9 re-run, PR [#120](https://github.com/Adhithyan245/OpsPilot/pull/120)), message:** "The 2.9 re-run against the new main config (after #92 and #111) changed the result: the pre-committed rule now picks [check2] persistence_unit = distinct_samples (2 wrong qwen diagnoses that check 5's not_applicable rule lets through are rejected again; gpt-oss unchanged; margin 2). PR [#120](https://github.com/Adhithyan245/OpsPilot/pull/120) sets it in verifier.toml and the full-system copy (main hash 685acb46…, full system 8e2d267c…, pilot unchanged). Anything that pins the main hash (dry run, harness inputs) needs 685acb46… once it merges. It should land before the dry run's verifier steps. Details: docs/verifier/TUNING_2_9_RESULT.md."
 - **Pavani and Adhi (#93 re-review, 2026-11-28), message:** "#93 is now based on dev (#92 merged) and follows #37:
   a hidden fault type makes check 5 not applicable, so the arm's verdict is checks 1–3's verdict
   (verdict_without_check5 in the report) and can be accept. With no_signature = "abstain" the old rule still applies
@@ -913,13 +918,24 @@ to update its table in the same PR.
   label loader, output folder must not exist, write once at the end). (3) Time each on three non-reserved dev
   cases and report. Runtimes are not measured yet.
 
-0a. **Task 2.9 tuning, PR [#107](https://github.com/Adhithyan245/OpsPilot/pull/107)** (`rohit/tuning-2-9`, stacked on #92):
-   result recorded ([TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md)): no candidate, so `persistence_unit` (checks 2, 3, 5),
-   the shared `persistence_duration_s` and `[check5] verify_claims` stay unset. D5 rows say so with hashes `a685cc7a…`
-   and `0298a608…` and grid commit `1c2a828`, and their `pr` is 107. Remove PROVISIONAL from these rows only at M2.
-   The report (SHA-256 `d4c7244b…`) is in the main checkout's `data/verifier/tuning/`.
-   Next: reviews from Sonika and Adhi.
-   The 3 `tests/test_eval_adapters.py` failures were fixed on #92 (Sonika's OK) and are gone here after merging #92.
+0a. **Task 2.9 tuning:** #107 (first run, no candidate) is merged. **Re-run, PR [#120](https://github.com/Adhithyan245/OpsPilot/pull/120)** (`rohit/tuning-2-9-rerun`, into dev;
+   Sonika and Pavani requested): after #92 and #111 changed check 5 (`no_signature = "not_applicable"`, f1–f5 dropped),
+   the re-run on config `ca332ccb…` (report `20261128T225931Z`, SHA-256 `53018857…`, copied into the main checkout's
+   `data/verifier/tuning/`) picks check 2 on `distinct_samples`. The cause: 2 wrong qwen diagnoses now get through via
+   check 5's not_applicable abstain, and check 2 on distinct_samples rejects them again. gpt-oss is unchanged, and the
+   margin is 2 diagnoses. Known risk: a held step change (re2-tt-077). Main config `685acb46…`. Every other tuned key
+   stays unset. Must land before M2, and before the dry run's verifier steps if possible.
+   #107 post-merge review, fixed in #120: all 93 pooled rows of both runs are committed in
+   [TUNING_2_9_TABLES.md](TUNING_2_9_TABLES.md) (Sonika), and the guard is stated as "75/75 on checks 1–3" (Adhi).
+   #120 reviews (2026-11-29; Adhi and Sonika requested changes, Pavani commented), addressed on #120: `encoding="utf-8"`
+   on the two `write_text` calls in `tests/test_tuning_recheck.py` (3 Windows failures); per-model rows of all 93 settings
+   for both runs added to TUNING_2_9_TABLES.md; a "Before-run record" section in TUNING_2_9_RESULT.md (rule from
+   `1c2a828`, config `ca332ccb…` from dev `87802f6` before the run, no separate before-run commit, plan section 5's
+   hash refusal not enforced in code and superseded); plan section 5's result line updated; the D5 row cites
+   `1c2a828`; a **D5 amendment entry, in force only once the team signs off on #120**; the TODO test back to exact
+   equality; the `samples_or_duration` tie (rows 57–60) noted for the report. **Open:** team sign-off on the D5
+   amendment, approvals on #120. After merge, Sonika's dry-run and harness pins need main hash `685acb46…`.
+   Remove PROVISIONAL from these rows only at M2.
 0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open (G1a is recorded, #81 merged; since 2026-11-25
    no config hash moves; see #78). Merged up through #77 into #92 (`96dfb02`). `verifier_pilot.toml` stays frozen at `0e7d95f3…`. Check 5 joins the main arm in
    #92 (D15 (5)). Needs one reviewer's approval. At task 2.9: choose `persistence_unit` for
