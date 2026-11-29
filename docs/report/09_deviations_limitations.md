@@ -184,7 +184,7 @@ differs, and the decision or PR. "Open when written" means the PR was not merged
 |---|---|
 | What changed | **#92, option (b):** when the fault-signature library has no entry for the claimed fault type, check 5 returns **not applicable**, and the verdict scoring leaves it out (D9 (c)). **#111:** the five RE3 code-level entries f1–f5 were dropped from the library, so a claimed f1–f5 now hits no entry and gets the same not-applicable result. The reason is in the K-error quirk (#110): 15 of 22 non-reserved RE3 f1–f5 dev cases have no K `error` series, and the strengthening run abstained on 4 of 4 |
 | Effect | **Check 5 no longer checks RE3 code-level fault types.** A wrong diagnosis claiming f1–f5 is judged by checks 1, 2 and 3 alone. The G1c count of M5 runs (7) was made before the change, and the hidden-fault condition for f1–f5 was dropped with it (task 4.2 now has six conditions, from #37) |
-| Who and when | #111 (merged), 2026-11-27, agreed on #37 by Sonika and Pavani (Adhi's vote was still pending when #111 was prepared); the 4.2 conditions were agreed on #37 on 2026-11-28 |
+| Who and when | #111 (merged), 2026-11-27, agreed on #37 by all four (Adhi voted "(1): drop the f1–f5 entries" on #37 on 2026-11-28, before #111 merged); the 4.2 conditions were agreed on #37 on 2026-11-28 |
 | Where pinned | `configs/fault_signatures.toml`; D5 amendment (f1–f5 rows removed); CHECK5.md; HIDDEN_FAULT.md |
 | Also | The Gate 1 pilot config `configs/verifier_pilot.toml` (hash `0e7d95f3…`) still pins the old library hash, so its `[check5]` no longer loads. The pilot never runs check 5, so Gate 1's record is unaffected, and tests assert the refusal |
 
@@ -266,7 +266,7 @@ rule, the 75 tuning diagnoses and the grid were fixed before the run.
 
 ## 9.9 Held-out-path gaps found in the post-merge review (#127)
 
-A post-merge review of the held-out paths (#101, #104, #106, #112) found gaps. The freeze check runs before any test
+Sonika's post-merge review of the held-out paths (#101, #104, #106, #112), opened as #127, found gaps. The freeze check runs before any test
 case ID is read on every path and no label is read anywhere; the gaps concern run-once and the freeze. Since the M2
 freeze record hashes all of `src/`, every fix must merge before `docs/eval/m2_freeze.json` is written. Open when
 written (2026-11-29): #127, #121 and #114.
@@ -277,7 +277,7 @@ written (2026-11-29): #127, #121 and #114.
 | Run-once can be reset in the driver and the verifier: no git-history check on the marker (`router/main_arm.py`, `verifier/held_out.py`) | copy the sweep's marker-history check, with a deleted-marker-with-history test for each (Rohit) | [PENDING: confirmation the fix merged before M2; Rohit] |
 | The driver's resume bugs (#119 A–C) and interruptions | #121 (Rohit), after a real-Ollama check (D10) | [PENDING: #121 merged before M2; Rohit] |
 | Sweep and judge interruptions not set aside or counted; `save_record` not atomic | #114 (Adhi), after a real-Ollama check (D10) | [PENDING: #114 merged before M2; Adhi] |
-| Two rules for a cut-off last cost-log line (#121 moves it out and truncates; #114 only skips it) | one rule before M2; the reviewer's view in #127: move it out, byte for byte with its hash logged, and truncate | [PENDING: the rule agreed, and whether both PRs follow it; Rohit and Adhi] |
+| Two rules for a cut-off last cost-log line (#121 moves it out and truncates; #114 only skips it) | one rule before M2; Sonika's view in her post-merge review (#127): move it out, byte for byte with its hash logged, and truncate | [PENDING: the rule agreed, and whether both PRs follow it; Rohit and Adhi] |
 | Smaller points: the judge reads diagnoses before the freeze check; the sweep marker lacks model keys; `held_out_sweep()` checks the freeze hash but not the named folder | swap two lines; record and enforce model keys; check the folder | [PENDING: which of these were fixed before M2; Adhi and Rohit] |
 | Operator step | the first run continues before its marker is committed, and `git log --all` sees only fetched history, so **commit and push each marker the moment it is written** | in the run checklist |
 
