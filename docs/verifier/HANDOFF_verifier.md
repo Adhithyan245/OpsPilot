@@ -1,5 +1,9 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**2026-11-28, from Rohit's review on #123 ([#116](https://github.com/Adhithyan245/OpsPilot/pull/116)):** step 4c also
+runs 3.4 `path-sanity` in dev mode on the 53 cases (`$PS`, with its checks), and the step 4d bundle also carries the
+driver's `driver_manifest.json` and `cases/` folder.
+
 **2026-11-28, review fixes on [#116](https://github.com/Adhithyan245/OpsPilot/pull/116) (`rohit/dry-run-checklist-4c`,
 docs only, merged up to `origin/dev` `edd36e0`):** Sonika's review (changes requested) and Adhi's comments are
 addressed. Preflight 0.1 checks each PR's head commit on dev (#103 reached dev through #105). New **step 4d** bundles
