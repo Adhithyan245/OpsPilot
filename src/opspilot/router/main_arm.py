@@ -437,11 +437,15 @@ def abandon(out: Path, cid: str, cost_lines: list[dict] | None = None) -> dict |
     return entry
 
 
-def cut_cost_log_fragment(out: Path) -> dict | None:
+def cut_cost_log_fragment(out: Path, before_cut: Callable[[dict], None] | None = None) -> dict | None:
     """#119 (C), on --resume only: a kill mid-write can leave the last cost-log line without its newline. The
     next append would be glued onto it and every later read would fail. The fragment (the bytes after the last
     newline) is saved to cost_log.cutoff-<stamp>.txt first, then cut from the log; complete lines are never
     touched. Returns {bytes, sha256, moved_to} (moved_to relative to <out>) for resumes.jsonl, or None.
+    `before_cut(info)` is called with that dict before anything is saved or cut (Sonika, #121): the caller logs it
+    in resumes.jsonl first, so a crash in between can never leave an unlogged cutoff file. If the process dies
+    after the log line and before the cut, the log still ends in the fragment and the next --resume logs and cuts
+    it again (a logged moved_to with no file means exactly that).
     #114 (Adhi) makes CostLog.entries() skip a cut-off LAST line; that does not help here, because the next
     append makes it a middle line."""
     p = out / "cost_log.jsonl"
@@ -453,11 +457,14 @@ def cut_cost_log_fragment(out: Path) -> dict | None:
     keep = data.rfind(b"\n") + 1
     frag = data[keep:]
     dest = out / f"cost_log.cutoff-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.txt"
+    info = {"bytes": len(frag), "sha256": hashlib.sha256(frag).hexdigest(), "moved_to": dest.name}
+    if before_cut is not None:
+        before_cut(info)                               # logged before the file is saved or the log is cut
     with open(dest, "xb") as fh:                       # saved before the log is cut
         fh.write(frag)
     with open(p, "r+b") as fh:
         fh.truncate(keep)
-    return {"bytes": len(frag), "sha256": hashlib.sha256(frag).hexdigest(), "moved_to": dest.name}
+    return info
 
 
 OLLAMA_FIELDS = ("digest", "seed", "temperature", "num_predict")     # Adhi's requirement (2026-11-26), rule 7.6
@@ -782,11 +789,14 @@ def _run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | s
             raise MainArmError(f"refusing to resume {out}: {changed} changed since it was started "
                                "(e.g. agent or verifier version, a config, the sweep or the case list). "
                                "Start a new output folder instead.")
-        fragment = cut_cost_log_fragment(out)            # #119 (C): before CostLog appends to it
         with open(out / "resumes.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"resumed_at": _now(), "git": _git_head()}) + "\n")
-            if fragment is not None:
+
+            def log_fragment(fragment: dict) -> None:  # on disk before the fragment moves (Sonika, #121)
                 fh.write(json.dumps({"cost_log_fragment": fragment, "at": _now()}) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            cut_cost_log_fragment(out, before_cut=log_fragment)    # #119 (C): before CostLog appends to it
     else:
         if resume:
             raise MainArmError(f"--resume given but {out} has no driver_manifest.json; refusing")
@@ -855,7 +865,14 @@ def _run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | s
             verify_done(out, cid)
             res.skipped.append(cid)
             continue
-        abandoned = abandon(out, cid, cost_log.entries())
+        try:
+            abandoned = abandon(out, cid, cost_log.entries())
+        except MainArmError as e:                       # Sonika (#121): name the case and say what to do
+            raise MainArmError(
+                f"[{i}/{len(cases)}] {name}: cannot resume this case. {e} Nothing of this case was moved or "
+                f"deleted: its partial outputs are still under {out} (runs/, audit/, records/, interrupted/). "
+                "Do not delete them to force a re-run; look at them and abandoned/index.jsonl, then raise it with "
+                "the team.") from None
         saved_runs = None
         if abandoned is not None and abandoned["action"] == "resumed":
             res.resumed.append(cid)

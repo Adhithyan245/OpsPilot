@@ -1,6 +1,16 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-28 (`rohit/issue-119-resume`, on `origin/dev` `87802f6`; **draft PR into dev, "Fixes #119",
+**Last updated:** 2026-11-28, later (#121 review fixes, Sonika's approval of ee801bd): (1) the fail-closed
+refusal in `abandon` is now re-raised inside the per-case loop as `[i/n] <case>: cannot resume this case. …`
+(redacted for a reserved case), says nothing was moved, and says to look and raise it with the team; (2) (C) writes and
+flushes the `resumes.jsonl` fragment line **before** the cutoff file is saved and the log is cut
+(`cut_cost_log_fragment(before_cut=)`); (3) committed held-out-mode tests for A, B (both ways) and C on #104's
+fixture (`tests/test_main_arm_held_out.py`, `test_held_out_119*`), plus dev tests for (1) and (2). Still open: the
+real-Ollama D10 check, which Sonika wants **before merge** (scratch folder: a case sent back twice, Ctrl-C at
+attempt 3, `--resume`, result posted on #121), and Adhi's review (where fragments are logged: `resumes.jsonl` vs
+#114's `abandoned/index.jsonl`). Message for Sonika: "#121: your three code points are fixed (refusal names the case,
+fragment logged before the move, held-out A–C tests committed). The D10 Ollama check is mine to run before merge."
+Before that: 2026-11-28 (`rohit/issue-119-resume`, on `origin/dev` `87802f6`; **draft PR into dev, "Fixes #119",
 reviewers Sonika and Adhi**). Sonika's #119: four D16 (5) bugs from her #100 review, unfixed on dev; blockers for the
 2026-12-01 dry run and the held-out run. Driver 1.4.0, summary format v3. Her repros were added as tests first and
 failed on dev, then:
@@ -897,9 +907,10 @@ to update its table in the same PR.
 
 ## Next step
 
-0. **#119 (`rohit/issue-119-resume`, draft PR into dev):** mark ready once CI is green; reviews from Sonika and Adhi;
-   merge before the 2026-12-01 dry run. At the dry-run start, do the D10 real-Ollama check: Ctrl-C at attempt 3 of a
-   case that is sent back twice, `--resume`, and confirm the saved attempt-2 run is kept and no model call is made for it.
+0. **#119 (`rohit/issue-119-resume`, PR #121 into dev, draft):** Sonika approved the code (re-approval needed after
+   the review-fix push). **Before merge** (Sonika): the D10 real-Ollama check in a scratch output folder (a case sent
+   back twice, Ctrl-C at attempt 3, `--resume`; confirm the saved attempt-2 run is kept and no model call is made for
+   it), result posted on #121; and Adhi's review. Merge before the 2026-12-01 dry run.
 
 000. **`rohit/drop-f1-f5` (draft PR into `dev`, reviewers Sonika, Adhi, Pavani):** mark ready once Adhi's #37 vote is
    recorded. #93 was already merged, so this PR also drops the f1–f5 hidden-fault condition.

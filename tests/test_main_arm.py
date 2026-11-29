@@ -976,3 +976,52 @@ def test_119d_the_replay_assertion_fails_on_a_diff(tmp_path):
     (log,) = (out / "audit" / A).glob("*.jsonl")
     rep = replay_audit(log, root=out)
     assert bool(rep) and not rep.matches                # truthy either way: why the old assertion never failed
+
+
+def test_119_a_refused_resume_names_the_case_and_moves_nothing(tmp_path):
+    """Sonika (#121): abandon()'s fail-closed refusal names the case (by position and ID) and says what to do;
+    nothing of the case is moved."""
+    env = Env(tmp_path)
+    env.crash_on = (A, 2)
+    with pytest.raises(RuntimeError):
+        env.go()                                           # an error, not infrastructure: never re-run
+    out = next((env.root / "main_arm").iterdir())
+    before = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file() and p.parent != out)
+    with pytest.raises(M.MainArmError, match=rf"\[\d+/{len(CASES)}\] {A}: cannot resume this case\..*not by "
+                                             r"infrastructure.*Do not delete them"):
+        env.go(resume=True)
+    assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file() and p.parent != out) == before
+    assert not (out / "abandoned").exists()
+
+
+def test_119c_the_fragment_is_logged_before_it_is_moved(tmp_path, monkeypatch):
+    """Sonika (#121): resumes.jsonl records the fragment before the cutoff file is written, so a crash in between
+    cannot leave an unlogged cutoff file; the next --resume logs and cuts it again."""
+    env = Env(tmp_path)
+    env.interrupt_on = (A, 2)
+    with pytest.raises(KeyboardInterrupt):
+        env.go()
+    out = next((env.root / "main_arm").iterdir())
+    log = out / "cost_log.jsonl"
+    good = b'{"ts": "x", "run_id": "earlier", "case_id": "ma-other", "cost_usd": 0.0, "price_missing": false}\n'
+    frag = b'{"ts": "2026-11-28T10:00:00+00:00", "run_id": "retry-ma-al'
+    log.write_bytes(good + frag)
+    env.interrupt_on = None
+    real_open = open
+
+    def crash_on_cutoff(file, mode="r", *a, **k):          # dies writing the cutoff file
+        if "cost_log.cutoff-" in str(file) and "x" in mode:
+            raise KeyboardInterrupt("killed between the log line and the cut")
+        return real_open(file, mode, *a, **k)
+    monkeypatch.setattr("builtins.open", crash_on_cutoff)
+    with pytest.raises(KeyboardInterrupt):
+        env.go(resume=True)
+    monkeypatch.setattr("builtins.open", real_open)
+    lines = [json.loads(x) for x in (out / "resumes.jsonl").read_text().splitlines() if "cost_log_fragment" in x]
+    assert len(lines) == 1 and not list(out.glob("cost_log.cutoff-*")) and log.read_bytes().endswith(frag)
+    res = env.go(resume=True)                               # logged and cut again, then the case completes
+    assert A in res.done_now
+    lines = [json.loads(x)["cost_log_fragment"] for x in (out / "resumes.jsonl").read_text().splitlines()
+             if "cost_log_fragment" in x]
+    assert len(lines) == 2 and (out / lines[1]["moved_to"]).read_bytes() == frag
+    assert not log.read_bytes().endswith(frag)
