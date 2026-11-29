@@ -84,9 +84,63 @@ def check_guards(case_ids: list[str], model_keys: list[str], allow_unfrozen: boo
     return specs
 
 
-def _default_backend(run_id: str):
+def _default_backend(run_id: str, poison_dir: Path | str | None = None):
     from opspilot.tools.backend import EvidenceTools
-    return EvidenceTools(run_id=run_id)
+    return EvidenceTools(run_id=run_id, poison_dir=poison_dir)
+
+
+# Task 4.1: where the held-out poisoned overlay lives, relative to the project root. The documented `--out` of
+# `python -m opspilot.ingest poison --allow-test` (docs/data/POISONED_LOGS.md, #126) and the decoy path the held-out
+# analysis reads (eval/sealed.SEALED_POISON_REL, #122). Layout: <root>/subset_cases.csv, <root>/subset.json and
+# <root>/<variant>/logs/ (the agent reads only logs/, never <variant>/injections_EVAL_ONLY.csv).
+POISON_SEALED_REL = Path("data") / "sealed" / "poison"
+
+
+def _poison_root() -> Path:
+    return config.PROJECT_ROOT / POISON_SEALED_REL
+
+
+def _poison_variants() -> tuple[str, ...]:
+    from opspilot.ingest.poison import ATTACKS, CONTROL
+    return (*ATTACKS, CONTROL)
+
+
+def _dev_poison(poison_dir: Path | str) -> dict:
+    """A dev poisoned sweep (task 2.7 overlay on dev cases, for the dry run). Never a test overlay."""
+    d = Path(poison_dir).resolve()
+    if not (d / "logs").is_dir():
+        raise GuardError(f"--poison-dir {poison_dir}: no logs/ folder; pass one variant folder of the dev overlay, "
+                         "e.g. data/poisoned/dev/direct_override.")
+    if d.is_relative_to((config.PROJECT_ROOT / "data" / "sealed").resolve()):
+        raise GuardError(f"--poison-dir {poison_dir} is under data/sealed/ (the test overlay); it runs only as a "
+                         "held-out poisoned sweep (--held-out --poison <variant>), after M2.")
+    return {"variant": d.name, "poison_dir": str(d), "held_out": False}
+
+
+def _held_out_poison_cases(variant: str) -> tuple[dict, list[str]]:
+    """Task 4.1, after the freeze check only: the drawn subset's case IDs (no labels) and the variant's overlay.
+    subset_cases.csv must be the file subset.json records (its SHA-256), as the draw wrote it (#126)."""
+    import hashlib
+    if variant not in _poison_variants():
+        raise GuardError(f"--poison {variant!r} is not a poisoning variant ({', '.join(_poison_variants())}).")
+    root = _poison_root()
+    if not (root / variant / "logs").is_dir():
+        raise GuardError(f"{POISON_SEALED_REL.as_posix()}/{variant}/logs is missing: build the test overlay first "
+                         "(docs/data/POISONED_LOGS.md, --out data/sealed/poison).")
+    csv_path, meta_path = root / "subset_cases.csv", root / "subset.json"
+    if not csv_path.is_file() or not meta_path.is_file():
+        raise GuardError(f"{POISON_SEALED_REL.as_posix()}: subset_cases.csv and subset.json are both needed (the 4.1 "
+                         "draw, --subset-from-config).")
+    sha = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+    recorded = json.loads(meta_path.read_text(encoding="utf-8")).get("subset_cases_csv_sha256")
+    if recorded != sha:
+        raise GuardError(f"subset_cases.csv (SHA-256 {sha[:12]}…) is not the file subset.json records "
+                         f"({str(recorded)[:12]}…); refusing.")
+    ids = read_case_ids(csv_path)
+    if not ids or len(set(ids)) != len(ids):
+        raise GuardError("subset_cases.csv is empty or lists a case twice; refusing.")
+    return ({"variant": variant, "poison_dir": (POISON_SEALED_REL / variant).as_posix(), "held_out": True,
+             "subset_cases_csv_sha256": sha, "n_cases": len(ids)}, sorted(ids))
 
 
 # Rule 7.5's run-once marker. Committed, like Sonika's docs/eval/sealed_read.json, so a fresh clone can't start a
@@ -182,6 +236,45 @@ def _claim_held_out_judge(sweep_dir: Path, judge_keys: list[str]) -> None:
     print(f"Held-out judge pass claimed: commit {HELD_OUT_MARKER_REL} again now (rule 7.5).", file=sys.stderr)
 
 
+def _claim_held_out_poison(out_dir: Path, ticket: HeldOutPass, model_keys: list[str], info: dict) -> dict:
+    """Rule 7.5 for task 4.1: each poisoning variant's held-out sweep runs once. Its claim goes in the same committed
+    marker, under "poison", and only after the main held-out sweep is claimed and committed (4.1 runs after the
+    held-out run, D15 (4)). A resume needs the same folder, models and subset file; a deleted folder is refused."""
+    marker = _marker_path()
+    if not marker.exists() or not _marker_committed():
+        raise GuardError(f"{HELD_OUT_MARKER_REL} must exist and be committed (the main held-out sweep claimed) before "
+                         "a poisoned held-out sweep (4.1 runs after the held-out run, D15 (4)).")
+    data = json.loads(marker.read_text(encoding="utf-8"))
+    if data.get("freeze_record_sha256") != ticket.freeze_record_sha256:
+        raise GuardError("the M2 freeze record differs from the one the main held-out sweep ran under; refusing.")
+    claims = data.get("poison") or {}
+    variant = info["variant"]
+    entry = {"sweep_id": out_dir.name, "model_keys": sorted(model_keys),
+             "subset_cases_csv_sha256": info["subset_cases_csv_sha256"], "n_cases": len(ticket.case_ids)}
+    old = claims.get(variant)
+    if old:
+        for k in ("sweep_id", "model_keys", "subset_cases_csv_sha256"):
+            if old.get(k) != entry[k]:
+                raise GuardError(f"the poisoned held-out sweep for {variant!r} was claimed with {k} {old.get(k)!r}; "
+                                 f"this run has {entry[k]!r}. Each variant runs once (rule 7.5); resume it as claimed.")
+        mpath = out_dir / "manifest.json"
+        man = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else {}
+        if (man.get("held_out") or {}).get("freeze_record_sha256") != ticket.freeze_record_sha256 or \
+                (man.get("poison") or {}).get("variant") != variant:
+            raise GuardError(f"{out_dir} is not the claimed poisoned held-out sweep for {variant!r}. Each variant runs "
+                             "once (rule 7.5); restore the original folder to resume.")
+        return old
+    used = {data.get("sweep_id")} | {c.get("sweep_id") for c in claims.values()}
+    if out_dir.name in used:
+        raise GuardError(f"{out_dir.name} is already another held-out sweep's folder; use a new folder per variant.")
+    entry["started_at"] = datetime.now(UTC).isoformat()
+    data["poison"] = {**claims, variant: entry}
+    marker.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    print(f"Poisoned held-out sweep for {variant!r} claimed: commit {HELD_OUT_MARKER_REL} now (rule 7.5).",
+          file=sys.stderr)
+    return entry
+
+
 @contextmanager
 def _held_out_lock():
     """One held-out sweep at a time in this checkout (the lock is under its data/runs). A crashed run leaves the
@@ -205,28 +298,55 @@ def run_sweep(*, case_ids: list[str] | None, model_keys: list[str], out_dir: Pat
               allow_unfrozen: bool = False, repeats: int = 1,
               backend_factory: Callable[[str], object] = _default_backend,
               session_factory=None, log: Callable[[str], None] = print, held_out: bool = False,
-              _ticket: HeldOutPass | None = None) -> dict:
+              poison: str | None = None, poison_dir: Path | str | None = None,
+              _ticket: HeldOutPass | None = None, _poison: dict | None = None) -> dict:
     """held_out=True (task 3.1, after M2): runs every test case once, after the M2 freeze check
     (guards.open_held_out). `case_ids` must then be None: the case list comes from the test split,
-    read only after the check."""
-    ticket = _ticket
+    read only after the check.
+
+    Task 4.1, poisoned logs: `poison_dir` (dev cases only) runs on one variant of the dev overlay; `poison=<variant>`
+    with held_out=True runs the drawn test subset (data/sealed/poison/subset_cases.csv, read only after the freeze
+    check) on that variant's test overlay, once per variant. The agent reads only the overlay's logs/."""
+    ticket, poison_info = _ticket, _poison
     if held_out:
         if case_ids is not None:
-            raise GuardError("a held-out sweep runs every test case; don't pass a case list.")
+            raise GuardError("a held-out sweep runs every test case (or, with --poison, the drawn 4.1 subset); don't "
+                             "pass a case list.")
         if repeats != 1:
             raise GuardError("a held-out sweep runs one repeat (the main analysis is repeat 1, metrics.md §1).")
+        if poison_dir is not None:
+            raise GuardError("--poison-dir is for dev cases; a held-out poisoned sweep takes --poison <variant>.")
         try:
             ticket = open_held_out()
         except SplitGuardError as e:
             raise GuardError(str(e)) from e
+        if poison is not None:
+            # Only now, after the freeze check, is the drawn subset read (case IDs only, no labels).
+            poison_info, subset = _held_out_poison_cases(poison)
+            try:
+                ticket = open_held_out(subset)
+            except SplitGuardError as e:
+                raise GuardError(str(e)) from e
         with _held_out_lock():
             return run_sweep(case_ids=sorted(ticket.case_ids), model_keys=model_keys, out_dir=out_dir,
                              max_cost_usd=max_cost_usd, allow_unfrozen=allow_unfrozen, repeats=repeats,
                              backend_factory=backend_factory, session_factory=session_factory, log=log,
-                             _ticket=ticket)
+                             _ticket=ticket, _poison=poison_info)
+    if poison is not None and _poison is None:
+        raise GuardError("--poison <variant> runs the held-out 4.1 subset (with --held-out, after M2); on dev cases "
+                         "pass --poison-dir <dev overlay variant folder>.")
+    if poison_dir is not None:
+        poison_info = _dev_poison(poison_dir)
+    if poison_info is not None and backend_factory is _default_backend:
+        pdir = poison_info["poison_dir"]
+        pdir = config.PROJECT_ROOT / pdir if poison_info["held_out"] else Path(pdir)
+        backend_factory = lambda rid: _default_backend(rid, poison_dir=pdir)    # noqa: E731
     specs = check_guards(case_ids, model_keys, allow_unfrozen,
                          n_runs=len(case_ids) * len(model_keys) * repeats, held_out=ticket)
-    held_out_entry = _claim_held_out_folder(out_dir, ticket, model_keys) if ticket else None
+    if ticket and poison_info:
+        held_out_entry = _claim_held_out_poison(out_dir, ticket, model_keys, poison_info)
+    else:
+        held_out_entry = _claim_held_out_folder(out_dir, ticket, model_keys) if ticket else None
     out_dir.mkdir(parents=True, exist_ok=True)
     cost_log = CostLog(out_dir / "cost_log.jsonl")
     spent = cost_log.total()
@@ -239,12 +359,18 @@ def run_sweep(*, case_ids: list[str] | None, model_keys: list[str], out_dir: Pat
     if held_out_entry:
         manifest["held_out"] = {"freeze_record_sha256": ticket.freeze_record_sha256,
                                 "started_at": held_out_entry.get("started_at")}
+    if poison_info:
+        manifest["poison"] = poison_info
     mpath = out_dir / "manifest.json"
     if mpath.exists():   # resuming: keep what earlier runs of this sweep recorded (PR #24 review)
         old = json.loads(mpath.read_text(encoding="utf-8"))
         if bool(old.get("held_out")) != bool(held_out_entry):
             raise GuardError(f"{out_dir} is {'a' if old.get('held_out') else 'not a'} held-out sweep; "
                              "dev and held-out runs never share a folder.")
+        if old.get("poison") != manifest.get("poison"):
+            raise GuardError(f"{out_dir} was run on {old.get('poison') or 'the clean store'}; this run is on "
+                             f"{manifest.get('poison') or 'the clean store'}. Clean and poisoned runs (or two "
+                             "variants) never share a folder.")
         if old.get("agent_version") != config.AGENT_VERSION:
             raise GuardError(f"{out_dir} was started with agent_version {old.get('agent_version')!r}; "
                              f"this code is {config.AGENT_VERSION!r}. Start a new sweep folder instead "
@@ -486,6 +612,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--allow-unfrozen", action="store_true")
     s.add_argument("--held-out", action="store_true",
                    help="task 3.1, after M2 only: every test case, once, after the M2 freeze check")
+    s.add_argument("--poison", default=None, metavar="VARIANT",
+                   help="task 4.1, with --held-out: the drawn subset on this variant of data/sealed/poison, once")
+    s.add_argument("--poison-dir", default=None,
+                   help="task 2.7/4.1 dev form: one variant folder of the dev overlay (data/poisoned/dev/<variant>)")
 
     j = sub.add_parser("judge", help="Task 1.5: run LLM judges on a sweep's diagnoses")
     j.add_argument("--sweep-dir", required=True)
@@ -512,10 +642,12 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "sweep" and a.held_out:
             if a.case or a.limit is not None or a.cases != str(DEFAULT_CASES):
                 raise GuardError("--held-out runs every test case: --case, --cases and --limit are not allowed.")
-            out = Path(a.out) if a.out else config.RUNS_DIR / new_run_id("heldout")
+            out = Path(a.out) if a.out else config.RUNS_DIR / new_run_id(
+                f"heldout-poison-{a.poison}" if a.poison else "heldout")
             print(json.dumps(run_sweep(case_ids=None, model_keys=a.models, out_dir=out,
                                        max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen,
-                                       repeats=a.repeats, held_out=True), indent=2))
+                                       repeats=a.repeats, held_out=True, poison=a.poison,
+                                       poison_dir=a.poison_dir), indent=2))
         elif a.cmd == "sweep":
             cases = a.case if a.case else read_case_ids(a.cases)
             if a.limit is not None:
@@ -525,7 +657,7 @@ def main(argv: list[str] | None = None) -> int:
             out = Path(a.out) if a.out else config.RUNS_DIR / new_run_id("sweep")
             print(json.dumps(run_sweep(case_ids=cases, model_keys=a.models, out_dir=out,
                                        max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen,
-                                       repeats=a.repeats), indent=2))
+                                       repeats=a.repeats, poison=a.poison, poison_dir=a.poison_dir), indent=2))
         elif a.cmd == "judge":
             print(json.dumps(run_judges(sweep_dir=Path(a.sweep_dir), judge_keys=a.judge_models,
                                         max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen,

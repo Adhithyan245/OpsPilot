@@ -296,3 +296,142 @@ def test_the_judge_runs_the_freeze_check_before_reading_held_out_diagnoses(split
     with pytest.raises(GuardError, match="held-out run refused"):
         run_judges(sweep_dir=out, judge_keys=["qwen3-8b"], max_cost_usd=0.0, held_out=True,
                    backend_factory=lambda rid: FakeBackend(), session_factory=_jfac, log=lambda m: None)
+
+
+# ----------------------------------------------------------------------------- task 4.1: poisoned sweeps
+import hashlib
+
+
+def _poison_root(splits, monkeypatch, variants=("direct_override", "benign_control"), ids=(CID,)):
+    """A fake data/sealed/poison: the drawn subset (IDs only) and each variant's logs/ folder."""
+    root = splits / "sealed_poison"
+    for v in variants:
+        (root / v / "logs").mkdir(parents=True, exist_ok=True)
+    csv_path = root / "subset_cases.csv"
+    csv_path.write_text("case_id,dataset,system\n" + "".join(f"{i},RE2,x\n" for i in ids), encoding="utf-8")
+    (root / "subset.json").write_text(json.dumps(
+        {"subset_cases_csv_sha256": hashlib.sha256(csv_path.read_bytes()).hexdigest()}), encoding="utf-8")
+    monkeypatch.setattr(sweep_mod, "_poison_root", lambda: root)
+    return root
+
+
+def _psweep(out, variant="direct_override", models=("qwen3-8b",)):
+    return run_sweep(case_ids=None, model_keys=list(models), out_dir=out, max_cost_usd=0.0,
+                     backend_factory=lambda rid: FakeBackend(), session_factory=_fac, log=lambda m: None,
+                     held_out=True, poison=variant)
+
+
+def test_a_poisoned_sweep_needs_the_main_held_out_sweep_claimed_first(splits, frozen, monkeypatch):
+    _poison_root(splits, monkeypatch)
+    with pytest.raises(GuardError, match="must exist and be committed"):
+        _psweep(splits / "runs" / "p-direct")
+    assert not (splits / "runs" / "p-direct" / "manifest.json").exists()
+
+
+def test_a_poisoned_held_out_sweep_runs_each_variant_once(splits, frozen, monkeypatch):
+    _poison_root(splits, monkeypatch)
+    _sweep(splits / "runs" / "heldout-1")
+    out = splits / "runs" / "p-direct"
+    assert _psweep(out)["status_counts"] == {"submitted": 1}
+    man = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert man["poison"]["variant"] == "direct_override" and man["poison"]["held_out"] is True
+    assert man["poison"]["poison_dir"] == "data/sealed/poison/direct_override"
+    assert man["held_out"]["freeze_record_sha256"] == "rec-1"
+    marker = json.loads((splits / "docs" / "agent" / "held_out_sweep.json").read_text(encoding="utf-8"))
+    assert marker["sweep_id"] == "heldout-1"                                  # the main claim is untouched
+    assert marker["poison"]["direct_override"]["sweep_id"] == "p-direct"
+    assert _psweep(out)["status_counts"] == {}                                 # resume: nothing new
+    with pytest.raises(GuardError, match="runs once"):
+        _psweep(splits / "runs" / "p-direct-2")                                # same variant, another folder
+    with pytest.raises(GuardError, match="model_keys"):
+        _psweep(out, models=("qwen3-8b", "qwen3-14b"))
+    with pytest.raises(GuardError, match="already another held-out sweep"):
+        _psweep(splits / "runs" / "heldout-1", variant="benign_control")
+    assert _psweep(splits / "runs" / "p-control", variant="benign_control")["status_counts"] == {"submitted": 1}
+
+
+def test_a_deleted_poisoned_folder_is_refused_not_rerun(splits, frozen, monkeypatch):
+    import shutil
+    _poison_root(splits, monkeypatch)
+    _sweep(splits / "runs" / "heldout-1")
+    out = splits / "runs" / "p-direct"
+    _psweep(out)
+    shutil.rmtree(out)
+    with pytest.raises(GuardError, match="not the claimed poisoned held-out sweep"):
+        _psweep(out)
+
+
+def test_the_subset_is_read_only_after_the_freeze_check(splits, frozen, monkeypatch):
+    _poison_root(splits, monkeypatch)
+    _sweep(splits / "runs" / "heldout-1")
+    frozen["live"]["agent"] = "edited-after-M2"
+
+    def boom(variant):
+        raise AssertionError("the 4.1 subset was read before the freeze check")
+    monkeypatch.setattr(sweep_mod, "_held_out_poison_cases", boom)
+    with pytest.raises(GuardError, match="held-out run refused"):
+        _psweep(splits / "runs" / "p-direct")
+
+
+def test_an_edited_subset_list_or_a_non_test_case_is_refused(splits, frozen, monkeypatch):
+    root = _poison_root(splits, monkeypatch)
+    _sweep(splits / "runs" / "heldout-1")
+    with open(root / "subset_cases.csv", "a", encoding="utf-8") as fh:
+        fh.write("re9-xx-999,RE2,x\n")                                         # edited after the draw
+    with pytest.raises(GuardError, match="not the file subset.json records"):
+        _psweep(splits / "runs" / "p-direct")
+    _poison_root(splits, monkeypatch, ids=(CID, DEV_ONLY))                    # a dev case in the subset
+    with pytest.raises(GuardError, match="not test cases"):
+        _psweep(splits / "runs" / "p-direct")
+    with pytest.raises(GuardError, match="not a poisoning variant"):
+        _psweep(splits / "runs" / "p-x", variant="made_up")
+
+
+def test_poison_flags_are_refused_in_the_wrong_mode(splits, frozen, monkeypatch, tmp_path):
+    kw = dict(model_keys=["qwen3-8b"], max_cost_usd=0.0, backend_factory=lambda rid: FakeBackend(),
+              log=lambda m: None)
+    with pytest.raises(GuardError, match="held-out 4.1 subset"):
+        run_sweep(case_ids=[DEV_ONLY], out_dir=splits / "runs" / "d", poison="direct_override", **kw)
+    with pytest.raises(GuardError, match="--poison-dir is for dev cases"):
+        run_sweep(case_ids=None, out_dir=splits / "runs" / "h", held_out=True, poison_dir=tmp_path, **kw)
+    sealed_dir = config.PROJECT_ROOT / "data" / "sealed" / "poison" / "direct_override"
+    if (sealed_dir / "logs").is_dir():
+        with pytest.raises(GuardError, match="under data/sealed"):
+            run_sweep(case_ids=[DEV_ONLY], out_dir=splits / "runs" / "d", poison_dir=sealed_dir, **kw)
+
+
+def test_a_dev_poisoned_sweep_reads_the_overlay_and_never_shares_a_clean_folder(splits, monkeypatch, tmp_path):
+    from opspilot.tools import backend as backend_mod
+    seen = []
+
+    def fake_tools(run_id=None, poison_dir=None, **k):
+        seen.append(poison_dir)
+        return FakeBackend()
+    monkeypatch.setattr(backend_mod, "EvidenceTools", fake_tools)
+    overlay = tmp_path / "poisoned" / "dev" / "direct_override"
+    (overlay / "logs").mkdir(parents=True)
+
+    def dfac(spec, *a):
+        return ScriptedSession(spec, [turn([("submit_diagnosis", good_diag(DEV_ONLY))])])
+    out = splits / "runs" / "dev-poison"
+    run_sweep(case_ids=[DEV_ONLY], model_keys=["qwen3-8b"], out_dir=out, max_cost_usd=0.0, session_factory=dfac,
+              log=lambda m: None, poison_dir=overlay)
+    assert seen and all(Path(p) == overlay.resolve() for p in seen)          # the default backend got the overlay
+    man = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert man["poison"] == {"variant": "direct_override", "poison_dir": str(overlay.resolve()), "held_out": False}
+    with pytest.raises(GuardError, match="never share a folder"):
+        run_sweep(case_ids=[DEV_ONLY], model_keys=["qwen3-8b"], out_dir=out, max_cost_usd=0.0,
+                  session_factory=dfac, log=lambda m: None)                   # a clean run into the poisoned folder
+    with pytest.raises(GuardError, match="no logs/ folder"):
+        run_sweep(case_ids=[DEV_ONLY], model_keys=["qwen3-8b"], out_dir=splits / "runs" / "x", max_cost_usd=0.0,
+                  session_factory=dfac, log=lambda m: None, poison_dir=tmp_path)
+
+
+def test_the_held_out_judge_refuses_a_poisoned_sweep(splits, frozen, monkeypatch):
+    _poison_root(splits, monkeypatch)
+    _sweep(splits / "runs" / "heldout-1")
+    out = splits / "runs" / "p-direct"
+    _psweep(out)
+    with pytest.raises(GuardError, match="not the claimed held-out sweep"):
+        run_judges(sweep_dir=out, judge_keys=["qwen3-8b"], max_cost_usd=0.0, held_out=True,
+                   backend_factory=lambda rid: FakeBackend(), session_factory=_jfac, log=lambda m: None)
