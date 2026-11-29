@@ -44,6 +44,25 @@ from tests.test_onset import CFG, WIN, b, pts
 PILOT = PROJECT_ROOT / "configs" / "verifier_pilot.toml"
 SECTIONS = ("check2", "check3", "check4", "check5", "check7")
 DS = with_unit(CFG, "distinct_samples")
+# Committed units per config file: task 2.9 chose check 2 = distinct_samples in the main config (re-run 2026-11-28,
+# TUNING_2_9_RESULT.md); everything else unset (absent = "points"). The frozen pilot config has none.
+COMMITTED = {CONFIG_PATH: {"check2": "distinct_samples"}, PILOT: {}}
+LIVE = COMMITTED[CONFIG_PATH]
+_UNIT_KEYS = ("persistence_unit =", "persistence_duration_s =")
+
+
+def _drop_unit_keys(text: str, section: str) -> str:
+    """Remove persistence_unit / persistence_duration_s from [section] (the committed check 2 value, so a test
+    can set its own)."""
+    out, cur = [], None
+    for line in text.splitlines(True):
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            cur = s[1:-1]
+        if cur == section and s.startswith(_UNIT_KEYS):
+            continue
+        out.append(line)
+    return "".join(out)
 
 
 # ---------------------------------------------------------------- detector
@@ -102,14 +121,14 @@ def test_points_unit_is_unchanged_from_before():
 
 
 @pytest.mark.parametrize("path", [CONFIG_PATH, PILOT])
-def test_committed_settings_are_unset(path):
+def test_committed_settings_match_task_2_9(path):
     data = tomllib.loads(path.read_text())
-    assert not [s for s in SECTIONS if "persistence_unit" in data[s]]   # unset = key absent
-    assert not [s for s in SECTIONS if "persistence_duration_s" in data[s]]
+    assert {s: data[s]["persistence_unit"] for s in SECTIONS if "persistence_unit" in data[s]} == COMMITTED[path]
+    assert not [s for s in SECTIONS if "persistence_duration_s" in data[s]]     # T unset everywhere
 
 
-def test_unset_resolves_to_points_in_every_check():
-    assert load_check2_config().onset.persistence_unit == "points"
+def test_committed_units_resolve_in_every_check():
+    assert load_check2_config().onset.persistence_unit == "distinct_samples"   # task 2.9 (re-run)
     assert load_check3_config().persistence_unit == "points"
     assert load_check4_config().persistence_unit == "points"
     assert load_check5_config().onset.persistence_unit == "points"
@@ -119,7 +138,7 @@ def test_unset_resolves_to_points_in_every_check():
 def _section_edit(text: str, section: str, value: str) -> str:
     """Set persistence_unit inside [section] only (it is absent there: unset)."""
     out, cur = [], None
-    for line in text.splitlines(True):
+    for line in _drop_unit_keys(text, section).splitlines(True):
         s = line.strip()
         if s.startswith("[") and s.endswith("]"):
             cur = s[1:-1]
@@ -148,8 +167,8 @@ def test_each_check_reads_its_own_setting(tmp_path, section):
     cfg = _copy(tmp_path, cfg_edit=lambda t: _section_edit(t, section, '"distinct_samples"'))
     assert unit(load(cfg)) == "distinct_samples"
     others = [s for s in SECTIONS if s != section]
-    for s in others:  # the other checks keep the default
-        assert LOADERS[s][2](LOADERS[s][0](cfg)) == "points"
+    for s in others:  # the other checks keep their committed unit
+        assert LOADERS[s][2](LOADERS[s][0](cfg)) == LIVE.get(s, "points")
     bad = _copy(tmp_path, cfg_edit=lambda t: _section_edit(t, section, '"seconds"'))
     with pytest.raises(err, match="persistence_unit"):
         load(bad)
@@ -161,6 +180,7 @@ def test_check2_reason_names_the_unit():
                         "evidence_ids": ["x-001/M/1"]}]}
     quiet = {"s": SignalData(b(), tuple(pts([10] * 3 + [50] * 8)))}
     cfg = load_check2_config()
+    cfg = dataclasses.replace(cfg, onset=with_unit(cfg.onset, "points"))     # pinned: the committed unit is ds
     assert check2(diag, quiet, WIN, cfg).status == "pass"
     r = check2(diag, quiet, WIN, dataclasses.replace(cfg, onset=DS))
     assert r.status == "fail" and "anomalous distinct samples" in r.reason
@@ -273,7 +293,7 @@ def test_unit_name_names_t():
 
 def _section_edit_keys(text: str, section: str, lines: list[str]) -> str:
     out, cur = [], None
-    for line in text.splitlines(True):
+    for line in _drop_unit_keys(text, section).splitlines(True):
         s = line.strip()
         out.append(line)
         if s.startswith("[") and s.endswith("]"):
@@ -297,7 +317,7 @@ def test_each_check_reads_its_own_samples_or_duration(tmp_path, section):
     assert unit(c) == "samples_or_duration" and DURATION[section](c) == 12.5
     for s in (s for s in SECTIONS if s != section):
         other = LOADERS[s][0](cfg)
-        assert LOADERS[s][2](other) == "points" and DURATION[s](other) is None
+        assert LOADERS[s][2](other) == LIVE.get(s, "points") and DURATION[s](other) is None
     no_t = _copy(tmp_path, cfg_edit=lambda t: _section_edit_keys(t, section, good[:1]))
     with pytest.raises(err, match="persistence_duration_s"):
         load(no_t)
