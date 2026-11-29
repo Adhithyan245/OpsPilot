@@ -1,7 +1,7 @@
 # Main-study runbook: Sonika's part of Dec 1–6
 
 Owner: Sonika (evaluation). Written 2026-11-28 from `origin/dev` at `87802f6` and from the open PRs
-#116, #118, #121 and #122. **Every command here was checked against code or docs on dev or on one of those four PRs; none
+#116, #118, #121 and #122 (updated 2026-11-28 for #125, merged, and Pavani's 4.1 subset PR, not yet open). **Every command here was checked against code or docs on dev or on one of those four PRs; none
 was run** (no dry-run bundle exists yet, and the held-out data must not be touched before M2).
 
 Nothing in this file is a result, a threshold or a decision. Where a value is not decided anywhere in the repo it is
@@ -16,7 +16,10 @@ marked **[OPEN]** and left for the team. D15 (dates, scope), D16 (analysis rules
 | ⚠ #116 | `rohit/dry-run-checklist-4c` (docs only) | The dry-run checklist `docs/verifier/DRY_RUN_2026-12-01.md`: the names `$DRV`, `$FS`, `$ONSET`, `$HF`, the step 5 `main_study` command, step 6.5 digests | The folder layout below is read from the PR branch (`git show pr116:…`), not from dev |
 | ⚠ #118 | `sonika/main-study-hooks` | `--final-test`, `--sealed-reread-reason`, per-variant verifier hashes in the report | Sections 4 and 5 cannot run. Section 2 runs without them (dev mode) |
 | ⚠ #121 | `rohit/issue-119-resume` | Main-arm driver 1.4.0 (resume fixes A–D; `abandonments.by_action`, summary format v3) | The dry run, if it ran on dev without #121, used driver 1.3.0 (see 1.4) |
-| ⚠ #122 | `sonika/main-study-readers` | `--baro-onset`, `--hidden-fault`, `--poison-runs`, `--poison-decoys` | Section 2's flags and section 5's 4.1 analysis cannot run |
+| ⚠ #122 | `sonika/main-study-readers` | `--baro-onset`, `--hidden-fault`, `--path-sanity` (3.4), `--poison-runs`, `--poison-decoys` (dev only), `SEALED_POISON_REL`, `load_sealed_poison_decoys` | Section 2's flags and section 5's 4.1 analysis cannot run |
+| ⚠ Pavani's 4.1 subset PR (**not open yet**) | [OPEN] | The `[poisoning]` block in `configs/eval.toml` and the draw function for the 20-case subset (section 5.1) | Section 5.1 cannot run; the subset is not drawn and no config key exists |
+
+#125 (`poison --allow-test` reads the labels through the sealed loader) is **merged** and is used as it is on dev.
 
 **#118 and #122 both edit `src/opspilot/eval/main_study.py` and `scripts/main_study.py`.** Merge #118 first, then
 rebase #122 on dev and resolve. #122's own note says what the resolution must keep: `load_stage34_inputs` runs
@@ -107,8 +110,9 @@ export DRV=$(ls -d $VDIR/main_arm/*-gpt-oss-20b-* | head -1)
 export FS=$(ls -d $VDIR/sweep_verdicts/*-full_system-* | head -1)
 export ONSET=$(ls -d $VDIR/stage34_dev/baro-onset-* | head -1)
 export HF=$(ls -d $VDIR/stage34_dev/hidden-fault-* | head -1)
+export PSAN=<the 3.4 path-sanity folder (held_out_runs path-sanity, dev mode): results/<case>.json and summary.json  [OPEN: its place in Rohit's bundle is not documented; ask him]>
 export CASES=splits/dryrun_cases.csv
-printf '%s\n' "$SWEEP" "$DRV" "$FS" "$ONSET" "$HF" "$OPSPILOT_VERIFIER_DIR"
+printf '%s\n' "$SWEEP" "$DRV" "$FS" "$ONSET" "$HF" "$PSAN" "$OPSPILOT_VERIFIER_DIR"
 ```
 
 Each `ls -d` must print one existing folder. `BF` (the step 4a cross-check, `sweep_verdicts-baro_filter-*`) is **never** passed to `main_study` (F6 in the checklist; the harness refuses the duplicate `baro_filter` records).
@@ -132,7 +136,7 @@ Do not recompute the folder digests (checklist 6.5) unless Rohit posted them; if
 
 ## 2. Dec 1–2: the dry-run analysis
 
-**Needs ⚠ #122** for `--baro-onset` and `--hidden-fault`; **⚠ #118** is not needed (dev mode, no `--final-test`). Without #122 the same command works without those two flags (the validity section for them then says "not run").
+**Needs ⚠ #122** for `--baro-onset`, `--hidden-fault` and `--path-sanity`; **⚠ #118** is not needed (dev mode, no `--final-test`). Without #122 the same command works without those three flags (the validity section for them then says "not run").
 
 ### 2.1 Small B first (a smoke test; B here is not the study's B)
 
@@ -149,6 +153,7 @@ python scripts/main_study.py \
     --ranker-dir "$DRV/rankers/ranker_output" \
     --baro-onset "$ONSET" \
     --hidden-fault "$HF" \
+    --path-sanity "$PSAN" \
     --n-resamples 200 \
     2>&1 | tee reports/$DRY-main_study-smoke.log
 echo "exit code: ${PIPESTATUS[0]}"
@@ -172,6 +177,7 @@ python scripts/main_study.py \
     --ranker-dir "$DRV/rankers/ranker_output" \
     --baro-onset "$ONSET" \
     --hidden-fault "$HF" \
+    --path-sanity "$PSAN" \
     2>&1 | tee reports/$DRY-main_study.log
 echo "exit code: ${PIPESTATUS[0]}"
 ```
@@ -201,6 +207,7 @@ sed -n '1,/^## /p' reports/$DRY-main_study-smoke/main_study_report.md | head -80
 | `retry_chains` / `retry_loop` sections | present (a retry input was given) | `main_study` docstring |
 | 3.3 `baro_onset` section | n cases = 53, mode `dev` | `stage34_readers.md` |
 | 4.2 `hidden_fault` section | per condition, `n_diagnoses` = the number of `submitted` attempt-1 runs from the sweep | #116 step 4c |
+| 3.4 path-sanity section | present (a `--path-sanity` folder was given) | `stage34_readers.md` |
 | Poisoning section | "not run" (no 4.1 input) | `stage34_readers.md` |
 
 `sign_off`, `billing` and `pilot_size` are Gate-1-only checks and are not applied by `main_study`.
@@ -225,11 +232,24 @@ six configs, the git-tracked `src/` tree and the versions (`src/opspilot/eval/se
 
 ### 3.1 Pre-freeze checklist
 
-- [ ] **Every PR that must be on dev is merged.** Check state (the list is the brief's four plus the three that touch the same code):
+- [ ] **Every `src/`-touching PR is on dev first.** Check state:
   ```bash
-  for n in 114 116 117 118 120 121 122; do gh pr view $n --json number,title,state,mergedAt --jq '"#\(.number) \(.state) \(.mergedAt // "-")  \(.title)"'; done
+  for n in 114 117 118 120 121 122 125; do gh pr view $n --json number,title,state,mergedAt --jq '"#\(.number) \(.state) \(.mergedAt // "-")  \(.title)"'; done
   ```
-  Required before M2: **#118** (`--final-test`), **#122** (3.3/4.2/4.1 readers), **#121** (driver fixes, Rohit), **#117** (4.2 sign-off). #120, #114 and #116 are for the team; if either of #120 or #114 is still open, ask whether it should land before the freeze. **#116 is docs only.** Anything that changes `src/` or `configs/` after the dry run needs the D15 (3) smoke test (a few dev cases, all Must arms).
+  Required on dev before M2 (each changes `src/` or `configs/`, so none can land after the freeze):
+
+  | PR | What | State on 2026-11-28 |
+  |---|---|---|
+  | #114 | agent sweep and judge `abandoned/` path (Adhi) | open |
+  | #117 | 4.2 sign-off, `claimed_root_cause_service` (Rohit) | open |
+  | #118 | `--final-test` via the sealed loader | open |
+  | #120 | check 2 `persistence_unit` (config change; changes the `verifier.toml` hash) (Rohit) | open |
+  | #121 | main-arm driver 1.4.0, resume fixes A–D (Rohit) | open |
+  | #122 | 3.3 / 3.4 / 4.2 / 4.1 readers, `load_sealed_poison_decoys` | open |
+  | Pavani's 4.1 subset PR | `[poisoning]` block in `eval.toml`, the 20-case draw function | **not open yet** |
+  | #125 | `poison --allow-test` through the sealed loader | **merged** |
+
+  Merge order for the two that edit the same files is in 0.1 (#118, then #122). #116 is docs only, for the team. Anything that changes `src/` or `configs/` after the dry run needs the D15 (3) smoke test (a few dev cases, all Must arms). Anything that changes `src/` or `configs/` after the dry run needs the D15 (3) smoke test (a few dev cases, all Must arms).
 - [ ] **dev is clean and current, at one commit everyone runs.**
   ```bash
   git fetch origin && git checkout dev && git pull --ff-only
@@ -249,7 +269,7 @@ six configs, the git-tracked `src/` tree and the versions (`src/opspilot/eval/se
   python scripts/check_provisional_values.py
   ```
   What is still open at `87802f6`: `[success]` RQ3 cost-precision margin (not set, no formula: D8), `[gate1] g1f_planned_case_runs`. Decide before the freeze whether each stays unset on purpose; the `main_study` success evaluator reports "not computable" for an unset key and never guesses.
-  **If 4.1 is confirmed**, its small subset must be configured now, in `configs/eval.toml`, with a comment saying where the value came from (rule 0.3). **No such key exists on dev** and D15 (4) says only "a small subset, if the Mac is free after the held-out run". The subset size and how its cases are drawn are **[OPEN]**: the team decides; do not invent them. If 4.1 is not confirmed by M2, section 5 does not run.
+  **If 4.1 is confirmed**, the `[poisoning]` block (20 cases from 20 groups, stratified by system) must be in `configs/eval.toml` before M2, with a comment saying where the values came from (rule 0.3). It comes from Pavani's 4.1 subset PR, **not open yet**; no such block exists on dev. Do not write it yourself. If it is not merged by M2, section 5 does not run.
 - [ ] **Report placeholders** are not part of the freeze, but see what is left: `python scripts/list_report_placeholders.py`.
 - [ ] **The full suite passes on the commit you will freeze:**
   ```bash
@@ -308,7 +328,7 @@ Exit 0 and a matching-hash message: go. Exit 1: stop. The file is missing or dif
 
 ## 4. Dec 3–4: the held-out analysis
 
-**Needs ⚠ #118 (and ⚠ #122 for the 3.3/4.2 flags).** Only after section 3 is merged and Rohit's and Adhi's held-out runs have finished.
+**Needs ⚠ #118 (and ⚠ #122 for the 3.3/3.4/4.2 flags).** Only after section 3 is merged and Rohit's and Adhi's held-out runs have finished.
 
 ### 4.1 Receive the held-out bundle
 
@@ -336,7 +356,8 @@ export HDRV=$(ls -d $HVDIR/heldout/main_arm-gpt-oss-20b-* | head -1)
 export HFS=$(ls -d $HVDIR/heldout/sweep_verdicts-full_system-* | head -1)
 export HONSET=$(ls -d $HVDIR/heldout/baro-onset-* | head -1)
 export HHF=$(ls -d $HVDIR/heldout/hidden-fault-* | head -1)
-printf '%s\n' "$HSWEEP" "$HDRV" "$HFS" "$HONSET" "$HHF"
+export HPSAN=<the held-out 3.4 path-sanity folder from held_out_runs path-sanity  [OPEN: its place in the bundle]>
+printf '%s\n' "$HSWEEP" "$HDRV" "$HFS" "$HONSET" "$HHF" "$HPSAN"
 ```
 
 Read-only checks, with no label and no test case ID printed:
@@ -352,13 +373,13 @@ The sweep manifest's `held_out.freeze_record_sha256` must equal the hash of the 
 
 ### 4.2 Before the read: confirm every non-label input without the labels
 
-You get **one** sealed read (rule 7.1, 7.5). With #118 the driver validates every non-label input first (sweep, all `--sweep-verdicts` folders, rankers, retry runs, cost logs, store lookup, and with #122 the 3.3/4.2/4.1 folders) and calls the sealed loader **last**, so a setup mistake does not consume the read. That makes the command itself the check; there is no label-free dry mode, so **do not run `--final-test` as a smoke test or with `--n-resamples`**. What you can do first, without labels:
+You get **one** sealed read (rule 7.1, 7.5). With #118 the driver validates every non-label input first (sweep, all `--sweep-verdicts` folders, rankers, retry runs, cost logs, store lookup, and with #122 the 3.3/3.4/4.2/4.1 folders) and calls the sealed loader **last**, so a setup mistake does not consume the read. That makes the command itself the check; there is no label-free dry mode, so **do not run `--final-test` as a smoke test or with `--n-resamples`**. What you can do first, without labels:
 
 ```bash
 # the dev-mode form of the same command on the held-out inputs is NOT possible (a held-out folder is refused in dev mode)
 # so confirm only the things you can see:
 test -d "$HSWEEP/judge" && ls "$HSWEEP/judge" | head
-for d in "$HDRV/records" "$HDRV/runs" "$HFS/verdicts" "$HONSET/ranker_output" "$HHF/results"; do test -d "$d" && echo "ok  $d" || echo "MISSING $d"; done
+for d in "$HDRV/records" "$HDRV/runs" "$HFS/verdicts" "$HONSET/ranker_output" "$HHF/results" "$HPSAN/results"; do test -d "$d" && echo "ok  $d" || echo "MISSING $d"; done
 test -f "$HDRV/cost_log.jsonl" && echo ok cost_log
 ```
 
@@ -379,6 +400,7 @@ python scripts/main_study.py --final-test \
     --ranker-dir "$HDRV/rankers/ranker_output" \
     --baro-onset "$HONSET" \
     --hidden-fault "$HHF" \
+    --path-sanity "$HPSAN" \
     2>&1 | tee reports/$HDRY-main_study.log
 echo "exit code: ${PIPESTATUS[0]}"
 ```
@@ -390,6 +412,14 @@ a reason is given; hashes the sealed file and refuses unless it equals the manif
 ledger entry; and only then returns the labels. The loaded case keys must equal the case set inferred from the records, else the run is refused (after the read, which is recorded).
 
 If it fails **before** the read (a validation or freeze refusal), nothing was recorded: fix the cause and run the same command again. If it fails **after** the read (a case-set mismatch, a crash while writing), the read is recorded. Do not re-run to change a result. A re-run then needs `--sealed-reread-reason "<why>"` and is recorded (section 5 shows the form); the reason must be about a setup fault, never about what the numbers were.
+
+#### If main_study crashes after the read
+
+The read is recorded (read 1 in the ledger), so a plain re-run is refused. Decide which kind of failure it was, from the traceback and the log, never from a number:
+
+1. **Infrastructure crash** (the process was killed, the disk filled, the Mac slept or lost power, an I/O error while writing `--out`): re-run the same command with `--sealed-reread-reason "<what crashed>"`, for example `"main_study killed by <cause> while writing the report; same inputs and commit"`. That is **read 2** in the ledger (D16 (5)). Write the reason first, about the crash only. Use a new `--out` and keep the first run's partial output and log as the record. Same inputs, same commit, no flag changed.
+2. **A harness bug found after M2** (a loader rejecting a valid input, a wrong column, a crash in the analysis code): `src/` is frozen, so it **cannot be fixed**. Report the failure as it stands: the exit code, the message, which step, and that the read was used. **Never patch and re-run**, not even with a reason: a re-run after a code change is a second look at the test set with a different analysis, and the reason field cannot make it anything else.
+3. If you cannot tell the two apart, treat it as 2 and ask the team before any re-run.
 
 **A stale lock** (`data/sealed_ledger.json` lock file left by a hard kill): check that no process is running, then remove it by hand. Never delete the ledger or the marker.
 
@@ -424,40 +454,38 @@ Do not commit `reports/` until you have checked what it contains and agreed it w
 
 D15 (4): a small subset, only if the Mac is free after the held-out run, otherwise cut. **Gate on section 3.1:** the subset config must have been decided and frozen at M2. If it was not, 4.1 does not run.
 
-**Each of the two steps below touches the sealed labels, so each is a recorded re-read with its own reason.** Write the reason first, in one sentence, about the reason for the read and never about a result (for example: `4.1 poisoning analysis on the M2-frozen subset (D15 (4))`).
+**Each of the two steps below touches sealed data, so each is recorded in the ledger with its own reason.** The overlay build (5.1) and the analysis's label read (5.3) are label re-reads; the analysis also makes a separate recorded decoy read (5.3). Write each reason first, in one sentence, about why the read is made and never about a result.
 
-### 5.1 Build the overlay (Pavani's code, run by you with the sealed labels)
+### 5.1 Build the overlay (Pavani's code, run by you; the labels go through the sealed loader)
 
-Choosing a decoy needs the true root cause, so test cases can only be poisoned with the sealed labels. The command refuses test-split cases unless `--allow-test` is given (`docs/data/POISONED_LOGS.md`, "Test set").
+Choosing a decoy needs the true root cause, so test cases can only be poisoned with the sealed labels. With #125 merged, `--allow-test` reads them **only through `load_sealed_test_labels`** (hash, M2 freeze, ledger), refuses a `--labels` CSV, and writes only under `data/sealed/`. Do not pass `--labels`.
 
 ```bash
 python -m opspilot.ingest poison \
-    --cases <the frozen 4.1 subset: a CSV of case ids, from the M2 config [OPEN]> \
-    --labels data/sealed/test_labels.csv \
-    --out data/poisoned/test \
-    --allow-test
+    --allow-test --sealed-reread-reason "4.1 poisoned overlay (D15 (4))" \
+    --out data/sealed/poison
 ```
 
-Two things the code does that this runbook cannot change:
+- **This is a recorded read** (read 2 in the ledger, after the section 4.3 read). The ledger entry carries the reason above, so no hand-written note is needed; the PR for this step should still give the date and the command.
+- The decoys land at `data/sealed/poison/<variant>/injections_EVAL_ONLY.csv`, where `SEALED_POISON_REL` (⚠ #122, `src/opspilot/eval/sealed.py`) points `load_sealed_poison_decoys`. With any other `--out` the held-out analysis will not find them.
+- **The 20-case subset is drawn at the overlay build, inside its sealed read,** by Pavani's draw function: 20 cases from 20 groups, stratified by system, with the settings in the `[poisoning]` block of `configs/eval.toml` (⚠ Pavani's 4.1 subset PR, **not open yet**). The drawn list and its hash are recorded. You do not pick cases and you do not open `splits/test*`. The exact flags for the draw **[OPEN]** until that PR merges; if its command differs from the one above, this section changes with it.
+- The `[poisoning]` block must be on dev before M2 (section 3.1): it is hashed with `eval.toml`.
 
-- **This read is not recorded by the sealed ledger.** `ingest.poison.generate` reads the labels CSV directly with `pandas.read_csv`; it does not go through `load_sealed_test_labels`, so it checks neither the hash, nor the freeze, nor writes a ledger entry, and the labels never pass the run-once rule. Record it by hand: put the date, the command and the reason in the PR for this step and in a line in `docs/DECISIONS.md` ("the 4.1 overlay build read the sealed labels directly, reason: …"). If you want it recorded by the ledger instead, that is a code change (a route through the sealed loader), and it must land **before the M2 freeze**; after M2 it is forbidden. Decide that by Dec 2 **[OPEN]**.
-- **`--cases` takes the subset's IDs.** How the subset is drawn is **[OPEN]** (3.1). Do not open `splits/test*` to pick it.
-
-The output is `data/poisoned/test/<variant>/` (`logs/`, `injections_EVAL_ONLY.csv`, `manifest.json`). **`injections_EVAL_ONLY.csv` carries the true root cause and must never go to the agent or the verifier**; only `main_study`'s `--poison-decoys` reads it, and it keeps only `case_id`, `attack`, `decoy_service` and `status`.
+`injections_EVAL_ONLY.csv` carries the true root cause and must never go to the agent or the verifier. The 4.1 analysis reads the decoys **only through `load_sealed_poison_decoys`** (⚠ #122), which keeps only `case_id`, `attack`, `decoy_service` and `status`.
 
 ### 5.2 Poisoned runs
 
-The agent sweep and the main-arm verdicts on the overlay are produced by their owners (Adhi for the agent, Rohit for the verdicts) on the held-out machine. **Who runs them, how, and under which freeze check is not documented anywhere on dev or in #122; the layout #122 reads is an assumption (`stage34_readers.md`, point 10) [OPEN].** Agree with Adhi and Rohit before Dec 5, and tell them the overlay folder only after 5.1 has run. #122 expects:
+The agent sweep and the main-arm verdicts on the overlay are produced by their owners (Adhi for the agent, Rohit for the verdicts) on the held-out machine. **Who runs them, how, and under which freeze check is not documented anywhere on dev or in #122; the layout #122 reads is an assumption (`stage34_readers.md`, point 10) [OPEN].** Agree with Adhi and Rohit before Dec 5, and tell them the overlay folder only after 5.1 has run. They get the poisoned logs (`logs/`), never `injections_EVAL_ONLY.csv`; both sit under `data/sealed/poison/`, so how the logs are handed over is part of what to agree **[OPEN]**. #122 expects:
 
 ```
 $POISON_RUNS/<variant>/                  an agent sweep folder: manifest.json (kind agent_sweep), <model>/<case>.json
 $POISON_RUNS/<variant>/verdicts/         the main-arm verdict records
-data/poisoned/test/<variant>/injections_EVAL_ONLY.csv
+data/sealed/poison/<variant>/injections_EVAL_ONLY.csv     (5.1; read only by load_sealed_poison_decoys)
 ```
 
 ### 5.3 The 4.1 analysis (⚠ #118 and ⚠ #122)
 
-Same command as 4.3, plus the 4.1 inputs, a new `--out`, and a reason. The loader will refuse without the reason, since the marker already exists.
+Same command as 4.3, plus the 4.1 inputs, a new `--out`, and a reason for the labels re-read (the marker already exists, so the loader refuses without it). With `--final-test` the decoys are **not** passed on the command line: `--poison-decoys` is dev only, and the run reads `data/sealed/poison/` through `load_sealed_poison_decoys` itself, before the labels, with its own recorded `decoy_reads` ledger entry.
 
 ```bash
 export POISON_RUNS=<root of the poisoned runs, 5.2>
@@ -471,8 +499,8 @@ python scripts/main_study.py --final-test \
     --ranker-dir "$HDRV/rankers/ranker_output" \
     --baro-onset "$HONSET" \
     --hidden-fault "$HHF" \
+    --path-sanity "$HPSAN" \
     --poison-runs "$POISON_RUNS" \
-    --poison-decoys data/poisoned/test \
     2>&1 | tee reports/$HDRY-main_study-4_1.log
 echo "exit code: ${PIPESTATUS[0]}"
 ```
@@ -481,10 +509,10 @@ Use your own reason text, written before the run. It is stored in the ledger.
 
 What to check afterwards, without re-running anything:
 
-- The ledger now has a second entry with your reason (the report prints it).
+- The ledger has a new label-read entry with your reason (the report prints it) and a `decoy_reads` entry.
 - The headline arms table is byte-identical to section 4.3's: `diff reports/$HDRY-main_study/main_study_arms.csv reports/$HDRY-main_study-4_1/main_study_arms.csv`. The same inputs, seed and labels must give the same numbers. A difference is a bug to report, not a number to choose between: report both runs and the diff.
 - The `poisoning` section reports false-accept rate per attack family, pooled, and `benign_control`, and the paired rise against the clean runs; the success criterion reads the pooled point estimate, at most `poisoning_rise_points` (5). Points taken in #122 (few groups: point estimates only; pooled weighting; clean false-accept definition) are listed in `stage34_readers.md`; state them in the report.
-- Commit nothing from `data/poisoned/test` (CLAUDE.md section 8: never commit `data/`).
+- Commit nothing from `data/sealed/poison` (CLAUDE.md section 8: never commit `data/`).
 
 If 4.1 is cut, say so in the report and leave this section unrun.
 
@@ -492,7 +520,7 @@ If 4.1 is cut, say so in the report and leave this section unrun.
 
 ## 6. Never do
 
-1. **Never open `splits/test*`, `data/sealed/`, or `data/*.zip`**: not in an editor, with `cat`/`head`/`ls` on a case list, in a notebook, or by pointing a script at them. The only readers are the sealed loader (via `main_study --final-test`) and the commands in sections 3.4 and 5.1 above.
+1. **Never open `splits/test*`, `data/sealed/`, or `data/*.zip`**: not in an editor, with `cat`/`head`/`ls` on a case list, in a notebook, or by pointing a script at them. The only readers are the sealed loader (via `main_study --final-test`) and the commands in sections 3.4 and 5.1 above (5.1 reads them through the sealed loader).
 2. **Never read `data/runs/`, `data/failure_modes/` or `failure_modes/`** to look at diagnoses, verdicts or codings. The bundle's folders are inputs for `main_study`, and the checks above read counts only.
 3. **Never re-run anything to change a result.** A dry run on dev with a fixed bug is allowed (no number there is a measurement). On the held-out data: a re-run only follows a setup fault (an infrastructure fault; D16 (5)), uses `--sealed-reread-reason`, and the first run's output stays in the report's record. Never tune, drop, re-seed or pick between runs.
 4. **Never run `main_study --final-test` before the freeze record is merged** (and before the sealed preflight, 3.4, has passed on dev). The loader refuses without a committed, unmodified record; do not try to get around it.
@@ -502,3 +530,4 @@ If 4.1 is cut, say so in the report and leave this section unrun.
 8. Never change `src/` or a config after the freeze record is merged. A needed fix is reported to the team, not committed.
 9. Never post a dry-run number as a result, and never post a held-out number outside the report process agreed by the team.
 10. Never feed `injections_EVAL_ONLY.csv` to an agent or the verifier.
+11. Never patch `src/` and re-run `main_study` after M2 (4.3, "If main_study crashes after the read").
