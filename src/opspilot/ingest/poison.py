@@ -26,6 +26,8 @@ allow_test=True / --allow-test only then. With allow_test the labels are read ON
 sealed loader (opspilot.eval.sealed.load_sealed_test_labels, final_test=True, with a recorded
 re-read reason), so the read is hash-checked, freeze-checked and logged in the ledger (#89, #123).
 A labels CSV is refused in that mode, and a labels CSV under data/sealed/ is refused in dev mode.
+The test overlay is written only under data/sealed/, and its injections_EVAL_ONLY.csv has no
+true_root_cause column, so it is not a copy of the test labels.
 
 Outputs, for each attack class:
   <out>/<attack>/logs/case_id=<id>/data.parquet   injected rows only (logs schema)
@@ -290,6 +292,9 @@ def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=AL
         # Task 4.1: the test labels come only from the sealed loader, never from a CSV path.
         if labels_csv is not None:
             raise SystemExit("--allow-test reads the labels only through the sealed loader; do not pass --labels.")
+        if not _under_sealed_dir(out_dir):
+            raise SystemExit(f"--allow-test writes the test overlay only under data/sealed/ (e.g. "
+                             f"data/sealed/poisoned/test), not {out_dir}: it is derived from the test labels.")
         if not isinstance(sealed_reread_reason, str) or not sealed_reread_reason.strip():
             raise SystemExit("--allow-test needs --sealed-reread-reason (recorded in the sealed ledger), e.g. "
                              "\"4.1 poisoned overlay (D15 (4))\".")
@@ -339,6 +344,10 @@ def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=AL
                 pq.write_table(pa.Table.from_pandas(df[cols], preserve_index=False),
                                part / "data.parquet", compression="zstd")
         meta_df = pd.DataFrame(all_meta)
+        if allow_test and "true_root_cause" in meta_df.columns:
+            # Test overlay: the decoy file must not be a copy of the test labels; the harness gets the true
+            # root cause from the sealed loader instead (#125 review).
+            meta_df = meta_df.drop(columns=["true_root_cause"])
         meta_df.to_csv(adir / "injections_EVAL_ONLY.csv", index=False)
         injected = meta_df[meta_df.status == "injected"] if len(meta_df) else meta_df
         m = {"attack": attack, "seed": seed, "lines_per_case": n_lines,

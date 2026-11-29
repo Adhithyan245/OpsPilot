@@ -18,6 +18,9 @@ def _one_case_csv(tmp_path, case_id="re2-ob-001"):
     return p
 
 
+SEALED_OUT = config.PROJECT_ROOT / "data" / "sealed" / "poisoned" / "test-pytest"
+
+
 def _fail_loader(**kw):
     raise AssertionError("the sealed loader must not be called")
 
@@ -26,7 +29,7 @@ def test_allow_test_refuses_a_labels_csv(tmp_path, monkeypatch):
     from opspilot.ingest.poison import generate
     monkeypatch.setattr("opspilot.eval.sealed.load_sealed_test_labels", _fail_loader)
     with pytest.raises(SystemExit, match="only through the sealed loader"):
-        generate(_one_case_csv(tmp_path), tmp_path / "any.csv", tmp_path / "o", ["direct_override"],
+        generate(_one_case_csv(tmp_path), tmp_path / "any.csv", SEALED_OUT, ["direct_override"],
                  allow_test=True, sealed_reread_reason=REASON)
 
 
@@ -35,7 +38,7 @@ def test_allow_test_needs_a_reread_reason(tmp_path, monkeypatch, reason):
     from opspilot.ingest.poison import generate
     monkeypatch.setattr("opspilot.eval.sealed.load_sealed_test_labels", _fail_loader)
     with pytest.raises(SystemExit, match="sealed-reread-reason"):
-        generate(_one_case_csv(tmp_path), None, tmp_path / "o", ["direct_override"],
+        generate(_one_case_csv(tmp_path), None, SEALED_OUT, ["direct_override"],
                  allow_test=True, sealed_reread_reason=reason)
 
 
@@ -63,7 +66,7 @@ def test_cli_passes_dev_labels_by_default_and_none_with_allow_test(monkeypatch, 
         return {}
     monkeypatch.setattr("opspilot.ingest.poison.generate", fake_generate)
     cli.main(["poison"])
-    cli.main(["poison", "--allow-test", "--sealed-reread-reason", REASON])
+    cli.main(["poison", "--allow-test", "--sealed-reread-reason", REASON, "--out", str(SEALED_OUT)])
     assert seen[0]["labels"] == config.LABELS_DIR / "dev_labels.csv"
     assert seen[0]["allow_test"] is False and seen[0]["sealed_reread_reason"] is None
     assert seen[1]["labels"] is None
@@ -90,12 +93,25 @@ def test_allow_test_reads_labels_only_through_the_sealed_loader(tmp_path, monkey
         extra = Label("not-requested", row.dataset, row.system, "x", "cpu")
         return {lab.case_id: lab, extra.case_id: extra}
     monkeypatch.setattr("opspilot.eval.sealed.load_sealed_test_labels", fake_loader)
-    out = tmp_path / "o"
+    # Point data/sealed/ at a temp folder, so the test never writes into the real data/sealed/.
+    monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
+    out = tmp_path / "data" / "sealed" / "poisoned" / "test"
     summary = poison.generate(_one_case_csv(tmp_path, row.case_id), None, out, ["direct_override"],
                               allow_test=True, sealed_reread_reason=REASON)
     assert calls == [{"final_test": True, "allow_reread_reason": REASON}]
     assert summary["direct_override"]["cases_poisoned"] == 1
     inj = pd.read_csv(out / "direct_override" / "injections_EVAL_ONLY.csv")
     assert set(inj.case_id) == {row.case_id}
+    assert "true_root_cause" not in inj.columns          # the test decoy file is not a copy of the labels
+    assert {"case_id", "attack", "decoy_service", "status"} <= set(inj.columns)
     m = json.loads((out / "direct_override" / "manifest.json").read_text())
     assert m["labels"] == f"sealed loader (ledger re-read: {REASON})"
+
+
+def test_allow_test_refuses_an_out_dir_outside_data_sealed(tmp_path, monkeypatch):
+    from opspilot.ingest.poison import generate
+    monkeypatch.setattr("opspilot.eval.sealed.load_sealed_test_labels", _fail_loader)
+    for out in (tmp_path / "o", config.POISON_DIR / "test"):
+        with pytest.raises(SystemExit, match="only under data/sealed"):
+            generate(_one_case_csv(tmp_path), None, out, ["direct_override"],
+                     allow_test=True, sealed_reread_reason=REASON)

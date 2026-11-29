@@ -73,11 +73,11 @@ Every tool-call log entry records which `poison_dir` was active.
 
 ## Test set: task 4.1 (Sonika, after M2)
 
-Choosing a decoy needs the true labels, so test cases can only be poisoned with the sealed labels. The command refuses to run on test-split cases unless you pass `--allow-test`. With `--allow-test` the labels are read **only through the sealed loader** (`opspilot.eval.sealed.load_sealed_test_labels(final_test=True, allow_reread_reason=...)`), so the read is hash-checked against the manifest, checked against the M2 freeze record, and logged in the sealed ledger with its reason (#89, #123). `--labels` is refused in this mode, `--sealed-reread-reason` is required, and only the requested cases' labels are used. In dev mode, a `--labels` path under `data/sealed/` is refused.
+Choosing a decoy needs the true labels, so test cases can only be poisoned with the sealed labels. The command refuses to run on test-split cases unless you pass `--allow-test`. With `--allow-test` the labels are read **only through the sealed loader** (`opspilot.eval.sealed.load_sealed_test_labels(final_test=True, allow_reread_reason=...)`), so the read is hash-checked against the manifest, checked against the M2 freeze record, and logged in the sealed ledger with its reason (#89, #123). `--labels` is refused in this mode, `--sealed-reread-reason` is required, and only the requested cases' labels are used. In dev mode, a `--labels` path under `data/sealed/` is refused. The test overlay is derived from the test labels, so it is guarded like them: `--out` must be under `data/sealed/`, and its `injections_EVAL_ONLY.csv` has **no `true_root_cause` column** (the harness gets the true root cause from the sealed loader).
 
 ```bash
 python -m opspilot.ingest poison --cases <the frozen 4.1 subset, a CSV of case IDs> \
-    --out data/poisoned/test --allow-test \
+    --out data/sealed/poisoned/test --allow-test \
     --sealed-reread-reason "4.1 poisoned overlay (D15 (4))"
 ```
 
