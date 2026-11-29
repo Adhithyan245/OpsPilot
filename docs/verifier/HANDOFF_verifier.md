@@ -1,5 +1,16 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**2026-11-29, merge-ready pass on [#116](https://github.com/Adhithyan245/OpsPilot/pull/116) (docs only, on
+`origin/dev` `edd36e0`):** the checklist now names the open PRs it depends on: **F12** #117 (4.2 sign-off,
+`by_condition`, 3.3 status-count keys), **F13** #120 (main config `685acb46…` if on dev, else `ca332ccb…`), **F14** #121
+(driver 1.4.0 resume: saved retry runs kept). Preflight 0.1 records which of the three are on dev (none is a stop).
+F8 now says #100's fixes A–C are in #121, not on dev. Step 4c's hidden-fault note is conditional on #117, and it
+points to Sonika's readers in #122. Step 4d: the bundle unzips into a new, empty folder outside the checkout, as in
+Sonika's runbook (#123); the 3.4 folder is `$VDIR/stage34_dev/path-sanity-*` (her `$PSAN`).
+Message for Sonika: "#116 now matches your runbook's bundle step: unzip into a new empty $BUNDLE_DIR and point each
+variable under it. The path-sanity folder is $VDIR/stage34_dev/path-sanity-<config sha12>-<cases sha12>/, so your
+$PSAN OPEN can be closed."
+
 **2026-11-28, from Rohit's review on #123 ([#116](https://github.com/Adhithyan245/OpsPilot/pull/116)):** step 4c also
 runs 3.4 `path-sanity` in dev mode on the 53 cases (`$PS`, with its checks), and the step 4d bundle also carries the
 driver's `driver_manifest.json` and `cases/` folder.
