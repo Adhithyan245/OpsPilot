@@ -1,7 +1,15 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**2026-11-27 (local commit, branch `claude/dec-1-dry-run-checklist-a50a1a` from `origin/dev` `1311c03`, docs only, not
-pushed):** [DRY_RUN_2026-12-01.md](DRY_RUN_2026-12-01.md), the step-by-step command checklist for the 2026-12-01 dev
+**2026-11-28, review fixes on [#116](https://github.com/Adhithyan245/OpsPilot/pull/116) (`rohit/dry-run-checklist-4c`,
+docs only, merged up to `origin/dev` `edd36e0`):** Sonika's review (changes requested) and Adhi's comments are
+addressed. Preflight 0.1 checks each PR's head commit on dev (#103 reached dev through #105). New **step 4d** bundles
+the step 5 inputs into one zip with its SHA-256, and Sonika runs `verify-store` first. Step 5 lists the real
+`input_checks` rows and names the refusals. The D15 (3) smoke test is in the go/no-go, the step 1/2 setup-failure
+paths and 6.1. F7 points to Adhi's #114 (manual log unless it's on dev). F8 records Sonika's conditional R5 OK; once
+she confirms #100's fixes A–C, `main_arm.py`'s docstring changes from `[NEEDS Sonika's OK under R5]` to record the OK
+(separate PR). The dev-status table is updated: #92, #100, #103, #104, #107 and #111 are on dev, and so are #101 and #106.
+
+**2026-11-27 (branch `claude/dec-1-dry-run-checklist-a50a1a` from `origin/dev` `1311c03`, docs only; pushed in #116):** [DRY_RUN_2026-12-01.md](DRY_RUN_2026-12-01.md), the step-by-step command checklist for the 2026-12-01 dev
 dry run (preflight, gpt-oss-20b attempt-1 sweep on `splits/dryrun_cases.csv`, three-judge pass, main-arm driver,
 `sweep_verdicts` BARO-filter and full-system modes, `main_study` validity, post-checks). Its first table lists what
 is **not on dev yet** (#92, #100, #103, #107) and three gaps to settle before the day: the driver and
@@ -11,8 +19,7 @@ validity-only option (F5, Sonika). Same day: F9 confirmed (step 0.5 is the Ollam
 judge timing added from the Nov 22 judge pass (16,377 s over 261 calls, ~63 s per call; ~75 calls ≈ 1.3 h on the dry
 run); total estimate about 6 h.
 
-**2026-11-28 (local commit, branch `rohit/dry-run-checklist-4c` from the checklist branch above, docs only, not
-pushed):** new **step 4c**: 3.3 `baro-onset` and 4.2 `hidden-fault` in dev mode (`held_out_runs --cases`) on the 53
+**2026-11-28 (branch `rohit/dry-run-checklist-4c` from the checklist branch above, docs only; PR #116):** new **step 4c**: 3.3 `baro-onset` and 4.2 `hidden-fault` in dev mode (`held_out_runs --cases`) on the 53
 dry-run cases, commands from #104's spec (`HELD_OUT.md`), so Sonika can test her `main_study` readers on Dec 1.
 Needs #104 (F10); #104 is already merged to dev (2026-11-28, `f3c1a1a`), and 0.1 now checks it. No model calls.
 Message for Sonika: "The Dec 1 dry run now also writes 3.3 BARO-onset and 4.2 hidden-fault outputs in dev mode on the
@@ -893,11 +900,9 @@ to update its table in the same PR.
 
 ## Next step
 
-- **Dry run 2026-12-01:** follow [DRY_RUN_2026-12-01.md](DRY_RUN_2026-12-01.md). Before the day: get #92, #100,
-  #103 and #107 onto dev, and raise F7 with
-  Adhi and F5/F8 with Sonika. Message for Adhi: "The Dec 1 checklist needs a D16 (5)(b) path in the agent sweep and
-  judge: on resume they redo a missing case but don't move its partial tool-call log to abandoned/ or count it. Can
-  you add that, or should I keep a manual interruption log for the dry run?"
+- **Dry run 2026-12-01:** follow [DRY_RUN_2026-12-01.md](DRY_RUN_2026-12-01.md) (PR #116). #92, #100, #103, #104,
+  #107 and #111 are on dev. Before the day: the real-Ollama D10 check of Adhi's #114 (F7), and, once Sonika confirms
+  #100's fixes A–C, the `main_arm.py` docstring update for her R5 OK (F8).
 
 
 000. **`rohit/drop-f1-f5` (draft PR into `dev`, reviewers Sonika, Adhi, Pavani):** mark ready once Adhi's #37 vote is
