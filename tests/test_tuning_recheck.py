@@ -409,7 +409,7 @@ def test_real_check_loaders_read_a_swept_temp_config(tmp_path, unit):
     overrides = {(s, "persistence_unit"): unit for s in ("check2", "check3", "check5")}
     overrides[("check5", "verify_claims")] = False
     cfg = tmp_path / "verifier.toml"
-    cfg.write_text(config_with(BASE_TEXT, overrides))
+    cfg.write_text(config_with(BASE_TEXT, overrides), encoding="utf-8")
     want = "points" if unit is UNSET else unit
     c2, c3, c5 = load_check2_config(cfg), load_check3_config(cfg), load_check5_config(cfg)
     assert c5.verify_claims is False and c5.onset.persistence_unit == want
@@ -474,7 +474,7 @@ def test_real_check_loaders_read_samples_or_duration_from_a_temp_config(tmp_path
         overrides[(s, "persistence_unit")] = "samples_or_duration"
         overrides[(s, "persistence_duration_s")] = 20
     cfg = tmp_path / "verifier.toml"
-    cfg.write_text(config_with(BASE_TEXT, overrides))
+    cfg.write_text(config_with(BASE_TEXT, overrides), encoding="utf-8")
     c2, c3, c5 = load_check2_config(cfg), load_check3_config(cfg), load_check5_config(cfg)
     assert (c2.onset.persistence_unit, c2.onset.persistence_duration_s) == ("samples_or_duration", 20.0)
     assert (c3.persistence_unit, c3.persistence_duration_s) == ("samples_or_duration", 20.0)

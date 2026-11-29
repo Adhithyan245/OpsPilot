@@ -1,6 +1,6 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-28 UTC (task 2.9 **re-run** on `rohit/tuning-2-9-rerun`, from dev `87802f6` with #107 and #111: same
+**Last updated:** 2026-11-29 UTC (#120 review fixes: per-model tables, before-run record, D5 amendment draft for sign-off, Windows test encoding; see item 0a). Before that: 2026-11-28 UTC (task 2.9 **re-run** on `rohit/tuning-2-9-rerun`, from dev `87802f6` with #107 and #111: same
 grid, case list `a685cc7a…` and rule against the new main config `ca332ccb…`. Regression guard 75/75 on checks 1–3. **The result changed:**
 the rule picks `[check2] persistence_unit = "distinct_samples"`, adopted as the pre-committed rule says (Rohit). Set in
 `verifier.toml` and the full-system copy: new hashes main `685acb46…`, full system `8e2d267c…`; pilot unchanged `0e7d95f3…`.
@@ -927,6 +927,14 @@ to update its table in the same PR.
    stays unset. Must land before M2, and before the dry run's verifier steps if possible.
    #107 post-merge review, fixed in #120: all 93 pooled rows of both runs are committed in
    [TUNING_2_9_TABLES.md](TUNING_2_9_TABLES.md) (Sonika), and the guard is stated as "75/75 on checks 1–3" (Adhi).
+   #120 reviews (2026-11-29; Adhi and Sonika requested changes, Pavani commented), addressed on #120: `encoding="utf-8"`
+   on the two `write_text` calls in `tests/test_tuning_recheck.py` (3 Windows failures); per-model rows of all 93 settings
+   for both runs added to TUNING_2_9_TABLES.md; a "Before-run record" section in TUNING_2_9_RESULT.md (rule from
+   `1c2a828`, config `ca332ccb…` from dev `87802f6` before the run, no separate before-run commit, plan section 5's
+   hash refusal not enforced in code and superseded); plan section 5's result line updated; the D5 row cites
+   `1c2a828`; a **D5 amendment entry, in force only once the team signs off on #120**; the TODO test back to exact
+   equality; the `samples_or_duration` tie (rows 57–60) noted for the report. **Open:** team sign-off on the D5
+   amendment, approvals on #120. After merge, Sonika's dry-run and harness pins need main hash `685acb46…`.
    Remove PROVISIONAL from these rows only at M2.
 0. **Check 5 strengthening ([#78](https://github.com/Adhithyan245/OpsPilot/pull/78), `rohit/check5-strengthen`):** built; PR open (G1a is recorded, #81 merged; since 2026-11-25
    no config hash moves; see #78). Merged up through #77 into #92 (`96dfb02`). `verifier_pilot.toml` stays frozen at `0e7d95f3…`. Check 5 joins the main arm in

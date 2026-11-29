@@ -26,6 +26,26 @@ The design and the fixed grid are in [TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md) (s
 rule, both T candidates with their reasons, the case-list hash and the first run's config hash were committed in
 `1c2a828`, before any run. Neither the grid nor the rule changed for the re-run.
 
+## Before-run record (the procedure, stated plainly)
+
+- **Rule, grid and case list:** fixed in `1c2a828` (2026-11-26, TUNING_2_9_PLAN.md section 5), before the first run.
+  Between `1c2a828` and the re-run's base, section 5 changed only in its closing status note (`357f4c4`, recording the
+  first run's result); the grid, the rule, both T values and the case list (`a685cc7a…`) are unchanged.
+  `selection_rule` in `tuning.py` implements that rule.
+- **Why a re-run:** Sonika asked for it in her review of #107 (2026-11-28), on the final config after #92 and #111.
+- **The re-run's reference config:** `ca332ccb…`, as on dev at `87802f6` (the #111 merge, 2026-11-28 22:35:06 UTC;
+  the config is the same at `4184579`, #111's last commit). It came from already-merged PRs (#92, #111), not from
+  this task. `rohit/tuning-2-9-rerun` was created from `87802f6` at 22:36:26 UTC; the run log records head `87802f6`
+  and `current_config_sha256` = `ca332ccb…`; the report was written at 22:59:31 UTC (`20261128T225931Z`). The
+  adoption commit (`55cffb6`, 23:17:03 UTC) came after the report.
+- **No separate "before the run" commit** names `ca332ccb…` as the reference: the before-run record is `1c2a828` (rule,
+  grid, cases) plus dev at `87802f6` (the config).
+- **Plan section 5's hash refusal isn't enforced in code.** The plan says the run refuses to start if the config's
+  hash differs from `0298a608…`; the harness records the hash (`current_config_sha256`) but doesn't compare it with a
+  pinned value. That line pinned the first run; the re-run on `ca332ccb…`, asked for in review, supersedes it.
+- **The candidate is what's committed:** row 29 of the re-run in [TUNING_2_9_TABLES.md](TUNING_2_9_TABLES.md) has
+  config hash `685acb46aee6`, equal to the committed `configs/verifier.toml` (`685acb46…`).
+
 ## Inputs (both runs)
 
 | item | value |
@@ -155,3 +175,8 @@ fewest verdict changes, then sweep order.
 - The known held-step risk of `distinct_samples` (above) isn't exercised by these 75 diagnoses (correct rejected
   doesn't rise), but it could show up on other cases.
 - Checks 4 and 7 were not tuned (D15 (5)); their `persistence_unit` rows stay unset as before.
+- **Tie, for the report:** `samples_or_duration` on check 2 alone (re-run rows 57–60, T = 30 or 60, with or without
+  `verify_claims`) ties `distinct_samples` exactly (separation 0.377, 2 verdict changes) and loses only on sweep
+  order. The tie-break was pre-registered, so `distinct_samples` stays; the tie is reported, not re-decided.
+- **Decision record:** the change from "no candidate" (#107) to check 2 = `distinct_samples` is recorded as a D5
+  amendment (docs/DECISIONS.md), in force once the team approves it on #120.
