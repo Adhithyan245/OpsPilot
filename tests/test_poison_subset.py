@@ -32,15 +32,16 @@ def test_largest_remainder_on_the_real_test_counts():
 
 
 def test_groups_first_draw_gives_one_case_per_group():
-    from opspilot.ingest.poison import GROUP_KEY, draw_subset
+    from opspilot.ingest.poison import DRAW_GROUP_KEY, draw_subset
     labels = synthetic_labels()
     cases, info = draw_subset(labels, seed=20261118, size=20, strata=["dataset", "system"])
     assert len(cases) == 20 and len(set(cases)) == 20
     picked = labels[labels.case_id.isin(cases)]
-    assert picked.groupby(list(GROUP_KEY)).ngroups == 20 == info["groups_reached"]
+    assert picked.groupby(list(DRAW_GROUP_KEY)).ngroups == 20 == info["groups_reached"]
+    assert info["split_groups_reached"] == 20                       # one per service => one per split group
     assert picked.groupby(["dataset", "system"]).size().to_dict() == {
         ("RE2", "OB"): 5, ("RE2", "SS"): 5, ("RE2", "TT"): 5, ("RE3", "OB"): 2, ("RE3", "SS"): 2, ("RE3", "TT"): 1}
-    assert info["fallback"] == [] and info["unit"] == "group"
+    assert info["fallback_used"] is False and info["warnings"] == [] and info["unit"] == "group"
 
 
 def test_draw_is_deterministic_and_depends_on_the_seed():
@@ -64,23 +65,52 @@ def test_fault_types_play_no_part_in_the_draw():
         draw_subset(labels, seed=7, size=20, strata=["dataset", "system"])[0]
 
 
-def test_fallback_when_a_stratum_has_fewer_groups_than_its_allocation():
+def test_a_short_stratum_moves_its_shortfall_before_reusing_any_group():
     from opspilot.ingest.poison import draw_subset
     few = {k: (7 if k[0] == "RE2" else 3) for k in BY_SYSTEM}
-    few[("RE2", "OB")] = 2                                           # 2 groups, 5 allocated
+    few[("RE3", "SS")] = 1                                           # 1 group, 2 allocated
     labels = synthetic_labels(few)
     cases, info = draw_subset(labels, seed=20261118, size=20, strata=["dataset", "system"])
+    assert len(cases) == 20 and info["groups_reached"] == 20 and info["reused_groups"] == 0
+    assert info["fallback_used"] is True and len(info["warnings"]) == 1 and "RE3/SS" in info["warnings"][0]
+    # same dataset first, to the stratum with the most undrawn groups: RE3/TT (1 of 3 used) over RE3/OB (2 of 3)
+    assert info["reallocation"] == [{"from": "RE3/SS", "to": "RE3/TT"}]
+    assert info["allocation_final"]["RE3/SS"] == 1 and info["allocation_final"]["RE3/TT"] == 2
+
+
+def test_shortfall_crosses_datasets_when_its_own_dataset_is_full():
+    from opspilot.ingest.poison import draw_subset
+    few = {k: (7 if k[0] == "RE2" else 1) for k in BY_SYSTEM}       # every RE3 system: 1 group
+    cases, info = draw_subset(synthetic_labels(few), seed=3, size=20, strata=["dataset", "system"])
+    assert len(cases) == 20 and info["groups_reached"] == 20 and info["reused_groups"] == 0
+    assert all(m["to"].startswith("RE2/") for m in info["reallocation"]) and len(info["reallocation"]) == 2
+
+
+def test_groups_are_reused_only_when_none_is_left_anywhere():
+    from opspilot.ingest.poison import draw_subset
+    tiny = {k: 2 for k in BY_SYSTEM}                                 # 12 groups in all, 20 wanted
+    cases, info = draw_subset(synthetic_labels(tiny), seed=3, size=20, strata=["dataset", "system"])
     assert len(cases) == 20 and len(set(cases)) == 20
-    assert info["fallback"] == [{"stratum": ["RE2", "OB"], "groups": 2, "allocated": 5}]
-    assert info["groups_reached"] == 17                              # 15 + the 2 groups of RE2 OB
-    ob = labels[labels.case_id.isin(cases) & (labels.dataset == "RE2") & (labels.system == "OB")]
-    assert len(ob) == 5 and ob.root_cause_service.nunique() == 2
+    assert info["groups_reached"] == 12 and info["reused_groups"] == 8
+    assert any("reuse" in w for w in info["warnings"])
 
 
 def test_the_committed_config_block():
     from opspilot.ingest.poison import load_subset_config
     cfg = load_subset_config()
     assert (cfg["seed"], cfg["size"], cfg["strata"]) == (20261118, 20, ["dataset", "system"])
+    from opspilot.eval.sealed import toml_hash
+    import tomllib
+    assert cfg["config_toml_hash"] == toml_hash(tomllib.loads((config.PROJECT_ROOT / "configs" / "eval.toml").read_text()))
+
+
+def test_test_mode_accepts_only_the_frozen_config_and_a_size_within_n_test(tmp_path):
+    from opspilot.ingest.poison import load_subset_config
+    other = tmp_path / "eval.toml"
+    other.write_text("[poisoning]\nsubset_seed = 1\nsubset_size = 20\nsubset_unit = \"group\"\nsubset_strata = [\"system\"]\n")
+    with pytest.raises(SystemExit, match="only from the frozen"):
+        load_subset_config(other, frozen_only=True)
+    assert load_subset_config(other)["size"] == 20                   # dev use of another file is fine
 
 
 @pytest.mark.parametrize("body, msg", [
@@ -142,6 +172,9 @@ def test_subset_drawn_inside_the_sealed_read_end_to_end(tmp_path, monkeypatch):
     dev = dev[dev.case_id.isin(stored)]
     if dev.groupby(["dataset", "system", "root_cause_service"]).ngroups < 3:
         pytest.skip("too few dev groups in this store")
+    from opspilot.eval.config import EvalConfig
+    from opspilot.eval.reserved import load_reserved_case_ids
+    dev = dev[~dev.case_id.isin(load_reserved_case_ids(EvalConfig.load()))]   # the guard refuses reserved cases
     calls = []
 
     def fake_loader(**kw):
@@ -149,8 +182,9 @@ def test_subset_drawn_inside_the_sealed_read_end_to_end(tmp_path, monkeypatch):
         return {r.case_id: Label(r.case_id, r.dataset, r.system, r.root_cause_service, r.fault_type)
                 for r in dev.itertuples()}
     monkeypatch.setattr("opspilot.eval.sealed.load_sealed_test_labels", fake_loader)
-    monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)                  # data/sealed/ -> a temp folder
-    cfg = tmp_path / "eval.toml"
+    monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)                  # data/sealed/ and configs/ -> temp
+    (tmp_path / "configs").mkdir()
+    cfg = tmp_path / "configs" / "eval.toml"
     cfg.write_text("[poisoning]\nsubset_seed = 5\nsubset_size = 3\nsubset_unit = \"group\"\n"
                    "subset_strata = [\"dataset\"]\n")
     out = tmp_path / "data" / "sealed" / "poison"
@@ -161,6 +195,7 @@ def test_subset_drawn_inside_the_sealed_read_end_to_end(tmp_path, monkeypatch):
     sub = pd.read_csv(out / "subset_cases.csv")
     assert list(sub.columns) == ["case_id", "dataset", "system"]          # no label columns in the list
     assert len(sub) == 3 and info["groups_reached"] == 3
+    assert info["numpy_version"] and info["pandas_version"] and len(info["config_toml_hash"]) == 64
     assert summary["direct_override"]["cases_poisoned"] == 3
     inj = pd.read_csv(out / "direct_override" / "injections_EVAL_ONLY.csv")
     assert set(inj.case_id) == set(sub.case_id) and "true_root_cause" not in inj.columns
