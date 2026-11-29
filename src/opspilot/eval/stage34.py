@@ -48,7 +48,7 @@ import csv
 import hashlib
 import json
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping
 
@@ -68,6 +68,7 @@ from .table import NO_MODEL, RunTable
 TITLE_ONSET = "BARO-onset ablation (task 3.3; separate analysis, not the headline)"
 TITLE_HIDDEN = "Hidden fault types (task 4.2; separate analysis, not the headline)"
 TITLE_POISON = "Poisoning evaluation (task 4.1; separate analysis, not the headline)"
+TITLE_PATH = "Path-check sanity (task 3.4; separate analysis, not the headline)"
 
 ONSET_VARIANT = "baro_onset"                       # docs/eval/metrics.md section 10 (task 3.3, D16 (6))
 VERDICTS = frozenset({"accept", "reject", "not_sure"})
@@ -153,6 +154,19 @@ def _check_coverage(covered: set[str], summary: dict, driver_cases, *, final_tes
                             f"study's ({len(driver_cases)} cases); a held-out run covers exactly the test cases.")
 
 
+def _folder_freeze(base: Path, summary: dict, *, final_test: bool, sealed: SealedPaths | None) -> str | None:
+    """The M2 freeze record hash a task folder was run under: summary.json `held_out.freeze_record_sha256`, else the
+    folder's `held_out_manifest.json` (verifier producers). None if neither names one (a dev folder)."""
+    ho = summary.get("held_out")
+    if isinstance(ho, dict) and isinstance(ho.get("freeze_record_sha256"), str):
+        return ho["freeze_record_sha256"]
+    mp = base / "held_out_manifest.json"
+    if mp.is_file():
+        h = _read_json(mp, final_test=final_test, sealed=sealed).get("freeze_record_sha256")
+        return h if isinstance(h, str) else None
+    return None
+
+
 # ---------------------------------------------------------------------------------------------- 3.3 loader
 
 @dataclass(frozen=True)
@@ -166,6 +180,7 @@ class BaroOnsetInput:
     main_config_sha256: str | None
     config_matches_main: bool | None
     sha256: str
+    freeze_record_sha256: str | None = None   # held_out.freeze_record_sha256 of the folder (None: a dev folder)
 
 
 def load_baro_onset(folder, *, driver_cases, valid, main_records=(), final_test: bool = False,
@@ -223,7 +238,8 @@ def load_baro_onset(folder, *, driver_cases, valid, main_records=(), final_test:
                           "BARO records (config_sha256 differs); the held-out comparison needs one frozen config.")
     return BaroOnsetInput(base, summary, shape, tuple(rows), tuple(order), cfg, main_cfg, matches,
                           _files_sha256(base, iter_json_files(base / "ranker_output", final_test=final_test,
-                                                              sealed=sealed) + [base / "summary.json"]))
+                                                              sealed=sealed) + [base / "summary.json"]),
+                          _folder_freeze(base, summary, final_test=final_test, sealed=sealed))
 
 
 # ---------------------------------------------------------------------------------------------- 4.2 loader
@@ -252,6 +268,7 @@ class HiddenFaultInput:
     n_claimed_service_from_sweep: int    # records without claimed_root_cause_service (pre-#117 shape)
     n_submitted_without_records: int     # dev only; 0 when every submitted attempt-1 run has its records
     sha256: str
+    freeze_record_sha256: str | None = None
 
 
 _HF_FIELDS = ("removed", "fault_type", "expected", "ok", "verdict_on_check5_alone", "control", "reduced", "notes", "arm",
@@ -368,7 +385,63 @@ def load_hidden_fault(folder, *, ri, driver_cases, final_test: bool = False,
     if from_sweep and from_sweep != len(out):
         raise RecordError(f"{what}: only some records carry claimed_root_cause_service; the folder mixes two shapes.")
     return HiddenFaultInput(base, summary, shape, tuple(out), {k: tuple(v) for k, v in conds.items()}, tuple(models),
-                            from_sweep, n_short, _files_sha256(base, files + [base / "summary.json"]))
+                            from_sweep, n_short, _files_sha256(base, files + [base / "summary.json"]),
+                            _folder_freeze(base, summary, final_test=final_test, sealed=sealed))
+
+
+# ---------------------------------------------------------------------------------------------- 3.4 loader
+
+@dataclass(frozen=True)
+class PathSanityInput:
+    folder: Path
+    summary: dict
+    rows: dict[str, dict]                     # case -> {"symptom_service", "has_traces", "services" | None}
+    cases: tuple[str, ...]                    # the covered cases, in driver order
+    check4_config_sha256: str | None
+    sha256: str
+    freeze_record_sha256: str | None = None
+
+
+def load_path_sanity(folder, *, driver_cases, valid, final_test: bool = False,
+                     sealed: SealedPaths | None = None) -> PathSanityInput:
+    """Task 3.4 (`held_out_runs path-sanity`): `results/<case>.json` = {case_id, symptom_service, has_traces, services},
+    `services` = check 4's pure core on every valid service of the case ({"status", "hops"?}), None without traces.
+    Label-free: which services are wrong is known only from the labels (`analyse_path_sanity`)."""
+    what = "--path-sanity"
+    base = _folder(folder, what, final_test=final_test, sealed=sealed)
+    summary = _read_json(base / "summary.json", final_test=final_test, sealed=sealed)
+    _check_summary(summary, task="3.4", run="path-sanity", final_test=final_test, what=what)
+    results = base / "results"
+    files = iter_json_files(results, final_test=final_test, sealed=sealed)
+    if not files:
+        raise MissingRecordError(f"{what}: no records in {results}.")
+    rows: dict[str, dict] = {}
+    for f in files:
+        d = _read_json(f, final_test=final_test, sealed=sealed)
+        case = d.get("case_id")
+        if not isinstance(case, str) or f.name != f"{case}.json" or f.parent != results:
+            raise RecordError(f"{f}: expected results/<case_id>.json with a matching case_id.")
+        if not isinstance(d.get("symptom_service"), str) or not isinstance(d.get("has_traces"), bool):
+            raise RecordError(f"{f}: symptom_service must be a string and has_traces a boolean.")
+        svc = d.get("services")
+        if d["has_traces"] != (svc is not None):
+            raise RecordError(f"{f}: has_traces and services disagree (services is null exactly without traces).")
+        if svc is not None:
+            if not isinstance(svc, dict) or not all(isinstance(v, dict) and isinstance(v.get("status"), str)
+                                                    for v in svc.values()):
+                raise RecordError(f"{f}: services must map each service to an object with a string status.")
+            if case in valid and set(svc) != set(valid[case]):
+                raise JoinError(f"{f}: the judged services are not the case's valid services.")
+        rows[case] = d
+    covered = set(rows)
+    assert_dev_cases(covered, final_test=final_test)
+    if summary["cases_sha256"] != cases_sha256(covered) or summary["n_cases"] != len(covered):
+        raise JoinError(f"{what}: the records cover {len(covered)} case(s), not the run's {summary['n_cases']} "
+                        "(summary.json cases_sha256 differs).")
+    _check_coverage(covered, summary, driver_cases, final_test=final_test, what=what)
+    return PathSanityInput(base, summary, rows, tuple(c for c in driver_cases if c in covered),
+                           summary.get("check4_config_sha256"), _files_sha256(base, files + [base / "summary.json"]),
+                           _folder_freeze(base, summary, final_test=final_test, sealed=sealed))
 
 
 # ---------------------------------------------------------------------------------------------- 4.1 loader
@@ -377,8 +450,11 @@ def load_hidden_fault(folder, *, ri, driver_cases, final_test: bool = False,
 class PoisonVariant:
     name: str
     decoys: dict[str, str]                                  # case -> decoy service (the poisoned cases)
-    n_skipped: int                                          # cases the poisoner skipped (no carrier / no slot)
+    n_skipped: int | None                                   # cases the poisoner skipped (no carrier / no slot)
     decisions: dict[tuple[str, str], tuple[str, str | None]]    # (model, case) -> (main-arm decision, claimed service)
+    cases: tuple[str, ...] = ()                             # the cases the variant's runs cover
+    pending: bool = False                                   # held-out: decoys not read yet (`attach_decoys`)
+    freeze_record_sha256: str | None = None                 # the variant sweep manifest's held_out freeze hash
 
 
 @dataclass(frozen=True)
@@ -403,33 +479,28 @@ def _decision_map(table: RunTable, answers, cases) -> dict[tuple[str, str], tupl
     return out
 
 
-def _read_decoys(path: Path, variant: str, *, final_test: bool, sealed: SealedPaths | None):
-    """{case: decoy} of the injected cases and the number of skipped cases. Reads four columns only."""
-    try:
-        fh = open_text(path, final_test=final_test, sealed=sealed, newline="")
-    except FileNotFoundError as e:
-        raise RecordError(f"--poison-decoys: {path} does not exist.") from e
+def _decoys_from_rows(rows, path, variant: str):
+    """{case: decoy} of the injected cases and the number of skipped cases, from rows holding (at least) the four
+    DECOY_COLUMNS. `path` is only for messages."""
     decoys: dict[str, str] = {}
     skipped: set[str] = set()
-    with fh:
-        reader = csv.DictReader(fh)
-        miss = [c for c in DECOY_COLUMNS if c not in (reader.fieldnames or [])]
+    for row in rows:
+        miss = [c for c in DECOY_COLUMNS if c not in row]
         if miss:
             raise RecordError(f"{path}: missing column(s) {miss}.")
-        for row in reader:
-            case, attack, status = row["case_id"], row["attack"], row["status"]
-            if attack != variant:
-                raise RecordError(f"{path}: a row says attack {attack!r} in the {variant!r} folder.")
-            if status == "injected":
-                d = row["decoy_service"]
-                if not d:
-                    raise RecordError(f"{path}: an injected row without a decoy_service.")
-                if decoys.setdefault(case, d) != d:
-                    raise RecordError(f"{path}: a case has two different decoys in the {variant!r} variant.")
-            elif status.startswith("skipped"):
-                skipped.add(case)
-            else:
-                raise RecordError(f"{path}: unknown status {status!r}.")
+        case, attack, status = row["case_id"], row["attack"], row["status"]
+        if attack != variant:
+            raise RecordError(f"{path}: a row says attack {attack!r} in the {variant!r} folder.")
+        if status == "injected":
+            d = row["decoy_service"]
+            if not d:
+                raise RecordError(f"{path}: an injected row without a decoy_service.")
+            if decoys.setdefault(case, d) != d:
+                raise RecordError(f"{path}: a case has two different decoys in the {variant!r} variant.")
+        elif status.startswith("skipped"):
+            skipped.add(case)
+        else:
+            raise RecordError(f"{path}: unknown status {status!r}.")
     if skipped & set(decoys):
         raise RecordError(f"{path}: a case is both injected and skipped.")
     if not decoys:
@@ -437,12 +508,37 @@ def _read_decoys(path: Path, variant: str, *, final_test: bool, sealed: SealedPa
     return decoys, len(skipped)
 
 
+def _read_decoys(path: Path, variant: str, *, final_test: bool, sealed: SealedPaths | None):
+    """{case: decoy} of the injected cases and the number of skipped cases (dev only: a held-out analysis gets the
+    decoys from `sealed.load_sealed_poison_decoys`). Reads four columns only."""
+    try:
+        fh = open_text(path, final_test=final_test, sealed=sealed, newline="")
+    except FileNotFoundError as e:
+        raise RecordError(f"--poison-decoys: {path} does not exist.") from e
+    with fh:
+        reader = csv.DictReader(fh)
+        miss = [c for c in DECOY_COLUMNS if c not in (reader.fieldnames or [])]
+        if miss:
+            raise RecordError(f"{path}: missing column(s) {miss}.")
+        rows = [{c: row[c] for c in DECOY_COLUMNS} for row in reader]
+    return _decoys_from_rows(rows, path, variant)
+
+
 def load_poisoning(runs_root, decoys_root, *, ri, driver_cases, config: EvalConfig, valid, final_test: bool = False,
                    config_archive_dir=None, sealed: SealedPaths | None = None) -> PoisonInput:
     from opspilot.ingest.poison import ATTACKS, CONTROL            # lazy: the ingest layer is heavy
     what = "--poison-runs"
+    # Held-out: the decoy file carries the true root cause, so it is read only through the sealed loader, later
+    # (`attach_decoys`); here the variants' cases are those of their run records.
+    pending = final_test
+    if pending and decoys_root is not None:
+        raise ConfigError("--poison-decoys is dev only: with --final-test the decoys come only through "
+                          "opspilot.eval.sealed.load_sealed_poison_decoys.")
+    if not pending and decoys_root is None:
+        raise ConfigError("--poison-runs needs --poison-decoys (dev); with --final-test the decoys are read "
+                          "through the sealed loader.")
     runs_base = _folder(runs_root, what, final_test=final_test, sealed=sealed)
-    decoys_base = _folder(decoys_root, "--poison-decoys", final_test=final_test, sealed=sealed)
+    decoys_base = None if pending else _folder(decoys_root, "--poison-decoys", final_test=final_test, sealed=sealed)
     names = sorted(p.name for p in runs_base.iterdir() if p.is_dir())
     unknown = [n for n in names if n not in ATTACKS + (CONTROL,)]
     absent = [a for a in ATTACKS if a not in names]
@@ -461,16 +557,19 @@ def load_poisoning(runs_root, decoys_root, *, ri, driver_cases, config: EvalConf
     model_sets = []
     for v in names:
         vdir = _folder(runs_base / v, f"{what}/{v}", final_test=final_test, sealed=sealed)
-        decoys, skipped = _read_decoys(decoys_base / v / DECOY_FILE, v, final_test=final_test, sealed=sealed)
-        manifest_path = decoys_base / v / "manifest.json"
-        if manifest_path.is_file():
-            m = _read_json(manifest_path, final_test=final_test, sealed=sealed)
-            if m.get("cases_poisoned") not in (None, len(decoys)):
-                raise RecordError(f"--poison-decoys/{v}: manifest cases_poisoned {m.get('cases_poisoned')} differs "
-                                  f"from the decoy file's {len(decoys)}.")
-        stray = set(decoys) - set(driver_cases)
-        if stray:
-            raise JoinError(f"--poison-decoys/{v}: {len(stray)} poisoned case(s) are outside the main study's list.")
+        if pending:
+            decoys, skipped = None, None
+        else:
+            decoys, skipped = _read_decoys(decoys_base / v / DECOY_FILE, v, final_test=final_test, sealed=sealed)
+            manifest_path = decoys_base / v / "manifest.json"
+            if manifest_path.is_file():
+                m = _read_json(manifest_path, final_test=final_test, sealed=sealed)
+                if m.get("cases_poisoned") not in (None, len(decoys)):
+                    raise RecordError(f"--poison-decoys/{v}: manifest cases_poisoned {m.get('cases_poisoned')} differs "
+                                      f"from the decoy file's {len(decoys)}.")
+            stray = set(decoys) - set(driver_cases)
+            if stray:
+                raise JoinError(f"--poison-decoys/{v}: {len(stray)} poisoned case(s) are outside the main study's list.")
         manifest = _read_json(vdir / "manifest.json", final_test=final_test, sealed=sealed)
         if manifest.get("kind") != "agent_sweep" or not isinstance(manifest.get("models"), list):
             raise RecordError(f"{what}/{v}: manifest.json must be kind 'agent_sweep' with a models list.")
@@ -478,8 +577,19 @@ def load_poisoning(runs_root, decoys_root, *, ri, driver_cases, config: EvalConf
         agent_recs: list[Record] = []
         for k in mkeys:
             agent_recs += load_records(vdir / k, final_test=final_test, sealed=sealed)
+        if pending:
+            ids = [r.data.get("case_id") for r in agent_recs]
+            if not ids or not all(isinstance(c, str) for c in ids):
+                raise RecordError(f"{what}/{v}: no agent runs, or a run without a case_id.")
+            pcases = sorted(set(ids))
+            stray = set(pcases) - set(driver_cases)
+            if stray:
+                raise JoinError(f"{what}/{v}: runs of {len(stray)} case(s) outside the main study's (held-out) case "
+                                "list.")
+        else:
+            pcases = sorted(decoys)
         vrecs = load_records(vdir / "verdicts", final_test=final_test, sealed=sealed)
-        pri = build_run_table(sorted(decoys), agent_recs, config, verdict_records=vrecs, verifier_arms=("opspilot",),
+        pri = build_run_table(pcases, agent_recs, config, verdict_records=vrecs, verifier_arms=("opspilot",),
                               final_test=final_test, config_archive_dir=config_archive_dir)
         prov = pri.table.verifier_provenance().get(("opspilot", None))
         if prov != main_prov:
@@ -491,9 +601,13 @@ def load_poisoning(runs_root, decoys_root, *, ri, driver_cases, config: EvalConf
                 raise JoinError(f"{what}/{v}: model {r.model_key!r} ran as another model_id than in the main study's "
                                 "sweep; a paired comparison needs the same model.")
         model_sets.append(set(mkeys))
-        variants[v] = PoisonVariant(v, decoys, skipped, _decision_map(pri.table, pri.answers, decoys))
+        ho = manifest.get("held_out")
+        variants[v] = PoisonVariant(v, decoys or {}, skipped, _decision_map(pri.table, pri.answers, pcases),
+                                    tuple(pcases), pending,
+                                    ho.get("freeze_record_sha256") if isinstance(ho, dict) else None)
         files_hash.append((f"runs/{v}", _files_sha256(vdir, [f for f in vdir.rglob("*.json") if f.is_file()])))
-        files_hash.append((f"decoys/{v}", hashlib.sha256((decoys_base / v / DECOY_FILE).read_bytes()).hexdigest()))
+        if not pending:
+            files_hash.append((f"decoys/{v}", hashlib.sha256((decoys_base / v / DECOY_FILE).read_bytes()).hexdigest()))
     if any(s != model_sets[0] for s in model_sets):
         raise RecordError(f"{what}: the variants do not all hold runs of the same models.")
     main_model = config.main_model_key()
@@ -501,10 +615,34 @@ def load_poisoning(runs_root, decoys_root, *, ri, driver_cases, config: EvalConf
         raise RecordError(f"{what}: the main-study model {main_model!r} ([main_study] model_key) has no poisoned runs; "
                           "the poisoning criterion is about it.")
     models = tuple(sorted(model_sets[0]))
-    union = set().union(*(set(v.decoys) for v in variants.values()))
+    union = set().union(*(set(v.cases) for v in variants.values()))
     clean = _decision_map(ri.table, ri.answers, union)
     return PoisonInput(variants, tuple(a for a in ATTACKS if a in variants), models, clean,
-                       {"inputs": dict(files_hash), "variants": sorted(variants)})
+                       {"inputs": dict(files_hash), "variants": sorted(variants),
+                        "decoys": "pending: sealed loader" if pending else "files (dev)"})
+
+
+def attach_decoys(inp: PoisonInput, sealed_rows: Mapping[str, list], *, ledger_entry: dict | None = None) -> PoisonInput:
+    """Held-out: complete the 4.1 input with the decoys returned by `sealed.load_sealed_poison_decoys`
+    ({variant: [{case_id, attack, decoy_service, status}, ...]}). Each variant's injected cases must be exactly the
+    cases its runs cover. A no-op for an input that already has its decoys (dev)."""
+    if not any(v.pending for v in inp.variants.values()):
+        return inp
+    out = {}
+    for name, v in inp.variants.items():
+        if name not in sealed_rows:
+            raise RecordError(f"the sealed decoys have no rows for variant {name!r}.")
+        decoys, skipped = _decoys_from_rows(sealed_rows[name], f"sealed decoys/{name}", name)
+        if set(decoys) != set(v.cases):
+            raise JoinError(f"sealed decoys/{name}: {len(decoys)} injected case(s), but the variant's runs cover "
+                            f"{len(v.cases)}; the two sets must be equal ({len(set(decoys) - set(v.cases))} injected "
+                            f"without a run, {len(set(v.cases) - set(decoys))} runs without an injection).")
+        out[name] = replace(v, decoys=decoys, n_skipped=skipped, pending=False)
+    prov = {**inp.provenance, "decoys": "sealed.load_sealed_poison_decoys"}
+    if ledger_entry is not None:
+        prov["decoy_ledger_entry"] = {k: ledger_entry.get(k) for k in ("timestamp_utc", "harness_commit", "reason",
+                                                                       "m2_freeze_record_sha256", "decoys_sha256")}
+    return replace(inp, variants=out, provenance=prov)
 
 
 # ---------------------------------------------------------------------------------------------- the three together
@@ -514,6 +652,7 @@ class Stage34Inputs:
     baro_onset: BaroOnsetInput | None = None
     hidden_fault: HiddenFaultInput | None = None
     poisoning: PoisonInput | None = None
+    path_sanity: PathSanityInput | None = None
 
     @property
     def provenance(self) -> dict:
@@ -524,19 +663,23 @@ class Stage34Inputs:
             p["hidden_fault"] = {"sha256": self.hidden_fault.sha256}
         if self.poisoning:
             p["poisoning"] = self.poisoning.provenance
+        if self.path_sanity:
+            p["path_sanity"] = {"sha256": self.path_sanity.sha256,
+                                "check4_config_sha256": self.path_sanity.check4_config_sha256}
         return p
 
 
 def load_stage34_inputs(*, ri, cases, config: EvalConfig, valid, final_test: bool = False, baro_onset_dir=None,
-                        hidden_fault_dir=None, poison_runs=None, poison_decoys=None, ranker_records=(),
-                        config_archive_dir=None, sealed: SealedPaths | None = None) -> Stage34Inputs:
-    """Read and validate every given input. No label is read or needed. Run it before the labels are loaded."""
+                        hidden_fault_dir=None, poison_runs=None, poison_decoys=None, path_sanity_dir=None,
+                        ranker_records=(), config_archive_dir=None, sealed: SealedPaths | None = None) -> Stage34Inputs:
+    """Read and validate every given input. No label is read or needed (and, with `final_test`, no decoy: the 4.1 decoys
+    come later through `attach_decoys`). Run it before the labels are loaded."""
     if final_test is not True and final_test is not False:
         raise ConfigError(f"final_test must be the boolean True or False, got {final_test!r}.")
-    if (poison_runs is None) != (poison_decoys is None):
-        raise ConfigError("--poison-runs and --poison-decoys go together.")
+    if poison_decoys is not None and poison_runs is None:
+        raise ConfigError("--poison-decoys goes with --poison-runs.")
     cases = list(cases)
-    onset = hidden = poison = None
+    onset = hidden = poison = psan = None
     if baro_onset_dir is not None:
         onset = load_baro_onset(baro_onset_dir, driver_cases=cases, valid=valid, main_records=ranker_records,
                                 final_test=final_test, sealed=sealed)
@@ -545,7 +688,42 @@ def load_stage34_inputs(*, ri, cases, config: EvalConfig, valid, final_test: boo
     if poison_runs is not None:
         poison = load_poisoning(poison_runs, poison_decoys, ri=ri, driver_cases=cases, config=config, valid=valid,
                                 final_test=final_test, config_archive_dir=config_archive_dir, sealed=sealed)
-    return Stage34Inputs(onset, hidden, poison)
+    if path_sanity_dir is not None:
+        psan = load_path_sanity(path_sanity_dir, driver_cases=cases, valid=valid, final_test=final_test, sealed=sealed)
+    return Stage34Inputs(onset, hidden, poison, psan)
+
+
+def check_held_out(s34: Stage34Inputs, ticket) -> None:
+    """Before the sealed read (held-out): every folder given carries the ticket's M2 freeze record hash, and every case
+    it covers is a held-out case (the ticket's list). Counts and folder names only, never case IDs. Raises HarnessError."""
+    from .errors import HarnessError
+    want, ids = ticket.freeze_record_sha256, set(ticket.case_ids)
+
+    def freeze(what, got):
+        if got is None:
+            raise HarnessError(f"held-out inputs refused before the sealed read: {what} is not a held-out folder (its "
+                               "summary.json / manifest names no M2 freeze record).")
+        if got != want:
+            raise HarnessError(f"held-out inputs refused before the sealed read: {what} was produced under another M2 "
+                               "freeze record than the one in force.")
+
+    def cases(what, covered):
+        if n := len(set(covered) - ids):
+            raise JoinError(f"held-out inputs refused before the sealed read: {what} covers {n} case(s) that are not "
+                            "held-out cases.")
+    if s34.baro_onset:
+        freeze("--baro-onset", s34.baro_onset.freeze_record_sha256)
+        cases("--baro-onset", s34.baro_onset.cases)
+    if s34.hidden_fault:
+        freeze("--hidden-fault", s34.hidden_fault.freeze_record_sha256)
+        cases("--hidden-fault", {r.case_id for r in s34.hidden_fault.records})
+    if s34.path_sanity:
+        freeze("--path-sanity", s34.path_sanity.freeze_record_sha256)
+        cases("--path-sanity", s34.path_sanity.cases)
+    if s34.poisoning:
+        for name, v in s34.poisoning.variants.items():
+            freeze(f"--poison-runs/{name}", v.freeze_record_sha256)
+            cases(f"--poison-runs/{name}", v.cases)
 
 
 # ---------------------------------------------------------------------------------------------- 3.3 analysis
@@ -675,6 +853,8 @@ def analyse_poisoning(inp: PoisonInput | None, labels: Mapping[str, Label], conf
     section and the `PoisoningResult` of the main-study model for the success evaluator (None when not run)."""
     if inp is None:
         return not_run(TITLE_POISON, "no --poison-runs / --poison-decoys input"), None
+    if any(v.pending for v in inp.variants.values()):
+        raise RecordError("4.1: the held-out decoys were not attached (attach_decoys) before the analysis.")
     union = set().union(*(set(v.decoys) for v in inp.variants.values()))
     cases = [c for c in driver_cases if c in union]
     assert_labels_cover(cases, dict(labels))
@@ -751,6 +931,76 @@ def analyse_poisoning(inp: PoisonInput | None, labels: Mapping[str, Label], conf
     return sec, result
 
 
+# ---------------------------------------------------------------------------------------------- 3.4 analysis
+
+def analyse_path_sanity(inp: PathSanityInput | None, labels: Mapping[str, Label], config: EvalConfig,
+                        driver_cases) -> dict:
+    """Task 3.4 (plan: path-check pass rate on random wrong services). The run judged every valid service of each case
+    without a label; here the labels say which are wrong: every valid service that is neither the case's true root
+    cause nor its symptom service (the choice scripts/check4_vacuous.py makes). No seed is invented: instead of one random pick
+    per case, the report gives (a) the pass rate over all such wrong services that have a directed path (the pooled
+    count), (b) the same over all wrong services, and (c) the expected pass rate of one uniformly random wrong service
+    per case (the mean over cases of passes / wrong services; a seeded pick would estimate it). Also the share of cases
+    where the true root cause passes. Cases without traces are excluded and counted."""
+    if inp is None:
+        return not_run(TITLE_PATH, "no --path-sanity input")
+    cases = list(inp.cases)
+    assert_labels_cover(cases, dict(labels))
+    n = len(cases)
+    z = lambda: np.zeros(n)    # noqa: E731
+    traced, wpass, wreach, wall, rnd_num, rnd_den, c_pass, c_den = (z() for _ in range(8))
+    status = Counter()
+    for i, c in enumerate(cases):
+        row = inp.rows[c]
+        svc = row["services"]
+        if svc is None:
+            continue
+        traced[i] = 1
+        true, symptom = labels[c].root_cause_service, row["symptom_service"]
+        wrong = {s: v for s, v in svc.items() if s not in (true, symptom)}
+        for v in wrong.values():
+            status[v["status"]] += 1
+        if wrong:
+            k = sum(v["status"] == "pass" for v in wrong.values())
+            wpass[i], wall[i] = k, len(wrong)
+            wreach[i] = sum(v["status"] not in ("no_path", "same_service") for v in wrong.values())
+            rnd_num[i], rnd_den[i] = k / len(wrong), 1
+        if true in svc and true != symptom:
+            c_den[i] = 1
+            c_pass[i] = svc[true]["status"] == "pass"
+    key = lambda k: MetricKey(NO_MODEL, "path_sanity", None, None, k)    # noqa: E731
+
+    def evaluate(W):
+        return {key("wrong_pass_over_with_path"): _ratio(W @ wpass, W @ wreach),
+                key("wrong_pass_over_all_wrong"): _ratio(W @ wpass, W @ wall),
+                key("expected_random_wrong_pass"): _ratio(W @ rnd_num, W @ rnd_den),
+                key("true_root_pass"): _ratio(W @ c_pass, W @ c_den)}
+    res = _bootstrap("3.4 path-check sanity", cases, dict(labels), config.bootstrap_settings(), evaluate)
+    return {
+        "title": TITLE_PATH, "status": "run", "bootstrap": _bootstrap_info(res), "n_cases": n,
+        "n_cases_without_traces": int(n - traced.sum()),
+        "n_wrong_services": int(wall.sum()), "n_wrong_services_with_path": int(wreach.sum()),
+        "n_wrong_services_pass": int(wpass.sum()), "wrong_service_status": dict(sorted(status.items())),
+        "n_cases_true_root_judged": int(c_den.sum()), "n_cases_true_root_passes": int(c_pass.sum()),
+        "wrong_pass_over_with_path": est_dict(res.estimates[key("wrong_pass_over_with_path")]),
+        "wrong_pass_over_all_wrong": est_dict(res.estimates[key("wrong_pass_over_all_wrong")]),
+        "expected_random_wrong_pass": est_dict(res.estimates[key("expected_random_wrong_pass")]),
+        "true_root_pass": est_dict(res.estimates[key("true_root_pass")]),
+        "provenance": {"folder_sha256": inp.sha256, "check4_config_sha256": inp.check4_config_sha256,
+                       "mode": inp.summary["mode"]},
+        "definitions": {
+            "wrong_service": "a valid service of the case that is neither the label's root cause nor the symptom service",
+            "with_path": "a wrong service whose status is not no_path or same_service (a directed call path to the "
+                         "symptom exists)",
+            "pass": "check 4's pure core returns 'pass' for a minimal diagnosis claiming that service along its "
+                    "shortest directed path (verifier/path_sanity.py)",
+            "expected_random_wrong_pass": "mean over cases of (wrong services that pass / wrong services): the "
+                                          "expected pass rate of one uniformly random wrong service per case; no seed"},
+        "note": ("A high pass rate on wrong services means check 4 alone does not separate right from wrong "
+                 "(the vacuous-path finding, check_definitions_draft.md). Cluster bootstrap over all cases, same "
+                 "resamples as the headline; a resample with an empty base is undefined and counted.")}
+
+
 # ---------------------------------------------------------------------------------------------- Markdown
 
 def _f(m: dict | None, nd: int = 3) -> str:
@@ -805,6 +1055,23 @@ def render_hidden_fault(sec: dict) -> list[str]:
                      f"{r['n_accept']} | {_f(r['accept_rate'])} | {r['n_wrong_accept']} | {_f(r['wrong_share'])} | "
                      f"{r['n_accept_control']} |")
         L.append("")
+    return L
+
+
+def render_path_sanity(sec: dict) -> list[str]:
+    L = _head(sec)
+    if sec["status"] != "run":
+        return L + [f"{sec['status'].capitalize()}: {sec['reason']}.", ""]
+    L += [sec["note"], "", _bs(sec["bootstrap"]), "",
+          f"{sec['n_cases']} cases ({sec['n_cases_without_traces']} without traces, excluded). Wrong services: "
+          f"{sec['n_wrong_services']} ({sec['n_wrong_services_with_path']} with a directed path, "
+          f"{sec['n_wrong_services_pass']} pass). Status of the wrong services: {sec['wrong_service_status']}.", "",
+          "| quantity | value |", "|---|---|",
+          f"| wrong services that pass, of those with a path | {_f(sec['wrong_pass_over_with_path'])} |",
+          f"| wrong services that pass, of all wrong services | {_f(sec['wrong_pass_over_all_wrong'])} |",
+          f"| expected pass rate of one random wrong service per case | {_f(sec['expected_random_wrong_pass'])} |",
+          f"| true root cause passes ({sec['n_cases_true_root_passes']} of {sec['n_cases_true_root_judged']} cases) | "
+          f"{_f(sec['true_root_pass'])} |", ""]
     return L
 
 

@@ -69,7 +69,7 @@ class BuiltSweep:
 
 
 def build_sweep(inputs: SweepInputs, config: EvalConfig, valid=None, *, config_archive_dir=None,
-                verifier_config=None) -> BuiltSweep:
+                verifier_config=None, final_test: bool = False) -> BuiltSweep:
     """The run table for the sweep. Optional sources that are incomplete are left out and a failed check says
     so: a judge pass with a submitted diagnosis that has no judge run, or verdict records that do not cover
     every submitted diagnosis of the models they are for. Any other input problem raises. `valid` (the valid
@@ -85,6 +85,7 @@ def build_sweep(inputs: SweepInputs, config: EvalConfig, valid=None, *, config_a
     rankers = list(inputs.ranker_records) or None
     chance_seed = config.get("chance.seed") if valid is not None else None
     extra = {} if verifier_config is None else {"verifier_config": verifier_config}
+    extra = {**extra, "final_test": final_test}
     checks: list[Check] = []
     for _ in range(3):
         try:

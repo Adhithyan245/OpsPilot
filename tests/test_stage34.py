@@ -485,7 +485,7 @@ def test_poisoning_refuses_verdicts_from_another_verifier_version(env):
 
 def test_poisoning_flags_go_together(env):
     runs, _ = write_poison(env.root)
-    with pytest.raises(ConfigError, match="go together"):
+    with pytest.raises(ConfigError, match="needs --poison-decoys"):
         env.go(poison_runs=runs)
 
 

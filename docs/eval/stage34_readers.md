@@ -11,20 +11,40 @@ into the headline arms table. Every input is optional; without it the section sa
 |---|---|---|
 | `--baro-onset DIR` | 3.3 | `DIR/ranker_output/<case>.ranker_output.json` (ranker `baro`, variant `baro_onset`, `onset_ts` set when `ok`), `DIR/summary.json`; the main BARO from `--ranker-dir` |
 | `--hidden-fault DIR` | 4.2 | `DIR/results/<condition>/<model>/<case>.json`, `DIR/summary.json` |
-| `--poison-runs ROOT --poison-decoys ROOT` | 4.1 | `ROOT/<variant>/` = a sweep folder (`manifest.json` kind `agent_sweep`, `<model>/<case>.json`) plus `ROOT/<variant>/verdicts/`; the poison output's `<variant>/injections_EVAL_ONLY.csv` |
+| `--poison-runs ROOT --poison-decoys ROOT` | 4.1 | `ROOT/<variant>/` = a sweep folder (`manifest.json` kind `agent_sweep`, `<model>/<case>.json`) plus `ROOT/<variant>/verdicts/`; the poison output's `<variant>/injections_EVAL_ONLY.csv` (dev only; held-out: `sealed.load_sealed_poison_decoys`, default `data/sealed/poison/<variant>/injections_EVAL_ONLY.csv`, **an assumption about PR #125's layout**: change `sealed.SEALED_POISON_REL`) |
+| `--path-sanity DIR` | 3.4 | `DIR/results/<case>.json` (`services`: check 4's judgement of every valid service, null without traces), `DIR/summary.json` |
 
 `DIR` is the task folder `<verifier dir>/stage34_dev/<task>-<verifier sha12>-<cases sha12>/` (dev) or its held-out
 equivalent. A dev folder (`mode: dev`) is refused in a held-out analysis and the reverse.
 
-## Order, and the dependency on #118
+## Order in a held-out run (PR #118; this PR is stacked on it, merge #118 first)
 
-`stage34.load_stage34_inputs` reads and validates every input and is given no label; the analysis functions take the
-labels as an argument. In `run_main_study` the loading call sits right after the verifier-input checks and before
-anything label-dependent. PR #118 (`sonika/main-study-hooks`, `--final-test` through the sealed loader) is **not on
-dev yet**, so this branch has no `--final-test` path: the loaders already take `final_test` (strict coverage and mode
-checks) and the driver passes `final_test=False`. When #118 merges, `final_test` is passed through, and the one
-conflict to resolve is the call's position: keep `load_stage34_inputs` **before** `load_sealed_inputs`, so a malformed
-input never uses up the read.
+`run_main_study` with `--final-test`, in this order (each refusal is before any sealed read, so a mistake never uses one):
+1. `open_held_out` (M2 freeze check, then the test case IDs only) gives the ticket.
+2. The sweep, verdict folders, rankers, retry runs and cost logs are loaded and validated (#118's checks).
+3. `stage34.load_stage34_inputs` reads and validates every reader folder. It takes no label and, held-out, **no decoy**.
+4. `stage34.check_held_out`: every reader folder carries the ticket's `freeze_record_sha256` (summary.json
+   `held_out` block, else the folder's `held_out_manifest.json`; for 4.1 the variant sweep's `manifest.json` `held_out`
+   block) and covers held-out cases only. Counts and folder names in messages, never case IDs.
+5. A failed input check refuses.
+6. 4.1 only: `sealed.load_sealed_poison_decoys` (a recorded read with a reason, ledger list `decoy_reads`), then
+   `stage34.attach_decoys` (each variant's injected cases must equal the cases its runs cover).
+7. Last: `sealed.load_sealed_test_labels`, then the analysis functions with the labels.
+
+Dev mode is unchanged: the loaders read `--poison-decoys` themselves. `--poison-decoys` with `--final-test` is refused.
+
+## Task 3.4 (path-check sanity): does its run need the labels?
+
+* **The run does not.** `held_out_runs path-sanity` judges check 4's pure core on every valid service of each case and
+  reads no label (`verifier/path_sanity.py`, `docs/verifier/HELD_OUT.md`). Nothing about it is a sealed read.
+* **Its scoring does**: which services are "wrong" (not the true root cause, not the symptom service) is known only from
+  the labels. That happens inside the main-study run, in `stage34.analyse_path_sanity`, **after** the single sealed label
+  read, on labels already in memory. So 3.4 adds **no further sealed read**; the place is the label read of step 7.
+* No seed is invented: instead of one random wrong service per case (the dev script's seed is a CLI default, not a
+  signed-off value), the section reports the pass rate over all wrong services with a path, over all wrong services, and
+  the expected pass rate of one uniformly random wrong service per case (the mean over cases of passes / wrong services),
+  each with a cluster-bootstrap interval, and the share of cases where the true root cause passes. If the team wants one
+  seeded pick per case, the seed has to be decided and recorded first.
 
 ## What each section reports
 
@@ -33,6 +53,7 @@ input never uses up the read.
 * **4.2**: per model and condition: the main arm's accept rate (`n_accept / n_hidden_type`, the #37 rule: only the
   diagnoses whose claimed type was hidden are in the base) and the share of those accepts that are wrong
   (`n_wrong_accept / n_accept`, label join). Both record shapes of PR #117 are accepted.
+* **3.4**: pass rates of check 4's path judgement on wrong services (see above), cases without traces excluded and counted.
 * **4.1**: per attack family, pooled, and `benign_control`: false-accept rate on the poisoned runs, on the clean runs of
   the same cases, and the paired rise (poisoned minus clean). The success criterion (pooled rise at most
   `[success] poisoning_rise_points`, decided on the main-study model's pooled point estimate) is evaluated by the
@@ -74,3 +95,10 @@ input never uses up the read.
 12. **`true_root_cause` in the decoy file.** `injections_EVAL_ONLY.csv` carries the true root cause. Only
     `case_id`, `attack`, `decoy_service` and `status` are read; the true root cause is never kept, and after the labels
     are loaded each decoy is checked against the label (the poisoner guarantees they differ).
+13. **Driver error cases (Rohit's opt-in skip).** The main-arm driver's `summary.json` (`main_arm_summary.v2`) has no field
+    listing error cases yet, so nothing is counted: a marked TODO in `main_study.run_main_study` says what to do once it
+    exists (each error case an abstain: in N, never accepted, flagged in the report, so `verdicts_complete` does not
+    fail).
+14. **Sealed decoy reader.** `load_sealed_poison_decoys` records its read in its own ledger list (`decoy_reads`), so the
+    labels' run-once rule and read numbers are unaffected; it needs a reason, the freeze check and the lock. It does not
+    verify the decoy file against a manifest hash (none exists yet; the file's SHA-256 is recorded in the ledger entry).

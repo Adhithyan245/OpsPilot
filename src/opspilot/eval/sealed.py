@@ -25,6 +25,11 @@ This is the only code that may read the sealed test labels. The guard (`guards.a
    record hash, labels hash, reason) and only then returns the labels. If either cannot be written, nothing
    is returned.
 
+The decoy file of the 4.1 poisoning evaluation (`injections_EVAL_ONLY.csv`, which carries `true_root_cause`) is also
+sealed for the test cases. `load_sealed_poison_decoys` is its only reader: same freeze check and lock, a REQUIRED
+reason, and a ledger entry in its own list (`decoy_reads`), so the run-once rule of the labels is unaffected. It returns
+case_id, attack, decoy_service and status only.
+
 Scope: the ledger and marker gate reads of the sealed LABELS. They do not gate the 3.1 test-set runs (the
 arms running on test cases); that run-once rule is not enforced by this module (see data/README.md).
 
@@ -91,6 +96,11 @@ from .guards import PROJECT_ROOT, SealedPaths, open_text
 SEALED_LABELS_REL = Path("data") / "sealed" / "test_labels.csv"
 MANIFEST_REL = Path("splits") / "split_manifest.json"
 LEDGER_REL = Path("data") / "sealed_ledger.json"
+# ASSUMED location (PR #125 is to move the test decoy file under data/sealed/; its final layout is not known here):
+# <dir>/<variant>/injections_EVAL_ONLY.csv. Pass `decoys_dir` to point elsewhere; change this one line to match #125.
+SEALED_POISON_REL = Path("data") / "sealed" / "poison"
+POISON_DECOY_FILE = "injections_EVAL_ONLY.csv"
+POISON_DECOY_COLUMNS = ("case_id", "attack", "decoy_service", "status")   # true_root_cause is deliberately absent
 DEV_LABELS_REL = Path("labels") / "dev_labels.csv"
 FREEZE_RECORD_REL = Path("docs") / "eval" / "m2_freeze.json"
 READ_MARKER_REL = Path("docs") / "eval" / "sealed_read.json"
@@ -536,12 +546,27 @@ def preflight_hash_check(*, final_test: bool = False, labels_path: Path | str = 
 
 
 # ---------------------------------------------------------------- the loader
+class SealedLabels(dict):
+    """The labels, {case_id: io.Label}, as a plain dict, plus the ledger entry this read appended (label-free) and
+    which read it was (1 = the first). The entry is taken while the lock is held, so no caller needs to read the
+    ledger again afterwards."""
+    ledger_entry: dict
+    read_number: int
+
+
 def load_sealed_test_labels(*, final_test: bool = False, root: Path | str = PROJECT_ROOT,
                             allow_reread_reason: str | None = None, labels_path: Path | str | None = None,
                             manifest_path: Path | str | None = None, dev_labels_path: Path | str | None = None,
                             ledger_path: Path | str | None = None, commit: str | None = None,
-                            sealed: SealedPaths | None = None) -> dict:
-    """Return the sealed test labels as {case_id: io.Label}, or raise (see the module docstring).
+                            sealed: SealedPaths | None = None) -> SealedLabels:
+    """Return the sealed test labels as {case_id: io.Label} (a `SealedLabels`: a dict that also carries this read's
+    `ledger_entry` and `read_number`), or raise (see the module docstring).
+
+    The first read needs no reason. Every later read needs `allow_reread_reason`, which is recorded in the ledger. A
+    recorded re-read is not limited to re-rendering the same frozen results: it may serve another purpose that needs
+    the labels again, such as the 4.1 poisoning overlay and the 4.1 analysis (#37, D16), as long as the reason says
+    which. Nothing is changed after M2 by it: the freeze check, the hash check and the ledger entry apply to every
+    read alike. (The 4.1 decoy file is a separate sealed file with its own reader, `load_sealed_poison_decoys`.)
 
     The freeze record, the read marker and the config files are always taken from `root` (no override), so
     the frozen and live hashes are not caller-supplied. `sealed` is accepted for call compatibility and unused."""
@@ -606,7 +631,7 @@ def load_sealed_test_labels(*, final_test: bool = False, root: Path | str = PROJ
                 "m2_freeze_record_sha256": freeze_sha,
                 "note": "Label-free record of the first sealed-label read (src/opspilot/eval/sealed.py). Commit it.",
             })
-        ledger["reads"].append({
+        entry = {
             "timestamp_utc": now,
             "harness_commit": head,
             "config_hashes": dict(live),
@@ -614,6 +639,65 @@ def load_sealed_test_labels(*, final_test: bool = False, root: Path | str = PROJ
             "labels_sha256": got,
             "reread_reason": allow_reread_reason,
             "ledger_was_empty_but_marker_present": bool(marker is not None and len(ledger["reads"]) == 0),
-        })
+        }
+        ledger["reads"].append(entry)
         _write_ledger(ledger_path, ledger)
-    return test_labels
+        result = SealedLabels(test_labels)
+        result.ledger_entry, result.read_number = dict(entry), len(ledger["reads"])
+    return result
+
+
+# ---------------------------------------------------------------- the 4.1 decoys
+class SealedPoisonDecoys(dict):
+    """{variant: [{"case_id", "attack", "decoy_service", "status"}, ...]} plus this read's label-free ledger entry.
+    `true_root_cause` is never kept."""
+    ledger_entry: dict
+
+
+def load_sealed_poison_decoys(*, final_test: bool = False, reason: str | None = None, variants=(),
+                              root: Path | str = PROJECT_ROOT, decoys_dir: Path | str | None = None,
+                              ledger_path: Path | str | None = None, commit: str | None = None,
+                              sealed: SealedPaths | None = None) -> SealedPoisonDecoys:
+    """The sealed 4.1 decoys of the test cases: for each variant, `<decoys_dir>/<variant>/injections_EVAL_ONLY.csv`
+    (default `data/sealed/poison/`, see SEALED_POISON_REL), reduced to POISON_DECOY_COLUMNS. Needs `final_test=True`
+    and a non-empty `reason` (what the read is for). It takes the same lock as the label loader, runs the M2 freeze
+    check, and appends one entry to the ledger's `decoy_reads` list (timestamp, harness commit, freeze record hash,
+    reason, variants, SHA-256 of each file as read) before returning. The labels' run-once rule does not apply (this is
+    not a label read and does not touch the ledger's `reads`), but every call is recorded. The true root cause column
+    is not parsed into the result. `sealed` is accepted for call compatibility and unused."""
+    if final_test is not True:
+        raise SealedAccessError("the sealed poison decoys may only be read with final_test=True (CLAUDE.md rule 7.1).")
+    if not isinstance(reason, str) or not reason.strip():
+        raise AlreadyReadError("reading the sealed poison decoys needs a non-empty reason (recorded in the ledger).")
+    names = list(variants)
+    if not names or len(set(names)) != len(names) or not all(
+            isinstance(v, str) and v and v not in (".", "..") and "/" not in v and "\\" not in v for v in names):
+        raise SealedLoaderError("variants must be a non-empty list of distinct folder names.")
+    import csv
+
+    root = Path(root)
+    base = Path(decoys_dir) if decoys_dir is not None else root / SEALED_POISON_REL
+    ledger_path = Path(ledger_path) if ledger_path is not None else root / LEDGER_REL
+    with _lock(ledger_path.with_name(ledger_path.name + ".lock")):
+        frozen, freeze_sha = read_freeze_record(root)
+        live = live_config_hashes(root=root)
+        assert_frozen(frozen, live)
+        ledger = _read_ledger(ledger_path)
+        out, hashes = SealedPoisonDecoys(), {}
+        for v in names:
+            raw = (base / v / POISON_DECOY_FILE).read_bytes()          # the only read of this sealed file
+            hashes[v] = hashlib.sha256(raw).hexdigest()
+            reader = csv.DictReader(_io.StringIO(raw.decode("utf-8"), newline=""))
+            miss = [c for c in POISON_DECOY_COLUMNS if c not in (reader.fieldnames or [])]
+            if miss:
+                raise SealedLoaderError(f"sealed decoys for variant {v!r}: missing column(s) {miss}.")
+            out[v] = [{c: row[c] for c in POISON_DECOY_COLUMNS} for row in reader]
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        entry = {"timestamp_utc": now,
+                 "harness_commit": commit if commit is not None else harness_commit(root),
+                 "m2_freeze_record_sha256": freeze_sha, "reason": reason, "variants": names,
+                 "decoys_sha256": hashes, "kind": "poison_decoys"}
+        ledger.setdefault("decoy_reads", []).append(entry)
+        _write_ledger(ledger_path, ledger)
+        out.ledger_entry = dict(entry)
+    return out
