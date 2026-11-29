@@ -115,7 +115,7 @@ def abandon_interrupted(base: Path, cost_log: CostLog, saved_run_ids: set[str],
     machine restart; or a budget stop). Its case is completed from scratch on resume, with the same seed. Before
     that, its partial output is set aside: its tool-call log moves to <base>/abandoned/<run_id>/, and an entry
     (case, model, role, model calls, cost, latency) is appended to <base>/abandoned/index.jsonl, which no analysis
-    reads. The cost log is never changed (rule 7.3). Idempotent: a run already in the index is skipped. Returns how
+    reads. Complete cost-log lines are never changed (rule 7.3); only a cut-off last line is moved out (_cut_cost_log_fragment). Idempotent: a run already in the index is skipped. Returns how
     many runs were newly abandoned."""
     from opspilot.ingest import config as ingest_config
     index = base / "abandoned" / "index.jsonl"
