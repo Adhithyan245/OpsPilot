@@ -226,7 +226,7 @@ def _held_out(env, monkeypatch, *, held_manifests=True):
     held-out run), whose test split lists the same cases (IDs only), and whose dev labels are other cases in other
     groups. The sweep manifest and the verdict folder are stamped as held-out under the repo's freeze record."""
     import opspilot
-    from opspilot.agent import guards
+    from opspilot.agent import config as agent_config, guards
     from opspilot.eval import sealed
     from .test_eval_sealed import HEADER, _make
     body = env.sw.labels_csv.read_text()
@@ -237,11 +237,28 @@ def _held_out(env, monkeypatch, *, held_manifests=True):
     (repo / "splits" / "test.csv").write_text("case_id\n" + "".join(f"{c}\n" for c in CASES), encoding="utf-8")
     monkeypatch.setattr(opspilot, "__file__", str(repo / "src" / "opspilot" / "__init__.py"))
     monkeypatch.setattr(guards, "dev_case_ids", lambda: frozenset({"d1"}))
+    # #129: open_held_out refuses unless the agent config in use is <root>/configs/agent.toml (the file the freeze
+    # check hashes), so a real held-out run's config is the repo's own. Mirror that in the fake repo.
+    agent_toml = repo / "configs" / "agent.toml"
+    assert agent_toml.is_file(), "_make writes the fake repo's configs/agent.toml"
+    monkeypatch.setattr(agent_config, "CONFIG_FILE", agent_toml)
     paths["freeze_sha"] = sealed.read_freeze_record(repo)[1]
     if held_manifests:
         stamp_sweep(env, paths["freeze_sha"])
         (env.root / "held_out_manifest.json").write_text(json.dumps({"freeze_record_sha256": paths["freeze_sha"]}))
     return paths
+
+
+def test_held_out_run_with_a_foreign_agent_config_is_refused(env, monkeypatch):
+    from opspilot.agent import config as agent_config
+    from opspilot.eval.errors import HarnessError
+    paths = _held_out(env, monkeypatch)
+    foreign = env.root / "foreign_agent.toml"
+    foreign.write_text((paths["root"] / "configs" / "agent.toml").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(agent_config, "CONFIG_FILE", foreign)
+    with pytest.raises(HarnessError, match="held-out analysis refused.*agent config in use"):
+        go_final(env, paths)
+    assert not paths["ledger_path"].exists(), "refused before any label read"
 
 
 def stamp_sweep(env, freeze_sha):
