@@ -138,12 +138,12 @@ Behaviour choices that D5 explicitly leaves **open** and that could affect resul
 10. **Local-model reproducibility.** Models are run through Ollama on one machine with per-model context sizes
     (`num_ctx`) and pinned weight digests; results hold for those settings and that Ollama version (from the run
     operator's notes), not for other quantisations or servers. **Decoding:** fixed decoding was introduced in agent
-    0.7.0 (#47), and the rerun runs on agent 0.7.1 (#53); the exact version is recorded in the rerun's manifest. Each run
-    sends a fixed seed and the model's own temperature, and both are recorded in the run record's `ollama` block. The seed is
+    0.5.0 (merged in #47); the rerun runs on agent 0.7.1 (#53). The exact version is recorded in the rerun's manifest. Each run
+    sends a fixed seed and the model's own temperature (if a build declares none, none is sent and `temperature_source` says so), and both are recorded in the run record's `ollama` block. The seed is
     derived per run from the base seed `[ollama] seed = 20261117` in `configs/agent.toml` and the run's identity
-    (role, case, repeat, attempt), so every run is reproducible from its record while repeats of a case get different
+    (role, case, repeat, attempt; for the judge also the judged run's ID; `loop.run_seed`), so every run is reproducible from its record while repeats of a case get different
     seeds. The temperature is not set by the team: it is the default each model's Ollama build declares (read from Ollama's
-    `/api/show` at the start of the run and sent explicitly), recorded with its source in `temperature_source`. Because the temperature is
+    `/api/show` on the run's first request and sent explicitly; if a build declares none, none is sent and the record says so), recorded with its source in `temperature_source`. Because the temperature is
     above zero, the seed fixes a run only on the same model digest, Ollama version and settings; run-to-run variation
     is still measured on the repeated subset (rule 7.6). The versions differ between Gate 1 and the main study
     (section 9.11).
@@ -200,7 +200,8 @@ claims (a diagnosis schema change) are not part of what 2.9 adopted.
 In the coding's `uncatchable_mask`, a claimed fault type of `unknown` now counts as uncatchable on the claimed side,
 like f1–f5, because check 5 cannot judge it (Rohit's point on #68). It changes only the G1c uncatchable side count in
 code; **Gate 1's recorded result is unchanged**, and `CODEBOOK_VERSION` stays 1. #128 was open when written and
-touches `src/`, so it lands before the M2 freeze.
+touches `src/`, so it lands before the M2 freeze. 10 of the 60 coded runs claim `unknown`, but all of them name the wrong
+service, so none is strict-only and G1c's counts do not change (Pavani's check).
 [PENDING: confirmation that #128 merged before M2 and that its test passes on the frozen tree; Sonika]
 
 ### D17: the judge prompt is frozen, not tuned (a departure from task 2.5)

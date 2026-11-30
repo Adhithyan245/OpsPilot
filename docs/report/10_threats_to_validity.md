@@ -84,12 +84,18 @@ wrong, what the design does about it, and what remains. Threats that are limitat
   digest and context size, and stops a run instead of continuing on a cut prompt (agent guards, versions 0.4.x).
 - Models served by Ollama on one machine; digest pins are in `configs/agent.toml`, and the Ollama version is taken from
   the run operator's notes.
-- **Decoding.** Fixed decoding was introduced in agent 0.7.0 (#47), and the rerun runs on agent 0.7.1 (#53); the exact
-  version is recorded in the rerun's manifest. Each run sends a fixed seed and the model's own temperature, both
+- **Decoding.** Fixed decoding was introduced in agent 0.5.0 (merged in #47); the rerun runs on agent 0.7.1 (#53). The exact
+  version is recorded in the rerun's manifest. Each run sends a fixed seed and the model's own temperature (if a build
+  declares none, none is sent and `temperature_source` says so), both
   recorded in the run record's `ollama` block (`seed`, `seed_base`, `temperature`, `temperature_source`). The seed is derived per
-  run from the base seed in `configs/agent.toml` and the run's identity, so repeats of a case differ. The temperature
-  is the default each model's Ollama build declares (read from `/api/show`), not a team-chosen value, so sampling is still random; run-to-run variation is
+  run from the base seed in `configs/agent.toml` and the run's identity (role, case, repeat, attempt; for the judge also the
+  judged run's ID; `loop.run_seed`), so repeats of a case differ. The temperature
+  is the default each model's Ollama build declares (read from `/api/show` on the run's first request), not a team-chosen value, so sampling is still random; run-to-run variation is
   measured on the repeated subset (rule 7.6), and results are read with it in mind (same caveat as section 9.4,
   point 10).
+- **Ollama runs are not exactly reproducible (rule 7.6).** With the same seed and the same first prompt, `gpt-oss` gave
+  190 output tokens in one run and 106 in another (Rohit's D10 run on #131). The likely cause is the prompt cache; this has
+  not been tested. A recorded seed therefore does not guarantee the same run, and the repeated subset measures the
+  variation.
 - Verifier and router are deterministic and replayable from the audit log and stored evidence; model runs are not
   re-run in replay. [RESULT: replay match rate on the held-out verdicts; section 12; Rohit, task 2.4 / 5.1]
