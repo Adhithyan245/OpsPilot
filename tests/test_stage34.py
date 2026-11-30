@@ -881,13 +881,13 @@ def test_poisoning_refuses_verdict_records_naming_another_variant(env):
 
 def test_poisoning_refuses_one_stray_record_in_an_otherwise_right_folder(env):
     def stray(v, run_dir, out_dir):
-        if v == "obfuscated":
+        if v == "benign_control":
             f = next((run_dir / "verdicts").glob("*.json"))
             d = json.loads(f.read_text())
             d["poison"]["variant"] = "direct_override"
             f.write_text(json.dumps(d))
     runs, decoys = write_poison(env.root, mutate_variant=stray, skip=False)
-    with pytest.raises(RecordError, match="obfuscated"):
+    with pytest.raises(RecordError, match="benign_control"):
         env.go(poison_runs=runs, poison_decoys=decoys)
 
 
