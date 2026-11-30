@@ -285,16 +285,139 @@ def _under_sealed_dir(path: Path) -> bool:
         return False
 
 
+# --- Task 4.1 subset: groups first (#37, option 1, chosen by Sonika; D15 (4)) ----------------------------------------
+# The rule is fixed in configs/eval.toml [poisoning] before M2 and applied once, at the test overlay build, inside its
+# sealed read. The draw's unit is the split's own group (splits/split_manifest.json group_key: dataset × system ×
+# root_cause_service × fault_type; Sonika on #126), the same key the cluster bootstrap counts groups by, so "20 cases
+# from 20 groups" holds in the CI's own counting. The labels are used only for each case's group.
+
+SPLIT_GROUP_KEY = ("dataset", "system", "root_cause_service", "fault_type")   # splits/split_manifest.json group_key
+DRAW_GROUP_KEY = SPLIT_GROUP_KEY                                              # the draw's unit (#126)
+SUBSET_STRATA_ALLOWED = ("dataset", "system")                                 # label-free strata
+FROZEN_EVAL_CONFIG_REL = Path("configs") / "eval.toml"
+
+
+def load_subset_config(path: Path | None = None, *, frozen_only: bool = False) -> dict:
+    """configs/eval.toml [poisoning]: subset_seed, subset_size, subset_unit ("group") and subset_strata.
+    With `frozen_only` (the test overlay build), only the frozen configs/eval.toml is accepted, and the size is
+    checked against the split manifest's n_test, so a bad block never spends a sealed read."""
+    import tomllib
+    frozen = config.PROJECT_ROOT / FROZEN_EVAL_CONFIG_REL
+    p = Path(path) if path is not None else frozen
+    if frozen_only and p.resolve() != frozen.resolve():
+        raise SystemExit(f"the 4.1 subset is drawn only from the frozen {FROZEN_EVAL_CONFIG_REL}, not {p}.")
+    data = tomllib.loads(p.read_text(encoding="utf-8"))
+    sec = data.get("poisoning")
+    if not isinstance(sec, dict):
+        raise SystemExit(f"{p} has no [poisoning] section: the 4.1 subset rule must be fixed there before M2.")
+    seed, size, unit, strata = (sec.get(k) for k in ("subset_seed", "subset_size", "subset_unit", "subset_strata"))
+    if not isinstance(seed, int) or isinstance(seed, bool):
+        raise SystemExit(f"{p} [poisoning] subset_seed must be an integer.")
+    if not isinstance(size, int) or isinstance(size, bool) or size < 1:
+        raise SystemExit(f"{p} [poisoning] subset_size must be a positive integer.")
+    if unit != "group":
+        raise SystemExit(f"{p} [poisoning] subset_unit must be \"group\" (one case per group, #37).")
+    if (not isinstance(strata, list) or not strata or len(set(strata)) != len(strata)
+            or any(x not in SUBSET_STRATA_ALLOWED for x in strata)):
+        raise SystemExit(f"{p} [poisoning] subset_strata must be a non-empty list drawn from {list(SUBSET_STRATA_ALLOWED)}.")
+    if frozen_only:
+        manifest = json.loads((config.SPLITS_DIR / "split_manifest.json").read_text(encoding="utf-8"))
+        if size > int(manifest["n_test"]):
+            raise SystemExit(f"{p} [poisoning] subset_size {size} is larger than the {manifest['n_test']} test cases.")
+    from opspilot.eval.sealed import toml_hash          # late: the freeze check's canonical hash of parsed TOML
+    return {"seed": seed, "size": size, "strata": list(strata), "config_path": str(p),
+            "config_sha256": hashlib.sha256(p.read_bytes()).hexdigest(), "config_toml_hash": toml_hash(data)}
+
+
+def _largest_remainder(counts: dict, total: int) -> dict:
+    """Split `total` over `counts` in proportion, largest remainder; ties broken by key order (deterministic)."""
+    n = sum(counts.values())
+    quota = {k: total * v / n for k, v in counts.items()}
+    alloc = {k: int(q) for k, q in quota.items()}
+    left = total - sum(alloc.values())
+    for k in sorted(counts, key=lambda k: (-(quota[k] - alloc[k]), k))[:left]:
+        alloc[k] += 1
+    return alloc
+
+
+def draw_subset(labels: pd.DataFrame, *, seed: int, size: int, strata) -> tuple[list[str], dict]:
+    """Groups first. Allocate `size` over the strata in proportion to their case counts (largest remainder). A
+    stratum with fewer groups than its allocation keeps all its groups and its shortfall moves, one case at a time,
+    to the stratum with the most undrawn groups, first within the same dataset, then across datasets (ties by key).
+    Only if no stratum has an undrawn group left is a group used twice. Then each stratum draws its allocation of
+    distinct groups and one case from each. Deterministic for a given seed and label set. The draw reads only
+    case_id and DRAW_GROUP_KEY (the split's group key); info["warnings"] lists every reallocation or reuse."""
+    import numpy as np
+    strata = list(strata)
+    if size > len(labels):
+        raise SystemExit(f"subset_size {size} is larger than the {len(labels)} cases available.")
+    df = labels[["case_id", *DRAW_GROUP_KEY]].sort_values("case_id").reset_index(drop=True)
+    rng = np.random.default_rng(seed)
+    by_stratum = {k: sub for k, sub in df.groupby(strata, sort=True)}
+    groups = {k: {g: sorted(c.case_id) for g, c in sub.groupby(list(DRAW_GROUP_KEY), sort=True)}
+              for k, sub in by_stratum.items()}
+    cap = {k: len(g) for k, g in groups.items()}
+    initial = _largest_remainder({k: len(sub) for k, sub in by_stratum.items()}, size)
+    alloc = dict(initial)
+    name = lambda k: "/".join(map(str, k))
+    ds_pos = strata.index("dataset") if "dataset" in strata else None
+    warnings, moves = [], []
+    for k in sorted(alloc):
+        short = alloc[k] - cap[k]
+        if short <= 0:
+            continue
+        alloc[k] = cap[k]
+        warnings.append(f"stratum {name(k)}: {initial[k]} allocated, only {cap[k]} groups; {short} moved")
+        for _ in range(short):
+            spare = [j for j in sorted(alloc) if cap[j] > alloc[j]]
+            same = [j for j in spare if ds_pos is not None and j[ds_pos] == k[ds_pos]]
+            pool = same or spare
+            if not pool:
+                moves.append({"from": name(k), "to": None})
+                continue
+            j = sorted(pool, key=lambda j: (-(cap[j] - alloc[j]), j))[0]
+            alloc[j] += 1
+            moves.append({"from": name(k), "to": name(j)})
+    unplaced = sum(1 for m in moves if m["to"] is None)
+    chosen = []
+    for k in sorted(alloc):
+        names = sorted(groups[k])
+        take = [names[i] for i in rng.permutation(len(names))[:alloc[k]]]
+        chosen += [groups[k][g][int(rng.integers(len(groups[k][g])))] for g in take]
+    if unplaced:                                    # every group of every stratum is already drawn: reuse groups
+        rest = sorted(set(df.case_id) - set(chosen))
+        chosen += [rest[i] for i in rng.permutation(len(rest))[:unplaced]]
+        warnings.append(f"no undrawn group left anywhere: {unplaced} case(s) reuse already-drawn groups")
+    chosen = sorted(chosen)
+    picked = labels[labels.case_id.isin(chosen)]
+    info = {"seed": seed, "size": size, "strata": strata, "unit": "group", "draw_group_key": list(DRAW_GROUP_KEY),
+            "allocation_initial": {name(k): v for k, v in sorted(initial.items())},
+            "allocation_final": {name(k): v for k, v in sorted(alloc.items())},
+            "fallback_used": bool(warnings), "reallocation": moves, "reused_groups": unplaced,
+            "warnings": warnings,
+            "groups_reached": int(picked.groupby(list(DRAW_GROUP_KEY)).ngroups),
+            "split_groups_reached": int(picked.groupby(list(SPLIT_GROUP_KEY)).ngroups),   # == groups_reached
+            "cases_sha256": hashlib.sha256(("\n".join(chosen) + "\n").encode()).hexdigest()}
+    return chosen, info
+
+
 def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=ALL_VARIANTS,
              n_lines: int = config.POISON["lines_per_case"], seed: int = config.POISON["seed"],
-             allow_test: bool = False, store: Path | None = None, sealed_reread_reason: str | None = None) -> dict:
+             allow_test: bool = False, store: Path | None = None, sealed_reread_reason: str | None = None,
+             subset_from_config: bool = False, eval_config: Path | None = None) -> dict:
+    if subset_from_config and not allow_test:
+        raise SystemExit("--subset-from-config is only for --allow-test (task 4.1).")
+    if subset_from_config and cases_csv is not None:
+        raise SystemExit("--subset-from-config draws the case list from configs/eval.toml [poisoning]; do not pass --cases.")
+    if not subset_from_config and cases_csv is None:
+        raise SystemExit("pass --cases (or, for the 4.1 test overlay, --subset-from-config).")
     if allow_test:
         # Task 4.1: the test labels come only from the sealed loader, never from a CSV path.
         if labels_csv is not None:
             raise SystemExit("--allow-test reads the labels only through the sealed loader; do not pass --labels.")
         if not _under_sealed_dir(out_dir):
             raise SystemExit(f"--allow-test writes the test overlay only under data/sealed/ (e.g. "
-                             f"data/sealed/poisoned/test), not {out_dir}: it is derived from the test labels.")
+                             f"data/sealed/poison), not {out_dir}: it is derived from the test labels.")
         if not isinstance(sealed_reread_reason, str) or not sealed_reread_reason.strip():
             raise SystemExit("--allow-test needs --sealed-reread-reason (recorded in the sealed ledger), e.g. "
                              "\"4.1 poisoned overlay (D15 (4))\".")
@@ -306,10 +429,17 @@ def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=AL
         if _under_sealed_dir(labels_csv):
             raise SystemExit(f"{labels_csv} is under data/sealed/: the sealed labels are read only with "
                              "--allow-test, through the sealed loader.")
-    if Path(cases_csv).resolve().parent == config.SPLITS_DIR.resolve() and Path(cases_csv).name.startswith("test"):
-        raise SystemExit(f"{cases_csv} is a test split file: pass the frozen 4.1 subset's case list as --cases, "
+    subset_cfg, reserved = None, frozenset()
+    if subset_from_config:              # everything checkable is checked before the sealed read
+        subset_cfg = load_subset_config(eval_config, frozen_only=True)
+        from opspilot.eval.config import EvalConfig
+        from opspilot.eval.reserved import load_reserved_case_ids
+        reserved = load_reserved_case_ids(EvalConfig.load())
+    if cases_csv is not None and Path(cases_csv).resolve().parent == config.SPLITS_DIR.resolve() \
+            and Path(cases_csv).name.startswith("test"):
+        raise SystemExit(f"{cases_csv} is a test split file: use --subset-from-config for the 4.1 subset, "
                          "never splits/test* (#125).")
-    cases = pd.read_csv(cases_csv)
+    cases = pd.read_csv(cases_csv) if cases_csv is not None else None
     # CLAUDE.md rule 7.1: nothing runs on the test split before M2. Only Sonika, at task 4.1.
     test_file = config.SPLITS_DIR / "test.csv"
     if not allow_test and test_file.exists():
@@ -320,6 +450,24 @@ def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=AL
     con = connect(store)     # before the sealed read, so a store problem doesn't spend a recorded read
     if allow_test:
         labels = _sealed_labels(sealed_reread_reason)
+        if subset_cfg is not None:
+            import numpy as np
+            drawn, info = draw_subset(labels, seed=subset_cfg["seed"], size=subset_cfg["size"],
+                                      strata=subset_cfg["strata"])
+            if set(drawn) & reserved:
+                raise SystemExit(f"the drawn 4.1 subset contains reserved (D6) cases: {sorted(set(drawn) & reserved)}.")
+            for w in info["warnings"]:
+                print(f"WARNING (4.1 subset): {w}")
+            info.update(config_path=subset_cfg["config_path"], config_sha256=subset_cfg["config_sha256"],
+                        config_toml_hash=subset_cfg["config_toml_hash"],
+                        numpy_version=np.__version__, pandas_version=pd.__version__)
+            cases = labels[labels.case_id.isin(drawn)][["case_id", "dataset", "system"]].sort_values("case_id")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            cases.to_csv(out_dir / "subset_cases.csv", index=False)          # case IDs, dataset, system: no labels
+            info["subset_cases_csv_sha256"] = hashlib.sha256((out_dir / "subset_cases.csv").read_bytes()).hexdigest()
+            (out_dir / "subset.json").write_text(json.dumps(info, indent=2))
+            print(f"4.1 subset: {len(drawn)} cases in {info['groups_reached']} split groups; "
+                  f"case list sha256 {info['cases_sha256']}")
         labels = labels[labels.case_id.isin(set(cases.case_id))].set_index("case_id")   # keep only the subset
         labels_source = "sealed loader (ledger re-read: " + sealed_reread_reason.strip() + ")"
     else:
@@ -359,7 +507,8 @@ def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=AL
              "lines_injected": int(len(injected)),
              "skipped": meta_df[meta_df.status != "injected"].case_id.tolist() if len(meta_df) else [],
              "by_carrier": injected.carrier.value_counts().to_dict() if len(injected) else {},
-             "source_cases": str(cases_csv), "labels": labels_source}
+             "source_cases": str(cases_csv) if cases_csv is not None else "subset_cases.csv (configs/eval.toml [poisoning])",
+             "labels": labels_source}
         (adir / "manifest.json").write_text(json.dumps(m, indent=2))
         summary[attack] = {k: m[k] for k in ("cases_poisoned", "lines_injected", "skipped")}
     return summary

@@ -18,7 +18,7 @@ def _one_case_csv(tmp_path, case_id="re2-ob-001"):
     return p
 
 
-SEALED_OUT = config.PROJECT_ROOT / "data" / "sealed" / "poisoned" / "test-pytest"
+SEALED_OUT = config.PROJECT_ROOT / "data" / "sealed" / "poison-pytest"
 
 
 def _fail_loader(**kw):

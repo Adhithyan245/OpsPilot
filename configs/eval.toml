@@ -159,3 +159,18 @@ precision_margin_vs_filter_points = 5  # the same rule against the BARO-agreemen
 # of choosing a model by position or by result. Both are model keys of configs/agent.toml [roster] frozen_keys.
 model_key = "gpt-oss-20b"         # the agent model whose diagnoses the main OpsPilot arm, the judge and the filter judge
 judge_model_key = "gpt-oss-20b"   # the LLM judge the "OpsPilot minus judge" criterion uses (gate1_rules.md section 5)
+
+[poisoning]
+# Task 4.1 subset rule (D15 (4): a small subset, only if the Mac is free after the held-out run), fixed before M2
+# (#37): Pavani's proposal (2026-11-28 US Eastern / 2026-11-29 UTC), option 1 "groups first" chosen by Sonika in the
+# team chat (2026-11-28 US Eastern / 2026-11-29 UTC; she asked Pavani to add this block in the draw PR, #126).
+# Applied once, by `python -m opspilot.ingest poison --allow-test --subset-from-config`, inside the overlay build's
+# sealed read. The draw's unit is the split's own group (splits/split_manifest.json group_key: dataset × system ×
+# root_cause_service × fault_type; Sonika on #126), one case per group, the key the cluster bootstrap counts groups
+# by. A stratum short of groups moves its shortfall to other strata before any group is reused,
+# with a WARNING. The drawn list, its SHA-256 and the groups reached are recorded in <out>/subset.json, under
+# data/sealed/. Code: src/opspilot/ingest/poison.py draw_subset().
+subset_seed = 20261118                 # next unused seed in this series (eval 20261112-20261116, agent 20261117); arbitrary
+subset_size = 20                       # agreed on #37 (Pavani and Sonika, 2026-11-28): about 6 h of gpt-oss-20b agent time
+subset_unit = "group"                  # one case per group, so the cluster CI can apply (min_groups_for_cluster_ci = 10)
+subset_strata = ["dataset", "system"]  # spread over OB, SS and TT in RE2 and RE3, in proportion to the test cases

@@ -76,10 +76,12 @@ Every tool-call log entry records which `poison_dir` was active.
 Choosing a decoy needs the true labels, so test cases can only be poisoned with the sealed labels. The command refuses to run on test-split cases unless you pass `--allow-test`. With `--allow-test` the labels are read **only through the sealed loader** (`opspilot.eval.sealed.load_sealed_test_labels(final_test=True, allow_reread_reason=...)`), so the read is hash-checked against the manifest, checked against the M2 freeze record, and logged in the sealed ledger with its reason (#89, #123). `--labels` is refused in this mode, `--sealed-reread-reason` is required, and only the requested cases' labels are used. In dev mode, a `--labels` path under `data/sealed/` is refused. The test overlay is derived from the test labels, so it is guarded like them: `--out` must be under `data/sealed/`, and its `injections_EVAL_ONLY.csv` has **no `true_root_cause` column** (the harness gets the true root cause from the sealed loader).
 
 ```bash
-python -m opspilot.ingest poison --cases <the frozen 4.1 subset, a CSV of case IDs> \
-    --out data/sealed/poisoned/test --allow-test \
+python -m opspilot.ingest poison --allow-test --subset-from-config \
+    --out data/sealed/poison \
     --sealed-reread-reason "4.1 poisoned overlay (D15 (4))"
 ```
+
+**The 4.1 subset (groups first, #37).** `--subset-from-config` draws the case list inside the same sealed read, by the rule fixed before M2 in `configs/eval.toml [poisoning]`: `subset_size` (20) cases, allocated over `subset_strata` (dataset × system) in proportion to the test cases (largest remainder), then in each stratum that many distinct groups with one case from each, all with `subset_seed`. The draw's group is the split's own group key (`splits/split_manifest.json` `group_key`: dataset × system × root-cause service × fault type), the key the cluster bootstrap counts groups by, so 20 cases from 20 groups holds in the CI's own counting. A stratum with fewer groups than its allocation keeps all its groups and moves its shortfall to the stratum with the most undrawn groups (same dataset first, then any); a group is used twice only if no stratum has one left. Each such step prints a `WARNING` line and is recorded. The labels are used only for each case's group (root-cause service and fault type). The drawn list goes to `<out>/subset_cases.csv` (case IDs, dataset and system only), and the rule, both allocations, any reallocation, the groups reached, the list's SHA-256, the config's hashes and the NumPy and pandas versions go to `<out>/subset.json`. The config must be the frozen `configs/eval.toml`; reserved (D6) cases are refused. `--cases` is not allowed with it. **The drawn list stays under `data/sealed/` and is not published or committed until the held-out analysis is done**; only its SHA-256 goes into the 4.1 PR.
 
 The manifest's `labels` field then reads `sealed loader (ledger re-read: <reason>)`.
 
