@@ -61,8 +61,9 @@ Order. Each step refuses (exit 2) if its input is missing or wrong; nothing is r
 Held-out mode (--held-out; task 3.1, after M2; #104's pattern, opspilot.verifier.held_out): ticket =
 held_out.open_pass() FIRST (Adhi's open_held_out, #101: the M2 freeze check, then the test case IDs only), then the
 reserved list (held_out.check_not_reserved); attempt 1 must come from the agent's held-out sweep under the same
-freeze record (held_out.held_out_sweep); one folder, <verifier dir>/heldout/main_arm-<model_key>-<sha12>/, claimed
-once (its own committed marker docs/verifier/held_out/main_arm-<model_key>.json plus a lock; make_diagnose's
+freeze record, the folder named in docs/agent/held_out_sweep.json (held_out.held_out_sweep); one folder, <verifier dir>/heldout/main_arm-<model_key>-<sha12>/, claimed
+once (its own committed marker docs/verifier/held_out/main_arm-<model_key>.json plus a lock; a marker that git
+history shows was ever committed refuses a new claim even if deleted, #127; make_diagnose's
 held_out= path skips the agent sweep's marker); retries use make_diagnose(..., held_out=ticket); every check and BARO get the ticket;
 the freeze is checked again before every write; no label is ever read. --cases, --case, the reserved flag and
 --allow-agent-mismatch are refused. Dev mode is unchanged, except that it refuses a held-out sweep.
@@ -553,7 +554,8 @@ def _real_diagnose_factory(case_id: str, spec, cost_log, held_out=None):
 # make_diagnose(held_out=...) skips the agent sweep's run-once marker and lock (#101: they guard run_sweep only), so
 # the driver claims its own, as strongly as #101 does (#101/#103 review): a marker in the repo, committed by the
 # operator right after the run starts, so a fresh clone cannot start a second run; it names the folder only
-# (portable). Resume needs the marker committed and the folder's manifest under the marker's freeze record. A lock
+# (portable). Resume needs the marker committed and the folder's manifest under the marker's freeze record. No marker
+# but git history of one (`git log --all`) refuses a new claim, naming the commit (#127). A lock
 # file allows one held-out driver run per model key at a time on this machine.
 HELD_OUT_MARKER_DIR = ROOT / "docs" / "verifier" / "held_out"
 
@@ -573,6 +575,13 @@ def marker_committed(path: Path, repo: Path | None = None) -> bool:
         return False
     r = subprocess.run(["git", "-C", str(repo), "show", f"HEAD:{rel}"], capture_output=True, check=False)
     return r.returncode == 0 and Path(path).is_file() and r.stdout == Path(path).read_bytes()
+
+
+def refuse_if_claimed_before(marker: Path, model_key: str) -> None:
+    """#127: no marker here, but git history shows one was committed -> refuse a new claim, naming the commit
+    (held_out.refuse_if_claimed_before, in held_out.REPO_ROOT, which is ROOT; fails closed on a git error)."""
+    from opspilot.verifier import held_out as H
+    H.refuse_if_claimed_before(marker, f"main-arm ({model_key})")
 
 
 def _marker_rel(path: Path) -> str:
@@ -781,6 +790,7 @@ def _run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | s
                 raise H.HeldOutError(f"commit {_marker_rel(marker)} (unchanged) before resuming (rule 7.5); refusing.")
             started = claim.get("started_at")
         else:
+            refuse_if_claimed_before(marker, model_key)          # a deleted marker is not a fresh start (#127)
             started = old_ho.get("started_at") or _now()
         new_manifest["held_out"] = {**H.provenance(ticket, {"started_at": started}), "sweep": held_sweep,
                                     "marker": _marker_rel(marker)}

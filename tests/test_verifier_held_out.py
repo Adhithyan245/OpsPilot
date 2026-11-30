@@ -115,7 +115,18 @@ def _sweep(tmp_path, *, held_out=True, record=REC, cases=TEST_IDS, models=(MK,),
         (d / mk).mkdir()
         for c in cases:
             (d / mk / f"{c}.json").write_text(json.dumps(_run(c, model_key=mk)))
+    if held_out and (tmp_path / "repo").is_dir():
+        _claim_agent_sweep(tmp_path / "repo", name, record)
     return d
+
+
+def _claim_agent_sweep(repo, sweep_id, record=REC):
+    """What the agent's held-out sweep leaves (#101): docs/agent/held_out_sweep.json naming the folder, committed."""
+    p = repo / "docs" / "agent" / "held_out_sweep.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"sweep_id": sweep_id, "freeze_record_sha256": record}))
+    _git(repo, "add", "docs/agent/held_out_sweep.json")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", f"sweep {sweep_id}")
 
 
 class Spy:
@@ -679,3 +690,115 @@ def test_hidden_fault_refuses_stray_files_in_the_sweep(world, tmp_path):
     with pytest.raises(SV.SweepVerdictsError, match="not an attempt-1, repeat-1 run"):
         HR.run_hidden_fault_set(held_out=True, sweep_dir=sweep, model_keys=[MK])
     assert not H.marker_path("hidden-fault").exists()
+
+
+# ---------------------------------------------------------------- #127: a deleted marker is not a fresh start
+def _head(repo):
+    return subprocess.run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def _delete_claim(world, marker, out, *, commit_deletion):
+    """The #127 bypass: delete both the committed marker and the claimed folder (optionally committing it)."""
+    import shutil
+    marker.unlink()
+    shutil.rmtree(out)
+    if commit_deletion:
+        _commit_markers(world)
+
+
+@pytest.mark.parametrize("commit_deletion", [False, True])
+def test_claim_refuses_a_new_claim_after_the_marker_and_folder_are_deleted(world, tmp_path, commit_deletion):
+    t = H.open_pass()
+    out = tmp_path / "v" / "heldout" / "prod-abc"
+    H.claim("prod", out, t, log=lambda m: None)
+    _commit_markers(world)
+    first = _head(world["repo"])
+    _delete_claim(world, H.marker_path("prod"), out, commit_deletion=commit_deletion)
+    for folder in ("prod-abc", "prod-new"):                     # the same name or a new one
+        with pytest.raises(H.HeldOutError, match=rf"docs/verifier/held_out/prod.json is not here.*first in {first}"):
+            H.claim("prod", tmp_path / "v" / "heldout" / folder, t, log=lambda m: None)
+    assert not H.marker_path("prod").exists() and not any((tmp_path / "v" / "heldout").iterdir())   # nothing written
+    H.claim("other", tmp_path / "v" / "heldout" / "other-1", t, log=lambda m: None)    # other producers unaffected
+
+
+def test_a_leftover_folder_manifest_is_not_reclaimed_once_the_marker_has_history(world, tmp_path):
+    t = H.open_pass()
+    out = tmp_path / "v" / "heldout" / "prod-abc"
+    H.claim("prod", out, t, log=lambda m: None)
+    _commit_markers(world)
+    H.marker_path("prod").unlink()                              # the marker only: the folder's manifest is left
+    with pytest.raises(H.HeldOutError, match="git history shows it was committed"):
+        H.claim("prod", out, t, log=lambda m: None)
+
+
+def test_marker_history_names_the_first_commit_and_sees_every_ref(world):
+    repo, marker = world["repo"], H.marker_path("prod")
+    assert H.marker_history(marker) is None                     # never committed
+    _git(repo, "checkout", "-q", "-b", "elsewhere")
+    marker.parent.mkdir(parents=True)
+    marker.write_text("{}\n")
+    _commit_markers(world)
+    first = _head(repo)
+    marker.write_text('{"x": 1}\n')
+    _commit_markers(world)
+    _git(repo, "checkout", "-q", "-")                           # a branch that never had it: --all still sees it
+    assert not marker.exists()
+    assert H.marker_history(marker).split()[0] == first
+
+
+def test_marker_history_fails_closed(world, tmp_path, monkeypatch):
+    with pytest.raises(H.HeldOutError, match="not inside the repo"):
+        H.marker_history(tmp_path / "outside.json")
+    not_a_repo = tmp_path / "plain"
+    (not_a_repo / "docs").mkdir(parents=True)
+    with pytest.raises(H.HeldOutError, match="git log failed"):
+        H.marker_history(not_a_repo / "docs" / "m.json", not_a_repo)
+    monkeypatch.setattr(H.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("no git")))
+    with pytest.raises(H.HeldOutError, match="cannot run git"):
+        H.marker_history(H.marker_path("prod"))
+
+
+@pytest.mark.parametrize("commit_deletion", [False, True])
+@pytest.mark.parametrize("task", sorted(HR.TASKS))
+def test_each_run_refuses_a_new_claim_after_its_marker_and_folder_are_deleted(world, tmp_path, task, commit_deletion):
+    prep = HR.prepare(task, held_out=True)
+    HR.claim(prep)
+    _commit_markers(world)
+    _delete_claim(world, H.marker_path(task), prep.out, commit_deletion=commit_deletion)
+    prep = HR.prepare(task, held_out=True)
+    with pytest.raises(H.HeldOutError, match="git history shows it was committed"):
+        HR.claim(prep)
+    assert not H.marker_path(task).exists()
+
+
+@pytest.mark.parametrize("commit_deletion", [False, True])
+def test_sweep_verdicts_refuses_a_new_claim_after_its_marker_and_folder_are_deleted(world, tmp_path, commit_deletion):
+    sweep = _sweep(tmp_path)
+    res = _sv(sweep, variant="full_system", checks=Spy().registry(FULL))
+    _commit_markers(world)
+    _delete_claim(world, H.marker_path("sweep_verdicts-full_system"), res.out_dir, commit_deletion=commit_deletion)
+    spy = Spy()
+    with pytest.raises(H.HeldOutError, match="git history shows it was committed"):
+        _sv(sweep, variant="full_system", checks=spy.registry(FULL))
+    assert spy.seen == [] and not res.out_dir.exists()
+
+
+def test_held_out_sweep_must_be_the_folder_the_agent_marker_claims(world, tmp_path):
+    t = H.open_pass()
+    sweep = _sweep(tmp_path, name="claimed")
+    assert H.held_out_sweep(sweep, t)["freeze_record_sha256"] == REC
+    copy = _sweep(tmp_path, name="copy")
+    _claim_agent_sweep(world["repo"], "claimed")                # the marker still names the first folder
+    with pytest.raises(H.HeldOutError, match=r"copy is not the claimed held-out sweep \('claimed'"):
+        H.held_out_sweep(copy, t)
+    _claim_agent_sweep(world["repo"], "claimed", record="other")
+    with pytest.raises(H.HeldOutError, match="under another M2 freeze record"):
+        H.held_out_sweep(sweep, t)
+    _claim_agent_sweep(world["repo"], "claimed")
+    H.agent_sweep_marker().write_text(json.dumps({"sweep_id": "claimed", "freeze_record_sha256": REC, "x": 1}))
+    with pytest.raises(H.HeldOutError, match="not committed unchanged"):
+        H.held_out_sweep(sweep, t)
+    H.agent_sweep_marker().unlink()
+    with pytest.raises(H.HeldOutError, match="no held-out sweep was claimed"):
+        H.held_out_sweep(sweep, t)

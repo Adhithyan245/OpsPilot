@@ -23,9 +23,14 @@ one run-once rule for everyone:
    - an existing marker allows only a resume of the same folder, and only if the marker is committed
      unchanged in HEAD, names this folder, and shares the freeze record with the pass and with the folder's
      manifest. A marker whose folder (manifest) is missing is refused: the run is never started again;
+   - no marker here, but `git log --all` shows one was ever committed (`marker_history`): a NEW claim is
+     refused, naming the commit, so deleting both the marker and the folder does not reset the run (#127).
+     A git error fails closed. `git log --all` sees only fetched history, so the operator commits and pushes
+     each marker the moment it is written (HELD_OUT.md);
    - the write-once producers then refuse by themselves if their outputs already exist.
 4. `held_out_sweep()` checks that a sweep folder is the agent's held-out sweep (#101's manifest
-   `held_out`) and ran under the same freeze record.
+   `held_out`), ran under the same freeze record, and is the folder the agent's committed run-once marker
+   (docs/agent/held_out_sweep.json, read only) names, under the same freeze record (#127).
 
 No label is read anywhere in this module or by the held-out producers: test labels are Sonika's, read
 once through `opspilot.eval.sealed.load_sealed_test_labels` after every run has finished.
@@ -115,6 +120,38 @@ def marker_committed(path: Path, repo: Path | None = None) -> bool:
     return r.returncode == 0 and Path(path).is_file() and r.stdout == Path(path).read_bytes()
 
 
+def marker_history(path: Path, repo: Path | None = None) -> str | None:
+    """The commit that first added `path` in any ref of the repo (`git log --all`), or None if it was never
+    committed. A marker with history but no file was deleted, not never made (#127; the agent's
+    _marker_has_history, sweep.py). Fails closed: a marker outside the repo or a git error raises."""
+    repo = Path(repo or REPO_ROOT)
+    try:
+        rel = Path(path).resolve().relative_to(repo.resolve()).as_posix()
+    except ValueError:
+        raise HeldOutError(f"{path} is not inside the repo {repo}, so its git history cannot be checked; "
+                           "refusing (fail closed).") from None
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "log", "--all", "--format=%h %s", "--", rel],
+                           capture_output=True, text=True, check=False)
+    except OSError as e:
+        raise HeldOutError(f"cannot run git to check the history of {rel} ({e}); refusing (fail closed).") from e
+    if r.returncode != 0:
+        if "does not have any commits" in r.stderr:            # a repo with no commits has no history
+            return None
+        raise HeldOutError(f"git log failed for {rel} ({r.stderr.strip()}); refusing (fail closed).")
+    lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
+    return lines[-1] if lines else None                         # oldest last: the commit that made the claim
+
+
+def refuse_if_claimed_before(path: Path, what: str, repo: Path | None = None) -> None:
+    """Before a NEW claim: refuse if the marker `path` was ever committed (rule 7.5, #127)."""
+    if first := marker_history(path, repo):
+        rel = Path(path).resolve().relative_to(Path(repo or REPO_ROOT).resolve()).as_posix()
+        raise HeldOutError(f"{rel} is not here, but git history shows it was committed (first in {first}): "
+                           f"the held-out {what} run was already claimed, and deleting the marker or its folder "
+                           "does not reset it. The held-out set runs once (rule 7.5); refusing a new claim.")
+
+
 @contextmanager
 def held_out_lock(producer: str, root: Path | str | None = None):
     """One held-out run of `producer` at a time on this machine, for the whole run. A hard kill leaves the lock:
@@ -181,6 +218,7 @@ def claim(producer: str, out_dir: Path | str, ticket, *, log=print) -> dict:
         if not marker_committed(marker):
             raise HeldOutError(f"commit {marker_rel(marker)} (unchanged) before resuming (rule 7.5); refusing.")
         return old
+    refuse_if_claimed_before(marker, producer)                   # a deleted marker is not a fresh start (#127)
     if mpath.is_file():                                          # a crash between manifest and marker: claim it now
         m = _read_json(mpath, "held-out folder manifest")
         if {k: m.get(k) for k in want} != want:
@@ -223,8 +261,32 @@ def held_out_sweep(sweep_dir: Path | str, ticket) -> dict:
                            "run judges only the agent's held-out sweep (opspilot.agent.sweep --held-out).")
     if ho.get("freeze_record_sha256") != ticket.freeze_record_sha256:
         raise HeldOutError("the M2 freeze record differs from the one the held-out sweep ran under; refusing.")
+    _check_sweep_claim(Path(sweep_dir), ticket)
     return {"freeze_record_sha256": ho["freeze_record_sha256"], "started_at": ho.get("started_at"),
             "manifest": to_portable(p)}
+
+
+def agent_sweep_marker() -> Path:
+    """The agent's committed run-once marker (Adhi, #101): docs/agent/held_out_sweep.json. Read only."""
+    return REPO_ROOT / "docs" / "agent" / "held_out_sweep.json"
+
+
+def _check_sweep_claim(sweep_dir: Path, ticket) -> None:
+    """#127: the sweep folder must be the one the agent's marker claims (its `sweep_id`, the folder name), under
+    the same freeze record, and the marker committed unchanged. Otherwise a copied or renamed folder with a
+    held-out manifest could be judged instead of the claimed sweep."""
+    marker = agent_sweep_marker()
+    if not marker.is_file():
+        raise HeldOutError(f"{marker_rel(marker)} does not exist: no held-out sweep was claimed, so {sweep_dir.name} "
+                           "is not the agent's held-out sweep; refusing.")
+    m = _read_json(marker, "agent held-out sweep marker")
+    if m.get("sweep_id") != sweep_dir.name:
+        raise HeldOutError(f"{sweep_dir.name} is not the claimed held-out sweep ({m.get('sweep_id')!r} in "
+                           f"{marker_rel(marker)}); refusing.")
+    if m.get("freeze_record_sha256") != ticket.freeze_record_sha256:
+        raise HeldOutError(f"{marker_rel(marker)} is under another M2 freeze record; refusing.")
+    if not marker_committed(marker):
+        raise HeldOutError(f"{marker_rel(marker)} is not committed unchanged in HEAD; commit it first (rule 7.5).")
 
 
 def provenance(ticket, entry: dict) -> dict:

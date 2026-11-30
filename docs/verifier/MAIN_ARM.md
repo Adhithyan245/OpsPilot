@@ -174,7 +174,8 @@ the harness reads.
 2. The reserved list is loaded next (`held_out.check_not_reserved`), and any overlap is refused. The per-case reload
    uses the same loader.
 3. Attempt 1 must come from the agent's held-out sweep: its manifest's `held_out.freeze_record_sha256` must equal
-   the ticket's (`held_out.held_out_sweep`). A dev run refuses a held-out sweep.
+   the ticket's, and the folder must be the one `docs/agent/held_out_sweep.json` names, committed unchanged
+   (`held_out.held_out_sweep`, #127). A dev run refuses a held-out sweep.
 4. **Run once (rule 7.5), with the driver's own claim.** `make_diagnose(held_out=...)` skips the agent sweep's
    run-once marker and lock (#101 puts them in `run_sweep` only), so the driver claims its own, as strongly as #101
    (#101/#103 review):
@@ -187,6 +188,9 @@ the harness reads.
      `driver_manifest.json` exists and is under the marker's freeze record, and the marker is committed in `HEAD`
      unchanged. A marker whose folder isn't on this machine is refused, never started again. A manifest with no
      marker (a crash between the two writes) is claimed on `--resume`.
+   - **A deleted marker is not a fresh start (#127).** With no marker file, `git log --all` on its path must be
+     empty; if the marker was ever committed, a new claim is refused, naming the commit that first added it. A git
+     error fails closed. Only fetched history counts, so **commit and push** the marker at once.
    - **A lock**, `<verifier dir>/held_out_main_arm-<model_key>.lock` (exclusive create), held for the whole run
      and removed on exit, Ctrl-C, SIGTERM or a refusal. A hard kill leaves it: check no run is going, delete it by
      hand, then `--resume`.

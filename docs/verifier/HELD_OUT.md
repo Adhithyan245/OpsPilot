@@ -36,12 +36,19 @@ Every held-out run:
      the case set) with the pass and with the folder's manifest. Any other folder is refused.
    - **Missing folder:** a marker whose folder (manifest) is missing is refused, so the run is never
      started again.
+   - **Deleted marker (#127):** with no marker file, a new claim first runs `git log --all` on the marker
+     path (`held_out.marker_history`). If the marker was ever committed, the claim is refused and the error
+     names the commit that first added it, so deleting both the marker and the folder does not reset the run.
+     A git error, or a marker path outside the repo, fails closed. `git log --all` sees only fetched history,
+     so **commit and push** the marker the moment it is written.
    - **Interrupted claim:** a folder manifest with no marker (a crash between the two writes) is claimed on
      the next run. A folder with files but no manifest is refused.
    - The write-once producers then refuse by themselves if their outputs already exist.
 6. **Freeze check again before writing.** A change during the run writes nothing.
 7. **Dev and held-out never mix.** A held-out run accepts only the agent's held-out sweep, under the same
-   freeze record (`manifest.held_out`, #101). A dev run refuses a held-out sweep.
+   freeze record (`manifest.held_out`, #101), and only the folder the agent's committed marker
+   `docs/agent/held_out_sweep.json` names (its `sweep_id`, same freeze record, committed unchanged in HEAD; #127).
+   A dev run refuses a held-out sweep.
 
 Dev mode is unchanged: every new parameter defaults to `None` or `False`, and the dev paths, configs and
 outputs are as before (the existing fixture hashes and tests are unchanged).
