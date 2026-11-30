@@ -266,7 +266,8 @@ def save_run_record(run: dict, root: Path | str | None = None) -> Path:
 def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
                    config_path: Path = CONFIG_PATH, audit: AuditLog | None = None,
                    root: Path | str | None = None, repeat: int = 1,
-                   sweep_run: dict | Path | str | None = None) -> list[VerdictRecord]:
+                   sweep_run: dict | Path | str | None = None,
+                   saved_runs: list[dict] | None = None) -> list[VerdictRecord]:
     """Reject-and-retry loop for ONE case. Returns one verdict record per verified attempt, in
     order, linked by diagnosis.previous_run_id; the last one is 'final'.
 
@@ -296,6 +297,13 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
         record. With a path, the audit log records it so replay compares against the sweep file.
         Without sweep_run, the loop runs attempt 1 itself and saves it like any attempt.
         repeat is not stamped on the sweep's run (it must already match, if present).
+    saved_runs: resuming an interrupted loop (D16 (5), #119 (A)). Run records this loop already saved to
+        <root>/runs/<case_id>/ in an earlier process, for the attempts right after attempt 1 (2, 3, ... with
+        sweep_run; 1, 2, ... without), in order. Like sweep_run, diagnose is not called for them: each is
+        re-verified, logged (saved_by 'loop', its existing file as run_record_path) and given a verdict record,
+        and is not saved again; the saved file must exist and equal the record. Each must carry the loop's
+        previous_run_id and repeat. The loop then continues at the first attempt with no saved run. A saved run
+        the re-verified loop does not reach (it ended earlier) is refused: the route was not reproduced.
 
     Guards (Sonika's PR #10 review, points 1-2): an attempt may not reuse an earlier attempt's
     run_id, and model_key and repeat must be the same on every attempt.
@@ -326,6 +334,15 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
         root = audit.root if root is None else root
     if not isinstance(repeat, int) or isinstance(repeat, bool) or repeat < 1:
         raise ValueError(f"repeat must be an integer >= 1, got {repeat!r}")
+    first_saved = 2 if sweep_run is not None else 1
+    saved: dict[int, dict] = {}
+    for i, s in enumerate(saved_runs or []):
+        if not isinstance(s, dict):
+            raise TypeError("saved_runs must be run records (dicts)")
+        if s.get("attempt") != first_saved + i:
+            raise ValueError(f"saved_runs[{i}] is attempt {s.get('attempt')!r}, expected {first_saved + i} "
+                             "(saved runs are the attempts right after the first, in order)")
+        saved[first_saved + i] = s
     from opspilot.audit.paths import records_dir
     cfg = load_router_config(config_path)
     # Archive the config under its hash whenever records may be written, audit or not, so every
@@ -346,7 +363,11 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
     for attempt in range(1, cfg.max_attempts + 1):
         # Work on a copy: stamping repeat must not change the caller's dict (Adhi's PR #12 point 2).
         from_sweep = attempt == 1 and sweep_run is not None
-        run = copy.deepcopy(sweep_run if from_sweep else diagnose(attempt, feedback, previous_diagnosis))
+        from_saved = attempt in saved
+        if from_saved and "previous_run_id" not in saved[attempt]:
+            raise ValueError(f"saved run for attempt {attempt} has no previous_run_id (not saved by this loop)")
+        run = copy.deepcopy(sweep_run if from_sweep else saved[attempt] if from_saved
+                            else diagnose(attempt, feedback, previous_diagnosis))
         if run.get("case_id") != case_id or run.get("attempt") != attempt:
             raise ValueError(f"diagnose returned case {run.get('case_id')!r} attempt {run.get('attempt')!r}, "
                              f"expected {case_id!r} attempt {attempt}")
@@ -379,6 +400,16 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
             audit.check_run(run)
         if from_sweep:
             saved_by, run_path = "sweep", sweep_path   # R5: the sweep owns attempt 1; not saved again
+        elif from_saved:                               # saved by this loop before the interruption; not again
+            from opspilot.audit.paths import runs_dir, to_portable
+            p = runs_dir(root) / case_id / f"{rid}.json"
+            try:
+                on_disk = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as e:
+                raise ValueError(f"saved run for attempt {attempt}: {p} is not readable ({e})") from None
+            if on_disk != run:
+                raise ValueError(f"saved run for attempt {attempt} differs from its file {p}")
+            saved_by, run_path = "loop", to_portable(p)
         else:
             from opspilot.audit.paths import to_portable
             saved_by, run_path = "loop", to_portable(save_run_record(run, root))
@@ -401,6 +432,10 @@ def run_retry_loop(case_id: str, diagnose: Diagnose, verify: Verify, *,
         feedback, previous_diagnosis, previous_run_id = rec.router.feedback, run["diagnosis"], run["run_id"]
         if audit is not None:
             audit.retry(attempt + 1, feedback)
+    if unused := sorted(k for k in saved if k > attempt):
+        # left without loop_end: the log is incomplete, as for any loop stopped by an error
+        raise ValueError(f"saved run(s) for attempt(s) {unused}, but the re-verified loop ended at attempt {attempt} "
+                         f"({end_reason}): the saved route was not reproduced; refusing")
     if audit is not None:
         audit.loop_end(end_reason, len(records))
     return records

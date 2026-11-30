@@ -203,6 +203,10 @@ def _order(ranks: np.ndarray, cols: list[int], counts: np.ndarray, tie: np.ndarr
     return out
 
 
+# Claimed fault types check 5 cannot judge: f1-f5 (no library entry since #111) and "unknown" (no entry on purpose,
+# configs/fault_signatures.toml). Used on the claimed side of the check 5 uncatchable rule only.
+CLAIMED_NO_SIGNATURE = RE3_FAULT_TYPES + ("unknown",)
+
 UPPER_BOUND_LABEL = "upper bound: every RE3 f-label strict-only run"
 
 
@@ -215,7 +219,8 @@ def _rule_text(rule: dict, info: dict) -> dict:
                                 "auto_claimed_fault_type; regenerate it with `auto`)")
         else:
             d["description"] = ("RE3 strict-only runs counted toward check 5 where the label's and the claimed fault type are "
-                                "both f1-f5, which share one signature, so check 5 cannot catch them")
+                                "both f1-f5, which share one signature, or the claim is unknown (no library entry), so check 5 cannot "
+                        "catch them")
     return d
 
 
@@ -225,6 +230,8 @@ def uncatchable_mask(rows: list[dict]) -> tuple[np.ndarray, dict[str, int], dict
 
     Check 5 (RE3 strict-only): the run is uncatchable only when the label's fault type and the claimed fault type
     (`auto_claimed_fault_type`, the diagnosis's root_cause.fault_type) are both f1-f5, which share one signature.
+    A claimed type of `unknown` counts like f1-f5 on the claimed side: it has no check 5 library entry, so check 5
+    cannot judge it (added after Gate 1, Rohit on #68; f1-f5 have had no entry since #111).
     A row with no claimed fault type (an old auto file has no such column) falls back to the label-only rule, which
     over-counts: the side count is then an upper bound ("every RE3 f-label strict-only run")."""
     out = np.zeros(len(rows), dtype=bool)
@@ -235,7 +242,7 @@ def uncatchable_mask(rows: list[dict]) -> tuple[np.ndarray, dict[str, int], dict
         if chk == "check5" and r["dataset"] == RE3 and r["fault_type"] in RE3_FAULT_TYPES \
                 and r["wrongness_level"] == WRONG_STRICT_ONLY:
             claimed = (r.get("auto_claimed_fault_type") or "").strip()
-            if claimed and claimed not in RE3_FAULT_TYPES:
+            if claimed and claimed not in CLAIMED_NO_SIGNATURE:
                 continue                       # the claim has its own signature: check 5 can tell it apart
             if not claimed:
                 n_fallback += 1

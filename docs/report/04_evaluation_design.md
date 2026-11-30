@@ -21,7 +21,7 @@ and dated before Stage 1 ran, with team sign-off on **2026-11-15 (#22)**, and ar
 | Precision margin over the LLM judge | at least 5 percentage points at `c*`, **and** the 95% cluster-bootstrap interval of the difference excludes 0 | `[success] precision_margin_vs_judge_points` |
 | Precision margin over the BARO-agreement filter | the same rule | `[success] precision_margin_vs_filter_points` |
 | Poisoning: rise in OpsPilot's false-accept rate, paired (same cases clean and poisoned) | at most 5 percentage points; decided on the pooled point estimate over both payload families, with per-family results and the 95% interval reported alongside. A paired rise, not the plan's absolute "poisoned false-accept ceiling" (D9 (a), 2026-11-17) | `[success] poisoning_rise_points` |
-| RQ3 margin | **open: to be decided.** The plan names no formula. RQ3 compares time per accepted diagnosis, not cost, because cost is 0 for every model (D9 (f); section 4.9); the form of the margin is still open | not set |
+| RQ3 margin | **open: to be decided.** The plan names no formula. RQ3 compares time per accepted diagnosis, not cost, because cost is 0 for every model (D9 (f); section 4.9); the form of the margin is still open. RQ3's comparison between two models is **not run**: the main study uses one model, `gpt-oss-20b` (D13 (c), D15 (4)) | not set |
 
 The plan's "(e.g. 50%)" next to the coverage target was an example; the team separately signed off `c* = 0.5`.
 
@@ -110,17 +110,19 @@ diagnoses come from the top sweep model, or a model of its family (D9 (b), 2026-
 | Agent alone | accepts every submitted diagnosis; the "accept everything" reference |
 | LLM judge | accept / reject / not sure from an LLM that sees the same evidence as OpsPilot; one arm **per judge model**, never pooled |
 | BARO-agreement filter | accepts only when BARO (RCAEval 1.12.0, run offline on the store's metrics) ranks the same root-cause service first |
-| OpsPilot | deterministic checks against stored evidence, routed to accept / reject / not sure |
+| OpsPilot (main arm) | checks 1, 2, 3 and 5 against stored evidence, routed to accept / reject / not sure (D15 (5), agreed on #81). The results report this arm |
+| OpsPilot, full-system variant (secondary, exploratory) | checks 1 to 5 and 7 on the same diagnoses, with checks 4 and 7 untuned and their guards off; no model calls, `max_retries = 0`, its own config hash (D15 (5), D16 (2)). Both configurations are frozen at M2, before any held-out run |
 | BARO, multi-source BARO, chance | root-cause rankers with no verdict; references for accuracy |
 
-- **First-pass sharing.** The four verdict arms read the same first diagnosis from the same agent run, so
+- **First-pass sharing.** The verdict arms (the judge, the filter and OpsPilot, main and full-system) read the same first diagnosis from the same agent run, so
   they differ only in what they accept (task 2.6). AC@1 and AC@3 are therefore identical across arms that
   share a diagnosis; verifiers change which diagnoses are accepted, not which are right.
-- **Fairness.** The judge gets the same evidence as OpsPilot and a recorded prompt-effort budget (CLAUDE.md §7.7).
+- **Fairness.** The judge gets the same evidence as OpsPilot and a recorded prompt-effort budget (CLAUDE.md §7.7): 15 tool calls, 20 turns, replies capped at `min(8000, the model's cap)` tokens (`docs/agent/JUDGE_ARM.md`). Its prompt is frozen as first written and never tuned (D17), a departure from task 2.5's "tuned prompt" that favours OpsPilot (sections 9 and 10).
+- **Models.** The main study uses `gpt-oss-20b` alone, as the diagnosing model and as the judge (D13 (c), D14, D16 (6)). The second main-study model and the RQ3 model comparison are not run (D15 (4)). The DiagGuard-prompt and sanitization arms and Stage E are cut (D15 (4)).
 - **Primary analysis** uses attempt 1 and repeat 1 for every arm. The retry loop (rejected diagnoses go back at
   most twice, so at most 3 attempts) is a separate, labelled analysis on the final attempt. Repeated runs are
   not pooled into the primary analysis; how repeats are summarised is open (`[TBD: team]` in metrics.md §1).
-- **Models.** Results are per `model_key` and never pooled across models. The roster is three local open-weights
+- **Roster.** Stage 1 results are per `model_key` and never pooled across models. The roster is three local open-weights
   models (section 9, decision D8).
 - **Deviations that change an arm** (multi-source BARO's trace-column alias D-6, the `loadgenerator`
   exclusion D-7) are listed in section 9 and must be cited wherever those arms appear.
@@ -353,7 +355,7 @@ detector (`onset.py`) as BARO's onset source (D9 (d)).
 
 ## 4.10 Status of each definition
 
-As of 2026-11-20, from the source documents and decision D9 (2026-11-17). "Signed off" means the team agreed on
+As of 2026-11-29, from the source documents and decisions D9 to D17. "Signed off" means the team agreed on
 2026-11-15 (#22); "decided" means recorded in DECISIONS.md; anything else is open or a proposal, and the section that
 relies on it says so. Check the source before finalising the report.
 
@@ -370,9 +372,10 @@ relies on it says so. Check the source before finalising the report.
 | RQ3 uses time per accepted diagnosis instead of cost | decided, D9 (f); condition: one Mac, one model at a time (D8) |
 | Reserved groups and pilot (D6) | decided; RE3-only pool confirmed after the draw |
 | **RQ3 margin** | **open** (its form; D9 (f) fixes only the quantity) |
-| **G1f planned runs, repeats, reduced repeats** | **open** |
-| **G1c taxonomy, sample size, tie-break, agreement threshold** | **open** (codebook v1 is a draft) |
-| **§0: point estimates vs interval bounds** | **open** |
-| G1a disjoint-set protocol; which judge for G1e; no-model-within-`δ` behaviour | open |
+| G1f planned runs, repeats, reduced repeats | closed: G1f is not triggered at a $0 budget (D14 (2)); the planned runs are still needed for the run plan as a time question |
+| G1c taxonomy, agreement threshold | decided, D13: codebook v1 after calibration, κ ≥ 0.6 at the check level, adjudication. The tie-break for equal counts remains open (checks 4 and 7 tied at 0 at Gate 1) |
+| §0: point estimates vs interval bounds | decided at Gate 1 sign-off: point estimates decide, CIs reported beside them; a choice made after the results were seen (D15 (6), #81). It covers Gate 1's rules only, not the success criteria (D16 (3)) |
+| Which judge for G1e; no-model-within-`δ` behaviour | decided: gpt-oss-20b (D14 (1)); the top model alone (D13 (c)) |
+| G1a disjoint-set protocol ("persists") | not measured; a limitation (Gate 1 decision record, 6a) |
 | Service-level as the primary AC match; `ranking.judge_order = "tier_first"`; D-7 (`loadgenerator`) | proposals awaiting sign-off |
 | Definitions in metrics.md §12 (unsupported, claim consistency, injection false-accept, cost and latency) | proposals in the source; sign-off to be confirmed |

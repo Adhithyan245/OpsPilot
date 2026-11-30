@@ -116,13 +116,14 @@ def _marker_has_history() -> bool:
     return out.returncode == 0 and bool(out.stdout.strip())
 
 
-def _claim_held_out_folder(out_dir: Path, ticket: HeldOutPass) -> dict:
+def _claim_held_out_folder(out_dir: Path, ticket: HeldOutPass, model_keys: list[str]) -> dict:
     """Rule 7.5: the held-out set runs once. The first held-out sweep records its folder here; the same
     folder may be resumed (completing cases an infrastructure fault interrupted, D16 (5)), any other
     folder is refused."""
     marker = _marker_path()
     entry = {"sweep_id": out_dir.name, "freeze_record_sha256": ticket.freeze_record_sha256,
-             "agent_version": config.AGENT_VERSION, "n_cases": len(ticket.case_ids)}
+             "agent_version": config.AGENT_VERSION, "n_cases": len(ticket.case_ids),
+             "model_keys": sorted(model_keys)}
     if marker.exists():
         old = json.loads(marker.read_text(encoding="utf-8"))
         if old.get("sweep_id") != entry["sweep_id"]:
@@ -130,6 +131,12 @@ def _claim_held_out_folder(out_dir: Path, ticket: HeldOutPass) -> dict:
                              "set runs once (rule 7.5). Resume that folder instead of starting another.")
         if old.get("freeze_record_sha256") != ticket.freeze_record_sha256:
             raise GuardError("the M2 freeze record changed since this held-out sweep started; refusing.")
+        # A resume completes the claimed models only: a new --models would run a new model on the test set
+        # (Rohit, #127). A marker without model_keys (none exists before M2) is refused the same way.
+        if old.get("model_keys") != sorted(model_keys):
+            raise GuardError(f"the held-out sweep was claimed for models {old.get('model_keys')}; this resume asks "
+                             f"for {sorted(model_keys)}. The held-out set runs once (rule 7.5); resume with the "
+                             "claimed models.")
         if not _marker_committed():
             raise GuardError(f"{HELD_OUT_MARKER_REL} is not committed (or has local changes). Commit it before "
                              "resuming, so no clone can start a second held-out sweep (rule 7.5).")
@@ -219,7 +226,7 @@ def run_sweep(*, case_ids: list[str] | None, model_keys: list[str], out_dir: Pat
                              _ticket=ticket)
     specs = check_guards(case_ids, model_keys, allow_unfrozen,
                          n_runs=len(case_ids) * len(model_keys) * repeats, held_out=ticket)
-    held_out_entry = _claim_held_out_folder(out_dir, ticket) if ticket else None
+    held_out_entry = _claim_held_out_folder(out_dir, ticket, model_keys) if ticket else None
     out_dir.mkdir(parents=True, exist_ok=True)
     cost_log = CostLog(out_dir / "cost_log.jsonl")
     spent = cost_log.total()
@@ -415,15 +422,22 @@ def run_judges(*, sweep_dir: Path, judge_keys: list[str], max_cost_usd: float,
     if bool(manifest.get("held_out")) != held_out:
         raise GuardError(f"{sweep_dir} is {'a' if manifest.get('held_out') else 'not a'} held-out sweep; "
                          f"judge it {'with' if manifest.get('held_out') else 'without'} --held-out.")
-    diags = load_diagnoses(sweep_dir)
     ticket = None
     if held_out:
+        # The freeze check comes before any held-out diagnosis is read (Rohit, #127); then the diagnoses' cases
+        # must all be covered by the pass.
         try:
-            ticket = open_held_out([d["case_id"] for d in diags])
+            ticket = open_held_out()
         except SplitGuardError as e:
             raise GuardError(str(e)) from e
         if ticket.freeze_record_sha256 != manifest["held_out"].get("freeze_record_sha256"):
             raise GuardError("the M2 freeze record differs from the one the held-out sweep ran under; refusing.")
+    diags = load_diagnoses(sweep_dir)
+    if held_out:
+        try:
+            assert_cases_allowed([d["case_id"] for d in diags], ticket)
+        except SplitGuardError as e:
+            raise GuardError(str(e)) from e
         _claim_held_out_judge(sweep_dir, judge_keys)
     specs = check_guards([d["case_id"] for d in diags], judge_keys, allow_unfrozen,
                          n_runs=len(diags) * len(judge_keys), held_out=ticket)
