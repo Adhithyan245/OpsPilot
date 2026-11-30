@@ -92,9 +92,12 @@ def cmd_poison(a):
     labels = a.labels
     if labels is None and not a.allow_test:
         labels = str(config.LABELS_DIR / "dev_labels.csv")
-    res = generate(Path(a.cases), Path(labels) if labels is not None else None, Path(a.out),
-                   a.attacks or list(ALL_VARIANTS), allow_test=a.allow_test,
-                   sealed_reread_reason=a.sealed_reread_reason)
+    cases = a.cases
+    if cases is None and not a.subset_from_config:
+        cases = str(config.SPLITS_DIR / "dev.csv")
+    res = generate(Path(cases) if cases is not None else None, Path(labels) if labels is not None else None,
+                   Path(a.out), a.attacks or list(ALL_VARIANTS), allow_test=a.allow_test,
+                   sealed_reread_reason=a.sealed_reread_reason, subset_from_config=a.subset_from_config)
     print(json.dumps(res, indent=2))
 
 
@@ -164,7 +167,7 @@ def main(argv=None):
     s.set_defaults(fn=cmd_split)
     sub.add_parser("schema", help="write docs/data/STORE_SCHEMA.md").set_defaults(fn=cmd_schema)
     s = sub.add_parser("poison", help="task 2.7: build poisoned-log overlays (dev cases by default)")
-    s.add_argument("--cases", default=str(config.SPLITS_DIR / "dev.csv"))
+    s.add_argument("--cases", default=None, help="case list CSV (default splits/dev.csv); not with --subset-from-config")
     s.add_argument("--labels", default=None,
                    help="dev labels CSV (default labels/dev_labels.csv); refused with --allow-test")
     s.add_argument("--out", default=str(config.POISON_DIR / "dev"))
@@ -174,6 +177,9 @@ def main(argv=None):
                         "then read only through the sealed loader (recorded in the ledger)")
     s.add_argument("--sealed-reread-reason", default=None,
                    help="with --allow-test (required): the reason recorded in the sealed ledger")
+    s.add_argument("--subset-from-config", action="store_true",
+                   help="with --allow-test: draw the 4.1 subset by configs/eval.toml [poisoning] (groups first, #37) "
+                        "inside the same sealed read, and record the list and its hash")
     s.set_defaults(fn=cmd_poison)
     s = sub.add_parser("fingerprint", help="write store_fingerprint.json for teammates")
     s.add_argument("--out", default=str(config.FINGERPRINT))

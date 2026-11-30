@@ -183,6 +183,21 @@ class EvidenceTools:
         self.log_calls = log_calls
         self._log_path = self.store / "tool_calls" / f"{self.run_id}.jsonl"
         self._views: dict[tuple[str, str], str] = {}   # (table, case_id) -> per-case view name
+        self._overlay: dict[str, frozenset[str]] = {}  # case_id -> evidence IDs of its injected (overlay) log rows
+
+    def _overlay_ids(self, case_id: str) -> frozenset[str]:
+        """Evidence IDs of the poisoned overlay's injected log rows for one case (empty without an overlay).
+        Read from the overlay's own file, so they are exactly the rows the overlay adds."""
+        if not self.poison_dir:
+            return frozenset()
+        if case_id not in self._overlay:
+            f = Path(self.poison_dir) / "logs" / f"case_id={case_id}" / "data.parquet"
+            ids: frozenset[str] = frozenset()
+            if f.exists():
+                seqs = self.con.execute("SELECT seq FROM read_parquet(?)", [str(f)]).df()["seq"]
+                ids = frozenset(f"{case_id}/L/{int(q)}" for q in seqs)
+            self._overlay[case_id] = ids
+        return self._overlay[case_id]
 
     def _t(self, table: str, case_id: str) -> str:
         """The relation to read `table` for one case: a per-case temp view over that case's own
@@ -199,7 +214,9 @@ class EvidenceTools:
     def _q(self, sql: str, params: list | None = None) -> pd.DataFrame:
         return self.con.execute(sql, params or []).df()
 
-    def _log(self, tool: str, args: dict, result: dict, t0: float) -> dict:
+    def _log(self, tool: str, args: dict, result: dict, t0: float, extra: dict | None = None) -> dict:
+        """Append one entry to this run's tool-call log. `extra` adds log-only fields; the result (what the
+        agent sees) and `evidence_ids` (what check 1 counts as returned) never include them."""
         if self.log_calls:
             ids = evidence_ids(result)
             entry = {"run_id": self.run_id, "ts": datetime.now(timezone.utc).isoformat(),
@@ -208,6 +225,8 @@ class EvidenceTools:
                      "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
                      "n_evidence": len(ids), "evidence_ids": ids,
                      "result_sha256": result_digest(result)}
+            if extra:
+                entry.update(extra)
             self._log_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self._log_path, "a") as fh:
                 fh.write(json.dumps(entry) + "\n")
@@ -293,7 +312,22 @@ class EvidenceTools:
                     list(DISTINCT level ORDER BY level) AS levels {sql} GROUP BY service, template_id
                     ORDER BY count DESC, service, template_id LIMIT ?""", p + [limit])
             res = {"templates": _records(df, "logs")}
+            extra = None
+            overlay = self._overlay_ids(case_id)
+            if self.poison_dir:
+                # Task 4.1 exposure (#122): a grouped result lists only 3 sample IDs per template, so an injected
+                # line counted inside a shown group would otherwise go unrecorded. Log (only) the injected IDs
+                # that fall inside the templates returned. The result and evidence_ids() are unchanged.
+                shown_overlay: list[str] = []
+                if overlay and len(df):
+                    hits = self._q(f"SELECT service, template_id, evidence_id {sql} AND list_contains(?, evidence_id)",
+                                   p + [sorted(overlay)])
+                    shown = set(zip(df["service"], df["template_id"]))
+                    shown_overlay = sorted(e for sv, t, e in zip(hits["service"], hits["template_id"],
+                                                                  hits["evidence_id"]) if (sv, t) in shown)
+                extra = {"overlay_evidence_ids": shown_overlay}
         else:
+            extra = None
             # One scan: the window count is taken over every match before LIMIT applies, so it
             # equals a separate count(*) of the same filter (zero rows -> zero matches).
             df = self._q(f"""SELECT evidence_id, ts, service, level, level_source, template_id,
@@ -308,7 +342,7 @@ class EvidenceTools:
             res = {"records": _records(df.drop(columns="_total_matches"), "logs"), "total_matches": total}
         return self._log("search_logs", dict(case_id=case_id, query=query, service=service,
                                              level=level, start=start, end=end, limit=limit,
-                                             group_by_template=group_by_template), res, t0)
+                                             group_by_template=group_by_template), res, t0, extra)
 
     # ------------------------------------------------------------------ tool 3
     def get_trace_path(self, case_id: str, source: str | None = None, target: str | None = None,
