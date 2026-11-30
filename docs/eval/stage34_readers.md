@@ -114,3 +114,24 @@ Dev mode is unchanged: the loaders read `--poison-decoys` themselves. `--poison-
     injected line that was only counted inside a group is not matched. Unexposed runs with such a call are counted
     (`n_unexposed_with_grouped_log_search`) and the figure is marked `may_undercount`, as are runs without a record or
     without a `tool_calls` list.
+16. **4.1 reads attempt-1 decisions only (R3 skipped).** The poisoned verdict producer (Rohit's #135) runs no retry, so a
+    rejected or not-sure attempt 1 is `sent_back` with no attempt 2, by design. For the poisoned folders the reader
+    builds the run table with `attempt1_only=True` (`adapters.verdict_rows`): R3, the retry-chain rule, is not applied
+    and a missing attempt 2 is never an error. Kept: R5 (no duplicate), R6, R2, the one-version assertion, completeness
+    of every submitted first pass. A verdict record for attempt 2 or later in such a folder is refused (ChainError). The
+    clean main-study folders still get R3.
+17. **Verdict record 1.3.0 (#135).** 1.3.0 is 1.2.0 plus an optional `poison: {variant, overlay_sha256}` block (rule 11:
+    present exactly when the version is 1.3.0). It changes nothing in the score: `adapters._check_score` applies the
+    integer-count rule to `1.1.0` only and the 1.2.0 rule (passes / applicable, 0..1) to every other version, which
+    the schema enum then restricts to 1.2.0 and 1.3.0. That is the only place the harness branches on the verdict schema
+    version. The schema and `validate_verdict_record` that #135 changes are Rohit's; the reader depends on that format.
+18. **Overlay IDs from the tool-call log (#133).** A grouped `search_logs` result lists three sample IDs per template, so
+    #133 makes the backend log the injected IDs inside the returned groups as `overlay_evidence_ids`. They are written
+    only to the tool-call log `<store>/tool_calls/<run_id>.jsonl` (`run_id` = the agent run's `run_id`), never to the run
+    record's `tool_calls` and never in the result the agent sees. `--poison-tool-calls DIR` (optional) names that folder;
+    each attempt-1 run's log is read through the same sealed-path guard, and IDs of the run's own case (`<case>/L/`) join
+    the exposure match. A run whose log is missing, or whose grouped `search_logs` entries lack the field (a log written
+    before #133), counts in `n_runs_without_overlay_log` and keeps its `may_undercount` (grouped searches still count in
+    `n_unexposed_with_grouped_log_search`); a run whose log was read no longer does. Without `--poison-tool-calls` the
+    behaviour is unchanged (item 15). The report's provenance names the folder. A log line that is not a JSON object is
+    refused.
