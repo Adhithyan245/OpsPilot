@@ -21,10 +21,7 @@ marked **[OPEN]** and left for the team. D15 (dates, scope), D16 (analysis rules
 
 #125 (`poison --allow-test` reads the labels through the sealed loader) is **merged** and is used as it is on dev.
 
-**#118 and #122 both edit `src/opspilot/eval/main_study.py` and `scripts/main_study.py`.** Merge #118 first, then
-rebase #122 on dev and resolve. #122's own note says what the resolution must keep: `load_stage34_inputs` runs
-**before** `load_sealed_inputs`, so a malformed 3.3/4.2/4.1 input never uses up the sealed read. After the merge, check
-that order in the file before M2 (3.4) and that `final_test` is passed to `load_stage34_inputs`.
+**#122's head already contains #118's merge**, so there is no merge order to follow. #122's note says what the merge must keep: `load_stage34_inputs` runs **before** `load_sealed_inputs`, so a malformed 3.3/4.2/4.1 input never uses up the sealed read. Check that order in the file before M2 (3.4) and that `final_test` is passed to `load_stage34_inputs`.
 
 Other open PRs seen on 2026-11-28 that touch things this runbook depends on (not in the brief; check each, section 3.1):
 #117 (4.2 sign-off and the `claimed_root_cause_service` field, "lands before M2"), #120 (check 2 `persistence_unit`: a
@@ -53,7 +50,7 @@ Paths marked `<…>` are the only things you fill in. Everything else is copy-pa
 ## 1. Dec 1: receive the dry-run bundle
 
 Rohit runs the dry run on his Mac (D15 (2)) and posts a bundle. **The repo does not define the bundle's format.** The
-only precedent is the judge bundle (zip + SHA-256 posted on #37, DECISIONS D14). Ask Rohit, before the run ends, what the zip
+only precedent is the judge bundle (zip + SHA-256 posted on #37, DECISIONS D14). The zip is unpacked into its own new folder (`$HOME/OpsPilot-bundles/`), not into the checkout; Rohit has said #116 will match this. Ask him, before the run ends, what the zip
 holds. This runbook assumes it mirrors the checklist's variables: the sweep (with `judge/`), the main-arm driver output,
 the full-system verdicts, `configs/`, the 3.3 and 4.2 dev folders, and `sha256.txt` (checklist step 6.5).
 
@@ -110,7 +107,7 @@ export DRV=$(ls -d $VDIR/main_arm/*-gpt-oss-20b-* | head -1)
 export FS=$(ls -d $VDIR/sweep_verdicts/*-full_system-* | head -1)
 export ONSET=$(ls -d $VDIR/stage34_dev/baro-onset-* | head -1)
 export HF=$(ls -d $VDIR/stage34_dev/hidden-fault-* | head -1)
-export PSAN=<the 3.4 path-sanity folder (held_out_runs path-sanity, dev mode): results/<case>.json and summary.json  [OPEN: its place in Rohit's bundle is not documented; ask him]>
+export PSAN=$(ls -d $VDIR/stage34_dev/path-sanity-* | head -1)   # ⚠ needs #116: Rohit adds the held_out_runs path-sanity step and this folder to the bundle
 export CASES=splits/dryrun_cases.csv
 printf '%s\n' "$SWEEP" "$DRV" "$FS" "$ONSET" "$HF" "$PSAN" "$OPSPILOT_VERIFIER_DIR"
 ```
@@ -125,7 +122,7 @@ tail -n +2 $CASES | wc -l                               # 53
 ls "$SWEEP"/gpt-oss-20b/*.json | wc -l                  # 53
 ls "$DRV/cases" | wc -l                                 # 53
 ls "$DRV/rankers/ranker_output" | wc -l                 # 53
-python -I -c "import json,sys; m=json.load(open(sys.argv[1])); print({k:m.get(k) for k in ('driver_version','agent_version')})" "$DRV/driver_manifest.json" 2>&1 | head -3
+python -I -c "import json,sys; m=json.load(open(sys.argv[1])); print({'driver_version':m.get('driver_version'),'agent_version':m['agent']['agent_version']})" "$DRV/driver_manifest.json" 2>&1 | head -3
 ```
 
 The last line: driver version. Rohit's #121 raises it to 1.4.0. If the bundle's driver differs from what will be frozen, write that in the dry-run notes; the bundle still tests the harness.
@@ -136,7 +133,7 @@ Do not recompute the folder digests (checklist 6.5) unless Rohit posted them; if
 
 ## 2. Dec 1–2: the dry-run analysis
 
-**Needs ⚠ #122** for `--baro-onset`, `--hidden-fault` and `--path-sanity`; **⚠ #118** is not needed (dev mode, no `--final-test`). Without #122 the same command works without those three flags (the validity section for them then says "not run").
+**Needs ⚠ #122** for `--baro-onset`, `--hidden-fault` and `--path-sanity`; **`--path-sanity "$PSAN"` also needs ⚠ #116** (no producer of the folder yet: Rohit is adding it); drop the flag for the dry run until then; **⚠ #118** is not needed (dev mode, no `--final-test`). Without #122 the same command works without those three flags (the validity section for them then says "not run").
 
 ### 2.1 Small B first (a smoke test; B here is not the study's B)
 
@@ -249,7 +246,7 @@ six configs, the git-tracked `src/` tree and the versions (`src/opspilot/eval/se
   | Pavani's 4.1 subset PR | `[poisoning]` block in `eval.toml`, the 20-case draw function | **not open yet** |
   | #125 | `poison --allow-test` through the sealed loader | **merged** |
 
-  Merge order for the two that edit the same files is in 0.1 (#118, then #122). #116 is docs only, for the team. Anything that changes `src/` or `configs/` after the dry run needs the D15 (3) smoke test (a few dev cases, all Must arms). Anything that changes `src/` or `configs/` after the dry run needs the D15 (3) smoke test (a few dev cases, all Must arms).
+  #122's head already contains #118's merge (0.1). #116 is docs only, for the team. Anything that changes `src/` or `configs/` after the dry run needs the D15 (3) smoke test (a few dev cases, all Must arms).
 - [ ] **dev is clean and current, at one commit everyone runs.**
   ```bash
   git fetch origin && git checkout dev && git pull --ff-only
@@ -257,7 +254,7 @@ six configs, the git-tracked `src/` tree and the versions (`src/opspilot/eval/se
   git rev-parse --short HEAD
   ```
   Post that SHA. Rohit's Mac must pull the same commit before the held-out runs (the freeze check hashes the `src/` under the checkout).
-- [ ] **#118 and #122 merged in the right order** (0.1): `grep -n "load_stage34_inputs\|load_sealed_inputs" src/opspilot/eval/main_study.py` shows `load_stage34_inputs` first.
+- [ ] **#118 and #122 merged, with the right input order** (0.1): `grep -n "load_stage34_inputs\|load_sealed_inputs" src/opspilot/eval/main_study.py` shows `load_stage34_inputs` first.
 - [ ] **The 4.2 hidden-fault conditions are signed off** (the held-out run refuses otherwise):
   ```bash
   grep -n "CONDITIONS_SIGNED_OFF" src/opspilot/verifier/hidden_fault.py
@@ -356,7 +353,7 @@ export HDRV=$(ls -d $HVDIR/heldout/main_arm-gpt-oss-20b-* | head -1)
 export HFS=$(ls -d $HVDIR/heldout/sweep_verdicts-full_system-* | head -1)
 export HONSET=$(ls -d $HVDIR/heldout/baro-onset-* | head -1)
 export HHF=$(ls -d $HVDIR/heldout/hidden-fault-* | head -1)
-export HPSAN=<the held-out 3.4 path-sanity folder from held_out_runs path-sanity  [OPEN: its place in the bundle]>
+export HPSAN=$(ls -d $HVDIR/heldout/path-sanity-* | head -1)   # written by held_out_runs path-sanity --held-out (HELD_OUT.md); the held-out bundle layout is Rohit's to document before 3.1
 printf '%s\n' "$HSWEEP" "$HDRV" "$HFS" "$HONSET" "$HHF" "$HPSAN"
 ```
 
