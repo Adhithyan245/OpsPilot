@@ -112,17 +112,24 @@ On this case check 3 already abstains with missing evidence, so the arm says `no
 library: this case cannot show an `accept` turning into `not_sure`. The unit tests show it on hand-written
 data. One case, not a result.
 
-## Stage 4 run (designed, not written)
+## Stage 4 run (built; conditions signed off on #37)
 
 Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev. The M2 record is `docs/eval/m2_freeze.json` (agreed 2026-11-26, Sonika, #89): written once at M2 by `scripts/m2_freeze_record.py` and committed; checked with `opspilot.eval.sealed` (`read_freeze_record()`, `live_config_hashes()`, `assert_frozen()`).
 
 - **Inputs:** the held-out (3.1) submitted attempt-1 diagnoses. Label-free: the expectation uses the
   diagnosis's own fault type. Whether a run "accepted a wrong cause when its true fault was hidden" is
-  scored in Sonika's single sealed read, so the run must finish before she opens the labels.
-- **Conditions (proposed, needs team sign-off):** 6, each hidden on its own: `cpu`, `mem`, `disk`,
-  `socket`, `delay`, `loss`. The f1–f5 group proposed in #93 is dropped: f1–f5 have no library entry since #37,
-  2026-11-27 (D5 amendment), so there is nothing to hide. Check 5 reads only the claimed fault type's entry
-  (`cfg.signatures.get(ft)`), so hiding `loss` (also `error` up) touches only a `loss` claim.
+  scored in Sonika's sealed read (read 1 for 4.2 on Dec 4; any re-read is recorded, per her #37 correction), so the run must finish before she opens the labels.
+- **Conditions (signed off on issue #37 by Adhi, Pavani, Sonika and Rohit, 2026-11-28):** six, each hidden on
+  its own: `cpu`, `mem`, `disk`, `socket`, `delay`, `loss` (`hidden_fault.CONDITIONS`,
+  `CONDITIONS_SIGNED_OFF = True`). There is **no f1–f5 condition**: on #37 the team also agreed to drop the
+  f1–f5 entries from the library (PR #111, merged), so an f1–f5 diagnosis already has no entry (check 5 not
+  applicable) and there is nothing left to hide. The earlier proposal (seven conditions, f1–f5 as one group)
+  is superseded.
+- **Reporting rule (#37):** per condition, the arm's **accept rate** on the diagnoses whose claimed fault type was
+  hidden: `n_accept / n_hidden_type`, routed with the reduced library (`summary.json` → `by_condition`, beside
+  `n_accept_control` from the full library). `accepted` lists those accepts by model key, case, run ID, claimed root-cause service and claimed fault type, and every per-diagnosis record carries `claimed_root_cause_service` and `claimed_fault_type` (the same value as its `fault_type`, which stays for existing readers), so an accept can be judged against the label without opening the sweep's run file. **How
+  many of those accepts are wrong comes from Sonika's sealed read (read 1 for 4.2 on Dec 4; any re-read is recorded, per her #37 correction)** (`load_sealed_test_labels`), joined on
+  `accepted`. The run itself reads no label.
 - **Config:** the frozen main arm, `configs/verifier.toml` (`verifier_main` hash), checked against the M2
   record (`docs/eval/m2_freeze.json`, via `read_freeze_record()` and `assert_frozen()`) before any case is
   read; the reserved list is loaded first and any reserved case refuses the run
@@ -131,20 +138,17 @@ Agreed with Rohit 2026-11-25; written after Sonika's #88/#89 are on dev. The M2 
   --sweep-dir <held-out sweep> --model-key <k>`. The freeze check comes first (Adhi's `open_held_out`, #101), then
   the reserved list. Every check gets the held-out pass. Output:
   `data/verifier/heldout/hidden-fault-<sha12>/results/<condition>/<model_key>/<case>.json` plus `summary.json`
-  (label-free). It refuses until `hidden_fault.CONDITIONS_SIGNED_OFF` is set (before M2). Doc:
+  (label-free). The conditions and the flag are in `src/`, so the M2 freeze's `src/` tree hash covers them. Doc:
   [HELD_OUT.md](HELD_OUT.md). Runtime: not measured yet; to be timed on three non-reserved dev cases
   (`--cases`).
 
 ## Open points
 
-0. **What 4.2 reports under #37 (team, with the Stage 4 sign-off).** The mechanism now expects the arm to follow
-   checks 1–3 when check 5 is blind, so `ok` no longer means "not accepted". The Stage 4 summary should report,
-   per condition, how often the arm accepts with the fault type hidden (and, from Sonika's sealed read, how
-   often that accept is wrong). Proposed; needs sign-off with point 2.
+0. **What 4.2 reports under #37: decided** (see the reporting rule above). Under `no_signature = "not_applicable"`,
+   `ok` no longer means "not accepted": the arm follows checks 1–3 when check 5 is blind.
 
 1. The real test is Stage 4, after M2 (plan task 4.2), on many cases; the mechanism runs one.
-2. Which fault types to hide isn't decided by the plan. Proposed: the 6 conditions above. **Needs team
-   sign-off.**
-3. f1–f5 have no library entry since #37, 2026-11-27 (D5 amendment; PR from `rohit/drop-f1-f5`), so they can't be
-   hidden: an f1–f5 diagnosis is already "no entry" (not applicable) in the control run. The proposed f1–f5 group
-   condition (#93) is dropped from `CONDITIONS`.
+2. Which fault types to hide: **decided on #37 (2026-11-28)**, the six single types above. The plan doesn't name them.
+3. f1–f5 have no library entry since #111 (merged; agreed on #37), so they can't be hidden: an f1–f5
+   diagnosis is already "no entry" (not applicable) in the control run. The f1–f5 group proposed in #93 is
+   dropped from `CONDITIONS`.
