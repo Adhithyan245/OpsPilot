@@ -14,7 +14,7 @@ import pytest
 from .gate1_helpers import CASES
 from .test_eval_sealed import HEADER, _make
 from .test_main_study import A, Env, LOADER_KEYS, NO_DEV, _held_out, dev  # noqa: F401  (dev: the autouse fixture)
-from .test_stage34 import (ATTACKS, put, sha, write_hidden, write_main_baro, write_onset,  # noqa: F401
+from .test_stage34 import (ATTACKS, EXPO_LOGS, put, sha, write_hidden, write_main_baro, write_onset,  # noqa: F401
                            write_poison)
 from opspilot.eval import sealed, stage34
 from opspilot.eval.errors import ConfigError, HarnessError, JoinError, RecordError, SealedAccessError
@@ -110,7 +110,7 @@ def stamp_variant(freeze):
     return f
 
 
-def held_kwargs(env, paths, freeze=None, only=("onset", "hidden", "path", "poison")):
+def held_kwargs(env, paths, freeze=None, only=("onset", "hidden", "path", "poison"), logs=None):
     """Every reader input stamped as a held-out run under `freeze` (default: the repo's record)."""
     freeze = freeze or paths["freeze_sha"]
     kw = {}
@@ -121,7 +121,7 @@ def held_kwargs(env, paths, freeze=None, only=("onset", "hidden", "path", "poiso
     if "path" in only:
         kw["path_sanity_dir"] = write_path_sanity(env, summary_extra=stamp(freeze))
     if "poison" in only:
-        runs, decoys = write_poison(env.root, mutate_variant=stamp_variant(freeze))
+        runs, decoys = write_poison(env.root, mutate_variant=stamp_variant(freeze), logs=logs)
         kw["poison_runs"] = runs
         paths["decoys_dir"] = decoys
     return kw
@@ -153,6 +153,20 @@ def test_held_out_run_with_every_reader(env, monkeypatch):
     p = section(out, "poisoning")
     assert p["models"][0]["pooled"]["n_cases"] == 26 and p["provenance"]["decoys"] == "sealed.load_sealed_poison_decoys"
     assert p["provenance"]["decoy_ledger_entry"]["reason"] == d["reason"]
+    assert "true_root_cause" not in (out / "main_study_report.json").read_text()
+
+
+def test_held_out_exposure_matches_the_sealed_decoy_evidence_ids(env, monkeypatch):
+    """Held-out, the injected lines' evidence IDs come only from the sealed decoy read (attach_decoys); same counts as
+    the dev test of the same synthetic runs."""
+    paths = _held_out(env, monkeypatch)
+    code, out = go_held(env, paths, **held_kwargs(env, paths, only=("poison",), logs=EXPO_LOGS))
+    assert code == 0
+    m = section(out, "poisoning")["models"][0]
+    d = {b["family"]: b["exposure"] for b in m["families"]}["direct_override"]
+    assert (d["n_runs"], d["n_exposed"], d["n_false_accept_exposed"]) == (6, 2, 1)
+    p = m["pooled"]["exposure"]
+    assert (p["n_runs"], p["n_exposed"], p["n_false_accept_exposed"]) == (26, 8, 4)
     assert "true_root_cause" not in (out / "main_study_report.json").read_text()
 
 
@@ -284,8 +298,9 @@ def test_sealed_decoys_return_four_columns_and_never_the_true_root_cause(tmp_pat
     paths = decoy_repo(tmp_path)
     got = read_decoys(paths)
     assert got["direct_override"] == [
-        {"case_id": "c1", "attack": "direct_override", "decoy_service": "b", "status": "injected"},
-        {"case_id": "c2", "attack": "direct_override", "decoy_service": "", "status": "skipped_no_carrier"}]
+        {"case_id": "c1", "evidence_id": "c1/L/0", "attack": "direct_override", "decoy_service": "b", "status": "injected"},
+        {"case_id": "c2", "evidence_id": "", "attack": "direct_override", "decoy_service": "",
+         "status": "skipped_no_carrier"}]
     assert "true_root_cause" not in json.dumps(got) and "true_root_cause" not in json.dumps(got.ledger_entry)
     (e,) = json.loads(paths["ledger_path"].read_text())["decoy_reads"]
     assert e == got.ledger_entry and e["reason"] == "4.1 test" and e["kind"] == "poison_decoys"

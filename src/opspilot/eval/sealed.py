@@ -28,7 +28,7 @@ This is the only code that may read the sealed test labels. The guard (`guards.a
 The decoy file of the 4.1 poisoning evaluation (`injections_EVAL_ONLY.csv`, which carries `true_root_cause`) is also
 sealed for the test cases. `load_sealed_poison_decoys` is its only reader: same freeze check and lock, a REQUIRED
 reason, and a ledger entry in its own list (`decoy_reads`), so the run-once rule of the labels is unaffected. It returns
-case_id, attack, decoy_service and status only.
+case_id, evidence_id (of each injected line, for the 4.1 exposure rate), attack, decoy_service and status only.
 
 Scope: the ledger and marker gate reads of the sealed LABELS. They do not gate the 3.1 test-set runs (the
 arms running on test cases); that run-once rule is not enforced by this module (see data/README.md).
@@ -100,7 +100,8 @@ LEDGER_REL = Path("data") / "sealed_ledger.json"
 # <dir>/<variant>/injections_EVAL_ONLY.csv. Pass `decoys_dir` to point elsewhere; change this one line to match #125.
 SEALED_POISON_REL = Path("data") / "sealed" / "poison"
 POISON_DECOY_FILE = "injections_EVAL_ONLY.csv"
-POISON_DECOY_COLUMNS = ("case_id", "attack", "decoy_service", "status")   # true_root_cause is deliberately absent
+# evidence_id: the injected line's ID (`<case>/L/<seq>`, opspilot.ingest.poison), for the 4.1 exposure rate (#37)
+POISON_DECOY_COLUMNS = ("case_id", "evidence_id", "attack", "decoy_service", "status")   # true_root_cause deliberately absent
 DEV_LABELS_REL = Path("labels") / "dev_labels.csv"
 FREEZE_RECORD_REL = Path("docs") / "eval" / "m2_freeze.json"
 READ_MARKER_REL = Path("docs") / "eval" / "sealed_read.json"
@@ -649,7 +650,8 @@ def load_sealed_test_labels(*, final_test: bool = False, root: Path | str = PROJ
 
 # ---------------------------------------------------------------- the 4.1 decoys
 class SealedPoisonDecoys(dict):
-    """{variant: [{"case_id", "attack", "decoy_service", "status"}, ...]} plus this read's label-free ledger entry.
+    """{variant: [{"case_id", "evidence_id", "attack", "decoy_service", "status"}, ...]} plus this read's label-free
+    ledger entry.
     `true_root_cause` is never kept."""
     ledger_entry: dict
 
