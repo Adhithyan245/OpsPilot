@@ -1,5 +1,13 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**2026-11-30, later ([#116](https://github.com/Adhithyan245/OpsPilot/pull/116), docs only, merged up to `origin/dev`
+`efe844e`):** #121 (`13758b6`) and #132 (`efe844e`) are on dev, so F8 and F14 now say #121 is merged and F8 says
+#132 recorded Sonika's R5 OK in `main_arm.py`. Her R5 condition holds for a dry run from dev at or after `13758b6`.
+The handoff conflict with dev (#132's entry) was resolved by keeping both sides. Nothing on dev blocks the dry run
+except Adhi's #114 (F7: manual interruption log if it isn't merged).
+Message for Sonika: "Merged dev (#132) into #116 and updated F8/F14 now that #121 is on dev; the push dismissed
+your approval. Could you re-approve? Docs only."
+
 **2026-11-30, Sonika's 2026-11-29 review on [#116](https://github.com/Adhithyan245/OpsPilot/pull/116) (docs only,
 on `origin/dev` `18689e0`):** F8 now names #121 (fixes A–C for #119 and the replay test asserting `rep.matches`) as
 the condition of her R5 OK. Preflight 0.1's stop list is now #92 #100 #103 #104 #107 #111 #117 #120 #121, so the
