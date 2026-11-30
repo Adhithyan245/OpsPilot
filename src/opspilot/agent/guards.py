@@ -79,6 +79,13 @@ def open_held_out(case_ids=None, *, root: Path | str | None = None) -> HeldOutPa
     if not running.is_relative_to((base / "src").resolve()):
         raise SplitGuardError(f"held-out run refused: the running code ({running}) is not the src/ under {base}, "
                               "which the freeze check hashes. Run from that checkout.")
+    # Same for the agent config: the freeze check hashes <root>/configs/agent.toml, so OPSPILOT_AGENT_CONFIG pointing
+    # anywhere else would run another prompt budget, caps or judge config with the check passing (Rohit, #127).
+    loaded = Path(config.CONFIG_FILE).resolve()
+    if loaded != (base / "configs" / "agent.toml").resolve():
+        raise SplitGuardError(f"held-out run refused: the agent config in use ({loaded}) is not "
+                              f"{base / 'configs' / 'agent.toml'}, which the freeze check hashes. Unset "
+                              "OPSPILOT_AGENT_CONFIG.")
     try:
         frozen, record_sha = sealed.read_freeze_record(base)
         sealed.assert_frozen(frozen, sealed.live_config_hashes(root=base))

@@ -4,7 +4,7 @@ to the symptom service, the minimal diagnosis that claims it, and the 3.4 sanity
 `shortest_path` and `path_diagnosis` moved here unchanged from scripts/check4_vacuous.py (which imports them
 back), so the held-out 3.4 run (opspilot.verifier.held_out_runs) judges exactly what the dev measurement did.
 `judge_services` judges EVERY valid service of a case and reads no label: on held-out data the true root
-cause is dropped later, in Sonika's single sealed read, so "wrong services" are known only there.
+cause is dropped later, in Sonika's sealed read, so "wrong services" are known only there.
 """
 from __future__ import annotations
 

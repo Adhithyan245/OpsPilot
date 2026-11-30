@@ -282,6 +282,12 @@ def test_check5_is_uncatchable_only_when_label_and_claim_are_both_f1_to_f5(tmp_p
     assert u2["n_excluded_by_rule"]["check5_re3_f_strict_only"] == 0
 
 
+def test_a_claimed_unknown_is_uncatchable_like_f1_to_f5_on_the_claimed_side(tmp_path):
+    u = run(tmp_path, claimed_rows(["unknown", "cpu"]))["uncatchable"]     # unknown: no library entry; cpu: own signature
+    assert u["n_excluded_by_rule"]["check5_re3_f_strict_only"] == 1 and u["check5_rule"] == "label_and_claimed"
+    assert u["check5_n_without_claimed_fault_type"] == 0
+
+
 def test_a_blank_or_absent_claimed_fault_type_falls_back_to_the_label_rule_and_says_upper_bound(tmp_path):
     u = run(tmp_path, claimed_rows(["f3", ""]))["uncatchable"]
     assert u["n_excluded_by_rule"]["check5_re3_f_strict_only"] == 2           # the blank row falls back to the label rule
