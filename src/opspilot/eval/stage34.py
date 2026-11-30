@@ -585,8 +585,6 @@ def _read_overlay_ids(tool_calls_dir: Path, run_id, case: str, calls, *, final_t
     does not pair up with the record's calls (an entry left over, or a successful call with no entry), or an
     ok grouped `search_logs` entry without the field (a log written before #133 cannot show which injected lines fell
     inside a group). A line that is not a JSON object is a RecordError."""
-    if not isinstance(calls, list):
-        return None
     if not isinstance(run_id, str) or not run_id or "/" in run_id or "\\" in run_id or run_id.startswith("."):
         return None
     path = assert_not_sealed(tool_calls_dir / f"{run_id}.jsonl", final_test=final_test, sealed=sealed)
@@ -605,6 +603,8 @@ def _read_overlay_ids(tool_calls_dir: Path, run_id, case: str, calls, *, final_t
                 raise RecordError(f"{path}:{n}: expected a JSON object, got {type(e).__name__}.")
             if e.get("tool") != "get_alert":
                 entries.append(e)
+    if not isinstance(calls, list):
+        return None                                   # (checked after the read, so a malformed log is always refused)
     prefix, ids, i = f"{case}/L/", set(), 0
     for c in calls:
         if not isinstance(c, Mapping):

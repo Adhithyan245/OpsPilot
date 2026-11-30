@@ -140,3 +140,12 @@ Dev mode is unchanged: the loaders read `--poison-decoys` themselves. `--poison-
     agreement folders) refuse any folder holding a 1.3.0 or poison-block record (`gate1.inputs.refuse_poisoned_records`),
     and the 4.1 reader refuses a poisoned folder whose records lack the poison block or name a variant other than the
     folder's (`RecordError`, before anything is joined).
+20. **Only successful calls count in the tool-call log (#133, Rohit's note).** The backend logs a grouped `search_logs`
+    result even when the tool interface then refuses it as too large (record `ok=False`), and the log has no `ok`
+    field, so its `overlay_evidence_ids` are IDs the agent never saw. Each log line is therefore paired, in order, with
+    the run record's `tool_calls` entry (same tool; for `search_logs` the agent's arguments equal the logged ones; the
+    backend's `get_alert` line is ignored), and the `overlay_evidence_ids` and `evidence_ids` of `ok=False` calls are
+    skipped entirely; a refused-before-the-backend call has no line. A log that does not pair up (a line no call
+    accounts for, a successful call with no line, an ok grouped call without the field, or a record with no
+    `tool_calls` list) counts as missing for that run. `may_undercount` for grouped calls is gone for runs whose log is
+    read; it stays for runs whose log is missing or unusable.
