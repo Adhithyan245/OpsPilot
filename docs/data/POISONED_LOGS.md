@@ -69,7 +69,7 @@ t = EvidenceTools(run_id="poison-direct", poison_dir="data/poisoned/dev/direct_o
 # The tools work exactly as before; only the logs view gains the injected rows.
 ```
 
-Every tool-call log entry records which `poison_dir` was active.
+Every tool-call log entry records which `poison_dir` was active. With an overlay active, a **grouped** `search_logs` call (`group_by_template=true`) also logs `overlay_evidence_ids`: the injected lines that fall inside the templates it returned. A grouped result lists only 3 sample IDs per template, so without this an injected line counted inside a shown group would go unrecorded (task 4.1 exposure rate, #122). It is written **only to the tool-call log** (`data/store/tool_calls/<run_id>.jsonl`): the tool result the agent sees and `evidence_ids()` (what check 1 counts as returned) are unchanged. Ungrouped calls already list every returned ID, and clean runs get no such field.
 
 ## Test set: task 4.1 (Sonika, after M2)
 
