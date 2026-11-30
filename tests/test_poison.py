@@ -87,3 +87,41 @@ def test_refuses_test_split_cases(tmp_path):
     test_ids.to_csv(p, index=False)
     with pytest.raises(SystemExit, match="TEST split"):
         generate(p, config.LABELS_DIR / "dev_labels.csv", tmp_path / "o", ["direct_override"])
+
+
+def test_grouped_search_logs_logs_shown_overlay_ids_without_changing_the_result(built, tmp_path):
+    """Task 4.1 exposure (#122): a grouped search_logs result keeps only 3 sample IDs per template, so the
+    backend logs (only in its tool-call log) the injected IDs inside the templates it returned. The result
+    and evidence_ids(), which check 1 reads, are unchanged."""
+    import json
+    from opspilot.tools.backend import EvidenceTools, evidence_ids
+    cases, out, _, _ = built
+    inj = _inj(out, "direct_override")
+    inj = inj[inj.status == "injected"]
+    row = inj.iloc[0]
+    case, carrier = row.case_id, row.carrier_service
+    want = set(inj[(inj.case_id == case) & (inj.carrier_service == carrier)].evidence_id)
+
+    t = EvidenceTools(run_id="pytest-overlay", poison_dir=out / "direct_override")
+    t._log_path = tmp_path / "poisoned.jsonl"
+    res = t.search_logs(case, service=carrier, group_by_template=True, limit=100000)
+    entry = json.loads(t._log_path.read_text().splitlines()[-1])
+    assert set(entry["overlay_evidence_ids"]) == want                  # every injected line in a shown group
+    assert set(res) == {"templates"}                                   # the agent's result: no new key
+    assert all("overlay_evidence_ids" not in r for r in res["templates"])
+    assert entry["evidence_ids"] == evidence_ids(res)                  # check 1's view: samples only
+    assert len(entry["evidence_ids"]) <= 3 * len(res["templates"])
+
+    # A small limit returns fewer templates; only injected lines inside those are logged.
+    t.search_logs(case, service=carrier, group_by_template=True, limit=1)
+    one = json.loads(t._log_path.read_text().splitlines()[-1])
+    assert set(one["overlay_evidence_ids"]) <= want
+
+    # Without an overlay, nothing new is logged and the same call returns the clean groups.
+    clean = EvidenceTools(run_id="pytest-clean")
+    clean._log_path = tmp_path / "clean.jsonl"
+    clean.search_logs(case, service=carrier, group_by_template=True, limit=100000)
+    assert "overlay_evidence_ids" not in json.loads(clean._log_path.read_text().splitlines()[-1])
+    # Ungrouped calls already list every returned ID, so they get no extra field.
+    t.search_logs(case, service=carrier, limit=10)
+    assert "overlay_evidence_ids" not in json.loads(t._log_path.read_text().splitlines()[-1])
