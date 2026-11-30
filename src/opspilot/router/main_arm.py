@@ -41,9 +41,15 @@ Order. Each step refuses (exit 2) if its input is missing or wrong; nothing is r
      the seed is run_seed("agent", case, 1, attempt) and not attempt 1's; there is one cost-log line per
      model request (rule 7.3). A failed check stops the run.
      Re-runs (D16 (5)): the ONLY re-run is a case interrupted by infrastructure: Ollama unreachable (a retry
-     ending in api_error ConnectError / ConnectTimeout), Ctrl-C or SIGTERM (written to interrupted/<case>.json),
-     or a hard kill (no marker); each is logged with its cause (CAUSES) and counted in summary.json. On --resume its partial outputs move to abandoned/<case>/<stamp>/ (never read
-     again) and the case is run from attempt 1 with the same seeds (checked against the abandoned runs).
+     ending in api_error ConnectError / ConnectTimeout that made no model request: no prompt_tokens and no
+     cost-log line, #119 (B); after a request it is a recorded api_error), Ctrl-C or SIGTERM (written to
+     interrupted/<case>.json), or a hard kill (no marker); each is logged with its cause (CAUSES) and action and
+     counted in summary.json. On --resume (#119 (A)): if runs/<case>/ holds readable saved retry runs, they are
+     kept, re-verified and logged without a model call (run_retry_loop(saved_runs=)) and the case continues at the
+     next attempt; only the partial audit log and records move to abandoned/<case>/<stamp>/. Otherwise its partial
+     outputs move there (never read again) and the case is run from attempt 1 with the same seeds (checked against
+     the abandoned runs). A cost-log line cut off by a kill is moved to cost_log.cutoff-<stamp>.txt and logged in
+     resumes.jsonl (#119 (C)).
      A case stopped by anything else (a bug, a failed check) is marked kind "error" and refused on --resume.
      Any other agent status (api_error from the server, invalid_submission, turn_limit, ...) is an outcome
      and kept, as in the sweep. [NEEDS Sonika's OK under R5.]
@@ -94,11 +100,13 @@ from opspilot.verifier.record import CONFIG_PATH, config_hash, configured_checks
 ROOT = P.ROOT
 DEFAULT_CASES = ROOT / "splits" / "dev_sweep60.csv"
 AGENT_TOML = ROOT / "configs" / "agent.toml"
-DRIVER_VERSION = "1.3.0"   # 1.1.0: repeat required on retries; abandonment causes (#100, Sonika). 1.2.0: Ollama
+DRIVER_VERSION = "1.4.0"   # 1.1.0: repeat required on retries; abandonment causes (#100, Sonika). 1.2.0: Ollama
 #   unreachable matched anywhere in the error (pinned-digest path); a missing attempt-1 run refused up front (#100, Adhi)
 #   1.3.0: previous_run_id in every retry run record; abandoned/index.jsonl paths relative to the run root
+#   1.4.0 (#119, Sonika): resume from saved retry runs; Ollama unreachable only with no request made; a cut-off
+#   cost-log line set aside on --resume
 MANIFEST_FORMAT = "main_arm_manifest.v1"
-SUMMARY_FORMAT = "main_arm_summary.v2"   # v2: abandonments by cause
+SUMMARY_FORMAT = "main_arm_summary.v3"   # v2: abandonments by cause. v3: and by action (#119)
 INCLUDE_FLAG = "--include-reserved-for-measurement"
 MISMATCH_FLAG = "--allow-agent-mismatch"
 # (sweep agent_version, current agent_version): the only pair --allow-agent-mismatch accepts. Rohit,
@@ -337,11 +345,42 @@ def _seeds_by_attempt(runs_dir: Path) -> dict[int, int | None]:
     return seeds
 
 
-def abandon(out: Path, cid: str) -> dict | None:
-    """D16 (5): the only re-run is a case interrupted by infrastructure. Its partial outputs move to
-    abandoned/<case>/<stamp>/ (never read again) and the case is run again from attempt 1, with the same
-    seeds (they derive from case, repeat and attempt). A case stopped by an error is refused instead.
-    None if the case has no partial outputs."""
+def made_no_request(run: dict, cost_lines: list[dict]) -> bool:
+    """#119 (B): a retry that ended because Ollama could not be reached AND made no model request: an
+    api_error with a connection error, no ollama.prompt_tokens and no cost-log line for its run_id. Only such a
+    run is an infrastructure interruption; one that made a request is a recorded api_error (an outcome)."""
+    o = run.get("ollama") if isinstance(run.get("ollama"), dict) else {}
+    return (run.get("status") == "api_error" and is_connection_error(run.get("error"))
+            and not o.get("prompt_tokens") and not any(e.get("run_id") == run.get("run_id") for e in cost_lines))
+
+
+def _read_saved_runs(runs_dir: Path) -> tuple[list[tuple[Path, dict]], list[Path]]:
+    """(readable retry runs sorted by attempt, unreadable files) in <out>/runs/<case>/."""
+    ok, bad = [], []
+    for f in sorted(runs_dir.glob("*.json")) if runs_dir.is_dir() else []:
+        try:
+            r = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            bad.append(f)                              # a cut-off file from a kill
+            continue
+        if isinstance(r, dict) and isinstance(r.get("attempt"), int) and not isinstance(r["attempt"], bool):
+            ok.append((f, r))
+        else:
+            bad.append(f)
+    return sorted(ok, key=lambda x: x[1]["attempt"]), bad
+
+
+def abandon(out: Path, cid: str, cost_lines: list[dict] | None = None) -> dict | None:
+    """D16 (5): the only re-run is a case interrupted by infrastructure. A case stopped by an error is refused.
+    None if the case has no partial outputs. Otherwise one of (logged in abandoned/index.jsonl with its cause):
+      - "resumed" (#119 (A)): runs/<case>/ holds readable saved retry runs (attempts 2, 3, ... in order). They
+        stay where they are; only the partial audit log and verdict records (and a last run that made no request,
+        or an unreadable file) move to abandoned/<case>/<stamp>/. The caller passes the kept runs to
+        run_retry_loop(saved_runs=), which re-verifies and logs them without calling diagnose and continues at
+        the next attempt. D16 (5)(b) allows redoing only what has no saved record.
+      - "rerun_from_attempt_1": no readable saved retry run. All partial outputs move to abandoned/<case>/<stamp>/
+        (never read again) and the case runs again from attempt 1, with the same seeds (they derive from case,
+        repeat and attempt)."""
     im = interrupted_marker(out, cid)
     present = [p for p in case_paths(out, cid) if p.exists()]
     info = json.loads(im.read_text(encoding="utf-8")) if im.is_file() else None
@@ -356,25 +395,76 @@ def abandon(out: Path, cid: str) -> dict | None:
     dest = out / "abandoned" / cid / stamp
     run_ids = sorted(f.stem for f in (out / "runs" / cid).glob("*.json")) if (out / "runs" / cid).is_dir() else []
     seeds = _seeds_by_attempt(out / "runs" / cid)
+    readable, unreadable = _read_saved_runs(out / "runs" / cid)
+    kept = list(readable)
+    set_aside = list(unreadable)
+    if kept and made_no_request(kept[-1][1], cost_lines or []):
+        set_aside.append(kept.pop()[0])                # Ollama unreachable, no request made: redo that attempt
+    if [r["attempt"] for _, r in kept] != list(range(2, 2 + len(kept))) \
+            or any(made_no_request(r, cost_lines or []) for _, r in kept):
+        raise MainArmError(f"the saved retry runs of a case are not attempts 2, 3, ... in order "
+                           f"({[r['attempt'] for _, r in kept]}); refusing (fail closed). Raise it with the team.")
     moved = []
-    for p in present:
-        target = dest / p.parent.name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(p), str(target))
-        moved.append(target.relative_to(out).as_posix())
+    if kept:
+        for p in [*(q for q in present if q.parent.name != "runs"), *set_aside]:
+            target = dest / p.parent.name if p.is_dir() else dest / "runs" / p.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(p), str(target))
+            moved.append(target.relative_to(out).as_posix())
+    else:
+        for p in present:
+            target = dest / p.parent.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(p), str(target))
+            moved.append(target.relative_to(out).as_posix())
     # paths relative to the run root (#100 review): no home folder, valid on another machine
     entry = {"case_id": cid, "moved_at": _now(), "to": dest.relative_to(out).as_posix(), "moved": moved,
              "retry_run_ids": run_ids, "retry_seeds": {str(k): v for k, v in seeds.items()},
+             "action": "resumed" if kept else "rerun_from_attempt_1",
+             "kept_run_ids": [r["run_id"] for _, r in kept],
+             "resumed_at_attempt": 2 + len(kept) if kept else None,
              "cause": (info or {}).get("cause") or "hard_kill",
              "interruption": info or {"kind": "infrastructure", "cause": "hard_kill",
                                       "detail": "no marker: the process was killed"},
-             "reason": "infrastructure-interrupted case (D16 (5)); run again from attempt 1 with the same seeds. "
-                       "Its cost-log lines stay in cost_log.jsonl (the spend happened)."}
+             "reason": ("infrastructure-interrupted case (D16 (5), #119): its saved retry runs are kept, re-verified "
+                        "and logged without a model call; it continues at the next attempt. " if kept else
+                        "infrastructure-interrupted case (D16 (5)); run again from attempt 1 with the same seeds. ")
+                       + "Its cost-log lines stay in cost_log.jsonl (the spend happened)."}
     if im.is_file():
         shutil.move(str(im), str(dest / "interrupted.json"))
     with open(out / "abandoned" / "index.jsonl", "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")
     return entry
+
+
+def cut_cost_log_fragment(out: Path, before_cut: Callable[[dict], None] | None = None) -> dict | None:
+    """#119 (C), on --resume only: a kill mid-write can leave the last cost-log line without its newline. The
+    next append would be glued onto it and every later read would fail. The fragment (the bytes after the last
+    newline) is saved to cost_log.cutoff-<stamp>.txt first, then cut from the log; complete lines are never
+    touched. Returns {bytes, sha256, moved_to} (moved_to relative to <out>) for resumes.jsonl, or None.
+    `before_cut(info)` is called with that dict before anything is saved or cut (Sonika, #121): the caller logs it
+    in resumes.jsonl first, so a crash in between can never leave an unlogged cutoff file. If the process dies
+    after the log line and before the cut, the log still ends in the fragment and the next --resume logs and cuts
+    it again (a logged moved_to with no file means exactly that).
+    #114 (Adhi) makes CostLog.entries() skip a cut-off LAST line; that does not help here, because the next
+    append makes it a middle line."""
+    p = out / "cost_log.jsonl"
+    if not p.is_file():
+        return None
+    data = p.read_bytes()
+    if not data or data.endswith(b"\n"):
+        return None
+    keep = data.rfind(b"\n") + 1
+    frag = data[keep:]
+    dest = out / f"cost_log.cutoff-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.txt"
+    info = {"bytes": len(frag), "sha256": hashlib.sha256(frag).hexdigest(), "moved_to": dest.name}
+    if before_cut is not None:
+        before_cut(info)                               # logged before the file is saved or the log is cut
+    with open(dest, "xb") as fh:                       # saved before the log is cut
+        fh.write(frag)
+    with open(p, "r+b") as fh:
+        fh.truncate(keep)
+    return info
 
 
 OLLAMA_FIELDS = ("digest", "seed", "temperature", "num_predict")     # Adhi's requirement (2026-11-26), rule 7.6
@@ -433,7 +523,8 @@ class MainArmResult:
     summary: dict
     done_now: list[str] = field(default_factory=list)       # never printed for reserved cases
     skipped: list[str] = field(default_factory=list)
-    abandoned: list[str] = field(default_factory=list)
+    abandoned: list[str] = field(default_factory=list)      # re-run from attempt 1
+    resumed: list[str] = field(default_factory=list)        # continued from saved retry runs (#119 (A))
 
     @property
     def records_dir(self) -> Path:
@@ -700,6 +791,12 @@ def _run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | s
                                "Start a new output folder instead.")
         with open(out / "resumes.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"resumed_at": _now(), "git": _git_head()}) + "\n")
+
+            def log_fragment(fragment: dict) -> None:  # on disk before the fragment moves (Sonika, #121)
+                fh.write(json.dumps({"cost_log_fragment": fragment, "at": _now()}) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            cut_cost_log_fragment(out, before_cut=log_fragment)    # #119 (C): before CostLog appends to it
     else:
         if resume:
             raise MainArmError(f"--resume given but {out} has no driver_manifest.json; refusing")
@@ -768,8 +865,22 @@ def _run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | s
             verify_done(out, cid)
             res.skipped.append(cid)
             continue
-        abandoned = abandon(out, cid)
-        if abandoned is not None:
+        try:
+            abandoned = abandon(out, cid, cost_log.entries())
+        except MainArmError as e:                       # Sonika (#121): name the case and say what to do
+            raise MainArmError(
+                f"[{i}/{len(cases)}] {name}: cannot resume this case. {e} Nothing of this case was moved or "
+                f"deleted: its partial outputs are still under {out} (runs/, audit/, records/, interrupted/). "
+                "Do not delete them to force a re-run; look at them and abandoned/index.jsonl, then raise it with "
+                "the team.") from None
+        saved_runs = None
+        if abandoned is not None and abandoned["action"] == "resumed":
+            res.resumed.append(cid)
+            saved_runs = [json.loads((out / "runs" / cid / f"{rid}.json").read_text(encoding="utf-8"))
+                          for rid in abandoned["kept_run_ids"]]
+            log(f"[{i}/{len(cases)}] {name}: interrupted; {len(saved_runs)} saved retry run(s) kept, continuing at "
+                f"attempt {abandoned['resumed_at_attempt']}")
+        elif abandoned is not None:
             res.abandoned.append(cid)
             log(f"[{i}/{len(cases)}] {name}: infrastructure-interrupted outputs moved to abandoned/; run again")
         try:
@@ -785,7 +896,7 @@ def _run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | s
             diagnose = (factory(cid, spec, cost_log) if ticket is None
                         else guarded(factory(cid, spec, cost_log, held_out=ticket)))
             records = run_retry_loop(cid, diagnose, verify_for(cid), config_path=config_path,
-                                     audit=audit, root=out, repeat=1, sweep_run=p)
+                                     audit=audit, root=out, repeat=1, sweep_run=p, saved_runs=saved_runs)
             events = parse_audit(audit.path).events
             runs = [e["run_record"] for e in events if e["event"] == "attempt"]
             attempts = [{"attempt": r.get("attempt"), "run_id": r.get("run_id"), "status": r.get("status"),
@@ -799,7 +910,7 @@ def _run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | s
                 if not saved.is_file() or json.loads(saved.read_text(encoding="utf-8")) != r:
                     raise MainArmError(f"the saved run {saved.name} is missing or differs from the audit log's "
                                        "attempt record")
-                if r.get("status") == "api_error" and is_connection_error(r.get("error")):
+                if made_no_request(r, entries):            # #119 (B): a run that made a request is kept
                     raise OllamaUnreachable(f"attempt {r['attempt']} could not reach Ollama ({r['error']}). The run "
                                             "stopped; start Ollama and run again with --resume (this case is redone).")
                 if errs := check_retry_run(r, case_id=cid, agent=agent, cost_lines=entries, attempt1_seed=seed1,
@@ -822,7 +933,9 @@ def _run_main_arm(*, model_key: str, sweep_dir: Path | str, cases_path: Path | s
                            "verdicts": [{"attempt": r.diagnosis.attempt, "verdict": r.verdict,
                                          "router_action": r.router.action} for r in records],
                            "baro_filter_verdict": None if bf is None else bf["verdict"],
-                           "rerun_of": None if abandoned is None else abandoned["to"],
+                           "rerun_of": abandoned["to"] if abandoned and abandoned["action"] != "resumed" else None,
+                           "resumed_from": abandoned["to"] if abandoned and abandoned["action"] == "resumed" else None,
+                           "resumed_at_attempt": (abandoned or {}).get("resumed_at_attempt"),
                            "files": {f.relative_to(out).as_posix(): _sha256_file(f) for f in files},
                            "completed_at": _now()}, done_marker(out, cid))
             res.done_now.append(cid)
@@ -873,10 +986,13 @@ def write_summary(out: Path, cases: list[str], reserved: frozenset[str], model_k
     idx_path = out / "abandoned" / "index.jsonl"
     idx = [json.loads(line) for line in idx_path.read_text(encoding="utf-8").splitlines() if line.strip()] \
         if idx_path.is_file() else []
+    actions = ("rerun_from_attempt_1", "resumed")
     abandonments = {"total": len(idx), "by_cause": {k: sum(1 for e in idx if e.get("cause") == k) for k in CAUSES},
+                    "by_action": {a: sum(1 for e in idx if e.get("action", actions[0]) == a) for a in actions},
                     "n_cases": len({e["case_id"] for e in idx}),
-                    "note": "infrastructure interruptions, each re-run from attempt 1 (D16 (5) (b), the only re-run "
-                            "path); details in abandoned/index.jsonl"}
+                    "note": "infrastructure interruptions (D16 (5) (b), the only re-run path): re-run from attempt 1 "
+                            "when no retry run was saved, else resumed from the saved runs (#119); details in "
+                            "abandoned/index.jsonl"}
     summary = {"format": SUMMARY_FORMAT, "model_key": model_key, "config_sha256": sha, "n_cases": len(cases),
                "counts": dict(sorted(c.items())), "abandonments": abandonments,
                "reserved": {"n_cases": len(set(cases) & reserved), "n_done": n_res_done,
@@ -932,6 +1048,7 @@ def main(argv: list[str] | None = None) -> int:
     s = res.summary
     print(json.dumps({"out_dir": to_portable(res.out_dir), "counts": s["counts"], "reserved": s["reserved"],
                       "done_now": len(res.done_now), "skipped": len(res.skipped), "abandoned": len(res.abandoned),
+                      "resumed": len(res.resumed),
                       "harness_inputs": s["harness_inputs"]}, indent=2))
     return 0
 
