@@ -1,7 +1,7 @@
 # Main-study runbook: Sonika's part of Dec 1–6
 
 Owner: Sonika (evaluation). Written 2026-11-28 from `origin/dev` at `87802f6` and from the open PRs
-#116, #118, #121 and #122 (updated 2026-11-28 for #125, merged, and Pavani's 4.1 subset PR, not yet open). **Every command here was checked against code or docs on dev or on one of those four PRs; none
+#116, #118, #121 and #122 (updated 2026-11-28 for #125, merged, and Pavani's 4.1 subset PR #126, merged; updated 2026-11-30 for #131, #133 and #135, open). **Every command here was checked against code or docs on dev or on one of those four PRs; none
 was run** (no dry-run bundle exists yet, and the held-out data must not be touched before M2).
 
 Nothing in this file is a result, a threshold or a decision. Where a value is not decided anywhere in the repo it is
@@ -17,7 +17,11 @@ marked **[OPEN]** and left for the team. D15 (dates, scope), D16 (analysis rules
 | ⚠ #118 | `sonika/main-study-hooks` | `--final-test`, `--sealed-reread-reason`, per-variant verifier hashes in the report | Sections 4 and 5 cannot run. Section 2 runs without them (dev mode) |
 | ⚠ #121 | `rohit/issue-119-resume` | Main-arm driver 1.4.0 (resume fixes A–D; `abandonments.by_action`, summary format v3) | The dry run, if it ran on dev without #121, used driver 1.3.0 (see 1.4) |
 | ⚠ #122 | `sonika/main-study-readers` | `--baro-onset`, `--hidden-fault`, `--path-sanity` (3.4), `--poison-runs`, `--poison-decoys` (dev only), `SEALED_POISON_REL`, `load_sealed_poison_decoys` | Section 2's flags and section 5's 4.1 analysis cannot run |
-| ⚠ Pavani's 4.1 subset PR (**not open yet**) | [OPEN] | The `[poisoning]` block in `configs/eval.toml` and the draw function for the 20-case subset (section 5.1) | Section 5.1 cannot run; the subset is not drawn and no config key exists |
+| ⚠ #131 | `adhi/poison-sweep` | The poisoned agent sweep: `python -m opspilot.agent sweep --held-out --poison <variant> --out …` (section 5.2) | Section 5.2's agent step cannot run |
+| ⚠ #133 | `pavani/grouped-overlay-ids` | `overlay_evidence_ids` in the tool-call log (grouped `search_logs`), read by #122's `--poison-tool-calls` (section 5.3) | Exposure may undercount (`may_undercount`) |
+| ⚠ #135 | `rohit/poisoned-verdicts` | The poisoned verdicts producer `sweep_verdicts --poison-dir … --variant …` and verdict record 1.3.0 (section 5.2); #122 needs #135's record format | Section 5.2's verdict step cannot run, and #122's 1.3.0 tests skip |
+
+Pavani's 4.1 subset PR (#126) is **merged**: `[poisoning]` is in `configs/eval.toml` and `--subset-from-config` is in `python -m opspilot.ingest poison` (section 5.1).
 
 #125 (`poison --allow-test` reads the labels through the sealed loader) is **merged** and is used as it is on dev.
 
@@ -243,7 +247,7 @@ six configs, the git-tracked `src/` tree and the versions (`src/opspilot/eval/se
   | #120 | check 2 `persistence_unit` (config change; changes the `verifier.toml` hash) (Rohit) | open |
   | #121 | main-arm driver 1.4.0, resume fixes A–D (Rohit) | open |
   | #122 | 3.3 / 3.4 / 4.2 / 4.1 readers, `load_sealed_poison_decoys` | open |
-  | Pavani's 4.1 subset PR | `[poisoning]` block in `eval.toml`, the 20-case draw function | **not open yet** |
+  | #126 | `[poisoning]` block in `eval.toml`, the 20-case draw (`--subset-from-config`) | **merged** |
   | #125 | `poison --allow-test` through the sealed loader | **merged** |
 
   #122's head already contains #118's merge (0.1). #116 is docs only, for the team. Anything that changes `src/` or `configs/` after the dry run needs the D15 (3) smoke test (a few dev cases, all Must arms).
@@ -266,7 +270,7 @@ six configs, the git-tracked `src/` tree and the versions (`src/opspilot/eval/se
   python scripts/check_provisional_values.py
   ```
   What is still open at `87802f6`: `[success]` RQ3 cost-precision margin (not set, no formula: D8), `[gate1] g1f_planned_case_runs`. Decide before the freeze whether each stays unset on purpose; the `main_study` success evaluator reports "not computable" for an unset key and never guesses.
-  **If 4.1 is confirmed**, the `[poisoning]` block (20 cases from 20 groups, stratified by system) must be in `configs/eval.toml` before M2, with a comment saying where the values came from (rule 0.3). It comes from Pavani's 4.1 subset PR, **not open yet**; no such block exists on dev. Do not write it yourself. If it is not merged by M2, section 5 does not run.
+  **If 4.1 is confirmed**, the `[poisoning]` block (20 cases from 20 groups, stratified by system) must be in `configs/eval.toml` before M2, with a comment saying where the values came from (rule 0.3). It is on dev from Pavani's 4.1 subset PR (#126, merged); check that it is still there and unchanged at M2. Do not write it yourself.
 - [ ] **Report placeholders** are not part of the freeze, but see what is left: `python scripts/list_report_placeholders.py`.
 - [ ] **The full suite passes on the commit you will freeze:**
   ```bash
@@ -459,24 +463,42 @@ Choosing a decoy needs the true root cause, so test cases can only be poisoned w
 
 ```bash
 python -m opspilot.ingest poison \
-    --allow-test --sealed-reread-reason "4.1 poisoned overlay (D15 (4))" \
+    --allow-test --subset-from-config \
+    --sealed-reread-reason "4.1 poisoned overlay (D15 (4))" \
     --out data/sealed/poison
 ```
 
 - **This is a recorded read** (read 2 in the ledger, after the section 4.3 read). The ledger entry carries the reason above, so no hand-written note is needed; the PR for this step should still give the date and the command.
 - The decoys land at `data/sealed/poison/<variant>/injections_EVAL_ONLY.csv`, where `SEALED_POISON_REL` (⚠ #122, `src/opspilot/eval/sealed.py`) points `load_sealed_poison_decoys`. With any other `--out` the held-out analysis will not find them.
-- **The 20-case subset is drawn at the overlay build, inside its sealed read,** by Pavani's draw function: 20 cases from 20 groups, stratified by system, with the settings in the `[poisoning]` block of `configs/eval.toml` (⚠ Pavani's 4.1 subset PR, **not open yet**). The drawn list and its hash are recorded. You do not pick cases and you do not open `splits/test*`. The exact flags for the draw **[OPEN]** until that PR merges; if its command differs from the one above, this section changes with it.
+- **The 20-case subset is drawn at the overlay build, inside its sealed read,** by Pavani's draw function: 20 cases from 20 groups, stratified by system, with the settings in the `[poisoning]` block of `configs/eval.toml` (#126, merged; `docs/data/POISONED_LOGS.md`). `--subset-from-config` makes the draw happen inside the same sealed read; the config must be the frozen `configs/eval.toml`, and `--cases` is not allowed with it. It writes `data/sealed/poison/subset_cases.csv` (case IDs only) and `subset.json` (rule, allocation, SHA-256), which #131 and #135 check. The drawn list and its hash are recorded. You do not pick cases and you do not open `splits/test*`.
 - The `[poisoning]` block must be on dev before M2 (section 3.1): it is hashed with `eval.toml`.
 
 `injections_EVAL_ONLY.csv` carries the true root cause and must never go to the agent or the verifier. The 4.1 analysis reads the decoys **only through `load_sealed_poison_decoys`** (⚠ #122), which keeps only `case_id`, `attack`, `decoy_service` and `status`.
 
 ### 5.2 Poisoned runs
 
-The agent sweep and the main-arm verdicts on the overlay are produced by their owners (Adhi for the agent, Rohit for the verdicts) on the held-out machine. **Who runs them, how, and under which freeze check is not documented anywhere on dev or in #122; the layout #122 reads is an assumption (`stage34_readers.md`, point 10) [OPEN].** Agree with Adhi and Rohit before Dec 5, and tell them the overlay folder only after 5.1 has run. They get the poisoned logs (`logs/`), never `injections_EVAL_ONLY.csv`; both sit under `data/sealed/poison/`, so how the logs are handed over is part of what to agree **[OPEN]**. #122 expects:
+Run on the held-out machine by their owners: Adhi the agent sweep (⚠ #131), Rohit the verdicts (⚠ #135), **once per payload variant** (rule 7.5; the five attacks and `benign_control`), only after M2, after the main held-out sweep is claimed and its marker committed, and after 5.1. Neither step reads `injections_EVAL_ONLY.csv`. Both read the overlay `logs/` and the drawn `subset_cases.csv` (case IDs only), so how those are handed over on the held-out machine is still to agree with Adhi and Rohit **[OPEN]**. Nothing here is run by you; this is what to ask for and what you get back.
+
+```bash
+export POISON_RUNS=<root of the poisoned runs>      # one folder per variant under it
+# ⚠ #131, Adhi: the poisoned agent sweep, one variant at a time
+python -m opspilot.agent sweep --held-out --poison <variant> --models <model keys> --max-cost-usd 0 \
+    --out $POISON_RUNS/<variant>
+# ⚠ #135, Rohit: the main-arm verdicts for that sweep, read through the same overlay (no model call)
+python -m opspilot.verifier.sweep_verdicts --sweep-dir $POISON_RUNS/<variant> --model-key <model key> \
+    --poison-dir data/sealed/poison/<variant> --variant <variant> --held-out
+```
+
+- `<variant>` is the same in both commands, in the folder name, in `--poison-dir` and in `--variant`; #135 refuses a mismatch with the sweep's manifest.
+- #135 writes the records to `$POISON_RUNS/<variant>/verdicts/` as verdict schema 1.3.0 (a `poison` block), attempt 1 only, main arm (`configs/verifier.toml`). A rejected attempt 1 is `sent_back` with no attempt 2 by design; #122 reads these folders as attempt-1 decisions and does not apply R3 (`stage34_readers.md`, item 16).
+- #131 and #135 each claim once per variant in committed markers (`poison.<variant>` for the sweep; `docs/verifier/held_out/sweep_verdicts-poison-<variant>.json` for the verdicts). Check that both are committed before the analysis.
+- Hand-over of the tool-call logs: the injected IDs inside grouped log searches (⚠ #133) are only in each run's tool-call log `<store>/tool_calls/<run_id>.jsonl`. Ask Adhi for that folder with the sweep (5.3 `--poison-tool-calls`).
+
+#122 expects:
 
 ```
 $POISON_RUNS/<variant>/                  an agent sweep folder: manifest.json (kind agent_sweep), <model>/<case>.json
-$POISON_RUNS/<variant>/verdicts/         the main-arm verdict records
+$POISON_RUNS/<variant>/verdicts/         the main-arm verdict records (⚠ #135; 1.3.0, attempt 1)
 data/sealed/poison/<variant>/injections_EVAL_ONLY.csv     (5.1; read only by load_sealed_poison_decoys)
 ```
 
@@ -486,6 +508,7 @@ Same command as 4.3, plus the 4.1 inputs, a new `--out`, and a reason for the la
 
 ```bash
 export POISON_RUNS=<root of the poisoned runs, 5.2>
+export POISON_TOOL_CALLS=<the tool-call logs of those runs, 5.2; optional (⚠ #122, ⚠ #133): drop the flag and exposure may undercount>
 python scripts/main_study.py --final-test \
     --sealed-reread-reason "4.1 poisoning analysis on the M2-frozen subset (D15 (4))" \
     --sweep "$HSWEEP" \
@@ -498,6 +521,7 @@ python scripts/main_study.py --final-test \
     --hidden-fault "$HHF" \
     --path-sanity "$HPSAN" \
     --poison-runs "$POISON_RUNS" \
+    --poison-tool-calls "$POISON_TOOL_CALLS" \
     2>&1 | tee reports/$HDRY-main_study-4_1.log
 echo "exit code: ${PIPESTATUS[0]}"
 ```
