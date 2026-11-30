@@ -569,6 +569,17 @@ def _same_call(c: Mapping, e: Mapping) -> bool:
     return all(ea.get(k) == v for k, v in ca.items())
 
 
+def _hint_follows(e: Mapping, entries, i: int) -> bool:
+    """Is `entries[i]` the `list_metrics` line the tool interface's empty-result hint adds right after the
+    `query_metrics` entry `e` (for the same service)? The backend logs it as a second line of one record call; it
+    returns metric names only, so it carries no evidence IDs and skipping it cannot hide exposure."""
+    if i >= len(entries) or e.get("tool") != "query_metrics" or entries[i].get("tool") != "list_metrics":
+        return False
+    ea = e.get("args") if isinstance(e.get("args"), Mapping) else {}
+    na = entries[i].get("args") if isinstance(entries[i].get("args"), Mapping) else {}
+    return ea.get("service") is not None and ea.get("service") == na.get("entity")
+
+
 def _read_overlay_ids(tool_calls_dir: Path, run_id, case: str, calls, *, final_test: bool,
                       sealed: SealedPaths | None) -> frozenset | None:
     """The injected log IDs (#133 `overlay_evidence_ids`) of the SUCCESSFUL calls in one run's tool-call log
@@ -584,7 +595,12 @@ def _read_overlay_ids(tool_calls_dir: Path, run_id, case: str, calls, *, final_t
     None when there is no usable log: no run_id or file, no `tool_calls` list in the record to pair with, a log that
     does not pair up with the record's calls (an entry left over, or a successful call with no entry), or an
     ok grouped `search_logs` entry without the field (a log written before #133 cannot show which injected lines fell
-    inside a group). A line that is not a JSON object is a RecordError."""
+    inside a group). A line that is not a JSON object is a RecordError.
+
+    A `query_metrics` that returns no points makes the tool interface call `list_metrics` for a metric-name hint,
+    which the backend logs as a second line for the same record call; a `list_metrics` entry directly after a
+    `query_metrics` entry for the same service (`args.entity == args.service`) is paired with that call and
+    contributes no IDs."""
     if not isinstance(run_id, str) or not run_id or "/" in run_id or "\\" in run_id or run_id.startswith("."):
         return None
     path = assert_not_sealed(tool_calls_dir / f"{run_id}.jsonl", final_test=final_test, sealed=sealed)
@@ -611,6 +627,8 @@ def _read_overlay_ids(tool_calls_dir: Path, run_id, case: str, calls, *, final_t
             continue
         if i < len(entries) and _same_call(c, entries[i]):
             e, i = entries[i], i + 1
+            if _hint_follows(e, entries, i):
+                i += 1                                # the interface's empty-result hint: part of this same call
         elif c.get("ok") is False:
             continue                                  # refused before the backend ran: no log entry
         else:

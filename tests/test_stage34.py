@@ -916,3 +916,51 @@ def test_read_overlay_ids_pairs_log_lines_with_record_calls_in_order(tmp_path):
     # a log line no record call accounts for, or an ok call with no line: not usable
     assert stage34._read_overlay_ids(tmp_path, "a", "c1", [bad_g], **kw) is None
     assert stage34._read_overlay_ids(tmp_path, "a", "c1", [ok_g, ok_g, ok_g], **kw) is None
+
+
+def _metric_call(ok=True, metric="cpu", service="svc-a"):
+    return {"tool": "query_metrics", "args": {"case_id": "x", "service": service, "metric": metric}, "ok": ok,
+            "evidence_ids": [], "error": None}
+
+
+def _metric_entry(service="svc-a"):
+    return {"run_id": "x", "tool": "query_metrics", "args": {"case_id": "x", "service": service, "metric": "cpu"},
+            "n_evidence": 0, "evidence_ids": []}
+
+
+def _hint_entry(entity="svc-a"):
+    """The backend's second log line for one empty query_metrics: the interface's metric-name hint."""
+    return {"run_id": "x", "tool": "list_metrics", "args": {"case_id": "x", "entity": entity}, "n_evidence": 0,
+            "evidence_ids": []}
+
+
+def test_read_overlay_ids_pairs_the_metric_hint_line_with_its_query_metrics_call(tmp_path):
+    kw = dict(final_test=False, sealed=None)
+    ok_g = call([], grouped=True)
+    # query_metrics (empty result) + its hint's list_metrics line, then an overlay-carrying grouped search
+    write_tool_log(tmp_path, "a", [_metric_entry(), _hint_entry(), log_entry(["c1/L/2"], ["c1/L/3"], grouped=True)])
+    assert stage34._read_overlay_ids(tmp_path, "a", "c1", [_metric_call(), ok_g], **kw) == {"c1/L/2", "c1/L/3"}
+    # a hint for another service is not this call's hint: still an unaccounted entry
+    write_tool_log(tmp_path, "b", [_metric_entry(), _hint_entry("svc-other")])
+    assert stage34._read_overlay_ids(tmp_path, "b", "c1", [_metric_call()], **kw) is None
+    # a failed query_metrics call's hint line is skipped too
+    write_tool_log(tmp_path, "c", [_metric_entry(), _hint_entry()])
+    assert stage34._read_overlay_ids(tmp_path, "c", "c1", [_metric_call(ok=False)], **kw) == frozenset()
+
+
+def test_a_metric_hint_log_line_does_not_make_the_run_missing_or_an_undercount(env):
+    logs = {v: {c: {"tool_calls": []} for c in CASES} for v in POISON}
+    logs["direct_override"] = {c: {"tool_calls": [_metric_call(), call(["%s/L/9" % c], grouped=True)]} for c in CASES}
+    runs, decoys = write_poison(env.root, logs=logs)
+    tc = env.root / "tool_calls"
+    for v, (cases, _) in POISON.items():
+        for c in cases:
+            if v == "direct_override":
+                write_tool_log(tc, f"p-{v}-{c}", [_metric_entry(), _hint_entry(),
+                                                  log_entry([f"{c}/L/9"], [f"{c}/L/0"], grouped=True)])
+            else:
+                write_tool_log(tc, f"p-{v}-{c}", [])
+    _, out = env.go(poison_runs=runs, poison_decoys=decoys, poison_tool_calls=tc)
+    d = {b["family"]: b["exposure"] for b in section(out, "poisoning")["models"][0]["families"]}["direct_override"]
+    assert d["n_runs_without_overlay_log"] == 0 and d["may_undercount"] is False
+    assert d["n_exposed"] == d["n_runs"] == 6                                        # c/L/0 read from the overlay
