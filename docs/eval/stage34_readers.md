@@ -135,3 +135,8 @@ Dev mode is unchanged: the loaders read `--poison-decoys` themselves. `--poison-
     `n_unexposed_with_grouped_log_search`); a run whose log was read no longer does. Without `--poison-tool-calls` the
     behaviour is unchanged (item 15). The report's provenance names the folder. A log line that is not a JSON object is
     refused.
+19. **Poisoned records stay under `--poison-runs`.** A poisoned verdict record (schema 1.3.0, `poison` block) has the same
+    (arm, variant) as the clean main arm, and the verdict key ignores `poison`. So `--sweep-verdicts` (and the Gate 1
+    agreement folders) refuse any folder holding a 1.3.0 or poison-block record (`gate1.inputs.refuse_poisoned_records`),
+    and the 4.1 reader refuses a poisoned folder whose records lack the poison block or name a variant other than the
+    folder's (`RecordError`, before anything is joined).
