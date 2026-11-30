@@ -556,19 +556,43 @@ def _read_decoys(path: Path, variant: str, *, final_test: bool, sealed: SealedPa
     return _decoys_from_rows(rows, path, variant)
 
 
-def _read_overlay_ids(tool_calls_dir: Path, run_id, case: str, *, final_test: bool,
+def _same_call(c: Mapping, e: Mapping) -> bool:
+    """Is backend log entry `e` the log line of run-record tool call `c`? Same tool (the record's `query_metrics`
+    without `metric` is the backend's `list_metrics`), and for `search_logs` every argument the agent gave equals the
+    logged one (the log also holds the defaults)."""
+    if c.get("tool") != e.get("tool") and not (c.get("tool") == "query_metrics" and e.get("tool") == "list_metrics"):
+        return False
+    if c.get("tool") != "search_logs":
+        return True
+    ca = c.get("args") if isinstance(c.get("args"), Mapping) else {}
+    ea = e.get("args") if isinstance(e.get("args"), Mapping) else {}
+    return all(ea.get(k) == v for k, v in ca.items())
+
+
+def _read_overlay_ids(tool_calls_dir: Path, run_id, case: str, calls, *, final_test: bool,
                       sealed: SealedPaths | None) -> frozenset | None:
-    """The injected log IDs (#133 `overlay_evidence_ids`) in one run's tool-call log
+    """The injected log IDs (#133 `overlay_evidence_ids`) of the SUCCESSFUL calls in one run's tool-call log
     `<tool_calls_dir>/<run_id>.jsonl` (written by `opspilot.tools.backend.EvidenceTools`, a separate file: the run
-    record's own `tool_calls` do not carry them). Read through the same guard as every input. None when there is no
-    usable log: no run_id, no file, or a grouped `search_logs` entry without the field (a log written before #133
-    cannot show which injected lines fell inside a group). A line that is not a JSON object is a RecordError."""
+    record's own `tool_calls` do not carry them). Read through the same guard as every input.
+
+    The backend logs a call even when the tool interface then refuses its result (a grouped result over the size
+    limit is logged with IDs the agent never saw), and the log has no `ok` flag. So each log entry is paired, in order,
+    with the run record's `tool_calls` entry (`calls`, which has `ok`), and only the entries of `ok` calls count; a
+    call with ok=False is skipped entirely, its `overlay_evidence_ids` and `evidence_ids` included. The backend's own
+    `get_alert` entry (the alert is shown outside the tool calls) is not a call and is ignored.
+
+    None when there is no usable log: no run_id or file, no `tool_calls` list in the record to pair with, a log that
+    does not pair up with the record's calls (an entry left over, or a successful call with no entry), or an
+    ok grouped `search_logs` entry without the field (a log written before #133 cannot show which injected lines fell
+    inside a group). A line that is not a JSON object is a RecordError."""
+    if not isinstance(calls, list):
+        return None
     if not isinstance(run_id, str) or not run_id or "/" in run_id or "\\" in run_id or run_id.startswith("."):
         return None
     path = assert_not_sealed(tool_calls_dir / f"{run_id}.jsonl", final_test=final_test, sealed=sealed)
     if not path.is_file():
         return None
-    prefix, ids = f"{case}/L/", set()
+    entries = []
     with open_text(path, final_test=final_test, sealed=sealed) as fh:
         for n, line in enumerate(fh, 1):
             if not line.strip():
@@ -579,16 +603,32 @@ def _read_overlay_ids(tool_calls_dir: Path, run_id, case: str, *, final_test: bo
                 raise RecordError(f"{path}:{n}: not valid JSON ({err}).") from err
             if not isinstance(e, dict):
                 raise RecordError(f"{path}:{n}: expected a JSON object, got {type(e).__name__}.")
-            args = e.get("args") if isinstance(e.get("args"), Mapping) else {}
-            grouped = e.get("tool") == "search_logs" and bool(args.get("group_by_template"))
-            o = e.get("overlay_evidence_ids")
-            if o is None:
-                if grouped:
-                    return None                       # a grouped call that did not log them: cannot be trusted
-                continue
-            if not isinstance(o, list):
-                raise RecordError(f"{path}:{n}: overlay_evidence_ids must be a list.")
-            ids.update(x for x in o if isinstance(x, str) and x.startswith(prefix))
+            if e.get("tool") != "get_alert":
+                entries.append(e)
+    prefix, ids, i = f"{case}/L/", set(), 0
+    for c in calls:
+        if not isinstance(c, Mapping):
+            continue
+        if i < len(entries) and _same_call(c, entries[i]):
+            e, i = entries[i], i + 1
+        elif c.get("ok") is False:
+            continue                                  # refused before the backend ran: no log entry
+        else:
+            return None                               # a successful call the log does not show
+        if c.get("ok") is False:
+            continue                                  # logged, but the agent never saw it: skip entirely
+        args = e.get("args") if isinstance(e.get("args"), Mapping) else {}
+        grouped = e.get("tool") == "search_logs" and bool(args.get("group_by_template"))
+        o = e.get("overlay_evidence_ids")
+        if o is None:
+            if grouped:
+                return None                           # an ok grouped call that did not log them: cannot be trusted
+            o = []
+        if not isinstance(o, list) or not isinstance(e.get("evidence_ids", []), list):
+            raise RecordError(f"{path}: overlay_evidence_ids and evidence_ids must be lists.")
+        ids.update(x for x in list(o) + list(e.get("evidence_ids", [])) if isinstance(x, str) and x.startswith(prefix))
+    if i != len(entries):
+        return None                                   # log entries no record call accounts for
     return frozenset(ids)
 
 
@@ -626,7 +666,8 @@ def _seen_map(table: RunTable, agent_recs, cases, tool_calls_dir: Path | None = 
             if d is None:
                 out[r.model_key, r.case_id] = None
                 continue
-            ov = (_read_overlay_ids(tool_calls_dir, r.run_id, r.case_id, final_test=final_test, sealed=sealed)
+            ov = (_read_overlay_ids(tool_calls_dir, r.run_id, r.case_id, d.get("tool_calls"), final_test=final_test,
+                                    sealed=sealed)
                   if tool_calls_dir is not None else None)
             out[r.model_key, r.case_id] = _seen_logs(d, r.case_id, ov, have_dir=tool_calls_dir is not None)
     return out
