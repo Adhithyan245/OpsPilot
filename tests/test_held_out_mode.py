@@ -257,3 +257,42 @@ def test_held_out_judge_claims_once_and_refuses_a_deleted_judge_folder(splits, f
         run_judges(**kw)
     with pytest.raises(GuardError, match="claimed for"):
         run_judges(**{**kw, "judge_keys": ["gpt-oss-20b"]})
+
+
+# ----------------------------------------------------------------------------- Rohit's #127 review
+def test_an_agent_config_override_is_refused_before_the_test_split(splits, frozen, monkeypatch, tmp_path):
+    """The freeze check hashes <root>/configs/agent.toml; OPSPILOT_AGENT_CONFIG pointing elsewhere must not pass."""
+    _no_test_read(monkeypatch)
+    other = tmp_path / "agent-edited.toml"
+    other.write_text(config.CONFIG_FILE.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(config, "CONFIG_FILE", other)
+    with pytest.raises(SplitGuardError, match="agent config in use .* is not"):
+        open_held_out()
+    with pytest.raises(GuardError, match="agent config in use"):
+        _sweep(splits / "runs" / "heldout-1")
+    assert not (splits / "docs" / "agent" / "held_out_sweep.json").exists()   # nothing claimed
+
+
+def test_a_resume_with_other_models_is_refused(splits, frozen):
+    out = splits / "runs" / "heldout-1"
+    _sweep(out)
+    marker = json.loads((splits / "docs" / "agent" / "held_out_sweep.json").read_text())
+    assert marker["model_keys"] == ["qwen3-8b"]
+    with pytest.raises(GuardError, match="claimed for models"):
+        run_sweep(case_ids=None, model_keys=["qwen3-8b", "qwen3-14b"], out_dir=out, max_cost_usd=0.0,
+                  backend_factory=lambda rid: FakeBackend(), session_factory=_fac, log=lambda m: None,
+                  held_out=True)
+    assert _sweep(out)["status_counts"] == {}              # the claimed models still resume
+
+
+def test_the_judge_runs_the_freeze_check_before_reading_held_out_diagnoses(splits, frozen, monkeypatch):
+    out = splits / "runs" / "heldout-1"
+    _sweep(out)
+    frozen["live"]["agent"] = "edited-after-M2"
+
+    def boom(*a, **k):
+        raise AssertionError("held-out diagnoses were read before the freeze check")
+    monkeypatch.setattr(sweep_mod, "load_diagnoses", boom)
+    with pytest.raises(GuardError, match="held-out run refused"):
+        run_judges(sweep_dir=out, judge_keys=["qwen3-8b"], max_cost_usd=0.0, held_out=True,
+                   backend_factory=lambda rid: FakeBackend(), session_factory=_jfac, log=lambda m: None)

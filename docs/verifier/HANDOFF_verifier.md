@@ -50,11 +50,63 @@ Needs #104 (F10); #104 is already merged to dev (2026-11-28, `f3c1a1a`), and 0.1
 Message for Sonika: "The Dec 1 dry run now also writes 3.3 BARO-onset and 4.2 hidden-fault outputs in dev mode on the
 53 cases (step 4c), under `$VDIR/stage34_dev/`. I'll send you both folder paths that day for your main_study readers."
 
-**Last updated:** 2026-11-29 UTC (#120 review fixes: per-model tables, before-run record, D5 amendment draft for sign-off, Windows test encoding; see item 0a). Before that: 2026-11-28 UTC (task 2.9 **re-run** on `rohit/tuning-2-9-rerun`, from dev `87802f6` with #107 and #111: same
+**Last updated:** 2026-11-30 (`rohit/r5-docstring`, from `origin/dev` `13758b6`; PR into dev, reviewer Sonika).
+**#121 is merged** (`13758b6`, 2026-11-30), so #119 A-D are on dev (driver 1.4.0, summary format v3). This PR is docs
+and comment only: `main_arm.py`'s module docstring now records Sonika's R5 OK in place of
+`[NEEDS Sonika's OK under R5]` (#119; #116 F8, her 2026-11-28/29 reviews): abandon-and-rerun, the only re-run path
+(D16 (5)(b)), is OK under R5 with #121's fixes A-C and the `rep.matches` replay test, on the condition that the dry
+run uses a driver with #121 merged. It touches `src/`, so it must land before M2. Full suite: see the PR.
+D10 for #121 (real-Ollama check, posted on #121 2026-11-29): Ollama 0.40.11, gpt-oss-20b (digest `f38aa0c53da5…`),
+fresh dry-run sweep `sweep-20261128T223145Z-ce5b11` (agent 0.8.1, 53 cases), **no `--allow-agent-mismatch`** (also
+Adhi's "short real run on a fresh 0.8.1 sweep", #100). On `4c56e0e` (`data/verifier/d10_119/head-4c56e0e/`,
+`re2-tt-059`): SIGINT at attempt 3, resume kept the saved attempt 2 (file unchanged, no model call, cost lines
+13/13), attempt 3 → reject/final, a second resume skipped it with no new line; cost log intact (22 lines); replay
+matches and complete. Earlier on `ee801bd` (`data/verifier/d10_119/`, 4 cases): `re2-ss-084` and `re2-tt-059`
+interrupted at attempt 3 and resumed the same way; 89 lines; all 4 logs replay. Not covered by a real run: a cut-off
+cost-log line (C) and Ollama down (B); unit-tested. Scripts were scratch (a watcher sending SIGINT 15 s into
+attempt 3; a read-only checker), not committed. #121 was later merged with dev (`00d420d`) with no change to its
+own files; dev's #120 `[check2] persistence_unit = "distinct_samples"` means a run from dev may send back
+different cases than the D10 run did (resume code unchanged).
+Unblocked: Sonika and Adhi for the 2026-12-01 dry run (main arm from dev, #121 included). Message for Sonika: "#121
+is on dev, so your R5 condition holds for the dry run if it uses dev at or after 13758b6. Small PR recording your
+R5 OK in main_arm.py's docstring (comment only), please review."
+Next: Sonika's review of this PR; run the main arm in the dry run from dev at or after `13758b6`.
+Before that: 2026-11-29 UTC (#120 review fixes: per-model tables, before-run record, D5 amendment draft for sign-off, Windows test encoding; see item 0a). Before that: 2026-11-28 UTC (task 2.9 **re-run** on `rohit/tuning-2-9-rerun`, from dev `87802f6` with #107 and #111: same
 grid, case list `a685cc7a…` and rule against the new main config `ca332ccb…`. Regression guard 75/75 on checks 1–3. **The result changed:**
 the rule picks `[check2] persistence_unit = "distinct_samples"`, adopted as the pre-committed rule says (Rohit). Set in
 `verifier.toml` and the full-system copy: new hashes main `685acb46…`, full system `8e2d267c…`; pilot unchanged `0e7d95f3…`.
 D5 rows and [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) updated with both runs; fixtures regenerated; PR [#120](https://github.com/Adhithyan245/OpsPilot/pull/120) into dev.)
+Before that: 2026-11-28, later (#121 review fixes, Sonika's approval of ee801bd): (1) the fail-closed
+refusal in `abandon` is now re-raised inside the per-case loop as `[i/n] <case>: cannot resume this case. …`
+(redacted for a reserved case), says nothing was moved, and says to look and raise it with the team; (2) (C) writes and
+flushes the `resumes.jsonl` fragment line **before** the cutoff file is saved and the log is cut
+(`cut_cost_log_fragment(before_cut=)`); (3) committed held-out-mode tests for A, B (both ways) and C on #104's
+fixture (`tests/test_main_arm_held_out.py`, `test_held_out_119*`), plus dev tests for (1) and (2). Still open: the
+real-Ollama D10 check, which Sonika wants **before merge** (scratch folder: a case sent back twice, Ctrl-C at
+attempt 3, `--resume`, result posted on #121), and Adhi's review (where fragments are logged: `resumes.jsonl` vs
+#114's `abandoned/index.jsonl`). Message for Sonika: "#121: your three code points are fixed (refusal names the case,
+fragment logged before the move, held-out A–C tests committed). The D10 Ollama check is mine to run before merge."
+Before that: 2026-11-28 (`rohit/issue-119-resume`, on `origin/dev` `87802f6`; **draft PR into dev, "Fixes #119",
+reviewers Sonika and Adhi**). Sonika's #119: four D16 (5) bugs from her #100 review, unfixed on dev; blockers for the
+2026-12-01 dry run and the held-out run. Driver 1.4.0, summary format v3. Her repros were added as tests first and
+failed on dev, then:
+(A) a case interrupted at attempt k >= 3 keeps its readable saved retry runs: `abandon` only moves the partial
+`audit/` and `records/` (plus a last run that made no request, or an unreadable file), and
+`run_retry_loop(saved_runs=)` re-verifies and logs them without calling diagnose, then continues at attempt k
+(`diag_calls == [(A,2),(A,3),(A,3)]`). If re-verification does not reach a saved run, the case is an `error`. The
+index entry, done marker and summary say `resumed` vs `rerun_from_attempt_1`.
+(B) "Ollama unreachable" now also needs no `ollama.prompt_tokens` and no cost-log line for the run (`made_no_request`);
+after a real request a `ConnectError` is a recorded `api_error` (`no_diagnosis`, not abandoned).
+(C) on `--resume`, a cost-log tail with no newline is saved to `cost_log.cutoff-<stamp>.txt`, cut from the log and
+logged as `{"cost_log_fragment": {bytes, sha256, moved_to}}` in `resumes.jsonl`. Compatible with Adhi's #114 (it
+skips a cut-off last line; after the cut there is none).
+(D) the replay test asserts `rep.matches and rep.complete` (plus a test that a diff fails it).
+How to run: `PYTHONPATH=<worktree>/src python -m pytest -q tests/test_main_arm.py` (full suite 1902 passed,
+59 skipped). A folder started under driver 1.3.0 is refused on `--resume` (driver version in the manifest); none
+exists for the dry run yet. **Not yet done:** a real-Ollama check (D10) of an interruption at attempt 3 and a resume,
+which belongs in the dry-run start. Sonika's R5 OK on the abandon path (F8 on #116) stands once A–C are on dev.
+Message for Sonika and Adhi: "#119's fixes are in a draft PR (Fixes #119), suite green; point-by-point reply on
+#119. Please review: Sonika for D16 (5)/R5, Adhi for the cost-log cut next to #114."
 Before that: 2026-11-27, latest (`rohit/drop-f1-f5`, rebased on `origin/dev` `11f3a12` (#92, #93, #100, #101, #104, #106, #107 and #110 merged); **draft PR into dev, waiting on Adhi's #37
 vote**: the RE3 f1–f5 entries are removed from `configs/fault_signatures.toml` (#37: Sonika and
 Pavani agreed, Adhi pending), so they hit "no entry" and check 5 is not applicable for them. Reason cited in D5 and
@@ -936,9 +988,13 @@ to update its table in the same PR.
 ## Next step
 
 - **Dry run 2026-12-01:** follow [DRY_RUN_2026-12-01.md](DRY_RUN_2026-12-01.md) (PR #116). #92, #100, #103, #104,
-  #107 and #111 are on dev. Before the day: the real-Ollama D10 check of Adhi's #114 (F7), and, once Sonika confirms
-  #100's fixes A–C, the `main_arm.py` docstring update for her R5 OK (F8).
+  #107, #111, #117, #120 and #121 are on dev, and #132 recorded Sonika's R5 OK in `main_arm.py` (F8). Before the day:
+  the real-Ollama D10 check of Adhi's #114 (F7).
 
+0. **#119 (`rohit/issue-119-resume`, PR #121 into dev, draft):** Sonika approved the code (re-approval needed after
+   the review-fix push). **Before merge** (Sonika): the D10 real-Ollama check in a scratch output folder (a case sent
+   back twice, Ctrl-C at attempt 3, `--resume`; confirm the saved attempt-2 run is kept and no model call is made for
+   it), result posted on #121; and Adhi's review. Merge before the 2026-12-01 dry run.
 
 000. **`rohit/drop-f1-f5` (draft PR into `dev`, reviewers Sonika, Adhi, Pavani):** mark ready once Adhi's #37 vote is
    recorded. #93 was already merged, so this PR also drops the f1–f5 hidden-fault condition.
