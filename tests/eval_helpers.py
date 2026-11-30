@@ -52,7 +52,7 @@ def judge(run: Record, judge_key="j1", status="submitted", verdict="accept", con
 
 def verdict(run: Record, arm="opspilot", v="accept", checks=("pass", "pass", "abstain"), previous=None,
             action="final", variant=None, ver="0.1.0", sha=HASH, score=None, source=None, model_id=None,
-            schema=None, rv="1.1.0", fill=True, check_ids=None):
+            schema=None, rv="1.1.0", fill=True, check_ids=None, poison=None):
     """`checks` are the statuses of the first configured checks, in order (check1, check2, ...). `check_ids` is the
     opspilot check list of the config the record is meant for (the one `sha` names); default: the committed
     config's list. With fill=True (the default) the rest of that list is added as not-applicable abstains, which
@@ -70,7 +70,7 @@ def verdict(run: Record, arm="opspilot", v="accept", checks=("pass", "pass", "ab
     cr = [{"check_id": cid, "status": st, "reason": "r", "evidence_ids_used": [], "missing_evidence": []}
           for cid, st in zip(ids, checks)]
     a = run.data["attempt"]
-    if score is None and rv == "1.2.0":      # D9 (c): passes / applicable, 0.0 when none applies
+    if score is None and rv != "1.1.0":      # D9 (c): passes / applicable, 0.0 when none applies (1.2.0, 1.3.0)
         napp = sum(not (c["status"] == "abstain" and not c["missing_evidence"]) for c in cr)
         score = sum(c["status"] == "pass" for c in cr) / napp if napp else 0.0
     d = {"schema_version": rv, "case_id": run.data["case_id"], "arm": arm, "variant": variant,
@@ -82,6 +82,8 @@ def verdict(run: Record, arm="opspilot", v="accept", checks=("pass", "pass", "ab
          "versions": {"verifier_version": ver, "verifier_config_sha256": sha, "store_schema_version": "1.0.0",
                       "diagnosis_schema_version": schema or run.data["diagnosis_schema_version"]},
          "produced_at": "2026-01-01T00:00:00+00:00"}
+    if poison is not None:                   # 1.3.0 only (verdict-record rule 11): {variant, overlay_sha256}
+        d["poison"] = poison
     return Record(source or f"v-{arm}-{run.data['run_id']}.json", d)
 
 

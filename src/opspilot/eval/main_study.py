@@ -468,7 +468,7 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
                    sealed: SealedPaths | None = None, commit: str | None = None, now: str | None = None,
                    config_archive_dir=None, final_test: bool = False, sealed_reread_reason: str | None = None,
                    sealed_loader_args: dict | None = None, baro_onset_dir=None, hidden_fault_dir=None,
-                   path_sanity_dir=None, poison_runs=None, poison_decoys=None) -> int:
+                   path_sanity_dir=None, poison_runs=None, poison_decoys=None, poison_tool_calls=None) -> int:
     if final_test is not True and final_test is not False:
         raise ConfigError(f"final_test must be the boolean True or False, got {final_test!r}.")
     if sealed_reread_reason is not None and not final_test:
@@ -525,7 +525,7 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
         ri=built.run_inputs, cases=list(inputs.cases), config=config, valid=valid, final_test=final_test,
         baro_onset_dir=baro_onset_dir, hidden_fault_dir=hidden_fault_dir, poison_runs=poison_runs,
         poison_decoys=poison_decoys, path_sanity_dir=path_sanity_dir, ranker_records=inputs.ranker_records,
-        config_archive_dir=config_archive_dir, sealed=sealed)
+        config_archive_dir=config_archive_dir, sealed=sealed, poison_tool_calls=poison_tool_calls)
     held = None
     if final_test:
         stage34.check_held_out(s34, ticket)         # freeze hash of every folder; held-out cases only
@@ -799,6 +799,9 @@ def main(argv: list[str] | None = None) -> int:
                     "verdicts/ folder (see stage34.py); with --poison-decoys. Optional; its own report section")
     ap.add_argument("--poison-decoys", help="task 4.1, dev only: the poison output root holding "
                     "<variant>/injections_EVAL_ONLY.csv. With --final-test the decoys come only through the sealed loader")
+    ap.add_argument("--poison-tool-calls", help="task 4.1, optional: the folder of the poisoned runs' tool-call logs "
+                    "(<run_id>.jsonl, data/store/tool_calls of the store the poisoned sweep ran on); supplies the "
+                    "injected IDs inside grouped search_logs results (#133). Without it exposure may undercount")
     ap.add_argument("--path-sanity", help="task 3.4: the path-sanity task folder (results/, summary.json). Optional; its "
                     "own report section")
     ap.add_argument("--n-resamples", type=int, help="replace bootstrap.n_resamples (smoke test only; the seed stays)")
@@ -822,7 +825,8 @@ def main(argv: list[str] | None = None) -> int:
                               store=a.store, agent_toml=Path(a.agent_toml), reserved_file=a.reserved_file,
                               baro_onset_dir=a.baro_onset, hidden_fault_dir=a.hidden_fault,
                               path_sanity_dir=a.path_sanity, poison_runs=a.poison_runs,
-                              poison_decoys=a.poison_decoys, final_test=a.final_test,
+                              poison_decoys=a.poison_decoys, poison_tool_calls=a.poison_tool_calls,
+                              final_test=a.final_test,
                               sealed_reread_reason=a.sealed_reread_reason)
     except HarnessError as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
