@@ -2,6 +2,9 @@
 
 Owner: Rohit. Code: `src/opspilot/verifier/sweep_verdicts.py`. Tests: `tests/test_sweep_verdicts.py`.
 
+Task 4.1's poisoned mode (`--poison-dir <overlay> --variant <payload variant>`: main arm, attempt 1, checks read
+through the agent's overlay) is a separate producer behind the same CLI: [POISON_VERDICTS.md](POISON_VERDICTS.md).
+
 ## Stage 2 modes (PR #92, D15 (5); for the 2026-12-01 dev dry run)
 
 The runner has three modes. Each output folder holds one config, so one config hash, which is what the harness

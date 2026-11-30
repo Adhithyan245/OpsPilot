@@ -64,7 +64,7 @@ def test_schema_file_is_valid_json_schema():
     Draft202012Validator.check_schema(_read(SCHEMA_PATH))
     assert SCHEMA_VERSION == "1.2.0"
     assert _read(SCHEMA_PATH)["properties"]["schema_version"]["enum"] == list(ACCEPTED_SCHEMA_VERSIONS) \
-        == ["1.1.0", "1.2.0"]
+        == ["1.1.0", "1.2.0", "1.3.0"]
 
 
 def test_valid_example_passes_both_layers(valid):
