@@ -75,3 +75,15 @@ Entry IDs follow the team's existing numbering for the item. D-6 is the ID used 
 | Condition | Times are comparable only because all roster models run on Rohit's Mac, one at a time, under the same load. A run made otherwise is not covered. |
 | Effect on the answer | RQ3 is answered in seconds on one machine, not in dollars. Wall-clock time depends on the hardware and on Ollama, so the result does not carry to API pricing. The report must say so. |
 | Pinned | `src/opspilot/eval/cost.py` (`SpendReport.time_per_case`), `src/opspilot/eval/gate1/rules.py` (G1d); cross-check `python -m opspilot.agent latency` |
+
+## The LLM judge's prompt is frozen, not tuned (D17)
+
+| Field | Value |
+|---|---|
+| Arm affected | The LLM-judge arm (task 2.5); the G1e head-to-head and the main-study judge comparison |
+| Decided | 2026-11-26, [D17](../DECISIONS.md), before M2 and before any held-out run: Adhi proposed; for team approval on the PR (merged, #96) |
+| Plan behaviour | Task 2.5: "LLM-judge arm finalized (same evidence, **tuned prompt**, confidence score)". |
+| Deviation | `JUDGE_SYSTEM` stays as first written on 2026-11-06 (commit `5f59d9b`, before any result). It is never tuned, and no judge output was used to change it. The arm is frozen at M2 as it is. The prompt-effort budget (rule 7.7) is recorded in [`docs/agent/JUDGE_ARM.md`](../agent/JUDGE_ARM.md): 15 tool calls, 20 turns, reply cap `min(8000, the model's cap)`, the same guard and result cap as the agent. |
+| Why | M2 is 2026-12-02 (D15), so a tuning round would cost Mac time in the Stage 2 window and would tune on a small dev sample. |
+| Effect on the answer | **It favours OpsPilot.** OpsPilot's thresholds are tuned on dev (task 2.9); the judge's prompt is not. Any OpsPilot advantage over the judge is against an untuned judge. The report states this in the threats to validity (section 10.1, "Unequal evidence or effort across arms") and in section 9.5. |
+| Pinned | `docs/agent/JUDGE_ARM.md`; `configs/agent.toml [judge]` (a comment points to it). |
