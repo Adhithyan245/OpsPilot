@@ -186,6 +186,6 @@ def test_a_todo_pr_is_accepted_and_listed(tmp_path, capsys):
     d = tmp_path / "D.md"
     d.write_text(text.replace(real, real.replace("| 107 |", f"| {cpv.PR_TODO} |")), encoding="utf-8")
     rows = [r for r in cpv.parse_values(d.read_text(encoding="utf-8")) if r.pr == cpv.PR_TODO]
-    assert [(r.section, r.key) for r in rows] == [("check2", "persistence_duration_s")]
+    assert [(r.section, r.key) for r in rows] == [("check2", "persistence_duration_s")]   # only the planted row
     assert cpv.main(["--decisions", str(d)]) == 0
     assert "(TODO: pr not yet known" in capsys.readouterr().out

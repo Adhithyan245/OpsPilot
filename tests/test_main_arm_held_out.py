@@ -327,3 +327,112 @@ def test_marker_committed_reads_git_head(tmp_path):
     mk.write_text('{"edited": 1}\n')
     assert not M.marker_committed(mk, repo)                  # changed since the commit
     assert not M.marker_committed(tmp_path / "outside.json", repo)
+
+
+# ---------------------------------------------------------------- #119 A-C in held-out mode (Sonika, #121 review)
+from pathlib import Path  # noqa: E402
+
+from opspilot.audit.replay import replay_audit  # noqa: E402
+
+
+def _checks(ho, fail_until=2):
+    """check1 fails FIRST while attempt <= fail_until (so it reaches attempt fail_until + 1); everything else as ho."""
+    def check(check_id):
+        inner = ho.check(check_id)
+
+        def fn(case_id, run, cfg_path, ctx):
+            r = inner(case_id, run, cfg_path, ctx)
+            bad = check_id == "check1" and case_id == FIRST and run["attempt"] <= fail_until
+            return r.model_copy(update={"status": "fail"}) if bad else r
+        return fn
+    return {c: check(c) for c in configured_checks(CONFIG_PATH)["opspilot"]}
+
+
+def _factory(ho, *, interrupt_at=None, down_at=None, dropped_at=None):
+    """ho's agent, plus: a KeyboardInterrupt once at interrupt_at; Ollama down once at down_at (no request: no
+    prompt_tokens, no cost-log line); a ConnectError after one real request at dropped_at."""
+    state = {"interrupt": interrupt_at, "down": down_at}
+
+    def factory(cid, spec, cost_log, held_out=None):
+        inner = ho.factory(cid, spec, cost_log, held_out=held_out)
+
+        def diagnose(attempt, feedback, prev):
+            if state["interrupt"] == (cid, attempt):
+                state["interrupt"] = None
+                raise KeyboardInterrupt("simulated interruption")
+            if state["down"] == (cid, attempt):
+                state["down"] = None
+                guards.assert_cases_allowed([cid], held_out)
+                run = _run(cid, model_key=MK, agent_version=CUR, interface_version=INTERFACE_VERSION,
+                           ollama={**_ollama(cid, attempt), "prompt_tokens": []})
+                run.update(run_id=f"retry-{cid}-a{attempt}-down", attempt=attempt, status="api_error",
+                           error="ConnectError: [Errno 61] Connection refused")
+                run.pop("repeat", None)
+                return run
+            run = inner(attempt, feedback, prev)
+            if dropped_at == (cid, attempt):
+                run.update(status="api_error", error="ConnectError: dropped mid-stream", diagnosis=None)
+            return run
+        return diagnose
+    return factory
+
+
+def _out():
+    return next(p for p in H.held_out_root().iterdir() if p.is_dir())
+
+
+def test_held_out_119a_resume_keeps_the_saved_attempt_2(ho):
+    checks = _checks(ho)
+    with pytest.raises(KeyboardInterrupt):
+        ho.go(checks=checks, diagnose_factory=_factory(ho, interrupt_at=(FIRST, 3)))
+    out = _out()
+    (saved,) = (out / "runs" / FIRST).glob("*.json")
+    saved_bytes = saved.read_bytes()
+    res = ho.go(checks=checks, diagnose_factory=_factory(ho), resume=True)
+    assert [(c, a) for c, a, _ in ho.seen["agent"]] == [(FIRST, 2), (FIRST, 3)]   # attempt 2 not asked again
+    assert FIRST in res.resumed and FIRST not in res.abandoned and saved.read_bytes() == saved_bytes
+    m = json.loads((out / "cases" / f"{FIRST}.json").read_text())
+    assert [a["attempt"] for a in m["attempts"]] == [1, 2, 3] and m["resumed_at_attempt"] == 3
+    assert [v["verdict"] for v in m["verdicts"]] == ["reject", "reject", "accept"]
+    (e,) = [json.loads(x) for x in (out / "abandoned" / "index.jsonl").read_text().splitlines()]
+    assert e["action"] == "resumed" and e["cause"] == "sigint" and e["kept_run_ids"] == [saved.stem]
+    assert not [f for f in (out / "abandoned").rglob("*.json") if f.parent.name == "runs"]
+    (log,) = (out / "audit" / FIRST).glob("*.jsonl")
+    rep = replay_audit(log, root=out)
+    assert rep.matches and rep.complete, rep.to_dict()
+
+
+def test_held_out_119b_a_dropped_connection_after_a_request_is_an_outcome(ho):
+    res = ho.go(diagnose_factory=_factory(ho, dropped_at=(FIRST, 2)))
+    out = res.out_dir
+    m = json.loads((out / "cases" / f"{FIRST}.json").read_text())
+    assert FIRST in res.done_now and m["end_reason"] == "no_diagnosis" and m["attempts"][1]["status"] == "api_error"
+    assert not (out / "abandoned").exists() and not (out / "interrupted" / f"{FIRST}.json").exists()
+
+
+def test_held_out_119b_ollama_down_is_redone_with_the_same_seed(ho):
+    with pytest.raises(M.OllamaUnreachable):
+        ho.go(diagnose_factory=_factory(ho, down_at=(FIRST, 2)))
+    out = _out()
+    res = ho.go(diagnose_factory=_factory(ho), resume=True)
+    (e,) = [json.loads(x) for x in (out / "abandoned" / "index.jsonl").read_text().splitlines()]
+    assert e["cause"] == "ollama_unreachable" and FIRST in res.abandoned
+    assert [Path(f).name for f in e["moved"] if "/runs/" in f or f.endswith("runs")]   # the no-request run moved
+    m = json.loads((out / "cases" / f"{FIRST}.json").read_text())
+    assert m["attempts"][1]["seed"] == run_seed("agent", FIRST, 1, 2) and m["attempts"][1]["status"] == "submitted"
+
+
+def test_held_out_119c_a_cut_off_cost_log_line_is_set_aside(ho):
+    with pytest.raises(KeyboardInterrupt):
+        ho.go(diagnose_factory=_factory(ho, interrupt_at=(FIRST, 2)))
+    out = _out()
+    log = out / "cost_log.jsonl"
+    frag = b'{"ts": "2026-12-04T10:00:00+00:00", "run_id": "retry-fix'
+    log.write_bytes((log.read_bytes() if log.exists() else b"") + frag)
+    res = ho.go(diagnose_factory=_factory(ho), resume=True)
+    assert FIRST in res.done_now and not log.read_bytes().endswith(frag)
+    from opspilot.agent.cost import CostLog
+    CostLog(log).entries()                                   # every line parses again
+    (e,) = [json.loads(x)["cost_log_fragment"] for x in (out / "resumes.jsonl").read_text().splitlines()
+            if "cost_log_fragment" in x]
+    assert e["sha256"] == hashlib.sha256(frag).hexdigest() and (out / e["moved_to"]).read_bytes() == frag

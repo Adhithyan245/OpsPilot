@@ -128,6 +128,9 @@ this branch with `PYTHONPATH=<worktree>/src`: 1519 passed, 58 skipped (2026-11-2
 `0298a608cac513cae0b75e6ff740b175ddc5e7246a5c1a320c732d7f83372596`: main arm `[checks].opspilot` = checks 1, 2, 3, 5;
 every `persistence_unit`, `persistence_duration_s` and `[check5] verify_claims` unset (absent); fault signature
 library pinned by `[check5] library_sha256` = `3f720a5e…`. The run refuses to start if the file's hash differs.
+*(Note added 2026-11-29, #120 review: this refusal isn't enforced in code; the harness records the hash but doesn't
+compare it with a pinned value. It pinned the first run; the re-run on `ca332ccb…`, asked for in #107's review,
+supersedes it. See TUNING_2_9_RESULT.md, "Before-run record".)*
 
 **Cases.** `configs/tuning_2_9_cases.txt`, SHA-256 `a685cc7ac8315e94d4e4871b93292ff9c10789a2de2fa9ac2b6979c0da344bd9`:
 **53 cases** = every dev case of the a09b6f sweep (`data/runs/sweep-20261120T015320Z-a09b6f`, whose run files cover
@@ -174,4 +177,6 @@ PYTHONPATH=$PWD/src python scripts/tune_provisional.py --recheck --cases $L \
 
 **Before the run (resolved 2026-11-27):** the pilot unlock (#99) was on `dev` but not on `rohit/full-system-variant`.
 `origin/dev` was merged into `rohit/tuning-2-9` only (`5339a30`). The case-list and config hashes are unchanged, and the
-guard accepts the 32 pilot cases. **Result:** no candidate; see [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md).
+guard accepts the 32 pilot cases. **Result:** first run (`0298a608…`): no candidate. Re-run on the final config
+(`ca332ccb…`, dev `87802f6`, 2026-11-28), with this grid, rule and case list unchanged: check 2 = `distinct_samples`,
+adopted in #120. See [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md).

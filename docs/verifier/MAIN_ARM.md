@@ -105,8 +105,10 @@ before attempt 2.
 
 The only re-run is a case **interrupted by infrastructure**:
 
-- A retry that ends in `api_error` from a connection failure (`ConnectError` / `ConnectTimeout`: Ollama down).
-  The run stops with exit 3. The exception name is matched anywhere in the error message, as `<Name>:`, so
+- A retry that ends in `api_error` from a connection failure (`ConnectError` / `ConnectTimeout`: Ollama down)
+  **and made no model request**: no `ollama.prompt_tokens` and no cost-log line for its run ID (#119 (B)). A
+  connection error after a real request is a recorded `api_error` (an outcome, `no_diagnosis`), so the request
+  and its cost line are never discarded. The run stops with exit 3. The exception name is matched anywhere in the error message, as `<Name>:`, so
   the wrapped form also counts: with a pinned roster digest, Ollama down at the start of a retry ends the run
   as `RuntimeError: Could not read the digest ... (ConnectError: ...)` (Adhi's #100 blocker; tested through a
   real `OllamaSession` with a pinned digest).
@@ -115,14 +117,39 @@ The only re-run is a case **interrupted by infrastructure**:
 
 Each interruption is logged with its **cause**: `ollama_unreachable`, `sigint`, `sigterm` or `hard_kill` (no marker
 found on `--resume`). The cause goes into `interrupted/<case>.json` and into the case's entry in
-`abandoned/index.jsonl`. `summary.json` counts abandonments, in total and by cause (`abandonments`). This is
+`abandoned/index.jsonl`. `summary.json` counts abandonments, in total, by cause and by action (`abandonments`,
+summary format v3). This is
 exception (b) of D16 (5) and the driver's only re-run path (Sonika's #100 request 2).
 
-On `--resume`, the case's partial outputs (`audit/`, `records/`, `runs/` for that case) move to
-`abandoned/<case>/<stamp>/` and are never read again. `abandoned/index.jsonl` records what moved, the retry
+If a case cannot be resumed (it was stopped by an error, or its saved retry runs are not attempts 2, 3, ... in
+order), the run stops with `[i/n] <case>: cannot resume this case. …` (`<reserved case>` for a reserved one),
+having moved or deleted nothing of that case, and says to look at its partial outputs and `abandoned/index.jsonl`
+and raise it with the team, not to delete them to force a re-run (Sonika, #121).
+
+On `--resume` there are two actions (#119 (A)); D16 (5)(b) allows redoing only an attempt with no saved record:
+
+- **`resumed`**: `runs/<case>/` holds readable saved retry runs (attempts 2, 3, ... in order). They stay where they
+  are and are passed to `run_retry_loop(saved_runs=)`, which re-verifies and logs each one without calling the
+  model (the saved file must equal the record) and continues at the next attempt. Only the partial `audit/` and
+  `records/` of the case move to `abandoned/<case>/<stamp>/`, plus a last run that made no request (Ollama down)
+  or an unreadable run file; that attempt is redone with the same seed. If re-verification does not reach a saved
+  run (the route changed), the case is an `error`, never silently re-run. The done marker has `resumed_from` and
+  `resumed_at_attempt`.
+- **`rerun_from_attempt_1`**: no readable saved retry run. The case's partial outputs (`audit/`, `records/`,
+  `runs/` for that case) move to `abandoned/<case>/<stamp>/` and are never read again. `abandoned/index.jsonl` records what moved, the retry
 run IDs and their seeds. Its paths (`to`, `moved`, and the done marker's `rerun_of`) are relative to the run root
 (the driver's output folder), so they hold no home folder and stay valid on another machine (#100 review). The case is then run from attempt 1 with the same seeds, and the driver checks that
 the seeds match. The abandoned runs' cost-log lines stay in `cost_log.jsonl`, because that spend happened.
+
+**A cut-off cost-log line (#119 (C)).** A kill mid-write can leave the last line of `cost_log.jsonl` without its
+newline; the next append would be glued onto it and every later read would fail. On `--resume`, before anything
+is appended, the bytes after the last newline are saved to `cost_log.cutoff-<stamp>.txt` and cut from the log
+(complete lines are never touched), and `resumes.jsonl` gets `{"cost_log_fragment": {"bytes", "sha256",
+"moved_to"}}`. That line is written (and flushed) **before** the cutoff file is saved or the log is cut (Sonika,
+#121), so a crash in between can never leave an unlogged cutoff file. If the process dies after the line and before
+the cut, the log still ends in the fragment and the next `--resume` logs and cuts it again (a logged `moved_to` with
+no file means exactly that). Adhi's #114 makes `CostLog.entries()` skip a cut-off last line; that alone would not help here,
+because the next append turns it into a middle line.
 
 A case stopped by anything else (a bug, a failed check) is marked `interrupted/<case>.json` with kind
 `error`, and `--resume` refuses it. Any other agent status (`api_error` from the server, e.g. a full context
