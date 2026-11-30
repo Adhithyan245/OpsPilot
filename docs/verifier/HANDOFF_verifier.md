@@ -5,6 +5,37 @@ grid, case list `a685cc7a…` and rule against the new main config `ca332ccb…`
 the rule picks `[check2] persistence_unit = "distinct_samples"`, adopted as the pre-committed rule says (Rohit). Set in
 `verifier.toml` and the full-system copy: new hashes main `685acb46…`, full system `8e2d267c…`; pilot unchanged `0e7d95f3…`.
 D5 rows and [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) updated with both runs; fixtures regenerated; PR [#120](https://github.com/Adhithyan245/OpsPilot/pull/120) into dev.)
+Before that: 2026-11-28, later (#121 review fixes, Sonika's approval of ee801bd): (1) the fail-closed
+refusal in `abandon` is now re-raised inside the per-case loop as `[i/n] <case>: cannot resume this case. …`
+(redacted for a reserved case), says nothing was moved, and says to look and raise it with the team; (2) (C) writes and
+flushes the `resumes.jsonl` fragment line **before** the cutoff file is saved and the log is cut
+(`cut_cost_log_fragment(before_cut=)`); (3) committed held-out-mode tests for A, B (both ways) and C on #104's
+fixture (`tests/test_main_arm_held_out.py`, `test_held_out_119*`), plus dev tests for (1) and (2). Still open: the
+real-Ollama D10 check, which Sonika wants **before merge** (scratch folder: a case sent back twice, Ctrl-C at
+attempt 3, `--resume`, result posted on #121), and Adhi's review (where fragments are logged: `resumes.jsonl` vs
+#114's `abandoned/index.jsonl`). Message for Sonika: "#121: your three code points are fixed (refusal names the case,
+fragment logged before the move, held-out A–C tests committed). The D10 Ollama check is mine to run before merge."
+Before that: 2026-11-28 (`rohit/issue-119-resume`, on `origin/dev` `87802f6`; **draft PR into dev, "Fixes #119",
+reviewers Sonika and Adhi**). Sonika's #119: four D16 (5) bugs from her #100 review, unfixed on dev; blockers for the
+2026-12-01 dry run and the held-out run. Driver 1.4.0, summary format v3. Her repros were added as tests first and
+failed on dev, then:
+(A) a case interrupted at attempt k >= 3 keeps its readable saved retry runs: `abandon` only moves the partial
+`audit/` and `records/` (plus a last run that made no request, or an unreadable file), and
+`run_retry_loop(saved_runs=)` re-verifies and logs them without calling diagnose, then continues at attempt k
+(`diag_calls == [(A,2),(A,3),(A,3)]`). If re-verification does not reach a saved run, the case is an `error`. The
+index entry, done marker and summary say `resumed` vs `rerun_from_attempt_1`.
+(B) "Ollama unreachable" now also needs no `ollama.prompt_tokens` and no cost-log line for the run (`made_no_request`);
+after a real request a `ConnectError` is a recorded `api_error` (`no_diagnosis`, not abandoned).
+(C) on `--resume`, a cost-log tail with no newline is saved to `cost_log.cutoff-<stamp>.txt`, cut from the log and
+logged as `{"cost_log_fragment": {bytes, sha256, moved_to}}` in `resumes.jsonl`. Compatible with Adhi's #114 (it
+skips a cut-off last line; after the cut there is none).
+(D) the replay test asserts `rep.matches and rep.complete` (plus a test that a diff fails it).
+How to run: `PYTHONPATH=<worktree>/src python -m pytest -q tests/test_main_arm.py` (full suite 1902 passed,
+59 skipped). A folder started under driver 1.3.0 is refused on `--resume` (driver version in the manifest); none
+exists for the dry run yet. **Not yet done:** a real-Ollama check (D10) of an interruption at attempt 3 and a resume,
+which belongs in the dry-run start. Sonika's R5 OK on the abandon path (F8 on #116) stands once A–C are on dev.
+Message for Sonika and Adhi: "#119's fixes are in a draft PR (Fixes #119), suite green; point-by-point reply on
+#119. Please review: Sonika for D16 (5)/R5, Adhi for the cost-log cut next to #114."
 Before that: 2026-11-27, latest (`rohit/drop-f1-f5`, rebased on `origin/dev` `11f3a12` (#92, #93, #100, #101, #104, #106, #107 and #110 merged); **draft PR into dev, waiting on Adhi's #37
 vote**: the RE3 f1–f5 entries are removed from `configs/fault_signatures.toml` (#37: Sonika and
 Pavani agreed, Adhi pending), so they hit "no entry" and check 5 is not applicable for them. Reason cited in D5 and
@@ -26,7 +57,12 @@ O_EXCL lock `<verifier dir>/held_out_main_arm-<model_key>.lock` for the whole ru
 hand, then --resume). #100's 1.3.0 fixes merged into #106. Open: #104's other producers still use `claim_folder`
 (uncommitted data-dir marker, absolute path, no lock), weaker than #101's final version.)
 Before that: 2026-11-27 (#101/#103 review fixes on #100, driver 1.3.0: every retry run record carries
-**Last updated:** 2026-11-27 (#104, Adhi's change request: the run-once claim is now as strong as #101's final
+**Last updated:** 2026-11-29 (#117 merge-ready pass: `origin/dev` `edd36e0` (#125) merged in, no conflict; the 3.3 row no longer calls #60 open or the 3.3 run script unwritten, both done (#60, #104)). Before that: 2026-11-28, later (#117 review fixes, Sonika: each 4.2 per-diagnosis record also carries `claimed_fault_type` (same value as `fault_type`, which stays because #122's reader requires it), so the claimed type has one name in records and `accepted`; "Sonika's single sealed read" reworded in the `reporting_rule` string and the docs to allow recorded re-reads (her #37 correction; 4.2 is still read 1 on Dec 4); this entry no longer says #111 is unmerged). Before that: 2026-11-28 (`rohit/heldout-4-2-fields` from `origin/dev`, PR into dev; **must land before M2**, it is in `src/`). #104 was merged at `bd3fbba`, before the 4.2 sign-off commit `c5abad3`, so dev still had `CONDITIONS_SIGNED_OFF = False` and no `by_condition`. This branch cherry-picks `c5abad3` (six conditions signed off on #37, `by_condition` accept rates, the HIDDEN_FAULT.md sign-off text; conflicts with #111's merged text resolved) and adds two fixes for Sonika's readers: every 4.2 per-diagnosis record and each `by_condition` accept carry `claimed_root_cause_service`, and the accepts also carry `claimed_fault_type`. The 3.3 summary's ambiguous `status_counts` is replaced by `ranker_output_status_counts` (ok / no_anomaly / error), `ranking_status_counts` (BARO's abstain) and `onset_status_counts`. Spec comment on #104 updated. Earlier the same day (#104: 4.2's conditions signed off on issue #37 (Adhi, Pavani, Sonika, Rohit): six
+single types (cpu, mem, disk, socket, delay, loss), no f1–f5 group since #111 drops those entries;
+`CONDITIONS_SIGNED_OFF = True`. The hidden-fault summary now carries #37's reporting rule (`by_condition`: per
+condition, the arm's accept rate on diagnoses whose claimed type was hidden, with the accepts listed for Sonika's
+sealed read). `origin/dev` merged in (#89, #101 and #92 are on dev). #111 is now merged too (`87802f6`), so
+dev's library has no f1–f5 entries; the constant doesn't depend on it. Before that: 2026-11-27 (#104, Adhi's change request: the run-once claim is now as strong as #101's final
 version and #106's (e90df0b): `held_out.claim` writes the folder manifest, then the committed marker
 `docs/verifier/held_out/<producer>.json` (folder name only), straight after it. A resume needs the marker
 committed unchanged in HEAD, naming this folder, with the same freeze record as the pass and the folder manifest. A
@@ -220,7 +256,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 | 2.9 (prototype) | Tuning harness for D5 `[router]` rules (dev only) | **On dev** (#26, merged 2026-11-15, `aa3cd5c`). [TUNING.md](TUNING.md) |
 | 2.9 (v2) | Re-check mode: re-runs the main arm's checks per setting on stored attempt-1 runs; sweeps `persistence_unit` (checks 2, 3, 5) and `[check5] verify_claims` besides the router rules; fixed case list, regression guard, pooled results, selection rule as a candidate only | **Open PR [#107](https://github.com/Adhithyan245/OpsPilot/pull/107)** (`rohit/tuning-2-9`, stacked on #92; Sonika, Adhi requested). Stage A run 2026-11-27 UTC on 53 cases (75 diagnoses): **no candidate**, so every value stays unset. [TUNING_2_9_PLAN.md](TUNING_2_9_PLAN.md), [TUNING_2_9_RESULT.md](TUNING_2_9_RESULT.md) |
 | 4.2 | Hidden-fault test | Prototype **on dev** (#25). **Full main-arm routing: open PR #93, based on `dev`; #37 rule since 2026-11-28** (`rohit/stage3-runs`): checks 1, 2, 3 run once under the real config, the arm is routed with control and reduced check 5; expected `not_sure`, or `reject` when another check fails, never `accept`. Multi-case Stage 4 script designed, not written (7 conditions incl. f1–f5 as one group, **needs team sign-off**). [HIDDEN_FAULT.md](HIDDEN_FAULT.md) |
-| 3.3 (prep) | BARO-onset ablation: the `baro_onset` ranker variant | **Open PR #60** (`rohit/baro-onset`, builds on D9 (d), #48 merged). BARO splits at the **earliest clean onset** of check 3's symptom signals (shared `onset.py`; cut-off signals skipped) instead of `alert_ts`; `RANKER_VERSION` 0.6.1; main arm unchanged apart from the version string. Rule in D5 (revised 2026-11-22 before 3.3 ran; Sonika's confirmation pending). On `re2-tt-004` the variant ranks: split at `istio-latency-95`'s onset 04:49:42 (`istio-latency-99` cut off, skipped). The 3.3 run itself waits for 3.1. **Agreed 2026-11-25: rankers only** (no `baro_filter` verdict variant); run script designed, not written: `baro_onset` rankings on the held-out cases, main BARO rows taken from 3.1's folder (not re-run: a second main row would be a `DuplicateKeyError`); scored in Sonika's single sealed read |
+| 3.3 (prep) | BARO-onset ablation: the `baro_onset` ranker variant | **#60 merged** 2026-11-22 (`rohit/baro-onset`, builds on D9 (d), #48 merged). BARO splits at the **earliest clean onset** of check 3's symptom signals (shared `onset.py`; cut-off signals skipped) instead of `alert_ts`; `RANKER_VERSION` 0.6.1; main arm unchanged apart from the version string. Rule in D5 (revised 2026-11-22 before 3.3 ran; Sonika's confirmation pending). On `re2-tt-004` the variant ranks: split at `istio-latency-95`'s onset 04:49:42 (`istio-latency-99` cut off, skipped). The 3.3 run itself waits for 3.1. **Agreed 2026-11-25: rankers only** (no `baro_filter` verdict variant); run script built in #104 (merged; `python -m opspilot.verifier.held_out_runs baro-onset`, with a dev mode via `--cases`), summary status counts named by source in #117: `baro_onset` rankings on the held-out cases, main BARO rows taken from 3.1's folder (not re-run: a second main row would be a `DuplicateKeyError`); scored in Sonika's sealed read (recorded re-reads allowed, #37) |
 | 3.4 | Path-check sanity (random wrong services) | Run script designed, not written (2026-11-25): `check4_vacuous.py`'s method, **label-free** on the held-out cases: check 4 on every valid service, plus a seeded service order; the first service in that order that isn't the true root is picked in Sonika's labelled pass. Frozen full-system config (`verifier_full`). Reported as exploratory |
 | — | Multi-source BARO arm | Inputs written up ([mmbaro_inputs.md](mmbaro_inputs.md)); wrapper not built |
 
@@ -879,6 +915,11 @@ dev until M2, never sets a `[NEEDS]` value, and requires any PR that changes a p
 to update its table in the same PR.
 
 ## Next step
+
+0. **#119 (`rohit/issue-119-resume`, PR #121 into dev, draft):** Sonika approved the code (re-approval needed after
+   the review-fix push). **Before merge** (Sonika): the D10 real-Ollama check in a scratch output folder (a case sent
+   back twice, Ctrl-C at attempt 3, `--resume`; confirm the saved attempt-2 run is kept and no model call is made for
+   it), result posted on #121; and Adhi's review. Merge before the 2026-12-01 dry run.
 
 000. **`rohit/drop-f1-f5` (draft PR into `dev`, reviewers Sonika, Adhi, Pavani):** mark ready once Adhi's #37 vote is
    recorded. #93 was already merged, so this PR also drops the f1–f5 hidden-fault condition.
