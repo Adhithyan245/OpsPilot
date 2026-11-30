@@ -1,5 +1,15 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**2026-11-30, Sonika's 2026-11-29 review on [#116](https://github.com/Adhithyan245/OpsPilot/pull/116) (docs only,
+on `origin/dev` `18689e0`):** F8 now names #121 (fixes A–C for #119 and the replay test asserting `rep.matches`) as
+the condition of her R5 OK. Preflight 0.1's stop list is now #92 #100 #103 #104 #107 #111 #117 #120 #121, so the
+dry run cannot start without #121's resume fixes or #117's 4.2 fields. Step 4c depends on #117 (merged 2026-11-30,
+`CONDITIONS_SIGNED_OFF = True`); its "without #117" branch is gone. F12 (#117) and F13 (#120) are marked merged.
+**Open:** #121 is not on dev yet (head `00d420d`; the D10 real-Ollama check was on `4c56e0e`), so the dry run waits
+on it; `main_arm.py`'s R5 docstring changes in a separate PR once it lands.
+Message for Sonika: "#116 addresses your 11-29 review: F8 names #121, 0.1 stops without #117/#120/#121, and step 4c
+depends on #117 (now on dev). The day can't start until #121 merges; could you review it?"
+
 **2026-11-29, merge-ready pass on [#116](https://github.com/Adhithyan245/OpsPilot/pull/116) (docs only, on
 `origin/dev` `edd36e0`):** the checklist now names the open PRs it depends on: **F12** #117 (4.2 sign-off,
 `by_condition`, 3.3 status-count keys), **F13** #120 (main config `685acb46…` if on dev, else `ca332ccb…`), **F14** #121
