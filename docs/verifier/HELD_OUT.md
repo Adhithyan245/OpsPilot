@@ -70,15 +70,28 @@ mode.
 Check 4's pure core runs on **every valid service** of each test case, along the shortest directed call path
 to the symptom service (the same judgement as the dev measurement `scripts/check4_vacuous.py`; the helpers
 moved unchanged to `opspilot.verifier.path_sanity`). The true root cause and the plan's "random wrong
-services" are picked in Sonika's single sealed read, so there is no seed or sample size to decide here.
+services" are picked in Sonika's sealed read (recorded re-reads allowed, per her #37 correction), so there is no seed or sample size to decide here.
 Cases without traces are recorded with `services: null`.
+
+### 3.3: status counts
+
+`summary.json` counts each case three ways, each named for its source:
+- `ranker_output_status_counts`: `ok`, `no_anomaly` or `error`, the names the ranker-output records carry.
+- `ranking_status_counts`: BARO's ranking file, `ok`, `no_anomaly` or `abstain`. Its `abstain` is the ranker
+  output's `error`.
+- `onset_status_counts`: how the case onset was found, `ok`, `no_onset`, `cut_off` or `no_data`.
+
+There is no unqualified `status_counts` key.
 
 ### 4.2: conditions
 
-`hidden_fault.CONDITIONS` holds the seven proposed conditions: `cpu`, `mem`, `disk`, `socket`, `delay`,
-`loss`, and `f1`–`f5` together. They live in `src/`, so the `src/` tree hash freezes them. **The held-out
-run refuses while `CONDITIONS_SIGNED_OFF` is `False`.** The team's sign-off, and the change to `True`, must
-land before M2. A caller cannot pass other conditions in held-out mode.
+`hidden_fault.CONDITIONS` holds the six conditions the team signed off on issue #37 (Adhi, Pavani, Sonika and
+Rohit, 2026-11-28): `cpu`, `mem`, `disk`, `socket`, `delay` and `loss`, one at a time. There is no f1–f5
+condition: #111 drops those entries from the library. `CONDITIONS_SIGNED_OFF = True`; the held-out run would
+refuse if it were `False`. Both live in `src/`, so the `src/` tree hash freezes them. A caller cannot pass other
+conditions in held-out mode. The summary's `by_condition` follows #37's reporting rule: per condition, the arm's
+accept rate on the diagnoses whose claimed type was hidden, with the accepts listed for Sonika's sealed read,
+which decides how many are wrong.
 
 ## Not covered here
 
