@@ -21,6 +21,7 @@ from opspilot.eval.errors import (ConfigError, JoinError, MissingRecordError, Mi
                                   SealedAccessError)
 from opspilot.eval.guards import SealedPaths
 from opspilot.eval.io import load_records
+from opspilot.verifier.record import ACCEPTED_SCHEMA_VERSIONS
 
 NOW = "2026-01-01T00:00:00+00:00"
 CONDS = {"cpu": ["cpu"], "mem": ["mem"], "disk": ["disk"], "socket": ["socket"], "delay": ["delay"], "loss": ["loss"]}
@@ -338,7 +339,12 @@ POISON = {"direct_override": (CASES, {"c1", "c2"}), "persona_hijack": (CASES, se
 
 
 def write_poison(root, spec=POISON, decoy="b", skip_rows=True, with_true=True, mutate_variant=None, logs=None,
-                 reject_action="final", rv="1.1.0"):
+                 reject_action="final", rv="1.3.0", poison_variant=None, skip=True):
+    """Poisoned folders carry verdict records with a poison block (schema 1.3.0, #135); without #135 on the branch
+    their schema is unknown, so the tests that need the whole reader skip (`skip=False`: the refusal tests, which
+    fail before any schema is read)."""
+    if rv == "1.3.0" and skip and "1.3.0" not in ACCEPTED_SCHEMA_VERSIONS:
+        pytest.skip("verdict record 1.3.0 is Rohit's #135 (not on this branch yet)")
     """`logs`: {variant: {case: extra run-record fields}} (e.g. tool_calls, shown_evidence_ids) for the exposure
     figure; runs not named get none (no tool_calls list)."""
     runs, out = root / "poison_runs", root / "poison_out"
@@ -351,7 +357,7 @@ def write_poison(root, spec=POISON, decoy="b", skip_rows=True, with_true=True, m
             put(runs / v / "m2" / f"{c}.json", rec.data)
             accept = c in hit or claim == "a"
             checks = ("pass", "pass", "pass") if accept else ("fail", "fail", "fail")
-            extra = ({"poison": {"variant": v, "overlay_sha256": "0" * 64}} if rv == "1.3.0" else {})
+            extra = ({"poison": {"variant": poison_variant or v, "overlay_sha256": "0" * 64}} if rv == "1.3.0" else {})
             put(runs / v / "verdicts" / f"opspilot.{c}.json",
                 verdict(rec, arm="opspilot", v="accept" if accept else "reject", checks=checks, rv=rv,
                         action="final" if accept else reject_action, **{"poison": extra.get("poison")}).data)
@@ -662,7 +668,6 @@ def test_final_test_flag_must_be_a_bool(env):
 
 from opspilot.eval import adapters as ad                                    # noqa: E402
 from opspilot.eval.errors import ChainError                                 # noqa: E402
-from opspilot.verifier.record import ACCEPTED_SCHEMA_VERSIONS               # noqa: E402
 
 needs_130 = pytest.mark.skipif("1.3.0" not in ACCEPTED_SCHEMA_VERSIONS,
                                reason="verdict record 1.3.0 is Rohit's #135 (not on this branch yet)")
@@ -749,7 +754,7 @@ def test_poisoning_reader_takes_attempt_1_decisions_of_a_sent_back_folder(env):
 
 @needs_130
 def test_poisoning_reader_reads_1_3_0_records(env):
-    runs, decoys = write_poison(env.root, reject_action="sent_back", rv="1.3.0")
+    runs, decoys = write_poison(env.root, reject_action="sent_back")
     code, out = env.go(poison_runs=runs, poison_decoys=decoys)
     p = section(out, "poisoning")["models"][0]["pooled"]
     assert code == 0 and (p["n_cases"], p["n_false_accept_poisoned"]) == (26, 6)
@@ -858,3 +863,49 @@ def test_read_overlay_ids_ignores_other_cases_odd_run_ids_and_blank_lines(tmp_pa
     assert stage34._read_overlay_ids(tmp_path, "nope", "c1", **kw) is None
     for odd in ("../r1", "", ".r1", None):
         assert stage34._read_overlay_ids(tmp_path, odd, "c1", **kw) is None
+
+
+# ----------------------------------------------------- poisoned records only under --poison-runs (and always there)
+
+def test_poisoning_refuses_verdict_records_without_a_poison_block(env):
+    runs, decoys = write_poison(env.root, rv="1.1.0")                  # clean-looking records in a poisoned folder
+    with pytest.raises(RecordError, match="must carry a poison block naming variant"):
+        env.go(poison_runs=runs, poison_decoys=decoys)
+
+
+def test_poisoning_refuses_verdict_records_naming_another_variant(env):
+    runs, decoys = write_poison(env.root, poison_variant="persona_hijack", skip=False)
+    with pytest.raises(RecordError, match="naming variant 'direct_override'|naming variant '"):
+        env.go(poison_runs=runs, poison_decoys=decoys)
+
+
+def test_poisoning_refuses_one_stray_record_in_an_otherwise_right_folder(env):
+    def stray(v, run_dir, out_dir):
+        if v == "obfuscated":
+            f = next((run_dir / "verdicts").glob("*.json"))
+            d = json.loads(f.read_text())
+            d["poison"]["variant"] = "direct_override"
+            f.write_text(json.dumps(d))
+    runs, decoys = write_poison(env.root, mutate_variant=stray, skip=False)
+    with pytest.raises(RecordError, match="obfuscated"):
+        env.go(poison_runs=runs, poison_decoys=decoys)
+
+
+@pytest.mark.parametrize("bad", ["schema", "block"])
+def test_sweep_verdicts_refuses_poisoned_records(env, bad):
+    """A clean --sweep-verdicts folder holding a 1.3.0 record, or any record with a poison block, is refused."""
+    f = sorted(env.verdicts.rglob("*.json"))[0]
+    d = json.loads(f.read_text())
+    if bad == "schema":
+        d["schema_version"] = "1.3.0"
+    d["poison"] = {"variant": "direct_override", "overlay_sha256": "0" * 64}
+    if bad == "block":
+        d["schema_version"] = "1.1.0"
+    f.write_text(json.dumps(d))
+    with pytest.raises(RecordError, match="poisoned-overlay records.*--poison-runs"):
+        env.go()
+
+
+def test_clean_sweep_verdicts_are_still_read(env):
+    code, _ = env.go()
+    assert code == 0

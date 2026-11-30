@@ -699,6 +699,14 @@ def load_poisoning(runs_root, decoys_root, *, ri, driver_cases, config: EvalConf
         else:
             pcases = sorted(decoys)
         vrecs = load_records(vdir / "verdicts", final_test=final_test, sealed=sealed)
+        # Poisoned records are told apart from clean ones only by their poison block (the verdict key ignores it), so a
+        # record without the block, or naming another variant, is refused before anything is joined.
+        for r in vrecs:
+            pb = r.data.get("poison")
+            if not isinstance(pb, Mapping) or pb.get("variant") != v:
+                raise RecordError(f"{what}/{v}/verdicts: {r.source} must carry a poison block naming variant {v!r} "
+                                  f"(verdict schema 1.3.0); got "
+                                  f"{'none' if pb is None else repr(pb.get('variant') if isinstance(pb, Mapping) else pb)}.")
         # 4.1 reads attempt-1 decisions only: a rejected attempt 1 is sent_back with no attempt 2 by design (the
         # poisoned verdict producer runs no retry), so R3, the retry-chain rule, is skipped for these folders.
         pri = build_run_table(pcases, agent_recs, config, verdict_records=vrecs, verifier_arms=("opspilot",),
