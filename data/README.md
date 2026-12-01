@@ -24,8 +24,9 @@ behind, check and delete it by hand.
 M2 freeze: at M2, run `python scripts/m2_freeze_record.py` and commit `docs/eval/m2_freeze.json`. The loader
 reads the frozen hashes from that committed, unmodified file and computes the live hashes itself from
 `configs/agent.toml` (agent and `[judge]` separately), `configs/verifier.toml`,
-`configs/verifier_full_system.toml`, `configs/verifier_pilot.toml` and `configs/eval.toml` (parsed, so
-comment-only edits keep the hash; `configs/ingest.toml` is not frozen). `verifier_full_system.toml` arrives with
+`configs/verifier_full_system.toml`, `configs/verifier_pilot.toml`, `configs/eval.toml` and `configs/ingest.toml`
+(parsed, so comment-only edits keep the hash; `ingest.toml` is frozen because the 4.1 poisoned overlay is built
+after M2 by `ingest poison --allow-test`, #127). `verifier_full_system.toml` arrives with
 #92; until it is on the branch the freeze record cannot be written (it refuses, by design). Code is frozen too: the record also
 holds a hash of every git-tracked file under `src/` (working-tree content, sorted by path). Untracked files
 under `src/` are not ignored: the freeze check and the freeze-record script refuse if any exist, or if a
