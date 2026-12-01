@@ -196,7 +196,8 @@ def test_subset_drawn_inside_the_sealed_read_end_to_end(tmp_path, monkeypatch):
         return {r.case_id: Label(r.case_id, r.dataset, r.system, r.root_cause_service, r.fault_type)
                 for r in dev.itertuples()}
     monkeypatch.setattr("opspilot.eval.sealed.load_sealed_test_labels", fake_loader)
-    monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)                  # data/sealed/ and configs/ -> temp
+    monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "configs" / "ingest.toml")   # the pin                  # data/sealed/ and configs/ -> temp
     (tmp_path / "configs").mkdir()
     cfg = tmp_path / "configs" / "eval.toml"
     cfg.write_text("[poisoning]\nsubset_seed = 5\nsubset_size = 3\nsubset_unit = \"group\"\n"
