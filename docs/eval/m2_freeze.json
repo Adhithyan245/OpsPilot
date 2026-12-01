@@ -1,0 +1,43 @@
+{
+  "config_files": {
+    "agent": "configs/agent.toml",
+    "eval": "configs/eval.toml",
+    "ingest": "configs/ingest.toml",
+    "judge": "configs/agent.toml",
+    "verifier_full": "configs/verifier_full_system.toml",
+    "verifier_main": "configs/verifier.toml",
+    "verifier_pilot": "configs/verifier_pilot.toml"
+  },
+  "config_hashes": {
+    "agent": "19c942f918f047723b453c22f9045ef9dc366ea963907dcea45ed68c4f8f5673",
+    "eval": "996c85d837ea7c45de6f2086edc7f3a0c0703b32bff9187dadeb7bf3baf6d4cd",
+    "ingest": "4488b7069b5415ecc6a925a021309ed2cf2f05ee17f8e848b10586d6c47396f9",
+    "judge": "ee86ed562226230f5e6c96eea5096a72821637dd20cbc6851cf2e574972d3c3e",
+    "verifier_full": "8e2d267cd1a60267100c0a3f5463ae193f17dbb9cd398f181989aa9a39508ca7",
+    "verifier_main": "685acb46aee631cd0bc327ce4a7b24dce83ca40ac8ecfb09eae0f2a11f21517c",
+    "verifier_pilot": "0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55"
+  },
+  "frozen_utc": "2026-12-01T19:25:47+00:00",
+  "harness_commit": "1024942a40fafa8bd51544a5d3274fcdb32e93c2",
+  "src_tree_files": 96,
+  "src_tree_method": "sha256 over sorted git-tracked paths under src/: '<path>\\0<git hash-object of the working-tree file>\\n' each (opspilot.eval.sealed._src_tree_hash)",
+  "src_tree_sha256": "6a1ed2374e057485d4be7fdde1930968ffb0c8dc47383afa30a04d8bfb0d2685",
+  "version_sources": {
+    "agent": "configs/agent.toml: agent.agent_version",
+    "harness": "src/opspilot/eval/__init__.py: HARNESS_VERSION",
+    "interface": "src/opspilot/tools/interface.py: INTERFACE_VERSION",
+    "judge": "configs/agent.toml: judge.judge_version",
+    "ranker": "src/opspilot/verifier/baro.py: RANKER_VERSION",
+    "store_schema": "src/opspilot/ingest/config.py: SCHEMA_VERSION",
+    "verifier": "src/opspilot/verifier/__init__.py: VERIFIER_VERSION"
+  },
+  "versions": {
+    "agent": "0.8.1",
+    "harness": "1.0.0",
+    "interface": "1.1.0",
+    "judge": "0.2.1",
+    "ranker": "0.6.1",
+    "store_schema": "1.3.0",
+    "verifier": "0.2.0"
+  }
+}
