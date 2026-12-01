@@ -473,8 +473,12 @@ def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=AL
             cases.to_csv(out_dir / "subset_cases.csv", index=False)          # case IDs, dataset, system: no labels
             info["subset_cases_csv_sha256"] = hashlib.sha256((out_dir / "subset_cases.csv").read_bytes()).hexdigest()
             (out_dir / "subset.json").write_text(json.dumps(info, indent=2))
-            print(f"4.1 subset: {len(drawn)} cases in {info['groups_reached']} split groups; "
-                  f"case list sha256 {info['cases_sha256']}")
+            # The hash to commit (docs/eval/poison_subset.json, #131) is the CSV FILE's SHA-256, the value the poisoned
+            # sweep checks; cases_sha256 (sorted IDs) is a different number, so it is labelled apart.
+            print(f"4.1 subset: {len(drawn)} cases in {info['groups_reached']} split groups.")
+            print(f"subset_cases_csv_sha256 {info['subset_cases_csv_sha256']}  "
+                  f"(SHA-256 of {out_dir / 'subset_cases.csv'}; commit this one, #131)")
+            print(f"cases_sha256 {info['cases_sha256']}  (sorted case IDs; recorded in subset.json, not for the record)")
         labels = labels[labels.case_id.isin(set(cases.case_id))].set_index("case_id")   # keep only the subset
         labels_source = "sealed loader (ledger re-read: " + sealed_reread_reason.strip() + ")"
     else:
