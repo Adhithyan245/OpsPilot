@@ -1,8 +1,8 @@
 # OpsPilot final report (task 5.3): index and status
 
-**Report status: SKELETON. No results are in it.** The held-out test set is sealed and has not been run
-(Stage 3 has not started), the Stage 1 sweep and the Gate 1 decision record are not written, and every number
-that depends on them is a marked placeholder. Last updated 2026-11-16.
+**Report status: DRAFT. Gate 1 results are in (section 5); no main-study result is.** The held-out test set is
+sealed and has not been run (Stage 3 has not started), so every main-study number is a marked placeholder. Scope was
+cut by D15 (Stage E, the DiagGuard-prompt and sanitization arms, the second main-study model). Last updated 2026-11-29.
 
 Assembly: Sonika (task 5.3). Everyone writes their own section (TEAM_PLAN). Section files are Markdown, one per
 section, in this folder. Section numbers are stable: other sections refer to them (for example "section 4.9").
@@ -30,11 +30,11 @@ python scripts/list_report_placeholders.py
 | 2 | [02_problem_and_data.md](02_problem_and_data.md) | Pavani | **written** (no held-out results) |
 | 3 | [03_system.md](03_system.md) | Adhi (agent), Rohit (verifier, router, audit), Pavani (store) | outline with pointers |
 | 4 | [04_evaluation_design.md](04_evaluation_design.md) | Sonika | **written** (no results; open items marked) |
-| 5 | [05_results_stage1_gate1.md](05_results_stage1_gate1.md) | Sonika (sweep runs: Adhi) | outline; results pending task 1.4 to 1.8 and Gate 1 |
+| 5 | [05_results_stage1_gate1.md](05_results_stage1_gate1.md) | Sonika (sweep runs: Adhi) | **written** from the Gate 1 decision record (dev only) |
 | 6 | [06_results_heldout.md](06_results_heldout.md) | Sonika | outline; results pending Stage 3 (M2 first) |
-| 7 | [07_robustness.md](07_robustness.md) | Sonika and Pavani (poisoning), Rohit (hidden fault), Adhi (DiagGuard arms) | outline; Should tier, pending Stage 4 |
-| 8 | [08_cost_and_latency.md](08_cost_and_latency.md) | Adhi | outline; cost is $0 (D8), so RQ3 is open |
-| 9 | [09_deviations_limitations.md](09_deviations_limitations.md) | Sonika | **written** |
+| 7 | [07_robustness.md](07_robustness.md) | Sonika and Pavani (poisoning), Rohit (hidden fault); DiagGuard arms cut (D15) | outline; Should tier, pending Stage 4; a small subset only (D15) |
+| 8 | [08_cost_and_latency.md](08_cost_and_latency.md) | Adhi | outline; cost is $0 (D8); one model only (D15), so RQ3 has no model comparison |
+| 9 | [09_deviations_limitations.md](09_deviations_limitations.md) | Sonika | **written**, updated for everything since Gate 1 sign-off (9.5 to 9.12) |
 | 10 | [10_threats_to_validity.md](10_threats_to_validity.md) | Sonika | **written** |
 | 11 | [11_conclusion.md](11_conclusion.md) | Sonika; roadmap: Adhi | outline; roadmap draft in [enterprise_roadmap.md](enterprise_roadmap.md) |
 | 12 | [12_reproducibility_appendix.md](12_reproducibility_appendix.md) | Rohit and Pavani | outline with pointers |
@@ -43,13 +43,14 @@ python scripts/list_report_placeholders.py
 
 Reported as open wherever they matter; none is filled in with a guess (CLAUDE.md §0.2):
 
-- the RQ3 cost-precision margin;
-- G1d's tie-break under the $0 budget (time per case is a proposal only);
-- G1f's planned runs, repeats and reduced repeats;
-- G1c's failure-mode taxonomy, sample size, tie-break and agreement threshold;
-- Gate 1 §0: whether rules compare point estimates or interval bounds.
+- the RQ3 cost-precision margin (its form; with one model there is no model comparison, D15);
+- G1c's tie-break for equal counts (checks 4 and 7 tie at 0).
 
-Everything else Gate 1 and the success thresholds set was signed off on 2026-11-15 (#22); see
+Closed since the skeleton: G1d's tie-break and RQ3's quantity (D9 (e), (f)), G1f (not triggered, D14), G1c's taxonomy
+and agreement threshold (D13), and point estimates versus bounds (point estimates decide, chosen after the results were
+seen, D15 (6)).
+
+Everything else Gate 1 and the success thresholds set was signed off on 2026-11-15 (#22) or decided since (D9 to D18); see
 [section 4.10](04_evaluation_design.md#410-status-of-each-definition).
 
 ## Rules every writer follows

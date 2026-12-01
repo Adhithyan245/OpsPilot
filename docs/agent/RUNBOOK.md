@@ -247,6 +247,24 @@ But **don't use their diagnoses for any agent or prompt iteration** (Gate 0 debu
 fixes, rejection-message changes), so the re-measurement stays clean. If PR #33's list changes
 before merging, update this list.
 
+## 2a. Interrupted runs (D16 (5)(b))
+
+A sweep or judge pass that is stopped (Ctrl-C, a crash, a machine restart) is resumed with **the same command on
+the same folder**. On resume, every run that wrote cost-log lines but has no saved record is **set aside** before its
+case is completed from scratch with the same seed:
+- its tool-call log moves to `<sweep>/abandoned/<run_id>/` (judge pass: `<sweep>/judge/abandoned/`);
+- an entry goes to `abandoned/index.jsonl`: case, model, role, model calls, cost and latency. Nothing reads it for
+  analysis; it is there to count and report every abandonment;
+- the cost log is never changed (rule 7.3), so analyses must count cost and time only over run IDs with a saved
+  record;
+- the run's summary reports `abandoned_now`.
+
+Records are written atomically, so a kill mid-write never leaves a half-written record that a resume would take as
+done. A cut-off last cost-log line (a kill mid-write) is handled by the same rule as the main-arm driver (#121,
+agreed on #127): on the next run it is logged in `abandoned/index.jsonl` (bytes, SHA-256, where it went), saved byte
+for byte to `cost_log.cutoff-<stamp>.txt` next to the cost log, then cut from the log, so the next append starts on a
+fresh line. Complete lines are never touched; a corrupt line anywhere else still stops the run.
+
 ## 2b. Held-out run (task 3.1, after M2 only)
 
 The agent sweep and the judge refuse every test case unless the M2 freeze check has passed (rule 7.4). There is
@@ -282,6 +300,50 @@ What `--held-out` does (`guards.open_held_out`, using Sonika's `opspilot.eval.se
 
 `run_agent`, `run_judge` and `make_diagnose` (used by the main-arm driver) take the `HeldOutPass` that
 `open_held_out()` returns; without it they run dev cases only.
+
+## 2c. Poisoned-log sweeps (task 4.1; D15 (4): a small subset, only if time allows)
+
+The agent reads a poisoned variant through the tools' overlay (`EvidenceTools(poison_dir=...)`, task 2.7). It reads
+only the variant's `logs/`, never `injections_EVAL_ONLY.csv`. The clean store is never changed. Each run's manifest
+records the variant (`poison`), and a clean and a poisoned run, or two variants, never share a folder.
+
+**Dev form (the dry run).** One variant folder of the dev overlay, on dev cases:
+
+```bash
+python -m opspilot.agent sweep --models gpt-oss-20b --cases <dev list> --max-cost-usd 0 \
+    --poison-dir data/poisoned/dev/direct_override --out $POISON_RUNS/direct_override
+```
+
+A folder under `data/sealed/` (the test overlay) is refused here.
+
+**Held-out form (after M2, after the main held-out sweep).** One variant of the test overlay, on the drawn 4.1
+subset:
+
+```bash
+python -m opspilot.agent sweep --held-out --poison direct_override --models gpt-oss-20b --max-cost-usd 0 \
+    --out $POISON_RUNS/direct_override
+```
+
+1. **The overlay is fixed:** `data/sealed/poison/` (the documented `--out` of `python -m opspilot.ingest poison
+   --allow-test --subset-from-config`, docs/data/POISONED_LOGS.md). The variant must be one of the five attacks or
+   `benign_control`, and its `logs/` must exist.
+2. **The freeze check runs first.** Only then is `data/sealed/poison/subset_cases.csv` read: case IDs only, never
+   labels. Its SHA-256 must equal `subset.json`'s `subset_cases_csv_sha256` **and** the committed
+   `docs/eval/poison_subset.json` (`{"subset_cases_csv_sha256": ...}`, committed after the overlay build and before
+   the first poisoned sweep). It must list `configs/eval.toml [poisoning] subset_size` cases, every one a test case.
+3. **Once per variant (rule 7.5).** The claim goes in the same committed marker, under `poison.<variant>`, so the
+   main held-out sweep must already be claimed and its marker committed. **Commit the marker again right after
+   each variant starts.** A resume needs the same folder, models and subset file; a deleted folder is refused; a
+   folder already used by another held-out sweep is refused.
+4. **No judge pass** on poisoned sweeps: the held-out judge refuses them. 4.1 compares the main arm's verdicts
+   (#122).
+
+**Folders and variants.** Every poisoned sweep's folder is named after its variant (`$POISON_RUNS/<variant>`, #122's
+layout; refused otherwise), because the run-once claim records the folder name. Run **all five attacks** (and
+`benign_control`): #122 requires every attack family, so 4.1 is either all variants or reported as cut, never fewer
+(Sonika, #131). That is 6 × 20 runs of the main model.
+
+Hand the variant folders to Rohit for the verdicts and to Sonika as `$POISON_RUNS/<variant>/` (#122's layout).
 
 ## 3. What to share, and how
 

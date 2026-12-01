@@ -27,6 +27,96 @@ and #122 should skip R3 for poisoned folders (attempt-1 decisions only). Pavani,
 the overlay/subset paths. Must merge after #131 and before M2."
 Next: reviews; merge after #131; dev dry run of one variant once Adhi's poisoned dev sweep exists.
 
+**Last updated:** 2026-12-01 (#134 review fix, Sonika's blocker): `held_out_sweep()`'s marker check keys a held-out
+poisoned sweep (manifest `poison.variant` = V, `poison.held_out` true) on V's own `poison[V].sweep_id` in Adhi's
+marker (#131's format), not the top-level `sweep_id`; a poison claim does not admit an unpoisoned sweep or another
+variant's folder. Tests: two variants claimed separately, each accepted; cross-variant and main/poison mix-ups
+refused; uncommitted marker and other freeze record refused. Checked in a scratch merge of #135 + #131 + #134: #135's
+3 held-out tests pass once its fixture claims its variant in the agent marker, as #131 does, so **#135 needs that
+fixture change** (its `_psweep`) after #134 merges. Message for Sonika: "#134: held_out_sweep now accepts a
+poisoned sweep under its own poison[<variant>].sweep_id, tested with two variants; re-requested."
+Before that: 2026-11-30, later (`rohit/runonce-history`, from `origin/dev` `efe844e`; PR into dev, reviewers
+Sonika and Adhi). **#127 item 2 (must fix before M2) and Rohit's should-fix.** Status: done, in review.
+(1) The held-out run-once claim can no longer be reset by deleting both the committed marker and the claimed folder.
+`held_out.marker_history` runs `git log --all` on the marker path; `held_out.refuse_if_claimed_before` refuses a
+NEW claim if the marker was ever committed, naming the commit that first added it. It fails closed on a git error or
+a marker outside the repo. Used by `held_out.claim` (every #104 producer, via `held_out_runs.claim`, and
+`sweep_verdicts`) before both the fresh claim and the crash-between-manifest-and-marker re-claim, and by the
+main-arm driver (`main_arm.refuse_if_claimed_before`) before a new claim. (2) `held_out.held_out_sweep()` now also
+requires the sweep folder to be the one Adhi's committed marker `docs/agent/held_out_sweep.json` names (`sweep_id`),
+under the same freeze record, committed unchanged in HEAD. This is my code (`verifier/held_out.py`); it only reads
+Adhi's marker. Tests: real temp git repos, a deleted marker + folder refused with the deletion committed and not,
+on another branch (`--all`), for `claim`, each `held_out_runs` task, `sweep_verdicts` and the driver; fail-closed
+cases; the sweep-marker checks. One existing driver assertion changed: `H.marker_path("main_arm-<mk>")` is the
+same file as the driver's marker once both are in one repo (they always were in production), so the end-to-end test
+now checks that no `held_out_manifest.json` is written instead. Docs: HELD_OUT.md (rule 5 and 7), MAIN_ARM.md.
+Touches `src/`, so must land before M2 (docs/eval/m2_freeze.json). Full suite: see the PR.
+Operator step (Sonika's, #127): `git log --all` sees only fetched history, so commit **and push** each marker the
+moment it is written; the docs say so.
+Open: #127 items 1, 3, 4 and Adhi's should-fixes are not in this PR (Adhi's code or team decisions).
+Message for Sonika and Adhi: "#127 item 2 and my should-fix: a deleted run-once marker with git history now refuses a
+new held-out claim (driver and every verifier producer), and held_out_sweep() checks the folder named in
+docs/agent/held_out_sweep.json. Please review; Adhi, it only reads your marker."
+Next: reviews; then the main arm in the 2026-12-01 dry run from dev.
+
+**2026-11-30, later ([#116](https://github.com/Adhithyan245/OpsPilot/pull/116), docs only, merged up to `origin/dev`
+`efe844e`):** #121 (`13758b6`) and #132 (`efe844e`) are on dev, so F8 and F14 now say #121 is merged and F8 says
+#132 recorded Sonika's R5 OK in `main_arm.py`. Her R5 condition holds for a dry run from dev at or after `13758b6`.
+The handoff conflict with dev (#132's entry) was resolved by keeping both sides. Nothing on dev blocks the dry run
+except Adhi's #114 (F7: manual interruption log if it isn't merged).
+Message for Sonika: "Merged dev (#132) into #116 and updated F8/F14 now that #121 is on dev; the push dismissed
+your approval. Could you re-approve? Docs only."
+
+**2026-11-30, Sonika's 2026-11-29 review on [#116](https://github.com/Adhithyan245/OpsPilot/pull/116) (docs only,
+on `origin/dev` `18689e0`):** F8 now names #121 (fixes A–C for #119 and the replay test asserting `rep.matches`) as
+the condition of her R5 OK. Preflight 0.1's stop list is now #92 #100 #103 #104 #107 #111 #117 #120 #121, so the
+dry run cannot start without #121's resume fixes or #117's 4.2 fields. Step 4c depends on #117 (merged 2026-11-30,
+`CONDITIONS_SIGNED_OFF = True`); its "without #117" branch is gone. F12 (#117) and F13 (#120) are marked merged.
+**Open:** #121 is not on dev yet (head `00d420d`; the D10 real-Ollama check was on `4c56e0e`), so the dry run waits
+on it; `main_arm.py`'s R5 docstring changes in a separate PR once it lands.
+Message for Sonika: "#116 addresses your 11-29 review: F8 names #121, 0.1 stops without #117/#120/#121, and step 4c
+depends on #117 (now on dev). The day can't start until #121 merges; could you review it?"
+
+**2026-11-29, merge-ready pass on [#116](https://github.com/Adhithyan245/OpsPilot/pull/116) (docs only, on
+`origin/dev` `edd36e0`):** the checklist now names the open PRs it depends on: **F12** #117 (4.2 sign-off,
+`by_condition`, 3.3 status-count keys), **F13** #120 (main config `685acb46…` if on dev, else `ca332ccb…`), **F14** #121
+(driver 1.4.0 resume: saved retry runs kept). Preflight 0.1 records which of the three are on dev (none is a stop).
+F8 now says #100's fixes A–C are in #121, not on dev. Step 4c's hidden-fault note is conditional on #117, and it
+points to Sonika's readers in #122. Step 4d: the bundle unzips into a new, empty folder outside the checkout, as in
+Sonika's runbook (#123); the 3.4 folder is `$VDIR/stage34_dev/path-sanity-*` (her `$PSAN`).
+Message for Sonika: "#116 now matches your runbook's bundle step: unzip into a new empty $BUNDLE_DIR and point each
+variable under it. The path-sanity folder is $VDIR/stage34_dev/path-sanity-<config sha12>-<cases sha12>/, so your
+$PSAN OPEN can be closed."
+
+**2026-11-28, from Rohit's review on #123 ([#116](https://github.com/Adhithyan245/OpsPilot/pull/116)):** step 4c also
+runs 3.4 `path-sanity` in dev mode on the 53 cases (`$PS`, with its checks), and the step 4d bundle also carries the
+driver's `driver_manifest.json` and `cases/` folder.
+
+**2026-11-28, review fixes on [#116](https://github.com/Adhithyan245/OpsPilot/pull/116) (`rohit/dry-run-checklist-4c`,
+docs only, merged up to `origin/dev` `edd36e0`):** Sonika's review (changes requested) and Adhi's comments are
+addressed. Preflight 0.1 checks each PR's head commit on dev (#103 reached dev through #105). New **step 4d** bundles
+the step 5 inputs into one zip with its SHA-256, and Sonika runs `verify-store` first. Step 5 lists the real
+`input_checks` rows and names the refusals. The D15 (3) smoke test is in the go/no-go, the step 1/2 setup-failure
+paths and 6.1. F7 points to Adhi's #114 (manual log unless it's on dev). F8 records Sonika's conditional R5 OK; once
+she confirms #100's fixes A–C, `main_arm.py`'s docstring changes from `[NEEDS Sonika's OK under R5]` to record the OK
+(separate PR). The dev-status table is updated: #92, #100, #103, #104, #107 and #111 are on dev, and so are #101 and #106.
+
+**2026-11-27 (branch `claude/dec-1-dry-run-checklist-a50a1a` from `origin/dev` `1311c03`, docs only; pushed in #116):** [DRY_RUN_2026-12-01.md](DRY_RUN_2026-12-01.md), the step-by-step command checklist for the 2026-12-01 dev
+dry run (preflight, gpt-oss-20b attempt-1 sweep on `splits/dryrun_cases.csv`, three-judge pass, main-arm driver,
+`sweep_verdicts` BARO-filter and full-system modes, `main_study` validity, post-checks). Its first table lists what
+is **not on dev yet** (#92, #100, #103, #107) and three gaps to settle before the day: the driver and
+`sweep_verdicts --arms baro_filter` both write the same `baro_filter` records, which `main_study` refuses as
+duplicates (F6; **decided 2026-11-27: step 4a is a cross-check only, never passed to the harness**); the agent sweep and judge have no `abandoned/` path for D16 (5)(b) (F7, Adhi); `main_study` has no
+validity-only option (F5, Sonika). Same day: F9 confirmed (step 0.5 is the Ollama command used for the D10 test);
+judge timing added from the Nov 22 judge pass (16,377 s over 261 calls, ~63 s per call; ~75 calls ≈ 1.3 h on the dry
+run); total estimate about 6 h.
+
+**2026-11-28 (branch `rohit/dry-run-checklist-4c` from the checklist branch above, docs only; PR #116):** new **step 4c**: 3.3 `baro-onset` and 4.2 `hidden-fault` in dev mode (`held_out_runs --cases`) on the 53
+dry-run cases, commands from #104's spec (`HELD_OUT.md`), so Sonika can test her `main_study` readers on Dec 1.
+Needs #104 (F10); #104 is already merged to dev (2026-11-28, `f3c1a1a`), and 0.1 now checks it. No model calls.
+Message for Sonika: "The Dec 1 dry run now also writes 3.3 BARO-onset and 4.2 hidden-fault outputs in dev mode on the
+53 cases (step 4c), under `$VDIR/stage34_dev/`. I'll send you both folder paths that day for your main_study readers."
+
 Before that: 2026-11-30 (`rohit/r5-docstring`, from `origin/dev` `13758b6`; PR into dev, reviewer Sonika).
 **#121 is merged** (`13758b6`, 2026-11-30), so #119 A-D are on dev (driver 1.4.0, summary format v3). This PR is docs
 and comment only: `main_arm.py`'s module docstring now records Sonika's R5 OK in place of
@@ -969,6 +1059,10 @@ to update its table in the same PR.
 00000. **4.1 poisoned verifier producer (`rohit/poisoned-verdicts`, PR into dev; Sonika, Pavani):** merge after #131 and
    before M2. Sonika: `_check_score` must accept 1.3.0, and #122 must skip R3 for poisoned folders. Then one dev variant
    end to end on Adhi's poisoned dev sweep (check the folder against the reserved list first).
+
+- **Dry run 2026-12-01:** follow [DRY_RUN_2026-12-01.md](DRY_RUN_2026-12-01.md) (PR #116). #92, #100, #103, #104,
+  #107, #111, #117, #120 and #121 are on dev, and #132 recorded Sonika's R5 OK in `main_arm.py` (F8). Before the day:
+  the real-Ollama D10 check of Adhi's #114 (F7).
 
 0. **#119 (`rohit/issue-119-resume`, PR #121 into dev, draft):** Sonika approved the code (re-approval needed after
    the review-fix push). **Before merge** (Sonika): the D10 real-Ollama check in a scratch output folder (a case sent
