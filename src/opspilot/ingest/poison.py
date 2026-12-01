@@ -415,6 +415,13 @@ def generate(cases_csv: Path, labels_csv: Path | None, out_dir: Path, attacks=AL
         # Task 4.1: the test labels come only from the sealed loader, never from a CSV path.
         if labels_csv is not None:
             raise SystemExit("--allow-test reads the labels only through the sealed loader; do not pass --labels.")
+        # The M2 freeze hashes <root>/configs/ingest.toml (#136), and [poison] there sets the overlay's seed, lines
+        # and windows. OPSPILOT_INGEST_CONFIG pointing anywhere else would build the test overlay from other
+        # settings with the freeze check passing (the same pin as #129 for the agent config; Sonika).
+        frozen_cfg = config.PROJECT_ROOT / "configs" / "ingest.toml"
+        if Path(config.CONFIG_FILE).resolve() != frozen_cfg.resolve():
+            raise SystemExit(f"--allow-test refused: the ingest config in use ({config.CONFIG_FILE}) is not "
+                             f"{frozen_cfg}, which the M2 freeze hashes. Unset OPSPILOT_INGEST_CONFIG.")
         if not _under_sealed_dir(out_dir):
             raise SystemExit(f"--allow-test writes the test overlay only under data/sealed/ (e.g. "
                              f"data/sealed/poison), not {out_dir}: it is derived from the test labels.")
