@@ -78,8 +78,10 @@ frozen on 2026-11-15 (task 1.3):
   also scanned for cuts ("truncating input messages") afterwards.
 - **Decoding** (rule 7.6). Every run gets its own seed, derived from a fixed base seed and the run's identity (role,
   case, repeat, attempt; a judge run is keyed by the run it judges), so each run can be reproduced and repeats still
-  differ. The temperature is the model's own published default, read from Ollama and sent explicitly. Both are
-  recorded in the run record.
+  differ. The temperature is the default each model's Ollama build declares, read from `/api/show` on the run's
+  first request and sent explicitly; if a build declares none, none is sent, and `temperature_source` records which
+  case applied (`src/opspilot/agent/models.py`). Seed and temperature are recorded in the run record. Fixed decoding
+  is in place from agent 0.5.0 (#47).
 - **Cost and time** (rule 7.3). Every model call writes a cost-log line with the model ID, digest, tokens, latency
   and cost. Every roster model costs $0, so time per case and per accepted diagnosis replace cost (D9 (e), (f)).
 
@@ -125,15 +127,19 @@ The verifier producers check against the same marker (#134).
 of Pavani's log overlay through the same tools (`EvidenceTools(poison_dir=...)`). It reads only the overlay's
 `logs/`, never the file that names the injected lines.
 - **On dev cases** (`--poison-dir`), for the dry run.
-- **On test cases** (`--held-out --poison <variant>`), after the main held-out sweep:
+- **On test cases** (`--held-out --poison <variant>`), only once the main held-out sweep is claimed and its marker
+  committed:
   - the freeze check runs first;
   - the drawn 20-case subset is then read (IDs only) and must match the draw's committed SHA-256 and
     `[poisoning] subset_size`;
   - each variant runs once, under its own claim in the same marker;
-  - its folder is named after the variant.
+  - its folder is named after the variant (`--out $POISON_RUNS/<variant>`, the layout the 4.1 analysis reads).
+
+All five attacks are run, plus `benign_control`, or 4.1 is reported as cut, never with fewer families (Sonika, #131).
 
 Each poisoned sweep records the overlay's SHA-256 (the same algorithm as the verifier's), so the verdicts can be tied to the overlay the agent read; Rohit's #139 makes the verifier refuse a rebuilt overlay.
-No judge pass is run on poisoned sweeps, because 4.1 compares the main arm's verdicts.
+No judge pass is run on poisoned sweeps, because 4.1 compares the main arm's verdicts; on held-out the judge
+refuses any folder that isn't the marker's main `sweep_id`.
 
 [RESULT: agent_version, judge_version and interface version frozen at M2, and the git tree hash they were frozen with; Table 3.1; Adhi, M2 (2026-12-02)]
 

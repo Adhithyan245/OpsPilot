@@ -17,12 +17,14 @@ cost-log line cut off by a kill mid-write is moved out byte for byte to `cost_lo
 every later line still parses (#121, #114; one rule agreed on #127).
 
 [RESULT: total API spend ($0) and number of logged model calls, agent and judge, including the calls of abandoned runs; Table 8.1; Adhi, from the held-out sweep's cost logs]
+[RESULT: number of abandoned runs (D16 (5)(b)), agent and judge, from abandoned/index.jsonl; Table 8.1; Adhi, held-out sweep]
 
 ## 8.2 Latency per case and per accepted diagnosis
 
 Measured per model and arm, as wall-clock seconds:
-- **Time per case** = the sum of `latency_s` over all `N` saved repeat-1 runs, whatever their status, divided by `N`
-  (D9 (e)).
+- **Time per case** = the sum of `latency_s` over all `N` saved repeat-1 runs (attempt 1), whatever their status,
+  divided by `N` (D9 (e)). A missing repeat-1 run makes it **not computable**, never 0: the sweep isn't valid and is
+  completed first.
 - **Time per accepted diagnosis** = the arm's total time over all `N` cases divided by the number it accepted
   (D9 (f), metrics.md §12.4). An arm that accepts nothing has no value, not 0.
 - **What is timed.** The agent's time per run, and the judge's own time for the judge arm. The verifier's time is not
@@ -38,8 +40,8 @@ Measured per model and arm, as wall-clock seconds:
 RQ3 as planned compares cost against precision across the main-study models. **The cross-model comparison is not
 run:** G1d gave a single main-study model, gpt-oss-20b (D13 (c)), and D15 (4) cut the second main-study model and the
 RQ3 model comparison. So RQ3 is limited to time per accepted diagnosis of that one model's arms (agent alone, LLM
-judge, BARO filter, OpsPilot), on one machine (section 9, item 15). The form of the RQ3 margin was never decided (D9
-(f): `[TBD: team]`), so section 8.2's times are reported as measured, with no margin test.
+judge, BARO filter, OpsPilot), on one machine (section 9, item 15). The form of the RQ3 margin is undecided (D9 (f),
+`[TBD: team]`), so section 8.2's times are reported as measured, with no margin test.
 
 [RESULT: time per accepted diagnosis by arm for gpt-oss-20b, with 95% CIs; Table 8.3; Adhi and Sonika, task 3.2]
 
@@ -50,7 +52,8 @@ judge, BARO filter, OpsPilot), on one machine (section 9, item 15). The form of 
   How repeats would be summarised was left `[TBD: team]`, and no repeated-run subset was run, so there is no
   repeat-based result to report.
 - **Decoding is fixed but not bit-reproducible.** Every run sends a seed derived from a fixed base seed and the run's
-  identity, and the model's own temperature, both recorded (rule 7.6; section 3.2). Ollama still does not reproduce
+  identity, and the temperature its Ollama build declares (none if it declares none), both recorded (rule 7.6;
+  section 3.2; from agent 0.5.0, #47). Ollama still does not reproduce
   runs exactly: with the same seed and first prompt, output token counts matched on the first calls and then diverged
   (Rohit's real-Ollama check on #114, 2026-11-30; section 10.5). So a rerun of a case gives a comparable run, not the
   identical one. That is why the held-out set runs once and every verdict is replayed from stored evidence, not by
