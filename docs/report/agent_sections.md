@@ -1,7 +1,7 @@
 # Report text: agent, tools, diagnosis schema and the LLM-judge arm (Adhi)
 
 Owner: Adhi. Task 5.3 (each owner writes their own section). Status: **draft for review; no results.**
-Last updated 2026-11-26.
+Last updated 2026-12-01 (held-out run, interrupted runs and poisoned sweeps: #101, #112, #114, #129, #131).
 
 This file holds Adhi's parts of section 3 of the final report, in the numbering of Sonika's skeleton
 (`docs/report/03_system.md`, on `dev` since #46). Like Rohit's `verifier_sections.md` and Pavani's
@@ -89,6 +89,52 @@ guard, the 24,000-character cap, the per-turn tool limit, fixed decoding and the
 came out of that, and the whole sweep was rerun as `a09b6f` (agent 0.7.1). That is why the sweep ran agent 0.7.1, the
 judge pass judge 0.2.0 (D14), and the main study runs the version frozen at M2.
 
+**Interrupted runs** (D16 (5)(b), #114). A run cut short by a crash, a kill or a machine restart leaves cost-log lines
+but no saved record. On resume, the sweep and the judge pass set such a run aside before redoing its case from
+scratch with the same seed:
+- its tool-call log moves to the sweep's `abandoned/<run_id>/`;
+- one entry (case, model, model calls, time) goes into `abandoned/index.jsonl`, which no analysis reads;
+- its cost-log lines stay where they are (rule 7.3).
+
+Records are written atomically (a temporary file, then a rename), so a kill mid-write never leaves a half-written
+record that a resume would take as done. A cost-log line cut off mid-write is logged, saved byte for byte to
+`cost_log.cutoff-<stamp>.txt` and cut from the log, the same rule as the main-arm driver (#121, #127). Rohit's
+real-Ollama check (a `kill -9` mid-case, then a resume) confirmed each step (#114, 2026-11-30).
+
+**The held-out run** (task 3.1; #101, #112, #129). The agent sweep and the judge pass run on test cases only through
+one entry point, `guards.open_held_out()`, in this order:
+1. **The code and config in use must be the frozen ones.** The `opspilot` package must be imported from the
+   checkout's own `src/`, and the agent config must be `configs/agent.toml`, not an `OPSPILOT_AGENT_CONFIG` override
+   (#129). The freeze check hashes exactly those files.
+2. **The M2 freeze check.** Every live config hash, the `src/` tree hash and the versions must equal the committed
+   freeze record (rule 7.4).
+3. **Only then are the test case IDs read** (`splits/test.csv`, IDs only; the labels stay sealed with Sonika, rule 7.1).
+
+The pass this returns can't be built anywhere else, and every held-out model call needs one. The held-out set runs
+once (rule 7.5):
+- the first held-out sweep records its folder, freeze record and model keys in a committed marker
+  (`docs/agent/held_out_sweep.json`);
+- a resume needs the same folder, freeze record and models;
+- a marker that git history shows was committed refuses a new claim, even if it was deleted;
+- a lock stops a second sweep in the same checkout;
+- the judge pass claims once in the same marker, and runs the freeze check before reading any held-out diagnosis.
+
+The verifier producers check against the same marker (#134).
+
+**Poisoned-log sweeps** (task 4.1, D15 (4); #131). For the poisoning evaluation the agent reads one payload variant
+of Pavani's log overlay through the same tools (`EvidenceTools(poison_dir=...)`). It reads only the overlay's
+`logs/`, never the file that names the injected lines.
+- **On dev cases** (`--poison-dir`), for the dry run.
+- **On test cases** (`--held-out --poison <variant>`), after the main held-out sweep:
+  - the freeze check runs first;
+  - the drawn 20-case subset is then read (IDs only) and must match the draw's committed SHA-256 and
+    `[poisoning] subset_size`;
+  - each variant runs once, under its own claim in the same marker;
+  - its folder is named after the variant.
+
+Each poisoned sweep records the overlay's SHA-256 (the same algorithm as the verifier's), so the verdicts can be tied to the overlay the agent read; Rohit's #139 makes the verifier refuse a rebuilt overlay.
+No judge pass is run on poisoned sweeps, because 4.1 compares the main arm's verdicts.
+
 [RESULT: agent_version, judge_version and interface version frozen at M2, and the git tree hash they were frozen with; Table 3.1; Adhi, M2 (2026-12-02)]
 
 ## 3.3 Diagnosis schema
@@ -132,5 +178,7 @@ The judge is the main baseline against which OpsPilot is compared (full record: 
   written on 2026-11-06 before any result and never tuned** (D17). No judge output was used to change it.
 - **The asymmetry.** OpsPilot's thresholds are tuned on dev (task 2.9); the judge's prompt is not. That favours
   OpsPilot, so any advantage OpsPilot shows over the judge is against an untuned judge (section 10).
+- **Held-out.** The judge runs on the held-out sweep only under the same freeze record that sweep ran under, after
+  the freeze check and before reading any diagnosis, and only once (section 3.2, "The held-out run").
 - **Judge failures** count as abstains, not judge errors, under metrics.md §3 rule 6 (D14). In Stage 1, 23 of 261
   judge runs failed on setup: 8 gpt-oss-20b HTTP 500s and 15 qwen3-14b guard stops.

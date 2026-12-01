@@ -1,25 +1,64 @@
 # 8. Cost and latency (RQ3)
 
-Owner: Adhi. Status: **outline; results pending.** Under D8 the budget is $0 and every roster model costs $0, so
-cost per case and per accepted diagnosis are 0 for every model and arm. RQ3 and G1d's tie-break use time instead of cost (D9 (e) and (f), 2026-11-17; section 4.9). The RQ3 margin is **open:
-to be decided**. This section must not invent a cost.
+Owner: Adhi. Status: **text drafted; results pending.** Under D8 the budget is $0 and every roster model costs $0, so
+cost per case and per accepted diagnosis are 0 for every model and arm. Time takes the place of cost: G1d's tie-break
+uses time per case (D9 (e)), and RQ3's measure is time per accepted diagnosis (D9 (f), metrics.md §12.4). This section
+must not invent a cost.
 
-## Outline and placeholders
+## 8.1 What was spent
 
-1. **What was spent.** The cost log under D8: every call priced at 0, with the model ID and tag in the cost log and the weights digest in each run record.
-   [RESULT: total API spend and number of logged model calls; Table 8.1; Adhi, cost log]
-2. **Latency per case and per accepted diagnosis,** per model and arm (agent latency; judge adds its own time;
-   verifier time is not yet recorded in the verdict record, so only the agent part is reported and labelled so).
-   [RESULT: latency per case in seconds with 95% CI, per model and arm; Table 8.2; Adhi and Sonika, task 3.2]
-   [RESULT: latency per accepted diagnosis, per arm; Table 8.2; Adhi and Sonika, task 3.2]
-3. **Time as a stand-in for cost (only if the team decides it).** A proposal, not a decision. If adopted, define it
-   here exactly and give the RQ3 comparison; if not, say RQ3 cannot be assessed on cost.
-   [RESULT: RQ3 outcome and margin, or a statement that it is not assessable; Table 8.3; Adhi, decision pending]
-4. **Repeats and nondeterminism.** [RESULT: results on the repeated-run subset; Table 8.4; Adhi, repeat runs]
+Every model call writes one cost-log line (rule 7.3): the model ID and Ollama tag, the digest, the token counts, the
+latency and the cost (`src/opspilot/agent/cost.py`). Every roster model is priced at 0 (`configs/agent.toml [roster]`),
+so the API spend is $0 by construction; the line count is the number of model calls actually made.
+
+Calls from interrupted runs are kept in the cost log, never deleted (rule 7.3). The run itself is set aside in the
+sweep's `abandoned/` folder, with its model calls and time counted in `abandoned/index.jsonl` (D16 (5)(b), #114). A
+cost-log line cut off by a kill mid-write is moved out byte for byte to `cost_log.cutoff-<stamp>.txt` and logged, so
+every later line still parses (#121, #114; one rule agreed on #127).
+
+[RESULT: total API spend ($0) and number of logged model calls, agent and judge, including the calls of abandoned runs; Table 8.1; Adhi, from the held-out sweep's cost logs]
+
+## 8.2 Latency per case and per accepted diagnosis
+
+Measured per model and arm, as wall-clock seconds:
+- **Time per case** = the sum of `latency_s` over all `N` saved repeat-1 runs, whatever their status, divided by `N`
+  (D9 (e)).
+- **Time per accepted diagnosis** = the arm's total time over all `N` cases divided by the number it accepted
+  (D9 (f), metrics.md §12.4). An arm that accepts nothing has no value, not 0.
+- **What is timed.** The agent's time per run, and the judge's own time for the judge arm. The verifier's time is not
+  recorded in the verdict record, so OpsPilot's figure is the agent's time alone and is labelled so.
+- **When the times compare.** Only because all roster models run on Rohit's Mac, one at a time, under the same load
+  (D8; the condition on D9 (e) and (f)). A run made otherwise is reported apart.
+
+[RESULT: time per case in seconds with 95% CI, per model and arm; Table 8.2; Adhi and Sonika, task 3.2]
+[RESULT: time per accepted diagnosis, per arm; Table 8.2; Adhi and Sonika, task 3.2]
+
+## 8.3 What RQ3 can say
+
+RQ3 as planned compares cost against precision across the main-study models. **The cross-model comparison is not
+run:** G1d gave a single main-study model, gpt-oss-20b (D13 (c)), and D15 (4) cut the second main-study model and the
+RQ3 model comparison. So RQ3 is limited to time per accepted diagnosis of that one model's arms (agent alone, LLM
+judge, BARO filter, OpsPilot), on one machine (section 9, item 15). The form of the RQ3 margin was never decided (D9
+(f): `[TBD: team]`), so section 8.2's times are reported as measured, with no margin test.
+
+[RESULT: time per accepted diagnosis by arm for gpt-oss-20b, with 95% CIs; Table 8.3; Adhi and Sonika, task 3.2]
+
+## 8.4 Repeats and nondeterminism
+
+- **No repeats in the main study.** The held-out sweep runs one repeat per case; `sweep --held-out` refuses any other
+  (`src/opspilot/agent/sweep.py`), and the primary analysis uses repeat 1 and attempt 1 for every arm (metrics.md §1).
+  How repeats would be summarised was left `[TBD: team]`, and no repeated-run subset was run, so there is no
+  repeat-based result to report.
+- **Decoding is fixed but not bit-reproducible.** Every run sends a seed derived from a fixed base seed and the run's
+  identity, and the model's own temperature, both recorded (rule 7.6; section 3.2). Ollama still does not reproduce
+  runs exactly: with the same seed and first prompt, output token counts matched on the first calls and then diverged
+  (Rohit's real-Ollama check on #114, 2026-11-30; section 10.5). So a rerun of a case gives a comparable run, not the
+  identical one. That is why the held-out set runs once and every verdict is replayed from stored evidence, not by
+  re-calling the model.
 
 ## Draws from
 
-[metrics.md](../eval/metrics.md) §12.4 · [gate1_rules.md](../eval/gate1_rules.md) (roster note, §3 tier 3, §5) ·
-[deviations.md](../eval/deviations.md) · [DECISIONS.md](../DECISIONS.md) D8 ·
-[agent/README.md](../agent/README.md) and [RUNBOOK.md](../agent/RUNBOOK.md) (cost log, wall-clock time) ·
+[metrics.md](../eval/metrics.md) §1, §12.4 · [gate1_rules.md](../eval/gate1_rules.md) (roster note, §3 tier 3, §5) ·
+[deviations.md](../eval/deviations.md) · [DECISIONS.md](../DECISIONS.md) D8, D9, D13, D15, D16 ·
+[agent/README.md](../agent/README.md) and [RUNBOOK.md](../agent/RUNBOOK.md) (cost log, wall-clock time, §2a) ·
 `configs/agent.toml`.
