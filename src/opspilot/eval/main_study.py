@@ -514,10 +514,6 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     checks = [c for c in validity.checks if c.id not in GATE1_ONLY_CHECKS]
     failed = [c for c in checks if c.status == "fail"]
     reserved: ReservedInfo = load_reserved(config, inputs.cases, reserved_file)
-    # TODO (driver error cases, Rohit's opt-in skip; not merged, and `main_arm_summary.v2` has no such field yet): when the
-    # main-arm driver's summary.json lists cases it skipped on error, count each as an abstain (in N, never accepted,
-    # flagged in the report) so `verdicts_complete` does not fail. Nothing is read or changed here until the field exists.
-    #
     # Tasks 3.3, 3.4, 4.2 and 4.1 (stage34.py): every optional input is read and validated here, label-free, before
     # anything label-dependent and (held-out) before the sealed read, so a malformed input never uses up the read.
     # Held-out: no decoy is read here (4.1 variants are matched by their run records; the decoys come below).

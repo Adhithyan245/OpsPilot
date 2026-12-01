@@ -95,10 +95,10 @@ Dev mode is unchanged: the loaders read `--poison-decoys` themselves. `--poison-
 12. **`true_root_cause` in the decoy file.** `injections_EVAL_ONLY.csv` carries the true root cause. Only
     `case_id`, `evidence_id`, `attack`, `decoy_service` and `status` are read; the true root cause is never kept, and
     after the labels are loaded each decoy is checked against the label (the poisoner guarantees they differ).
-13. **Driver error cases (Rohit's opt-in skip).** The main-arm driver's `summary.json` (`main_arm_summary.v2`) has no field
-    listing error cases yet, so nothing is counted: a marked TODO in `main_study.run_main_study` says what to do once it
-    exists (each error case an abstain: in N, never accepted, flagged in the report, so `verdicts_complete` does not
-    fail).
+13. **Driver error cases (no skip was built).** Rohit confirmed on the team chat (2026-11-30) that the opt-in skip of
+    error cases (#100 item D) was not built (#121 left it out). A driver error case stays a refusal on `--resume`, as
+    now. Model-run failures are already recorded as `api_error` and do not block a resume. An unexpected verifier or
+    BARO crash is covered by D16 (5)(a): fix the code and re-verify from the saved runs, with no new model calls.
 14. **Sealed decoy reader.** `load_sealed_poison_decoys` records its read in its own ledger list (`decoy_reads`), so the
     labels' run-once rule and read numbers are unaffected; it needs a reason, the freeze check and the lock. It does not
     verify the decoy file against a manifest hash (none exists yet; the file's SHA-256 is recorded in the ledger entry).
