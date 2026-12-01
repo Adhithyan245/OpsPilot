@@ -67,13 +67,14 @@ def compare_records(original: dict, replay: dict, ignore: tuple[str, ...] = IGNO
     return diffs
 
 
-def check_evidence(case_id: str, evidence_ids: list[str], store: Path | str | None = None) -> dict:
+def check_evidence(case_id: str, evidence_ids: list[str], store: Path | str | None = None, *,
+                   poison_dir: Path | str | None = None) -> dict:
     """Re-resolve evidence IDs in the store. status: ok, failed, or skipped (case not in the store,
     or nothing to check)."""
     if not evidence_ids:
         return {"status": "skipped", "reason": "no evidence IDs used", "n_checked": 0, "unresolved": []}
     from opspilot.tools.backend import EvidenceTools
-    tools = EvidenceTools(store=store, log_calls=False)
+    tools = EvidenceTools(store=store, log_calls=False, poison_dir=poison_dir)
     try:
         (n,) = tools.con.execute("SELECT count(*) FROM cases WHERE case_id = ?", [case_id]).fetchone()
     except Exception as e:  # noqa: BLE001  (no usable store at all)
@@ -197,6 +198,19 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
     if asdict(cfg) != {k: (tuple(v) if isinstance(v, list) else v) for k, v in start["router_config"].items()}:
         raise ValueError(f"router config in the audit log differs from the archived config {cfg_path}")
 
+    # Task 4.1: a log made on a poisoned-log overlay names it at loop_start. The record's poison block is rebuilt
+    # from it, and evidence is resolved through the same overlay (an injected line the checks used exists only
+    # there). The overlay must still hash as logged, or the replay is refused (it would not be the same evidence).
+    poison = start.get("poison")
+    poison_block, poison_dir = None, None
+    if poison is not None:
+        from opspilot.verifier.poison_verdicts import overlay_sha256
+        poison_block = {"variant": poison["variant"], "overlay_sha256": poison["overlay_sha256"]}
+        poison_dir = from_portable(poison["poison_dir"])
+        if (now := overlay_sha256(poison_dir)) != poison["overlay_sha256"]:
+            raise ValueError(f"the poisoned-log overlay {poison_dir} hashes {now[:12]}, not {poison['overlay_sha256'][:12]} "
+                             "as logged; refusing to replay against other evidence")
+
     replay_id = replay_id or f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
     originals_dir = Path(originals_dir) if originals_dir is not None else records_dir(root)
     out_dir = Path(out_dir) if out_dir is not None else replays_dir(root) / replay_id
@@ -236,7 +250,8 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
             continue  # no diagnosis, or the loop stopped before the verdict: no record to replay
         checks = verify(run) if verify is not None else ev["checks"]["checks"]
         rec = make_record(run, checks, previous_run_id=ev["attempt"]["previous_run_id"],
-                          config_path=cfg_path, variant=start.get("variant"))  # absent in older logs = main
+                          config_path=cfg_path, variant=start.get("variant"),  # absent in older logs = main
+                          poison=poison_block)
         d = rec.model_dump()
         key = record_key(rec)
         orig_path = originals.get(key)
@@ -265,7 +280,7 @@ def replay_audit(audit_path: Path | str, out_dir: Path | str | None = None, *,
         verifier_config_sha256=sha, archived_config=str(cfg_path),
         mode="rerun_checks" if verify is not None else "recorded_checks",
         out_dir=str(out_dir), report_path=str(report_path_for(out_dir)), originals_dir=str(originals_dir),
-        evidence=check_evidence(case_id, used_ids, store),
+        evidence=check_evidence(case_id, used_ids, store, poison_dir=poison_dir),
         store_version=check_store_version(case_id, run_versions, store),
         complete=parsed.complete, incomplete_reason=parsed.incomplete_reason,
         attempts=results, produced_at=utc_now())

@@ -21,7 +21,8 @@ from opspilot.verifier import pilot as P
 from opspilot.verifier.record import CONFIG_PATH, CheckResult, configured_checks
 
 from .test_pilot import _ranking, _run
-from .test_verifier_held_out import DEV_ID, MK, REC, TEST_IDS, _break_freeze, world  # noqa: F401  (fixture)
+from .test_verifier_held_out import (  # noqa: F401  (world is a fixture)
+    DEV_ID, MK, REC, TEST_IDS, _break_freeze, _claim_agent_sweep, _git, world)
 
 CUR = acfg.AGENT_VERSION
 SPEC = acfg.MODELS[MK]
@@ -47,6 +48,8 @@ class HO:
         if held_out_sweep:
             m["held_out"] = {"freeze_record_sha256": record, "started_at": "2026-12-03T00:00:00+00:00"}
         (self.sweep / "manifest.json").write_text(json.dumps(m))
+        if held_out_sweep:
+            _claim_agent_sweep(world["repo"], self.sweep.name, record)
         for c in TEST_IDS:
             (self.sweep / MK / f"{c}.json").write_text(json.dumps(
                 _run(c, model_key=MK, agent_version=CUR, interface_version=INTERFACE_VERSION, ollama=_ollama(c, 1))))
@@ -98,7 +101,8 @@ class HO:
 @pytest.fixture
 def ho(world, monkeypatch):  # noqa: F811
     # the committed run-once marker goes to a temp "repo" folder; "committed" is faked here and tested for real below
-    monkeypatch.setattr(M, "HELD_OUT_MARKER_DIR", world["tmp"] / "docs" / "verifier" / "held_out")
+    # (inside world's temp git repo, so the #127 git-history check runs for real)
+    monkeypatch.setattr(M, "HELD_OUT_MARKER_DIR", world["repo"] / "docs" / "verifier" / "held_out")
     monkeypatch.setattr(M, "marker_committed", lambda path, repo=None: True)
     return HO(world)
 
@@ -119,7 +123,8 @@ def test_held_out_run_end_to_end(ho, world):  # noqa: F811
     marker = json.loads(M.held_out_marker(MK).read_text())
     assert marker["folder"] == out.name and marker["freeze_record_sha256"] == REC       # portable: the name only
     assert str(world["tmp"]) not in M.held_out_marker(MK).read_text()
-    assert not H.marker_path(f"main_arm-{MK}").exists()            # #104's uncommitted data-dir marker is not used
+    assert not (out / H.FOLDER_MANIFEST).exists()                  # the driver claims itself, not via #104's claim
+    # (H.marker_path(f"main_arm-{MK}") is the same file as M.held_out_marker(MK) once both sit in the one repo)
     assert not list(world["tmp"].glob("verifier/*.lock"))          # the lock is released
     assert res.summary["held_out"]["freeze_record_sha256"] == REC
     rec = json.loads(next((out / "cases").glob(f"{FIRST}.json")).read_text())
@@ -436,3 +441,50 @@ def test_held_out_119c_a_cut_off_cost_log_line_is_set_aside(ho):
     (e,) = [json.loads(x)["cost_log_fragment"] for x in (out / "resumes.jsonl").read_text().splitlines()
             if "cost_log_fragment" in x]
     assert e["sha256"] == hashlib.sha256(frag).hexdigest() and (out / e["moved_to"]).read_bytes() == frag
+
+
+# ---------------------------------------------------------------- #127: a deleted marker is not a fresh start
+def _commit_all(repo, msg):
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", msg)
+
+
+@pytest.mark.parametrize("commit_deletion", [False, True])
+def test_deleted_marker_and_folder_refuse_a_new_claim(ho, world, commit_deletion):  # noqa: F811
+    import shutil
+    out = ho.go().out_dir
+    marker = M.held_out_marker(MK)
+    _commit_all(world["repo"], "claim main arm")                # the operator commits the marker
+    claim_commit = _git_out(world["repo"], "rev-parse", "--short", "HEAD")
+    marker.unlink()                                             # the bypass: delete the marker and the folder
+    shutil.rmtree(out)
+    if commit_deletion:
+        _commit_all(world["repo"], "drop marker")
+    with pytest.raises(H.HeldOutError, match=rf"git history shows it was committed \(first in {claim_commit}"):
+        ho.go()
+    assert not marker.exists() and not out.exists()             # nothing claimed, nothing written
+    assert not list((world["tmp"] / "verifier").glob("*.lock"))
+
+
+def test_deleted_marker_only_on_another_branch_still_refuses(ho, world):  # noqa: F811
+    import shutil
+    out = ho.go().out_dir
+    repo = world["repo"]
+    _git(repo, "checkout", "-q", "-b", "run")
+    _commit_all(repo, "claim main arm")
+    _git(repo, "checkout", "-q", "-")                           # back to a branch that never had the marker
+    shutil.rmtree(out)
+    assert not M.held_out_marker(MK).exists()
+    with pytest.raises(H.HeldOutError, match="git history shows it was committed"):   # git log --all
+        ho.go()
+
+
+def test_never_committed_marker_claims_normally(ho, world):  # noqa: F811
+    assert H.marker_history(M.held_out_marker(MK)) is None
+    ho.go()
+    assert M.held_out_marker(MK).is_file()
+
+
+def _git_out(repo, *args):
+    import subprocess
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()

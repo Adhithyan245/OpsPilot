@@ -1,4 +1,4 @@
-# Verdict record schema v1.2.0
+# Verdict record schema v1.2.0 (and v1.3.0 for poisoned-overlay records)
 
 Owner: Rohit. Consumer: Sonika (evaluation harness). Task 0.4. This is a shared interface
 (CLAUDE.md section 4): it does not change without telling everyone, and any change bumps the version.
@@ -23,6 +23,19 @@ values: `accept / reject / not_sure`.
 > have provisional answers in [ROUTER.md](ROUTER.md). The schema fixes the *shape*. The check
 > results in the examples are made up and are **not** expected outputs. Q10 (`score`) is answered
 > by decision V3 (below), with the score changed by D9 (c) in v1.2.0.
+
+## v1.3.0: the `poison` block (task 4.1, 2026-11-30)
+
+| Change | Why |
+|---|---|
+| Optional `poison: {variant, overlay_sha256}` (strict: both fields, nothing else; the hash is 64 lowercase hex characters) | Records made by the poisoned-mode producer ([POISON_VERDICTS.md](POISON_VERDICTS.md)) say which payload variant and which overlay bytes the checks read through. `variant` cannot carry it: it names a *verifier* variant (e.g. `full_system`), and #122 reads the poisoned main arm as `variant` null |
+| `schema_version` `"1.3.0"` is written **only** on a record with `poison`; rule 11: `poison` is present exactly when the version is 1.3.0 | Every clean-store record stays 1.2.0, byte for byte (a clean record is dumped with no `poison` key), so nothing stored, replayed or produced by the other producers changes |
+| A 1.3.0 record follows 1.2.0's score rule (passes over applicable checks) | Same score as the clean main arm, so the two are comparable |
+
+**Harness (Sonika):** `eval.adapters._check_score` on dev applies the 1.2.0 score rule only when
+`schema_version == "1.2.0"`, and treats everything else as 1.1.0, so it refuses 1.3.0 records today. The fix is to
+use `!= "1.1.0"` there. The JSON Schema and `validate_verdict_record` (which the harness also runs) accept 1.3.0
+already. 1.1.0 and 1.2.0 records are read as before.
 
 ## Changes from v1.1.0 (D9 (c), 2026-11-20)
 
@@ -177,6 +190,7 @@ Agreed with Sonika in her PR #2 review (2026-11-09); answers Q10. The harness or
 10. `versions.verifier_config_sha256` equals `config_hash()` of the config the record is validated
    against (the same `config_path` as rule 9). A placeholder such as 64 zeros, or a hash from any
    other config, fails even when the `[checks]` lists match. Sonika's follow-up 1 on PR #3.
+11. (v1.3.0) `poison` is present exactly when `schema_version` is `"1.3.0"`.
 
 ## Date-time checking
 

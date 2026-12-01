@@ -1,4 +1,4 @@
-"""Verdict-record schema v1.2.0 (task 0.4, owner Rohit): Pydantic model, loading and validation.
+"""Verdict-record schema v1.2.0, and v1.3.0 for poisoned-overlay records (task 0.4, owner Rohit): Pydantic model, loading and validation.
 
 Import: from opspilot.verifier.record import VerdictRecord, validate_verdict_record
 
@@ -26,6 +26,9 @@ verifier can build records in code, and add the rules JSON Schema cannot express
 10. versions.verifier_config_sha256 equals config_hash() of the config the record is validated
    against, so a placeholder (e.g. all zeros) or a record made with another config fails
    (Sonika's follow-up 1 on PR #3).
+11. (1.3.0, task 4.1) `poison` {variant, overlay_sha256} is present exactly when schema_version is
+   1.3.0. Only verdicts made on a poisoned-log overlay are 1.3.0; every clean-store record stays
+   1.2.0. A 1.3.0 record follows 1.2.0's score rule.
 
 Deliberately NOT enforced (undecided, see docs/verifier/VERDICT_RECORD.md): how check statuses
 map to the verdict (Q8) and the retry cap (Q9).
@@ -48,14 +51,18 @@ from pydantic import (
     ValidationError,
     ValidationInfo,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
 from . import VERIFIER_VERSION
 
 SCHEMA_VERSION = "1.2.0"   # 1.2.0: score = passes over the applicable checks (D9 (c))
+# 1.3.0 = 1.2.0 plus the `poison` block (task 4.1). Written ONLY for a record made on a poisoned-log overlay, so
+# every clean-store record stays 1.2.0 and nothing already stored or produced changes (rule 11).
+POISON_SCHEMA_VERSION = "1.3.0"
 # Versions the validator accepts. A 1.1.0 record keeps its own rule 7 (score = pass count).
-ACCEPTED_SCHEMA_VERSIONS = ("1.1.0", "1.2.0")
+ACCEPTED_SCHEMA_VERSIONS = ("1.1.0", "1.2.0", "1.3.0")
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = PROJECT_ROOT / "schemas" / "verdict_record.v1.json"
 CONFIG_PATH = PROJECT_ROOT / "configs" / "verifier.toml"
@@ -102,11 +109,18 @@ class Versions(_Strict):
     diagnosis_schema_version: NonEmpty
 
 
+class Poison(_Strict):
+    """Schema 1.3.0 (task 4.1): the poisoned-log overlay the checks read through (rule 11)."""
+    variant: NonEmpty
+    overlay_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
 class VerdictRecord(_Strict):
-    schema_version: Literal["1.1.0", "1.2.0"] = SCHEMA_VERSION
+    schema_version: Literal["1.1.0", "1.2.0", "1.3.0"] = SCHEMA_VERSION
     case_id: NonEmpty
     arm: Arm
     variant: NonEmpty | None = None
+    poison: Poison | None = None
     diagnosis: DiagnosisRef
     verdict: Verdict
     # v1.2.0: passes over the applicable checks, 0..1 (D9 (c)); v1.1.0: pass count (V3). Rule 7.
@@ -116,6 +130,15 @@ class VerdictRecord(_Strict):
     router: Router
     versions: Versions
     produced_at: str
+
+    @model_serializer(mode="wrap")
+    def _drop_absent_poison(self, handler):
+        """A clean-store record (1.1.0 / 1.2.0) is dumped without a `poison` key, exactly as before 1.3.0, so
+        stored and replayed clean records compare equal and pass the JSON Schema (rule 11)."""
+        d = handler(self)
+        if d.get("poison", 0) is None:
+            del d["poison"]
+        return d
 
     @field_validator("produced_at")
     @classmethod
@@ -186,6 +209,10 @@ class VerdictRecord(_Strict):
             errs.append("an accepted attempt is never sent back (router.action must be 'final')")
         if r.action == "sent_back" and self.arm == "baro_filter":
             errs.append("arm 'baro_filter' has no retry loop (router.action must be 'final')")
+
+        if (self.schema_version == POISON_SCHEMA_VERSION) != (self.poison is not None):
+            errs.append(f"a record carries the poison block exactly when schema_version is {POISON_SCHEMA_VERSION} "
+                        "(rule 11)")
 
         if self.arm == "baro_filter" and ids != ["baro_agreement"]:
             errs.append("arm 'baro_filter' must hold exactly one check, 'baro_agreement'")

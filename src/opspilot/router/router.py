@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING
 
 from opspilot.verifier.record import (
     CONFIG_PATH,
+    POISON_SCHEMA_VERSION,
     CheckResult,
     Router,
     VerdictRecord,
@@ -212,13 +213,16 @@ def route(checks: list[CheckResult] | list[dict], attempt: int, cfg: RouterConfi
 
 def make_record(run_record: dict, checks: list[CheckResult] | list[dict], *,
                 previous_run_id: str | None, config_path: Path = CONFIG_PATH, arm: str = ROUTED_ARM,
-                produced_at: str | None = None, variant: str | None = None) -> VerdictRecord:
+                produced_at: str | None = None, variant: str | None = None,
+                poison: dict | None = None) -> VerdictRecord:
     """Verdict record (v1.2.0) for one attempt of the opspilot arm, from the agent's run record
     and that attempt's check results. The router config is read from `config_path` only, the same
     file whose hash is stamped in versions.verifier_config_sha256, so the routing rules and the
     stamped hash can't differ (Sonika's PR #10 review, point 4). Validated against it (rules 1-10).
     `variant`: None for the main arm; a name for a variant made with its own config, e.g. "full_system"
-    (checks 1-5 and 7, D15 (5); produced by opspilot.verifier.sweep_verdicts --variant full_system)."""
+    (checks 1-5 and 7, D15 (5); produced by opspilot.verifier.sweep_verdicts --variant full_system).
+    `poison`: None on the clean store (a 1.2.0 record); {variant, overlay_sha256} when the checks read the store
+    through a poisoned-log overlay (task 4.1): the record is then schema 1.3.0 (verdict-record rule 11)."""
     if variant is not None and (not isinstance(variant, str) or not variant or variant == "main"):
         raise ValueError(f"variant must be None (main) or a non-empty name other than 'main', got {variant!r}")
     if arm != ROUTED_ARM:
@@ -242,6 +246,9 @@ def make_record(run_record: dict, checks: list[CheckResult] | list[dict], *,
         "versions": current_versions(run_record["diagnosis_schema_version"], config_path).model_dump(),
         "produced_at": produced_at or utc_now(),
     }
+    if poison is not None:
+        data["schema_version"] = POISON_SCHEMA_VERSION
+        data["poison"] = dict(poison)
     # Validated as plain data so every verdict-record rule runs against config_path.
     return VerdictRecord.model_validate(data, context={"config_path": config_path})
 

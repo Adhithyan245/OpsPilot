@@ -8,6 +8,11 @@
   "if": {"properties": {"schema_version": {"const": "1.1.0"}}},
   "then": {"properties": {"score": {"type": "integer"}}},
   "else": {"properties": {"score": {"maximum": 1}}},
+  "allOf": [
+    {"if": {"properties": {"schema_version": {"const": "1.3.0"}}, "required": ["schema_version"]},
+     "then": {"required": ["poison"]},
+     "else": {"not": {"required": ["poison"]}}}
+  ],
   "required": ["schema_version", "case_id", "arm", "diagnosis", "verdict", "score", "checks",
                "missing_evidence", "router", "versions", "produced_at"],
   "$defs": {
@@ -45,8 +50,8 @@
   },
   "properties": {
     "schema_version": {
-      "enum": ["1.1.0", "1.2.0"],
-      "description": "1.2.0 (produced now): score = passes over the applicable checks (decision D9 (c)). 1.1.0: score = pass count; still accepted so stored records stay readable."
+      "enum": ["1.1.0", "1.2.0", "1.3.0"],
+      "description": "1.2.0 (produced now for every clean-store record): score = passes over the applicable checks (decision D9 (c)). 1.3.0: 1.2.0 plus the poison block, written only for verdicts made on a poisoned-log overlay (task 4.1); a 1.3.0 record must carry poison, and a 1.1.0 or 1.2.0 record must not. 1.1.0: score = pass count; still accepted so stored records stay readable."
     },
     "case_id": {"type": "string", "minLength": 1},
     "arm": {
@@ -58,6 +63,16 @@
       "type": ["string", "null"],
       "minLength": 1,
       "description": "Optional. Null or absent for the main version of the arm; a name for an ablation, e.g. 'baro_onset' for the BARO-onset ablation of check 2 (task 3.3)."
+    },
+    "poison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variant", "overlay_sha256"],
+      "description": "Schema 1.3.0 only (task 4.1). The record was produced on a poisoned-log overlay (task 2.7, opspilot.ingest.poison): the checks read the store THROUGH this overlay, the same one the agent's tools saw. Absent on every clean-store record. Not the same thing as `variant` (a verifier variant such as full_system): a poisoned main-arm record keeps variant null.",
+      "properties": {
+        "variant": {"type": "string", "minLength": 1, "description": "The payload variant: one of opspilot.ingest.poison.ALL_VARIANTS (the five attacks or benign_control)."},
+        "overlay_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the overlay's logs/ folder as the verifier read it (opspilot.verifier.poison_verdicts.overlay_sha256: every file's relative path and bytes, sorted)."}
+      }
     },
     "diagnosis": {
       "type": "object",
