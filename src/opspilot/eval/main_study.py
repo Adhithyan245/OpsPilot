@@ -108,7 +108,7 @@ from .curves import risk_coverage
 from .errors import ChainError, ConfigError, CostError, HarnessError, JoinError
 from .gate1.inputs import ReservedInfo, SweepInputs, SweepLayoutError, check_output_dir, load_reserved, load_sweep_inputs
 from .gate1.render import dumps_json, provenance
-from .gate1.validity import AGENT_TOML, build_sweep, run_validity
+from .gate1.validity import AGENT_TOML, Check, build_sweep, run_validity
 from .cost import arm_costs, chain_time_per_case
 from . import stage34
 from .guards import PROJECT_ROOT, SealedPaths
@@ -204,9 +204,39 @@ def _folder_freeze_hash(folder) -> str | None:
     return None
 
 
+def main_judge_checks(inputs: SweepInputs, built, config: EvalConfig, checks, *, final_test: bool) -> list[Check]:
+    """The main study's judge check (the judge is a Must arm), on top of the Gate 1 checks (`gate1/validity.py` is
+    unchanged, so the Gate 1 report is too). Fail: the main judge (`[main_study] judge_model_key`) has no records
+    while other judges do (its folder is absent), or, held-out, there are no judge records at all. With no judge
+    records at all on dev, nothing is added (Gate 1's 'judge_pass' info row stands). Pass: the judge was included
+    in the run table, so every submitted attempt-1 diagnosis has a run by each judge. An existing 'judge_complete'
+    fail row from `build_sweep` is kept as it is, not duplicated. Judge keys only in the messages, never case IDs."""
+    if any(c.id == "judge_complete" for c in checks):
+        return []
+    main = config.main_judge_model_key()
+    if not inputs.judge_records:
+        if not final_test:
+            return []
+        return [Check("judge_complete", "Judge pass complete", "fail",
+                      "No judge records at all: the LLM judge is a Must arm of the held-out analysis, so a held-out "
+                      "run needs the judge pass.", ("judge",))]
+    if not any(r.data.get("judge_model_key") == main for r in inputs.judge_records):
+        return [Check("judge_complete", "Judge pass complete", "fail",
+                      f"The main judge {main!r} ([main_study] judge_model_key) has no judge records (judge folders "
+                      f"present: {', '.join(inputs.judge_keys) or 'none'}).", ("judge",))]
+    if built.judge_included:
+        return [Check("judge_complete", "Judge pass complete", "pass",
+                      "every submitted attempt-1 diagnosis has a run by each of "
+                      f"{', '.join(sorted({r.data.get('judge_model_key') for r in inputs.judge_records}))}.",
+                      ("judge",))]
+    return []
+
+
 def check_held_out_inputs(inputs: SweepInputs, ticket, *, sweep_verdicts=None, ranker_dir=None, retry_runs=None) -> None:
-    """Before the sealed read: every input is the held-out run under `ticket` (from `open_held_out`). The agent and
-    judge records' case set equals the ticket's case IDs; verdict and ranker records are for ticket cases only;
+    """Before the sealed read: every input is the held-out run under `ticket` (from `open_held_out`). The case set of
+    the agent and judge records together equals the ticket's case IDs (so no judge record is for a case outside it;
+    a case with no submitted diagnosis has no judge record, so the judge's own case set may be smaller, and an
+    incomplete judge pass is the 'judge_complete' check); verdict and ranker records are for ticket cases only;
     the sweep manifest and every verdict, ranker and retry folder carry the ticket's freeze record hash. Counts and
     folder numbers only in the messages, never case IDs. Raises HarnessError."""
     want = set(ticket.case_ids)
@@ -512,6 +542,7 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     built = build_sweep(inputs, config, valid, config_archive_dir=config_archive_dir, final_test=final_test)
     validity = run_validity(inputs, built, config, agent_toml=agent_toml)
     checks = [c for c in validity.checks if c.id not in GATE1_ONLY_CHECKS]
+    checks += main_judge_checks(inputs, built, config, checks, final_test=final_test)
     failed = [c for c in checks if c.status == "fail"]
     reserved: ReservedInfo = load_reserved(config, inputs.cases, reserved_file)
     # Tasks 3.3, 3.4, 4.2 and 4.1 (stage34.py): every optional input is read and validated here, label-free, before
