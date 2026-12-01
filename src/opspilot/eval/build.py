@@ -56,12 +56,14 @@ def build_run_table(case_ids: Iterable[str], agent_records: Iterable[Record], co
                     verdict_model_keys: Iterable[str] | None = None,
                     final_test: bool = False,
                     config_archive_dir: Path | None = None,
-                    verifier_config: Path = VERIFIER_CONFIG) -> RunInputs:
+                    verifier_config: Path = VERIFIER_CONFIG,
+                    attempt1_only: bool = False) -> RunInputs:
     """Run table (attempt and repeat rows included) from the records of one input set.
 
     A source that is None is left out. Ranker records and the chance arm need `valid_services`.
     `verdict_model_keys` limits the verdict-record checks (completeness, chains) to those models'
     diagnoses, for a sweep where only some models were verified; the other models get no verifier rows.
+    `attempt1_only` (task 4.1 poisoned folders): see `adapters.verdict_rows`; R3 is skipped.
     """
     cases = list(case_ids)
     assert_dev_cases(cases, final_test=final_test)     # first: nothing is read for a case outside the dev split
@@ -87,7 +89,8 @@ def build_run_table(case_ids: Iterable[str], agent_records: Iterable[Record], co
         vkeys = None if verdict_model_keys is None else sorted(set(verdict_model_keys))
         vruns = runs if vkeys is None else [r for r in runs if r.model_key in vkeys]
         verdict_part = ad.verdict_rows(verdict_records, vruns, cases, arms=verifier_arms, model_keys=vkeys,
-                                       config_archive_dir=config_archive_dir, verifier_config=verifier_config)
+                                       config_archive_dir=config_archive_dir, verifier_config=verifier_config,
+                                       attempt1_only=attempt1_only)
         rows += verdict_part
 
     if ranker_records is not None:

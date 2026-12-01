@@ -137,6 +137,17 @@ def _verdict_key(r: Record) -> tuple:
     return (r.data.get("arm"), r.data.get("variant"), r.data.get("case_id"), d.get("model_id"), d.get("attempt"))
 
 
+def refuse_poisoned_records(records, what: str) -> None:
+    """A poisoned-overlay verdict record (schema 1.3.0 / a `poison` block, task 4.1) has the same (arm, variant) as the
+    clean main arm and the verdict key ignores `poison`, so it would be mixed into the headline. Those records belong
+    only under --poison-runs; refuse a clean verdicts folder that holds any (counts and first file only)."""
+    bad = [r.source for r in records if r.data.get("schema_version") == "1.3.0" or "poison" in r.data]
+    if bad:
+        raise RecordError(f"{what}: {len(bad)} verdict record(s) are poisoned-overlay records (schema 1.3.0 / a poison "
+                          f"block; first: {bad[0]}). They belong only under --poison-runs <root>/<variant>/verdicts/, "
+                          "never in a clean verdicts folder.")
+
+
 def load_verdict_folders(folders, *, sealed: SealedPaths | None = None, final_test: bool = False):
     """Verdict records of one or several folders, read together. Returns (records, files, folder_hashes).
 
@@ -154,6 +165,7 @@ def load_verdict_folders(folders, *, sealed: SealedPaths | None = None, final_te
     n_dup, dup_folders = 0, set()
     for i, f in enumerate(folders):
         recs = load_records(assert_not_sealed(f, sealed=sealed), sealed=sealed)
+        refuse_poisoned_records(recs, f"--sweep-verdicts #{i + 1}")
         assert_dev_cases([r.data["case_id"] for r in recs], final_test=final_test)
         label = f"verdicts[{i}]" if multi else "verdicts"
         files += [(f"{label}/{_rel(r.source, Path(f))}", Path(r.source)) for r in recs]
@@ -392,6 +404,7 @@ def load_agreement_set(label: str, verdicts_dir, cases_file=None, *, sweep_cases
         raise JoinError(f"{label}: {len(outside)} case(s) are not in the sweep list, so there is no diagnosis to "
                         f"verify for them (e.g. {outside[:3]}).")
     records = load_records(assert_not_sealed(verdicts_dir, sealed=sealed), sealed=sealed)
+    refuse_poisoned_records(records, f"{label} verdicts")
     no_case = [r.source for r in records if not isinstance(r.data.get("case_id"), str)]
     if no_case:
         raise RecordError(f"{label}: {len(no_case)} record(s) under {verdicts_dir} have no case_id (e.g. {no_case[0]}): "

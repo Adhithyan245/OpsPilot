@@ -67,7 +67,18 @@ list is then sorted, so the bootstrap does not depend on the label file's row or
 
 **Success criteria (audit row 12).** `success.evaluate_success` applies gate1_rules.md section 5 (D16 (3), (4), (6)) to
 the bootstrap results: one verdict per criterion (met / not met / not computable / not run), never a single pass/fail.
-The driver has no poisoning results, so the poisoning criterion reads "not run".
+Without `--poison-runs` the poisoning criterion reads "not run"; with them it is decided on the pooled point estimate
+of the main-study model (`stage34`).
+
+**Tasks 3.3, 3.4, 4.2 and 4.1 (`stage34.py`).** Four optional inputs, each its own report section, never mixed into the
+headline: `--baro-onset DIR` (BARO-onset minus main BARO, AC@1 and AC@3, paired CIs), `--hidden-fault DIR` (per
+condition: the main arm's accept rate with the type hidden, and the share of those accepts that are wrong),
+`--poison-runs ROOT --poison-decoys ROOT` (false-accept rate per payload family and pooled, and the paired rise
+against the clean runs), `--path-sanity DIR` (3.4: the pass rate of check 4's path judgement on wrong services). With
+`--final-test`: these are loaded before the sealed read, each folder must carry the ticket's freeze record hash and
+cover held-out cases only, and the 4.1 decoys are read through `sealed.load_sealed_poison_decoys` (a recorded read
+with a reason, after the input checks and before the labels). Each is loaded and validated label-free (`stage34.load_stage34_inputs`) before anything
+label-dependent; without one, its section reads "not run". Layouts and open points: docs/eval/stage34_readers.md.
 
 **Reserved cases (D6, D12).** They count normally in every number, as in the Gate 1 report. Only aggregates are
 written: the number of reserved cases in the case list, never their IDs, and the provenance hashes fold the
@@ -97,8 +108,9 @@ from .curves import risk_coverage
 from .errors import ChainError, ConfigError, CostError, HarnessError, JoinError
 from .gate1.inputs import ReservedInfo, SweepInputs, SweepLayoutError, check_output_dir, load_reserved, load_sweep_inputs
 from .gate1.render import dumps_json, provenance
-from .gate1.validity import AGENT_TOML, build_sweep, run_validity
+from .gate1.validity import AGENT_TOML, Check, build_sweep, run_validity
 from .cost import arm_costs, chain_time_per_case
+from . import stage34
 from .guards import PROJECT_ROOT, SealedPaths
 from .io import DEV_LABELS
 from .services import valid_services_by_case
@@ -145,10 +157,11 @@ class SealedInputs:
 def load_sealed_inputs(*, reread_reason: str | None = None, loader_args: dict | None = None) -> SealedInputs:
     """Audit row 13: the held-out labels, only through `sealed.load_sealed_test_labels` (freeze check, run-once
     ledger, hash check). `reread_reason` is passed as `allow_reread_reason`; without it a second read is refused.
-    `loader_args` (root, labels_path, manifest_path, dev_labels_path, ledger_path, commit) is for tests with fake
-    files; the default is the real checkout."""
+    `loader_args` (root, labels_path, manifest_path, dev_labels_path, ledger_path, commit; decoys_dir goes to the
+    decoy loader) is for tests with fake files; the default is the real checkout."""
     from . import sealed as _sealed
     args = dict(loader_args or {})
+    args.pop("decoys_dir", None)                   # for load_sealed_poison_decoys only (tests with a fake decoy folder)
     labels = _sealed.load_sealed_test_labels(final_test=True, allow_reread_reason=reread_reason, **args)
     entry = labels.ledger_entry                    # taken by the loader under its lock: no second look at the ledger
     manifest_path = Path(args["manifest_path"]) if args.get("manifest_path") is not None \
@@ -163,6 +176,8 @@ def load_sealed_inputs(*, reread_reason: str | None = None, loader_args: dict | 
 # ---------------------------------------------------------------------------------------------- held-out inputs
 
 FOLDER_MANIFESTS = ("held_out_manifest.json", "driver_manifest.json")
+# the reason recorded in the ledger for the held-out 4.1 decoy read (opspilot.eval.sealed.load_sealed_poison_decoys)
+POISON_DECOY_REASON = "4.1 poisoning analysis in the held-out main-study run (false accepts against the decoys)"
 
 
 def _paths(x) -> list:
@@ -189,9 +204,39 @@ def _folder_freeze_hash(folder) -> str | None:
     return None
 
 
+def main_judge_checks(inputs: SweepInputs, built, config: EvalConfig, checks, *, final_test: bool) -> list[Check]:
+    """The main study's judge check (the judge is a Must arm), on top of the Gate 1 checks (`gate1/validity.py` is
+    unchanged, so the Gate 1 report is too). Fail: the main judge (`[main_study] judge_model_key`) has no records
+    while other judges do (its folder is absent), or, held-out, there are no judge records at all. With no judge
+    records at all on dev, nothing is added (Gate 1's 'judge_pass' info row stands). Pass: the judge was included
+    in the run table, so every submitted attempt-1 diagnosis has a run by each judge. An existing 'judge_complete'
+    fail row from `build_sweep` is kept as it is, not duplicated. Judge keys only in the messages, never case IDs."""
+    if any(c.id == "judge_complete" for c in checks):
+        return []
+    main = config.main_judge_model_key()
+    if not inputs.judge_records:
+        if not final_test:
+            return []
+        return [Check("judge_complete", "Judge pass complete", "fail",
+                      "No judge records at all: the LLM judge is a Must arm of the held-out analysis, so a held-out "
+                      "run needs the judge pass.", ("judge",))]
+    if not any(r.data.get("judge_model_key") == main for r in inputs.judge_records):
+        return [Check("judge_complete", "Judge pass complete", "fail",
+                      f"The main judge {main!r} ([main_study] judge_model_key) has no judge records (judge folders "
+                      f"present: {', '.join(inputs.judge_keys) or 'none'}).", ("judge",))]
+    if built.judge_included:
+        return [Check("judge_complete", "Judge pass complete", "pass",
+                      "every submitted attempt-1 diagnosis has a run by each of "
+                      f"{', '.join(sorted({r.data.get('judge_model_key') for r in inputs.judge_records}))}.",
+                      ("judge",))]
+    return []
+
+
 def check_held_out_inputs(inputs: SweepInputs, ticket, *, sweep_verdicts=None, ranker_dir=None, retry_runs=None) -> None:
-    """Before the sealed read: every input is the held-out run under `ticket` (from `open_held_out`). The agent and
-    judge records' case set equals the ticket's case IDs; verdict and ranker records are for ticket cases only;
+    """Before the sealed read: every input is the held-out run under `ticket` (from `open_held_out`). The case set of
+    the agent and judge records together equals the ticket's case IDs (so no judge record is for a case outside it;
+    a case with no submitted diagnosis has no judge record, so the judge's own case set may be smaller, and an
+    incomplete judge pass is the 'judge_complete' check); verdict and ranker records are for ticket cases only;
     the sweep manifest and every verdict, ranker and retry folder carry the ticket's freeze record hash. Counts and
     folder numbers only in the messages, never case IDs. Raises HarnessError."""
     want = set(ticket.case_ids)
@@ -452,7 +497,8 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
                    retry_runs=None, retry_cost_log=None, n_resamples=None, store=None, con=None, agent_toml=AGENT_TOML, reserved_file=None,
                    sealed: SealedPaths | None = None, commit: str | None = None, now: str | None = None,
                    config_archive_dir=None, final_test: bool = False, sealed_reread_reason: str | None = None,
-                   sealed_loader_args: dict | None = None) -> int:
+                   sealed_loader_args: dict | None = None, baro_onset_dir=None, hidden_fault_dir=None,
+                   path_sanity_dir=None, poison_runs=None, poison_decoys=None, poison_tool_calls=None) -> int:
     if final_test is not True and final_test is not False:
         raise ConfigError(f"final_test must be the boolean True or False, got {final_test!r}.")
     if sealed_reread_reason is not None and not final_test:
@@ -496,13 +542,33 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     built = build_sweep(inputs, config, valid, config_archive_dir=config_archive_dir, final_test=final_test)
     validity = run_validity(inputs, built, config, agent_toml=agent_toml)
     checks = [c for c in validity.checks if c.id not in GATE1_ONLY_CHECKS]
+    checks += main_judge_checks(inputs, built, config, checks, final_test=final_test)
     failed = [c for c in checks if c.status == "fail"]
     reserved: ReservedInfo = load_reserved(config, inputs.cases, reserved_file)
+    # Tasks 3.3, 3.4, 4.2 and 4.1 (stage34.py): every optional input is read and validated here, label-free, before
+    # anything label-dependent and (held-out) before the sealed read, so a malformed input never uses up the read.
+    # Held-out: no decoy is read here (4.1 variants are matched by their run records; the decoys come below).
+    s34 = stage34.load_stage34_inputs(
+        ri=built.run_inputs, cases=list(inputs.cases), config=config, valid=valid, final_test=final_test,
+        baro_onset_dir=baro_onset_dir, hidden_fault_dir=hidden_fault_dir, poison_runs=poison_runs,
+        poison_decoys=poison_decoys, path_sanity_dir=path_sanity_dir, ranker_records=inputs.ranker_records,
+        config_archive_dir=config_archive_dir, sealed=sealed, poison_tool_calls=poison_tool_calls)
     held = None
     if final_test:
+        stage34.check_held_out(s34, ticket)         # freeze hash of every folder; held-out cases only
         if failed:                                  # a failing run must not use up the single read
             raise HarnessError(f"held-out analysis refused before the sealed read: {len(failed)} input check(s) failed "
                                f"({', '.join(c.id for c in failed)}); fix the inputs (the read is unused).")
+        if s34.poisoning is not None:               # the 4.1 decoys: a recorded sealed read, still before the labels
+            from . import sealed as _sealed
+            largs = {k: v for k, v in (sealed_loader_args or {}).items() if k in ("root", "ledger_path", "commit", "decoys_dir")}
+            decoys = _sealed.load_sealed_poison_decoys(final_test=True, reason=POISON_DECOY_REASON,
+                                                       variants=sorted(s34.poisoning.variants), **largs)
+            s34 = replace(s34, poisoning=stage34.attach_decoys(s34.poisoning, decoys, ledger_entry=decoys.ledger_entry))
+            ids = set(ticket.case_ids)
+            if any(set(v.decoys) - ids for v in s34.poisoning.variants.values()):
+                raise JoinError("held-out inputs refused before the sealed read: the sealed decoys name cases that are "
+                                "not held-out cases.")
         # the last step before the analysis: the only place the sealed labels are read (and a read is recorded)
         held = load_sealed_inputs(reread_reason=sealed_reread_reason, loader_args=sealed_loader_args)
         got_freeze = held.ledger_entry.get("m2_freeze_record_sha256")
@@ -527,7 +593,11 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     keys = series_keys(ri.table)
     arms = arm_summaries(keys, boot, cost_boot, cost_reason)
     diffs = paired_differences(keys, boot)
-    success = evaluate_success(boot, config, poisoning=None)        # audit row 12; no poisoning results here
+    onset = stage34.analyse_baro_onset(s34.baro_onset, ri.table, inputs.labels, config, cases)
+    hidden = stage34.analyse_hidden_fault(s34.hidden_fault, inputs.labels, config, cases)
+    poison, poison_result = stage34.analyse_poisoning(s34.poisoning, inputs.labels, config, cases)
+    psan = stage34.analyse_path_sanity(s34.path_sanity, inputs.labels, config, cases)
+    success = evaluate_success(boot, config, poisoning=poison_result)     # audit row 12; "not run" without 4.1 runs
     curves = curve_rows(comparisons)
     n_reserved = len(reserved.ids & set(cases)) if reserved.available else None
 
@@ -535,6 +605,7 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
                          store_cases_schema_versions=store_versions, reserved_ids=reserved.ids),
             "tool": "python scripts/main_study.py", "report_schema": REPORT_SCHEMA}
     prov.pop("sign_off", None)
+    prov["stage34_inputs"] = s34.provenance
     prov["verifier_per_arm_variant"] = config_hashes_per_arm_variant(ri.table)
     b_cfg = base_config.require("bootstrap.n_resamples")
     report = {
@@ -562,6 +633,8 @@ def run_main_study(*, sweep, out, cases_file=DEFAULT_CASES, labels_file=DEV_LABE
     if inputs.retry_records:
         report["retry_chains"] = retry_chain_summary(ri, inputs, cases)
     report["retry_loop"] = retry_analysis(ri, inputs, cases, valid, config, boot)
+    report["baro_onset"], report["hidden_fault"], report["poisoning"] = onset, hidden, poison    # 3.3, 4.2, 4.1
+    report["path_sanity"] = psan                                                                 # 3.4
     check_ids = {"cases": len(cases), "models": list(inputs.model_keys), "judge_models": list(inputs.judge_keys)}
     report["inputs"] = check_ids
 
@@ -659,6 +732,8 @@ def render_markdown(rep: dict) -> str:
     if rep.get("time_note"):
         L += [f"Time per case not computed: {rep['time_note']}", ""]
     L += render_retry(rep["retry_loop"])
+    L += stage34.render_baro_onset(rep["baro_onset"]) + stage34.render_hidden_fault(rep["hidden_fault"])
+    L += stage34.render_poisoning(rep["poisoning"]) + stage34.render_path_sanity(rep["path_sanity"])
     return "\n".join(L)
 
 
@@ -743,6 +818,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--retry-runs", action="append",
                     help="the main-arm driver's <out>/runs (attempts 2+); repeat per driver output, with --retry-cost-log")
     ap.add_argument("--retry-cost-log", action="append", help="the main-arm driver's <out>/cost_log.jsonl (one per --retry-runs)")
+    ap.add_argument("--baro-onset", help="task 3.3: the BARO-onset task folder (ranker_output/, summary.json); needs "
+                    "the main BARO in --ranker-dir. Optional; its own report section")
+    ap.add_argument("--hidden-fault", help="task 4.2: the hidden-fault task folder (results/, summary.json). Optional; "
+                    "its own report section")
+    ap.add_argument("--poison-runs", help="task 4.1: root of the poisoned runs, <variant>/ = a sweep folder with a "
+                    "verdicts/ folder (see stage34.py); with --poison-decoys. Optional; its own report section")
+    ap.add_argument("--poison-decoys", help="task 4.1, dev only: the poison output root holding "
+                    "<variant>/injections_EVAL_ONLY.csv. With --final-test the decoys come only through the sealed loader")
+    ap.add_argument("--poison-tool-calls", help="task 4.1, optional: the folder of the poisoned runs' tool-call logs "
+                    "(<run_id>.jsonl, data/store/tool_calls of the store the poisoned sweep ran on); supplies the "
+                    "injected IDs inside grouped search_logs results (#133). Without it exposure may undercount")
+    ap.add_argument("--path-sanity", help="task 3.4: the path-sanity task folder (results/, summary.json). Optional; its "
+                    "own report section")
     ap.add_argument("--n-resamples", type=int, help="replace bootstrap.n_resamples (smoke test only; the seed stays)")
     ap.add_argument("--cases", default=str(DEFAULT_CASES), help="default: splits/dev_sweep60.csv")
     ap.add_argument("--labels", default=str(DEV_LABELS), help="dev labels (default: labels/dev_labels.csv)")
@@ -762,7 +850,11 @@ def main(argv: list[str] | None = None) -> int:
                               ranker_dir=a.ranker_dir, sweep_verdicts=a.sweep_verdicts,
                               retry_runs=a.retry_runs, retry_cost_log=a.retry_cost_log, n_resamples=a.n_resamples,
                               store=a.store, agent_toml=Path(a.agent_toml), reserved_file=a.reserved_file,
-                              final_test=a.final_test, sealed_reread_reason=a.sealed_reread_reason)
+                              baro_onset_dir=a.baro_onset, hidden_fault_dir=a.hidden_fault,
+                              path_sanity_dir=a.path_sanity, poison_runs=a.poison_runs,
+                              poison_decoys=a.poison_decoys, poison_tool_calls=a.poison_tool_calls,
+                              final_test=a.final_test,
+                              sealed_reread_reason=a.sealed_reread_reason)
     except HarnessError as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
         return 2

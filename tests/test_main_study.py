@@ -3,6 +3,7 @@ Expected values are worked out by hand in the comments (the same sweep as test_g
 import csv
 import hashlib
 import json
+import shutil
 
 import pytest
 
@@ -578,3 +579,83 @@ def test_report_carries_the_success_verdicts(env):
     assert next(c for c in s["criteria"] if c["id"] == "poisoning")["verdict"] == "not_run"
     md = (out / "main_study_report.md").read_text()
     assert "## Success criteria" in md and "not run" in md and "no overall pass/fail" in md
+
+
+# ----------------------------------------------------------------------------- the main judge check (synthetic data)
+
+def _move_judge(env, new_key):
+    """The judge pass is by another judge than the configured main one: folder renamed, records re-keyed."""
+    old = env.sw.judge_dir / "j1"
+    new = env.sw.judge_dir / new_key
+    old.rename(new)
+    for f in new.glob("*.json"):
+        d = json.loads(f.read_text())
+        d["judge_model_key"] = new_key
+        f.write_text(json.dumps(d))
+
+
+def _judge_check(rep):
+    return [c for c in rep["input_checks"] if c["id"] == "judge_complete"]
+
+
+def test_a_complete_main_judge_gets_a_visible_pass_row(env):
+    code, out = env.go()
+    (row,) = _judge_check(env.report(out))
+    assert code == 0 and row["status"] == "pass"
+    assert "every submitted attempt-1 diagnosis has a run by each of j1" in row["detail"]
+
+
+def test_a_missing_main_judge_fails_on_dev(env):
+    _move_judge(env, "j2")
+    code, out = env.go()
+    rows_ = _judge_check(env.report(out))
+    assert code == 1 and len(rows_) == 1 and rows_[0]["status"] == "fail" and "main judge 'j1'" in rows_[0]["detail"]
+
+
+def test_a_failed_judge_complete_from_build_sweep_is_not_duplicated(env):
+    (env.sw.judge_dir / "j1" / f"{env.sw.runs['m2', 'c1'].data['run_id']}.json").unlink()
+    code, out = env.go()
+    (row,) = _judge_check(env.report(out))
+    assert code == 1 and row["status"] == "fail" and "main judge" not in row["detail"]
+
+
+def test_dev_without_any_judge_records_is_unchanged(tmp_path):
+    env2 = Env(tmp_path, with_verdicts=False)
+    shutil.rmtree(env2.sw.judge_dir)
+    code, out = env2.go()
+    assert code == 0 and not _judge_check(env2.report(out))
+
+
+def test_held_out_refuses_a_missing_main_judge_before_the_read(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    _move_judge(env, "j2")
+    with pytest.raises(HarnessError, match=r"input check.*judge_complete"):
+        go_final(env, paths)
+    assert not paths["ledger_path"].exists()
+
+
+def test_held_out_refuses_no_judge_records_before_the_read(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    shutil.rmtree(env.sw.judge_dir)
+    with pytest.raises(HarnessError, match=r"input check.*judge_complete"):
+        go_final(env, paths)
+    assert not paths["ledger_path"].exists()
+    assert not (paths["root"] / "docs" / "eval" / "sealed_read.json").exists()
+
+
+def test_held_out_with_a_complete_judge_shows_the_pass_row(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    code, out = go_final(env, paths)
+    (row,) = _judge_check(env.report(out))
+    assert code == 0 and row["status"] == "pass"
+
+
+def test_held_out_refuses_a_judge_record_for_a_case_outside_the_list(env, monkeypatch):
+    paths = _held_out(env, monkeypatch)
+    f = next((env.sw.judge_dir / "j1").glob("*.json"))
+    d = json.loads(f.read_text())
+    d["case_id"] = "zz-not-held-out"
+    f.write_text(json.dumps(d))
+    with pytest.raises(JoinError, match=r"1 not in the held-out list"):
+        go_final(env, paths)
+    assert not paths["ledger_path"].exists()

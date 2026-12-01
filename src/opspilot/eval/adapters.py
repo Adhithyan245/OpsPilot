@@ -360,8 +360,10 @@ def _is_applicable(check: dict) -> bool:
 def _check_score(source: str, d: dict) -> None:
     """R1 pre-check, before the schema, for a precise message. The score must agree with its parts:
     schema_version 1.1.0: the integer count of passed checks (decision V3);
-    schema_version 1.2.0: passes / applicable checks as a number in 0..1, exactly 0.0 when no check
-    applies (D9 (c) and D5, as in verdict record 1.2.0). The record carries only the checks, so the
+    every later schema_version (1.2.0, and 1.3.0, which is 1.2.0 plus an optional `poison` block and changes
+    nothing in the score): passes / applicable checks as a number in 0..1, exactly 0.0 when no check
+    applies (D9 (c) and D5, as in verdict record 1.2.0). Only 1.1.0 keeps the integer rule; the schema
+    enum refuses any unknown version right after this check. The record carries only the checks, so the
     counts are derived from them and the division is compared exactly: the same expression gives
     the same float, so no tolerance is needed."""
     checks = d.get("checks")
@@ -369,7 +371,7 @@ def _check_score(source: str, d: dict) -> None:
         return                                      # the schema reports a malformed checks list
     passed = sum(c.get("status") == "pass" for c in checks)
     s = d.get("score")
-    if d.get("schema_version") == "1.2.0":
+    if d.get("schema_version") != "1.1.0":
         n = sum(_is_applicable(c) for c in checks)
         want = passed / n if n else 0.0
         if not _is_num(s) or not 0 <= s <= 1 or s != want:
@@ -484,13 +486,19 @@ def verifier_group_versions(items: Iterable) -> dict[tuple[str, str | None], tup
 
 def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_ids: Iterable[str], *,
                  arms: Iterable[str] = VERIFIER_ARMS, model_keys=None, config_archive_dir: Path | None = None,
-                 verifier_config: Path = VERIFIER_CONFIG) -> list[RunRow]:
+                 verifier_config: Path = VERIFIER_CONFIG, attempt1_only: bool = False) -> list[RunRow]:
     """Adapter C: R1, R2, R3, R5, R6 and the single-version assertion of §8 (one verifier version and one config
     hash per (arm, variant), `verifier_group_versions`).
 
     `arms` are the verifier arms required for the main variant: every submitted attempt-1 agent
     diagnosis needs a record for each, else MissingRecordError. A non-submitted first pass, or a
-    case with no first-pass run at all, gets an `abstain` row per required arm."""
+    case with no first-pass run at all, gets an `abstain` row per required arm.
+
+    `attempt1_only` (task 4.1, poisoned folders): the records are attempt-1 decisions and nothing else. A rejected
+    or not-sure attempt 1 is `sent_back` with no attempt 2 BY DESIGN (the producer runs no retry), so R3 (the chain
+    rule) is not applied and a missing attempt 2 is never an error. What stays: R5 (no duplicate record), R6, R2,
+    the version assertion, and completeness of every submitted first pass. A record for attempt 2 or later in such
+    a folder is refused (ChainError): the producer never writes one."""
     cases = list(case_ids)
     case_set = set(cases)
     arms = tuple(arms)
@@ -532,7 +540,14 @@ def verdict_rows(verdict_records: Iterable[Record], runs: list[AgentRun], case_i
 
     verifier_group_versions(verdicts)                                                     # §8, per (arm, variant)
 
-    ended = _check_chains(verdicts, by_run_id, runs)                                      # R3
+    if attempt1_only:                                                          # 4.1: no R3, no retry chains
+        later = [v for v in verdicts if v.attempt != 1]
+        if later:
+            raise ChainError(f"attempt-1-only verdict folder: {len(later)} record(s) for attempt 2 or later "
+                             f"(first: {later[0].source}); a poisoned folder holds attempt-1 decisions only.")
+        ended = []
+    else:
+        ended = _check_chains(verdicts, by_run_id, runs)                                  # R3
 
     have = {(v.arm, v.run_id, v.attempt) for v in verdicts if v.variant is None}
     for r in runs:                                                                        # R5 completeness
