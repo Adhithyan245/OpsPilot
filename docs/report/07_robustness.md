@@ -1,8 +1,10 @@
 # 7. Robustness
 
-Owners: Sonika and Pavani (poisoning evaluation), Rohit (hidden-fault test), Adhi (DiagGuard-prompt and
-sanitization arms, if built). Status: **outline; Should tier, pending Stage 4 (after M2).** If capacity is short,
-Stage 4 is the first part cut after Stage E, and this section then says what was not done and why. OpenRCA 2.0 is
+Owners: Sonika and Pavani (poisoning evaluation), Rohit (hidden-fault test). The DiagGuard-prompt and
+sanitization arms are cut (D15 (4)). Status: **outline; Should tier, pending Stage 4 (after M2).** If capacity is short,
+Stage 4 is cut after the arms D15 already cut (Stage E, the DiagGuard and sanitization arms, the second model), and this
+section then says what was not done and why. D15 (4) limits the poisoning evaluation to a small subset, and only if the
+Mac is free after the held-out run. OpenRCA 2.0 is
 cut (D1) and is stated as such, not evaluated.
 
 ## Outline and placeholders
@@ -17,8 +19,8 @@ cut (D1) and is stated as such, not evaluated.
    [RESULT: benign-control false-accept rate per arm; Table 7.1; task 4.1]
    [RESULT: OpsPilot's paired rise in false-accept rate, both families pooled, against the 5-point threshold; Table 7.2; task 4.1]
    [RESULT: share accepted among runs where the agent alone named the decoy; Table 7.2; task 4.1]
-3. **DiagGuard-prompt and sanitization arms (Should).** Definitions are in the Revised Proposal, which is not in the
-   repository. [RESULT: whether these arms were built and their false-accept rates; Table 7.3; Adhi, task 2.6 and 4.1]
+3. **DiagGuard-prompt and sanitization arms: cut (D15 (4)).** Not built and not evaluated; this section says so and
+   reports no result for them.
 4. **Hidden-fault test (task 4.2).** Fault types removed from the signature library, and how check 5 and the whole
    verifier behave. [RESULT: verdicts and accepted precision with hidden fault types; Table 7.4; Rohit, task 4.2]
 5. **What this does not cover.** Link to section 9.4 (limitations, poisoning scope).

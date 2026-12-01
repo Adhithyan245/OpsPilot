@@ -1,6 +1,27 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-29 UTC (#120 review fixes: per-model tables, before-run record, D5 amendment draft for sign-off, Windows test encoding; see item 0a). Before that: 2026-11-28 UTC (task 2.9 **re-run** on `rohit/tuning-2-9-rerun`, from dev `87802f6` with #107 and #111: same
+**Last updated:** 2026-11-30 (`rohit/r5-docstring`, from `origin/dev` `13758b6`; PR into dev, reviewer Sonika).
+**#121 is merged** (`13758b6`, 2026-11-30), so #119 A-D are on dev (driver 1.4.0, summary format v3). This PR is docs
+and comment only: `main_arm.py`'s module docstring now records Sonika's R5 OK in place of
+`[NEEDS Sonika's OK under R5]` (#119; #116 F8, her 2026-11-28/29 reviews): abandon-and-rerun, the only re-run path
+(D16 (5)(b)), is OK under R5 with #121's fixes A-C and the `rep.matches` replay test, on the condition that the dry
+run uses a driver with #121 merged. It touches `src/`, so it must land before M2. Full suite: see the PR.
+D10 for #121 (real-Ollama check, posted on #121 2026-11-29): Ollama 0.40.11, gpt-oss-20b (digest `f38aa0c53da5…`),
+fresh dry-run sweep `sweep-20261128T223145Z-ce5b11` (agent 0.8.1, 53 cases), **no `--allow-agent-mismatch`** (also
+Adhi's "short real run on a fresh 0.8.1 sweep", #100). On `4c56e0e` (`data/verifier/d10_119/head-4c56e0e/`,
+`re2-tt-059`): SIGINT at attempt 3, resume kept the saved attempt 2 (file unchanged, no model call, cost lines
+13/13), attempt 3 → reject/final, a second resume skipped it with no new line; cost log intact (22 lines); replay
+matches and complete. Earlier on `ee801bd` (`data/verifier/d10_119/`, 4 cases): `re2-ss-084` and `re2-tt-059`
+interrupted at attempt 3 and resumed the same way; 89 lines; all 4 logs replay. Not covered by a real run: a cut-off
+cost-log line (C) and Ollama down (B); unit-tested. Scripts were scratch (a watcher sending SIGINT 15 s into
+attempt 3; a read-only checker), not committed. #121 was later merged with dev (`00d420d`) with no change to its
+own files; dev's #120 `[check2] persistence_unit = "distinct_samples"` means a run from dev may send back
+different cases than the D10 run did (resume code unchanged).
+Unblocked: Sonika and Adhi for the 2026-12-01 dry run (main arm from dev, #121 included). Message for Sonika: "#121
+is on dev, so your R5 condition holds for the dry run if it uses dev at or after 13758b6. Small PR recording your
+R5 OK in main_arm.py's docstring (comment only), please review."
+Next: Sonika's review of this PR; run the main arm in the dry run from dev at or after `13758b6`.
+Before that: 2026-11-29 UTC (#120 review fixes: per-model tables, before-run record, D5 amendment draft for sign-off, Windows test encoding; see item 0a). Before that: 2026-11-28 UTC (task 2.9 **re-run** on `rohit/tuning-2-9-rerun`, from dev `87802f6` with #107 and #111: same
 grid, case list `a685cc7a…` and rule against the new main config `ca332ccb…`. Regression guard 75/75 on checks 1–3. **The result changed:**
 the rule picks `[check2] persistence_unit = "distinct_samples"`, adopted as the pre-committed rule says (Rohit). Set in
 `verifier.toml` and the full-system copy: new hashes main `685acb46…`, full system `8e2d267c…`; pilot unchanged `0e7d95f3…`.

@@ -24,6 +24,7 @@ CONFIGS = {
     "configs/verifier_full_system.toml": '[router]\nmax_retries = 2\n[checks]\nmain = ["c1", "c2", "c3", "c4", "c5", "c7"]\n',
     "configs/verifier_pilot.toml": '[router]\nmax_retries = 0\n[checks]\nmain = ["c1", "c2", "c3", "c5"]\n',
     "configs/eval.toml": '[coverage]\ntarget = 0.5\n[bootstrap]\nseed = 1\n[chance]\nseed = 2\n',
+    "configs/ingest.toml": '[split]\ndev_frac = 0.4\nseed = 11\n',
 }
 # A fake src/ tree: the files the versions are read from, plus one more (fake values, not the real ones).
 SRC = {
@@ -209,6 +210,7 @@ def test_an_existing_lock_refuses_and_a_failed_read_releases_its_own_lock(tmp_pa
     ("verifier_full", "configs/verifier_full_system.toml", '[router]\nmax_retries = 1\n[checks]\nmain = ["c1"]\n'),
     ("verifier_pilot", "configs/verifier_pilot.toml", '[router]\nmax_retries = 0\n[checks]\nmain = ["c1"]\n'),
     ("eval", "configs/eval.toml", '[coverage]\ntarget = 0.5\n[bootstrap]\nseed = 99\n[chance]\nseed = 2\n'),
+    ("ingest", "configs/ingest.toml", '[split]\ndev_frac = 0.4\nseed = 12\n'),
 ])
 def test_a_changed_config_refuses(tmp_path, name, rel, text):
     paths = _make(tmp_path)
@@ -275,7 +277,8 @@ def test_verifier_files_use_the_verifier_config_hash_each_separately(tmp_path):
     _tree(tmp_path)
     h = sealed.live_config_hashes(root=tmp_path)
     assert set(h) == set(sealed.FROZEN_KEYS)
-    assert set(sealed.REQUIRED_CONFIGS) == {"agent", "judge", "verifier_main", "verifier_full", "verifier_pilot", "eval"}
+    assert set(sealed.REQUIRED_CONFIGS) == {"agent", "judge", "verifier_main", "verifier_full", "verifier_pilot", "eval",
+                                         "ingest"}
     for key, rel in (("verifier_main", "verifier.toml"), ("verifier_full", "verifier_full_system.toml"),
                      ("verifier_pilot", "verifier_pilot.toml")):
         assert h[key] == config_hash(tmp_path / "configs" / rel)
@@ -532,6 +535,32 @@ def test_changed_bootstrap_seed_after_the_freeze_refuses(tmp_path):
     with pytest.raises(sealed.FreezeError, match="eval"):
         _load(paths)
     assert not paths["ledger_path"].exists() and not _marker(paths).exists()
+
+
+def test_ingest_config_is_frozen_and_hashed_after_parsing(tmp_path):
+    """#127: the 4.1 overlay is built after M2 by `ingest poison --allow-test`, so configs/ingest.toml is frozen.
+    A changed value after the freeze record refuses (and is named); a comment-only edit does not."""
+    assert sealed.CONFIG_FILES["ingest"].as_posix() == "configs/ingest.toml"
+    assert "ingest" in sealed.REQUIRED_CONFIGS and "ingest" in sealed.FROZEN_KEYS
+    paths = _make(tmp_path / "a")
+    root = paths["root"]
+    _rewrite(root / "configs/ingest.toml", "# a comment\n" + CONFIGS["configs/ingest.toml"] + "# trailing\n")
+    _check(root)
+    assert set(_load(paths)) == {"t1", "t2"}
+    paths = _make(tmp_path / "b")
+    _rewrite(paths["root"] / "configs/ingest.toml", CONFIGS["configs/ingest.toml"].replace("seed = 11", "seed = 13"))
+    with pytest.raises(sealed.FreezeError, match=r"\bingest\b"):
+        _check(paths["root"])
+    with pytest.raises(sealed.FreezeError, match=r"\bingest\b"):
+        _load(paths)
+    assert not paths["ledger_path"].exists() and not _marker(paths).exists()
+
+
+def test_missing_ingest_config_refuses(tmp_path):
+    _tree(tmp_path, git=False)
+    (tmp_path / "configs" / "ingest.toml").unlink()
+    with pytest.raises(sealed.FreezeError, match="missing"):
+        sealed.live_config_hashes(root=tmp_path)
 
 
 def test_untracked_shadowing_package_refuses_and_is_named(tmp_path):

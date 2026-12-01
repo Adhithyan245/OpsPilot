@@ -52,7 +52,11 @@ Order. Each step refuses (exit 2) if its input is missing or wrong; nothing is r
      resumes.jsonl (#119 (C)).
      A case stopped by anything else (a bug, a failed check) is marked kind "error" and refused on --resume.
      Any other agent status (api_error from the server, invalid_submission, turn_limit, ...) is an outcome
-     and kept, as in the sweep. [NEEDS Sonika's OK under R5.]
+     and kept, as in the sweep.
+     R5 (Sonika's OK, #119 and #116 F8, 2026-11-28/29): abandon-and-rerun, the only re-run path (D16 (5)(b)), is
+     OK under R5 with #121's fixes A-C (resume from the last saved run; infrastructure only with zero model
+     requests; a cut-off cost-log line set aside on resume) and the replay test asserting rep.matches. #121 is on
+     dev (13758b6, 2026-11-30). Her condition: the dry run uses a driver with #121 merged.
 
 Held-out mode (--held-out; task 3.1, after M2; #104's pattern, opspilot.verifier.held_out): ticket =
 held_out.open_pass() FIRST (Adhi's open_held_out, #101: the M2 freeze check, then the test case IDs only), then the

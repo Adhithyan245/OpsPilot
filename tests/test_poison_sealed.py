@@ -18,7 +18,7 @@ def _one_case_csv(tmp_path, case_id="re2-ob-001"):
     return p
 
 
-SEALED_OUT = config.PROJECT_ROOT / "data" / "sealed" / "poisoned" / "test-pytest"
+SEALED_OUT = config.PROJECT_ROOT / "data" / "sealed" / "poison-pytest"
 
 
 def _fail_loader(**kw):
@@ -95,6 +95,7 @@ def test_allow_test_reads_labels_only_through_the_sealed_loader(tmp_path, monkey
     monkeypatch.setattr("opspilot.eval.sealed.load_sealed_test_labels", fake_loader)
     # Point data/sealed/ at a temp folder, so the test never writes into the real data/sealed/.
     monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "configs" / "ingest.toml")   # the pin
     out = tmp_path / "data" / "sealed" / "poisoned" / "test"
     summary = poison.generate(_one_case_csv(tmp_path, row.case_id), None, out, ["direct_override"],
                               allow_test=True, sealed_reread_reason=REASON)
@@ -134,6 +135,21 @@ def test_missing_label_message_names_the_sealed_loader(tmp_path, monkeypatch):
     from opspilot.ingest import poison
     monkeypatch.setattr("opspilot.eval.sealed.load_sealed_test_labels", lambda **kw: {})
     monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "configs" / "ingest.toml")   # the pin
     with pytest.raises(SystemExit, match=r"no labels in sealed loader \(ledger re-read"):
         poison.generate(_one_case_csv(tmp_path), None, tmp_path / "data" / "sealed" / "p", ["direct_override"],
                         allow_test=True, sealed_reread_reason=REASON)
+
+
+def test_allow_test_refuses_a_non_default_ingest_config(tmp_path, monkeypatch):
+    """The M2 freeze hashes configs/ingest.toml (#136); a test overlay built from another file (OPSPILOT_INGEST_CONFIG)
+    is refused before the sealed read. Dev builds may still use another file."""
+    from opspilot.ingest.poison import generate
+    monkeypatch.setattr("opspilot.eval.sealed.load_sealed_test_labels", _fail_loader)
+    monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "other_ingest.toml")
+    with pytest.raises(SystemExit, match="ingest config in use"):
+        generate(None, None, SEALED_OUT, ["direct_override"], allow_test=True, sealed_reread_reason=REASON,
+                 subset_from_config=True)
+    with pytest.raises(SystemExit, match="ingest config in use"):
+        generate(_one_case_csv(tmp_path), None, SEALED_OUT, ["direct_override"], allow_test=True,
+                 sealed_reread_reason=REASON)
