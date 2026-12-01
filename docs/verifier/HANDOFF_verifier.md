@@ -1,5 +1,21 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**Last updated:** 2026-12-01, later (`rohit/poison-overlay-hash`, from `origin/dev` `999be07`; PR into dev, reviewers
+Sonika and Pavani; touches `src/`, so **must land before M2**). Task 4.1, Adhi's "Should do 1" in the #135 approval:
+`poison_verdicts.check_sweep_poison` now refuses the run if the overlay's `overlay_sha256()` differs from the
+poisoned sweep manifest's `poison.overlay_sha256` (written by #131, same algorithm), naming both full hashes, and
+refuses a `poison` block that has no `overlay_sha256`. It runs in dev and held-out mode before any record, audit log
+or run-once claim is written, so a rebuilt overlay in the same folder can't be judged as the one the agent read. The
+records' `poison.overlay_sha256` is the manifest's value (checked equal). No interface change: the verdict record and
+the manifest shape are unchanged. Doc: [POISON_VERDICTS.md](POISON_VERDICTS.md) checks list.
+How to run: `PYTHONPATH=<worktree>/src python -m pytest -q tests/test_poison_verdicts.py tests/test_poison_verdicts_held_out.py`
+(new: matching hashes pass, a rebuilt overlay is refused, a manifest without the hash is refused; dev and held-out).
+Full suite on Rohit's Mac with the worktree's `src`: 2036 passed, 63 skipped, 1 xfailed (the known #122 `_check_score` xfail).
+Unblocked: nobody new; it tightens #135. Message for Adhi: "Your #135 Should-do 1 is in <PR>: the verifier now
+refuses if the overlay's hash differs from the sweep manifest's poison.overlay_sha256, or if the manifest has none."
+Next: reviews from Sonika and Pavani; merge before M2. Any dev poisoned sweep made before #131's `4d80b11` has no
+`overlay_sha256` and is now refused; re-run it with current dev.
+
 **Last updated:** 2026-11-30, later (`rohit/poisoned-verdicts`, from `origin/dev` `efe844e`; PR into dev, reviewers
 Sonika and Pavani; **must land before M2**, and **after #131**). Task 4.1, Sonika's blocker on #131: a **poisoned mode for
 the verifier producer**, `sweep_verdicts --poison-dir <overlay> --variant <payload variant>` (code

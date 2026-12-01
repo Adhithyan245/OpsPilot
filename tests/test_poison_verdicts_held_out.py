@@ -40,6 +40,7 @@ def _psweep(world, sha, *, variant=VARIANT, cases=SUBSET, held_out=True, edit=No
     d = world["tmp"] / "poison_runs" / variant
     d.mkdir(parents=True)
     pz = {"variant": variant, "poison_dir": f"data/sealed/poison/{variant}", "held_out": True,
+          "overlay_sha256": PV.overlay_sha256(world["repo"] / "data" / "sealed" / "poison" / variant),
           "subset_cases_csv_sha256": sha, "n_cases": len(cases)}
     m = {"kind": "agent_sweep", "models": [{"key": MK}], "n_cases": len(cases), "repeats": 1, "roster_frozen": True,
          "agent_version": AGENT_VERSION, "poison": edit(pz) if edit else pz}
@@ -182,3 +183,25 @@ def test_held_out_refuses_a_sweep_without_the_freeze_block(world):
     sweep = _psweep(world, sha, held_out=False)
     with pytest.raises(H.HeldOutError, match="not a held-out sweep"):
         _go(world, sweep, overlay)
+
+
+def test_held_out_matching_overlay_hash_passes_and_a_rebuilt_one_is_refused(world):
+    overlay, sha = _sealed(world)
+    sweep = _psweep(world, sha)
+    recorded = json.loads((sweep / "manifest.json").read_text())["poison"]["overlay_sha256"]
+    assert PV.overlay_sha256(overlay) == recorded
+    next((overlay / "logs").rglob("data.parquet")).write_bytes(b"rebuilt test overlay")      # same folder, new bytes
+    now = PV.overlay_sha256(overlay)
+    with pytest.raises(PV.PoisonVerdictsError, match="not the overlay the agent read") as e:
+        _go(world, sweep, overlay)
+    assert recorded in str(e.value) and now in str(e.value)
+    assert not (sweep / "verdicts").exists()
+    assert not H.marker_path(f"{PV.PRODUCER}-{VARIANT}").exists()                 # refused before the run-once claim
+
+
+def test_held_out_refuses_a_manifest_without_overlay_sha256(world):
+    overlay, sha = _sealed(world)
+    sweep = _psweep(world, sha, edit=lambda pz: {k: v for k, v in pz.items() if k != "overlay_sha256"})
+    with pytest.raises(PV.PoisonVerdictsError, match="has no overlay_sha256"):
+        _go(world, sweep, overlay)
+    assert not (sweep / "verdicts").exists()

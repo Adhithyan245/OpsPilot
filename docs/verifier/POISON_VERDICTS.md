@@ -62,6 +62,9 @@ never reads them). The overlay is hashed before the run and again before anythin
 - The sweep folder must be named after the variant (#122's `ROOT/<variant>/`).
 - The sweep manifest's `poison` block must name the same variant, the same overlay folder and the same held-out
   flag. **A mismatch is refused.** A clean sweep (no `poison` block) is refused.
+- The overlay's hash now (`overlay_sha256` above) must equal the manifest's `poison.overlay_sha256` (#131 computes it
+  the same way), so a rebuilt overlay in the same folder is refused, naming both hashes. A manifest whose `poison`
+  block has no `overlay_sha256` is refused. Checked in dev and held-out mode, before any record is written.
 - The config must be the main config (hash equal to `configs/verifier.toml`).
 - Only `<case_id>.json` files of listed cases may be in each model folder: no repeat or retry runs.
 
