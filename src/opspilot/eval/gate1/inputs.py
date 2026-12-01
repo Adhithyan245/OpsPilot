@@ -137,7 +137,7 @@ def _verdict_key(r: Record) -> tuple:
     return (r.data.get("arm"), r.data.get("variant"), r.data.get("case_id"), d.get("model_id"), d.get("attempt"))
 
 
-def load_verdict_folders(folders, *, sealed: SealedPaths | None = None):
+def load_verdict_folders(folders, *, sealed: SealedPaths | None = None, final_test: bool = False):
     """Verdict records of one or several folders, read together. Returns (records, files, folder_hashes).
 
     Each record keeps its own (arm, variant) and the harness groups by that, so coverage is checked across the
@@ -154,7 +154,7 @@ def load_verdict_folders(folders, *, sealed: SealedPaths | None = None):
     n_dup, dup_folders = 0, set()
     for i, f in enumerate(folders):
         recs = load_records(assert_not_sealed(f, sealed=sealed), sealed=sealed)
-        assert_dev_cases([r.data["case_id"] for r in recs])
+        assert_dev_cases([r.data["case_id"] for r in recs], final_test=final_test)
         label = f"verdicts[{i}]" if multi else "verdicts"
         files += [(f"{label}/{_rel(r.source, Path(f))}", Path(r.source)) for r in recs]
         if multi:
@@ -259,14 +259,28 @@ def check_output_dir(out, sealed: SealedPaths | None = None) -> Path:
 
 def load_sweep_inputs(sweep_dir, *, cases_file, labels_file, judge_dir=None, cost_log=None,
                       judge_cost_log=None, verdicts_dir=None, ranker_dir=None,
-                      retry_runs=None, retry_cost_log=None, sealed: SealedPaths | None = None) -> SweepInputs:
+                      retry_runs=None, retry_cost_log=None, sealed: SealedPaths | None = None,
+                      final_test: bool = False, held_out=None) -> SweepInputs:
+    """`final_test=True` (the held-out run): `cases_file` and `labels_file` are not read and the dev-only content
+    checks on the records are lifted (the path guard stays). `held_out` = (cases, labels), from
+    `sealed.load_sealed_test_labels`, sets the case list and labels. Without `held_out` (labels pending) nothing needs
+    the sealed labels: the case list is the cases of the agent and judge records, `labels` is empty, and the caller
+    binds the real ones with `dataclasses.replace` once it has loaded them. Without `final_test` nothing changes."""
+    if held_out is not None and final_test is not True:
+        raise JoinError("load_sweep_inputs: held_out (cases, labels) goes with final_test=True, and only with it.")
     sweep = assert_not_sealed(sweep_dir, sealed=sealed)
     if not sweep.is_dir():
         raise SweepLayoutError(f"{sweep}: sweep folder not found.")
     judge = assert_not_sealed(judge_dir if judge_dir is not None else sweep / "judge", sealed=sealed)
 
-    cases = tuple(load_split(cases_file, sealed=sealed))               # dev-only, guarded
-    labels = load_dev_labels(labels_file, sealed=sealed)               # dev-only, guarded
+    pending = final_test is True and held_out is None
+    if pending:
+        cases, labels = (), {}                                         # inferred from the records below
+    elif held_out is not None:
+        cases, labels = tuple(held_out[0]), held_out[1]
+    else:
+        cases = tuple(load_split(cases_file, sealed=sealed))           # dev-only, guarded
+        labels = load_dev_labels(labels_file, sealed=sealed)           # dev-only, guarded
     assert_labels_cover(cases, labels)
 
     manifest = _read_json(sweep / "manifest.json", sealed) if (sweep / "manifest.json").is_file() else None
@@ -308,15 +322,21 @@ def load_sweep_inputs(sweep_dir, *, cases_file, labels_file, judge_dir=None, cos
         for key in judge_keys:
             judge_records += load_records(judge / key, sealed=sealed)
 
-    case_set = set(cases)
     seen = {r.data.get("case_id") for r in agent_records + judge_records}
-    assert_dev_cases([c for c in seen if isinstance(c, str)])           # every record case must be a dev case
+    if pending:
+        bad = [r.source for r in agent_records + judge_records if not isinstance(r.data.get("case_id"), str)]
+        if bad:
+            raise RecordError(f"{len(bad)} record(s) have no case_id (e.g. {bad[0]}).")
+        cases = tuple(sorted(seen))
+    case_set = set(cases)
+    assert_dev_cases([c for c in seen if isinstance(c, str)], final_test=final_test)   # dev cases, unless held out
     stray = sorted(c for c in seen if c not in case_set)
     if stray:
         raise JoinError(f"{len(stray)} record(s) are for cases outside the sweep list (e.g. {stray[:3]}).")
 
-    files: list[tuple[str, Path]] = [("cases", Path(cases_file)), ("labels", Path(labels_file)),
-                                     ("sweep/manifest.json", sweep / "manifest.json")]
+    files: list[tuple[str, Path]] = [("sweep/manifest.json", sweep / "manifest.json")]
+    if not final_test:                        # the sealed labels are reported by hash, never as a file path
+        files = [("cases", Path(cases_file)), ("labels", Path(labels_file))] + files
     if summary is not None:
         files.append(("sweep/summary.json", sweep / "summary.json"))
 
@@ -340,7 +360,7 @@ def load_sweep_inputs(sweep_dir, *, cases_file, labels_file, judge_dir=None, cos
 
     verdict_records: list[Record] = []
     if verdicts_dir is not None:
-        verdict_records, vfiles, vhashes = load_verdict_folders(verdicts_dir, sealed=sealed)
+        verdict_records, vfiles, vhashes = load_verdict_folders(verdicts_dir, sealed=sealed, final_test=final_test)
         files += vfiles
         folder_hashes += vhashes
     if retry_records:
@@ -348,7 +368,7 @@ def load_sweep_inputs(sweep_dir, *, cases_file, labels_file, judge_dir=None, cos
     ranker_records: list[Record] = []
     if ranker_dir is not None:
         ranker_records = load_records(assert_not_sealed(ranker_dir, sealed=sealed), sealed=sealed)
-        assert_dev_cases([r.data["case_id"] for r in ranker_records])
+        assert_dev_cases([r.data["case_id"] for r in ranker_records], final_test=final_test)
         files += [(f"rankers/{_rel(r.source, Path(ranker_dir))}", Path(r.source)) for r in ranker_records]
 
     return SweepInputs(sweep, judge if judge.is_dir() else None, manifest, summary, model_keys, judge_keys, cases,

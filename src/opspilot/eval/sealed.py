@@ -541,12 +541,21 @@ def preflight_hash_check(*, final_test: bool = False, labels_path: Path | str = 
 
 
 # ---------------------------------------------------------------- the loader
+class SealedLabels(dict):
+    """The labels, {case_id: io.Label}, as a plain dict, plus the ledger entry this read appended (label-free) and
+    which read it was (1 = the first). The entry is taken while the lock is held, so no caller needs to read the
+    ledger again afterwards."""
+    ledger_entry: dict
+    read_number: int
+
+
 def load_sealed_test_labels(*, final_test: bool = False, root: Path | str = PROJECT_ROOT,
                             allow_reread_reason: str | None = None, labels_path: Path | str | None = None,
                             manifest_path: Path | str | None = None, dev_labels_path: Path | str | None = None,
                             ledger_path: Path | str | None = None, commit: str | None = None,
-                            sealed: SealedPaths | None = None) -> dict:
-    """Return the sealed test labels as {case_id: io.Label}, or raise (see the module docstring).
+                            sealed: SealedPaths | None = None) -> SealedLabels:
+    """Return the sealed test labels as {case_id: io.Label} (a `SealedLabels`: a dict that also carries this read's
+    `ledger_entry` and `read_number`), or raise (see the module docstring).
 
     The freeze record, the read marker and the config files are always taken from `root` (no override), so
     the frozen and live hashes are not caller-supplied. `sealed` is accepted for call compatibility and unused."""
@@ -611,7 +620,7 @@ def load_sealed_test_labels(*, final_test: bool = False, root: Path | str = PROJ
                 "m2_freeze_record_sha256": freeze_sha,
                 "note": "Label-free record of the first sealed-label read (src/opspilot/eval/sealed.py). Commit it.",
             })
-        ledger["reads"].append({
+        entry = {
             "timestamp_utc": now,
             "harness_commit": head,
             "config_hashes": dict(live),
@@ -619,6 +628,9 @@ def load_sealed_test_labels(*, final_test: bool = False, root: Path | str = PROJ
             "labels_sha256": got,
             "reread_reason": allow_reread_reason,
             "ledger_was_empty_but_marker_present": bool(marker is not None and len(ledger["reads"]) == 0),
-        })
+        }
+        ledger["reads"].append(entry)
         _write_ledger(ledger_path, ledger)
-    return test_labels
+        result = SealedLabels(test_labels)
+        result.ledger_entry, result.read_number = dict(entry), len(ledger["reads"])
+    return result
