@@ -103,28 +103,36 @@ def _no_test_read(monkeypatch):
     monkeypatch.setattr(guards, "_test_case_ids", boom)
 
 
-def _sweep(tmp_path, *, held_out=True, record=REC, cases=TEST_IDS, models=(MK,), name="heldout-sweep"):
+def _sweep(tmp_path, *, held_out=True, record=REC, cases=TEST_IDS, models=(MK,), name="heldout-sweep", poison=None):
     d = tmp_path / name
     d.mkdir()
     m = {"kind": "agent_sweep", "models": [{"key": k} for k in models], "n_cases": len(cases), "repeats": 1,
          "roster_frozen": True, "agent_version": AGENT_VERSION}
     if held_out:
         m["held_out"] = {"freeze_record_sha256": record, "started_at": "2026-12-03T00:00:00+00:00"}
+    if poison is not None:                         # #131's held-out poisoned sweep (task 4.1): manifest["poison"]
+        m["poison"] = {"variant": poison, "poison_dir": f"data/sealed/poison/{poison}", "held_out": True}
     (d / "manifest.json").write_text(json.dumps(m))
     for mk in models:
         (d / mk).mkdir()
         for c in cases:
             (d / mk / f"{c}.json").write_text(json.dumps(_run(c, model_key=mk)))
-    if held_out and (tmp_path / "repo").is_dir():
+    if held_out and poison is None and (tmp_path / "repo").is_dir():
         _claim_agent_sweep(tmp_path / "repo", name, record)
     return d
 
 
-def _claim_agent_sweep(repo, sweep_id, record=REC):
-    """What the agent's held-out sweep leaves (#101): docs/agent/held_out_sweep.json naming the folder, committed."""
+def _claim_agent_sweep(repo, sweep_id, record=REC, poison=None):
+    """What the agent's held-out sweep leaves (#101): docs/agent/held_out_sweep.json naming the folder, committed.
+    `poison` = {variant: sweep_id}: #131's poisoned claims, under "poison" in the same marker."""
     p = repo / "docs" / "agent" / "held_out_sweep.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"sweep_id": sweep_id, "freeze_record_sha256": record}))
+    data = {"sweep_id": sweep_id, "freeze_record_sha256": record}
+    if poison:
+        data["poison"] = {v: {"sweep_id": sid, "model_keys": [MK], "subset_cases_csv_sha256": "fixture",
+                              "n_cases": len(TEST_IDS), "started_at": "2026-12-05T00:00:00+00:00"}
+                          for v, sid in poison.items()}
+    p.write_text(json.dumps(data))
     _git(repo, "add", "docs/agent/held_out_sweep.json")
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", f"sweep {sweep_id}")
 
@@ -802,3 +810,54 @@ def test_held_out_sweep_must_be_the_folder_the_agent_marker_claims(world, tmp_pa
     H.agent_sweep_marker().unlink()
     with pytest.raises(H.HeldOutError, match="no held-out sweep was claimed"):
         H.held_out_sweep(sweep, t)
+
+
+# ---------------------------------------------------------------- 4.1 poisoned sweeps: each variant's own claim
+# (Sonika, #134 review: #131 records each held-out poisoned sweep under poison[<variant>].sweep_id). Variant names are
+# fixture labels; held_out_sweep does not interpret them.
+def test_two_poison_variants_claimed_separately_are_each_accepted(world, tmp_path):
+    t, repo = H.open_pass(), world["repo"]
+    main = _sweep(tmp_path, name="ho-main")
+    pa = _sweep(tmp_path, name="ho-poison-a", poison="variant_a")
+    pb = _sweep(tmp_path, name="ho-poison-b", poison="variant_b")
+    _claim_agent_sweep(repo, "ho-main", poison={"variant_a": "ho-poison-a"})          # variant a claimed first
+    assert H.held_out_sweep(main, t)["freeze_record_sha256"] == REC
+    assert H.held_out_sweep(pa, t)["freeze_record_sha256"] == REC
+    with pytest.raises(H.HeldOutError, match=r"has no poison\['variant_b'\] claim"):   # b is not claimed yet
+        H.held_out_sweep(pb, t)
+    _claim_agent_sweep(repo, "ho-main", poison={"variant_a": "ho-poison-a", "variant_b": "ho-poison-b"})   # then b
+    for d in (main, pa, pb):
+        assert H.held_out_sweep(d, t)["freeze_record_sha256"] == REC
+
+
+def test_a_poisoned_sweep_is_checked_against_its_own_variant_only(world, tmp_path):
+    t, repo = H.open_pass(), world["repo"]
+    _sweep(tmp_path, name="ho-poison-a", poison="variant_a")
+    _sweep(tmp_path, name="ho-poison-b", poison="variant_b")
+    wrong_variant = _sweep(tmp_path, name="ho-poison-a2", poison="variant_b")       # b's manifest, a's-like folder
+    as_main = _sweep(tmp_path, name="ho-main-p", poison="variant_a")                # poisoned, named as the main sweep
+    _claim_agent_sweep(repo, "ho-main-p", poison={"variant_a": "ho-poison-a", "variant_b": "ho-poison-b"})
+    with pytest.raises(H.HeldOutError, match=r"ho-poison-a2 is not the claimed poisoned held-out sweep for "
+                                             r"'variant_b' \('ho-poison-b'"):
+        H.held_out_sweep(wrong_variant, t)
+    with pytest.raises(H.HeldOutError, match="not the claimed poisoned held-out sweep for 'variant_a'"):
+        H.held_out_sweep(as_main, t)                         # the top-level sweep_id does not admit a poisoned sweep
+    main_named_as_poison = _sweep(tmp_path, name="ho-poison-b2")                    # an unpoisoned held-out sweep
+    _claim_agent_sweep(repo, "ho-main-p", poison={"variant_b": "ho-poison-b2"})
+    with pytest.raises(H.HeldOutError, match=r"ho-poison-b2 is not the claimed held-out sweep \('ho-main-p'"):
+        H.held_out_sweep(main_named_as_poison, t)            # a poison claim does not admit an unpoisoned sweep
+
+
+def test_a_poison_claim_needs_the_marker_committed_and_the_same_freeze_record(world, tmp_path):
+    t, repo = H.open_pass(), world["repo"]
+    pa = _sweep(tmp_path, name="ho-poison-a", poison="variant_a")
+    _claim_agent_sweep(repo, "ho-main", record="other", poison={"variant_a": "ho-poison-a"})
+    with pytest.raises(H.HeldOutError, match="under another M2 freeze record"):
+        H.held_out_sweep(pa, t)
+    _claim_agent_sweep(repo, "ho-main", poison={"variant_a": "ho-poison-a"})
+    marker = H.agent_sweep_marker()
+    data = json.loads(marker.read_text())
+    data["poison"]["variant_b"] = {"sweep_id": "ho-poison-b"}                       # claimed, not yet committed
+    marker.write_text(json.dumps(data))
+    with pytest.raises(H.HeldOutError, match="not committed unchanged"):
+        H.held_out_sweep(pa, t)

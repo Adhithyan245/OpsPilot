@@ -47,7 +47,9 @@ Every held-out run:
 6. **Freeze check again before writing.** A change during the run writes nothing.
 7. **Dev and held-out never mix.** A held-out run accepts only the agent's held-out sweep, under the same
    freeze record (`manifest.held_out`, #101), and only the folder the agent's committed marker
-   `docs/agent/held_out_sweep.json` names (its `sweep_id`, same freeze record, committed unchanged in HEAD; #127).
+   `docs/agent/held_out_sweep.json` names (same freeze record, committed unchanged in HEAD; #127): its top-level
+   `sweep_id`, or, for a held-out poisoned sweep (task 4.1, #131; its manifest's `poison.variant`), that variant's
+   own `poison[<variant>].sweep_id`. Another variant's folder, or the main sweep, is refused.
    A dev run refuses a held-out sweep.
 
 Dev mode is unchanged: every new parameter defaults to `None` or `False`, and the dev paths, configs and

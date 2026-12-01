@@ -1,6 +1,14 @@
 # Handoff: verifier and router workstream (Rohit)
 
-**Last updated:** 2026-11-30, later (`rohit/runonce-history`, from `origin/dev` `efe844e`; PR into dev, reviewers
+**Last updated:** 2026-12-01 (#134 review fix, Sonika's blocker): `held_out_sweep()`'s marker check keys a held-out
+poisoned sweep (manifest `poison.variant` = V, `poison.held_out` true) on V's own `poison[V].sweep_id` in Adhi's
+marker (#131's format), not the top-level `sweep_id`; a poison claim does not admit an unpoisoned sweep or another
+variant's folder. Tests: two variants claimed separately, each accepted; cross-variant and main/poison mix-ups
+refused; uncommitted marker and other freeze record refused. Checked in a scratch merge of #135 + #131 + #134: #135's
+3 held-out tests pass once its fixture claims its variant in the agent marker, as #131 does, so **#135 needs that
+fixture change** (its `_psweep`) after #134 merges. Message for Sonika: "#134: held_out_sweep now accepts a
+poisoned sweep under its own poison[<variant>].sweep_id, tested with two variants; re-requested."
+Before that: 2026-11-30, later (`rohit/runonce-history`, from `origin/dev` `efe844e`; PR into dev, reviewers
 Sonika and Adhi). **#127 item 2 (must fix before M2) and Rohit's should-fix.** Status: done, in review.
 (1) The held-out run-once claim can no longer be reset by deleting both the committed marker and the claimed folder.
 `held_out.marker_history` runs `git log --all` on the marker path; `held_out.refuse_if_claimed_before` refuses a

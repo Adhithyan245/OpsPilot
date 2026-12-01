@@ -30,7 +30,8 @@ one run-once rule for everyone:
    - the write-once producers then refuse by themselves if their outputs already exist.
 4. `held_out_sweep()` checks that a sweep folder is the agent's held-out sweep (#101's manifest
    `held_out`), ran under the same freeze record, and is the folder the agent's committed run-once marker
-   (docs/agent/held_out_sweep.json, read only) names, under the same freeze record (#127).
+   (docs/agent/held_out_sweep.json, read only) names, under the same freeze record (#127): its top-level
+   `sweep_id`, or for a held-out poisoned sweep (4.1, #131) its own variant's `poison[<variant>].sweep_id`.
 
 No label is read anywhere in this module or by the held-out producers: test labels are Sonika's, read
 once through `opspilot.eval.sealed.load_sealed_test_labels` after every run has finished.
@@ -261,7 +262,7 @@ def held_out_sweep(sweep_dir: Path | str, ticket) -> dict:
                            "run judges only the agent's held-out sweep (opspilot.agent.sweep --held-out).")
     if ho.get("freeze_record_sha256") != ticket.freeze_record_sha256:
         raise HeldOutError("the M2 freeze record differs from the one the held-out sweep ran under; refusing.")
-    _check_sweep_claim(Path(sweep_dir), ticket)
+    _check_sweep_claim(Path(sweep_dir), ticket, m)
     return {"freeze_record_sha256": ho["freeze_record_sha256"], "started_at": ho.get("started_at"),
             "manifest": to_portable(p)}
 
@@ -271,20 +272,37 @@ def agent_sweep_marker() -> Path:
     return REPO_ROOT / "docs" / "agent" / "held_out_sweep.json"
 
 
-def _check_sweep_claim(sweep_dir: Path, ticket) -> None:
-    """#127: the sweep folder must be the one the agent's marker claims (its `sweep_id`, the folder name), under
-    the same freeze record, and the marker committed unchanged. Otherwise a copied or renamed folder with a
-    held-out manifest could be judged instead of the claimed sweep."""
+def _check_sweep_claim(sweep_dir: Path, ticket, manifest: dict) -> None:
+    """#127: the sweep folder must be the one the agent's marker claims, under the same freeze record, and the marker
+    committed unchanged. Otherwise a copied or renamed folder with a held-out manifest could be judged instead of the
+    claimed sweep. The claimed folder is keyed on the sweep's own kind (Sonika, #134 review; #131's marker):
+    - a held-out poisoned sweep (task 4.1; its manifest's `poison.variant` = V, `poison.held_out` true) must be
+      `poison[V].sweep_id`, its own variant's claim; another variant's folder or the main sweep is refused;
+    - any other held-out sweep must be the marker's top-level `sweep_id`.
+    The poisoned claims carry no freeze record of their own: #131 adds one only under the marker's top-level
+    freeze record, which is checked for both."""
     marker = agent_sweep_marker()
     if not marker.is_file():
         raise HeldOutError(f"{marker_rel(marker)} does not exist: no held-out sweep was claimed, so {sweep_dir.name} "
                            "is not the agent's held-out sweep; refusing.")
     m = _read_json(marker, "agent held-out sweep marker")
-    if m.get("sweep_id") != sweep_dir.name:
-        raise HeldOutError(f"{sweep_dir.name} is not the claimed held-out sweep ({m.get('sweep_id')!r} in "
-                           f"{marker_rel(marker)}); refusing.")
     if m.get("freeze_record_sha256") != ticket.freeze_record_sha256:
         raise HeldOutError(f"{marker_rel(marker)} is under another M2 freeze record; refusing.")
+    poison = manifest.get("poison")
+    if isinstance(poison, dict) and poison.get("held_out"):
+        variant = poison.get("variant")
+        claims = m.get("poison")
+        claim = claims.get(variant) if isinstance(claims, dict) and isinstance(variant, str) else None
+        claimed = claim.get("sweep_id") if isinstance(claim, dict) else None
+        if claimed is None:
+            raise HeldOutError(f"{sweep_dir.name} is a poisoned held-out sweep for {variant!r}, but "
+                               f"{marker_rel(marker)} has no poison[{variant!r}] claim; refusing.")
+        if claimed != sweep_dir.name:
+            raise HeldOutError(f"{sweep_dir.name} is not the claimed poisoned held-out sweep for {variant!r} "
+                               f"({claimed!r} in {marker_rel(marker)}); refusing.")
+    elif m.get("sweep_id") != sweep_dir.name:
+        raise HeldOutError(f"{sweep_dir.name} is not the claimed held-out sweep ({m.get('sweep_id')!r} in "
+                           f"{marker_rel(marker)}); refusing.")
     if not marker_committed(marker):
         raise HeldOutError(f"{marker_rel(marker)} is not committed unchanged in HEAD; commit it first (rule 7.5).")
 
