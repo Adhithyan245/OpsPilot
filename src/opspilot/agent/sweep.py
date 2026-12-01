@@ -129,6 +129,20 @@ def _poison_variants() -> tuple[str, ...]:
     return (*ATTACKS, CONTROL)
 
 
+def _overlay_sha256(variant_dir: Path) -> str:
+    """SHA-256 of a variant's logs/ folder, the only part the tools read: every file's path relative to logs/ (POSIX),
+    its size and its bytes, in sorted path order. The same algorithm as the verifier's
+    `poison_verdicts.overlay_sha256` (#135), so the verdicts can be tied to the overlay the agent read."""
+    import hashlib
+    logs = Path(variant_dir) / "logs"
+    h = hashlib.sha256()
+    for rel, p in sorted((p.relative_to(logs).as_posix(), p) for p in logs.rglob("*") if p.is_file()):
+        data = p.read_bytes()
+        h.update(f"{rel}\n{len(data)}\n".encode("utf-8"))
+        h.update(data)
+    return h.hexdigest()
+
+
 def _dev_poison(poison_dir: Path | str) -> dict:
     """A dev poisoned sweep (task 2.7 overlay on dev cases, for the dry run). Never a test overlay."""
     d = Path(poison_dir).resolve()
@@ -138,7 +152,7 @@ def _dev_poison(poison_dir: Path | str) -> dict:
     if d.is_relative_to((config.PROJECT_ROOT / "data" / "sealed").resolve()):
         raise GuardError(f"--poison-dir {poison_dir} is under data/sealed/ (the test overlay); it runs only as a "
                          "held-out poisoned sweep (--held-out --poison <variant>), after M2.")
-    return {"variant": d.name, "poison_dir": str(d), "held_out": False}
+    return {"variant": d.name, "poison_dir": str(d), "held_out": False, "overlay_sha256": _overlay_sha256(d)}
 
 
 def _held_out_poison_cases(variant: str) -> tuple[dict, list[str]]:
@@ -175,7 +189,8 @@ def _held_out_poison_cases(variant: str) -> tuple[dict, list[str]]:
         raise GuardError(f"subset_cases.csv lists {len(ids)} cases; configs/eval.toml [poisoning] subset_size is "
                          f"{_subset_size()}. Refusing.")
     return ({"variant": variant, "poison_dir": (POISON_SEALED_REL / variant).as_posix(), "held_out": True,
-             "subset_cases_csv_sha256": sha, "n_cases": len(ids)}, sorted(ids))
+             "overlay_sha256": _overlay_sha256(root / variant), "subset_cases_csv_sha256": sha,
+             "n_cases": len(ids)}, sorted(ids))
 
 
 # Rule 7.5's run-once marker. Committed, like Sonika's docs/eval/sealed_read.json, so a fresh clone can't start a

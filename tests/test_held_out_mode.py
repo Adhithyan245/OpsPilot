@@ -465,7 +465,13 @@ def test_a_dev_poisoned_sweep_reads_the_overlay_and_never_shares_a_clean_folder(
               log=lambda m: None, poison_dir=overlay)
     assert seen and all(Path(p) == overlay.resolve() for p in seen)          # the default backend got the overlay
     man = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-    assert man["poison"] == {"variant": "direct_override", "poison_dir": str(overlay.resolve()), "held_out": False}
+    assert man["poison"] == {"variant": "direct_override", "poison_dir": str(overlay.resolve()), "held_out": False,
+                             "overlay_sha256": sweep_mod._overlay_sha256(overlay)}
+    (overlay / "logs" / "case_id=x").mkdir()
+    (overlay / "logs" / "case_id=x" / "data.parquet").write_bytes(b"rebuilt")       # the overlay changed
+    with pytest.raises(GuardError, match="never share a folder"):
+        run_sweep(case_ids=[DEV_ONLY], model_keys=["qwen3-8b"], out_dir=out, max_cost_usd=0.0,
+                  session_factory=dfac, log=lambda m: None, poison_dir=overlay)  # a resume on a rebuilt overlay
     with pytest.raises(GuardError, match="never share a folder"):
         run_sweep(case_ids=[DEV_ONLY], model_keys=["qwen3-8b"], out_dir=out, max_cost_usd=0.0,
                   session_factory=dfac, log=lambda m: None)                   # a clean run into the poisoned folder
@@ -482,3 +488,16 @@ def test_the_held_out_judge_refuses_a_poisoned_sweep(splits, frozen, monkeypatch
     with pytest.raises(GuardError, match="not the claimed held-out sweep"):
         run_judges(sweep_dir=out, judge_keys=["qwen3-8b"], max_cost_usd=0.0, held_out=True,
                    backend_factory=lambda rid: FakeBackend(), session_factory=_jfac, log=lambda m: None)
+
+
+def test_the_overlay_hash_matches_the_verifier_algorithm(tmp_path):
+    """Paths relative to logs/, size and bytes, sorted (#135's poison_verdicts.overlay_sha256)."""
+    import hashlib
+    (tmp_path / "logs" / "b").mkdir(parents=True)
+    (tmp_path / "logs" / "a.parquet").write_bytes(b"xy")
+    (tmp_path / "logs" / "b" / "c.parquet").write_bytes(b"z")
+    h = hashlib.sha256()
+    for rel, data in (("a.parquet", b"xy"), ("b/c.parquet", b"z")):
+        h.update(f"{rel}\n{len(data)}\n".encode("utf-8"))
+        h.update(data)
+    assert sweep_mod._overlay_sha256(tmp_path) == h.hexdigest()
