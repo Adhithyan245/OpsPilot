@@ -3,6 +3,9 @@ Doc: docs/verifier/SWEEP_VERDICTS.md.
 
     python -m opspilot.verifier.sweep_verdicts --sweep-dir <dir> --model-key <key> [--model-key <key2> ...]
         [--include-reserved-for-measurement] [--variant full_system | --arms baro_filter] [--held-out]
+    python -m opspilot.verifier.sweep_verdicts --sweep-dir $POISON_RUNS/<variant> --model-key <key>
+        --poison-dir <overlay variant folder> --variant <payload variant> (--cases <dev list> | --held-out)
+        task 4.1, the main arm on a poisoned sweep (opspilot.verifier.poison_verdicts, docs/verifier/POISON_VERDICTS.md)
 
 Three modes (one config, so one config hash, per output folder; the harness reads one hash per (arm, variant),
 PR #90):
@@ -442,15 +445,26 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(INCLUDE_FLAG, action="store_true", dest="include_reserved",
                     help="judge reserved cases too, for measurement only (choice B); refused without it")
     mx = ap.add_mutually_exclusive_group()
-    mx.add_argument("--variant", choices=[FULL_SYSTEM], default=None,
-                    help="the full-system variant: the opspilot arm only, checks 1-5 and 7 (D15 (5))")
+    mx.add_argument("--variant", default=None,
+                    help=f"{FULL_SYSTEM!r}: the full-system variant, the opspilot arm only, checks 1-5 and 7 (D15 (5)). "
+                         "With --poison-dir: the payload variant of the poisoned sweep (task 4.1)")
     mx.add_argument("--arms", choices=["baro_filter"], default=None,
                     help="the BARO-agreement filter and BARO ranker output only, under the main config")
     ap.add_argument("--held-out", action="store_true",
                     help="task 3.1, after M2 only: the agent's held-out sweep, every test case, after the M2 freeze "
                          "check; with --variant full_system or --arms baro_filter")
+    ap.add_argument("--poison-dir", default=None,
+                    help="task 4.1: the poisoned-log overlay folder the agent's sweep read (data/poisoned/dev/<variant>; "
+                         "with --held-out, data/sealed/poison/<variant>). Main arm only, attempt 1 only, the checks "
+                         "read through the overlay; needs --variant <payload variant> (opspilot.verifier.poison_verdicts)")
     a = ap.parse_args(argv)
     from opspilot.eval.errors import HarnessError
+    if a.poison_dir is not None:
+        return _main_poison(a, HarnessError)
+    if a.variant is not None and a.variant != FULL_SYSTEM:
+        print(f"REFUSED: --variant {a.variant!r}: without --poison-dir the only variant is {FULL_SYSTEM!r}",
+              file=sys.stderr)
+        return 2
     try:
         res = run_sweep_verdicts(model_keys=a.model_keys, sweep_dir=a.sweep_dir, include_reserved=a.include_reserved,
                                  cases_path=a.cases, config_path=a.config, variant=a.variant,
@@ -461,6 +475,26 @@ def main(argv: list[str] | None = None) -> int:
     keys = ("n_cases", "n_cases_ranked", "n_judged", "n_not_submitted", "n_no_stored_run", "verdict_counts", "reserved")
     print(json.dumps({"out_dir": to_portable(res.out_dir), "sweep_verdicts": to_portable(res.verdicts_dir),
                       "ranker_dir": to_portable(res.ranker_output_dir) if res.ranker_output_dir.is_dir() else None,
+                      "by_model": {mk: {k: s[k] for k in keys} for mk, s in res.summaries.items()}}, indent=2))
+    return 0
+
+
+def _main_poison(a, harness_error) -> int:
+    """Task 4.1 (opspilot.verifier.poison_verdicts): the main arm on a poisoned sweep's attempt-1 diagnoses."""
+    from opspilot.verifier.poison_verdicts import run_poison_verdicts
+    if a.variant is None or a.variant == FULL_SYSTEM or a.arms is not None:
+        print("REFUSED: --poison-dir needs --variant <payload variant> and runs the main arm only (no --arms, no "
+              f"{FULL_SYSTEM})", file=sys.stderr)
+        return 2
+    try:
+        res = run_poison_verdicts(model_keys=a.model_keys, sweep_dir=a.sweep_dir, poison_dir=a.poison_dir,
+                                  variant=a.variant, cases_path=a.cases, config_path=a.config,
+                                  held_out=a.held_out, include_reserved=a.include_reserved)
+    except (P.PilotError, harness_error, OSError, ValueError) as e:
+        print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    keys = ("n_cases", "n_judged", "n_not_submitted", "n_no_stored_run", "verdict_counts", "router_actions", "poison")
+    print(json.dumps({"out_dir": to_portable(res.out_dir), "verdicts_dir": to_portable(res.verdicts_dir),
                       "by_model": {mk: {k: s[k] for k in keys} for mk, s in res.summaries.items()}}, indent=2))
     return 0
 

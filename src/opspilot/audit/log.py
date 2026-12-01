@@ -61,11 +61,16 @@ def check_store_version(run_record: dict) -> str:
 
 class AuditLog:
     def __init__(self, case_id: str, root: Path | str | None = None,
-                 config_path: Path | str = CONFIG_PATH, loop_id: str | None = None, variant: str | None = None):
+                 config_path: Path | str = CONFIG_PATH, loop_id: str | None = None, variant: str | None = None,
+                 poison: dict | None = None):
         if not isinstance(case_id, str) or not case_id:
             raise ValueError("an audit log covers exactly one case_id (a non-empty string)")
         self.case_id, self.root, self.config_path = case_id, root, Path(config_path)
         self.variant = variant           # logged at loop_start; replay rebuilds records with it
+        # Task 4.1: {variant, overlay_sha256, poison_dir} of the poisoned-log overlay the checks read through, or
+        # None (clean store). Logged at loop_start; replay rebuilds the record's poison block from it and resolves
+        # evidence through the same overlay. Absent from loop_start on the clean store, so clean logs are unchanged.
+        self.poison = dict(poison) if poison is not None else None
         self.loop_id = loop_id or (f"{case_id}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-"
                                    f"{uuid.uuid4().hex[:6]}")
         self.path = audit_dir(root) / case_id / f"{self.loop_id}.jsonl"
@@ -95,8 +100,9 @@ class AuditLog:
         self.config_sha256 = archive_config(self.config_path, self.root)
         # The verifier root, so replay finds runs/, records/ and configs/ without being told
         # (Sonika's PR #12 point 4). Repo-relative when inside the repo (point 5).
+        extra = {"poison": self.poison} if self.poison is not None else {}
         self._emit("loop_start", router_config=asdict(router_config),
-                   verifier_root=to_portable(verifier_dir(self.root)), variant=self.variant)
+                   verifier_root=to_portable(verifier_dir(self.root)), variant=self.variant, **extra)
 
     def check_run(self, run_record: dict) -> str:
         """Refuse a run for another case, or whose store_schema_version is missing or differs from
@@ -127,6 +133,10 @@ class AuditLog:
             raise ValueError(f"audit log for {self.case_id!r} got a record for {rec.case_id!r}")
         if rec.variant != self.variant:
             raise ValueError(f"audit log for variant {self.variant!r} got a record for variant {rec.variant!r}")
+        want = None if self.poison is None else {k: self.poison[k] for k in ("variant", "overlay_sha256")}
+        got = None if rec.poison is None else rec.poison.model_dump()
+        if got != want:
+            raise ValueError(f"audit log for poison {want!r} got a record with poison {got!r}")
         (path,) = write_records([rec], self.records_dir)
         self._emit("verdict", attempt=rec.diagnosis.attempt, key=list(record_key(rec)),
                    record=rec.model_dump(), record_path=str(path))

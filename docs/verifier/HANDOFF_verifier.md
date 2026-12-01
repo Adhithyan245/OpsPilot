@@ -1,5 +1,32 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**Last updated:** 2026-11-30, later (`rohit/poisoned-verdicts`, from `origin/dev` `efe844e`; PR into dev, reviewers
+Sonika and Pavani; **must land before M2**, and **after #131**). Task 4.1, Sonika's blocker on #131: a **poisoned mode for
+the verifier producer**, `sweep_verdicts --poison-dir <overlay> --variant <payload variant>` (code
+`verifier/poison_verdicts.py`, doc [POISON_VERDICTS.md](POISON_VERDICTS.md)). It judges a poisoned sweep's attempt-1,
+repeat-1 diagnoses with the main arm (`verifier.toml`, checks 1, 2, 3, 5), with every check reading the store
+**through the agent's overlay**, so a cited injected line resolves (seen) and stays untrusted. Records go to
+`ROOT/<variant>/verdicts/` (#122's layout). No model calls. A variant or overlay mismatch with the sweep manifest's
+`poison` block is refused. Held-out mode: `open_held_out` first, then the 4.1 subset (hash-checked against `subset.json`
+and the sweep manifest), then a per-variant run-once claim `sweep_verdicts-poison-<variant>`.
+**Verdict record 1.3.0** (Rohit's decision, 2026-11-30): optional `poison: {variant, overlay_sha256}`, written only on
+poisoned records; clean records stay 1.2.0 byte for byte. Rule 11 ties the block to 1.3.0. Audit log and replay carry
+the block; replay resolves evidence through the logged overlay and refuses an overlay whose hash changed.
+**Router (Rohit's decision):** records use `verifier.toml` unchanged, so a rejected attempt 1 is `sent_back` and not
+retried (log reason `attempt_1_only`). The hash equals the clean main arm's, as #122 requires.
+**Two harness changes needed (Sonika's files, raised on the PR):** (1) `eval/adapters.py` `_check_score` applies the
+1.2.0 score rule only to `"1.2.0"`, so it refuses every 1.3.0 record; change the test to `!= "1.1.0"` (probe on dev:
+with that change the records parse); (2) #122 should read 4.1 as attempt-1 decisions only and skip R3 for poisoned
+folders (probe on dev: R3 raises `ChainError` on a sent_back attempt 1).
+How to run: `PYTHONPATH=<worktree>/src python -m pytest -q tests/test_poison_verdicts.py tests/test_poison_verdicts_held_out.py`;
+the CLI lines are in POISON_VERDICTS.md. Fixture tests only; not run on real data.
+Unblocked: Sonika (4.1 reader input exists). Message for Sonika and Pavani: "PR for the poisoned verifier producer
+(#131 blocker): main arm, attempt 1, checks read through the agent's overlay, records at ROOT/<variant>/verdicts/ as
+verdict schema 1.3.0 with a poison block. Sonika, two changes on your side: _check_score must treat 1.3.0 like 1.2.0,
+and #122 should skip R3 for poisoned folders (attempt-1 decisions only). Pavani, please check the overlay hash and
+the overlay/subset paths. Must merge after #131 and before M2."
+Next: reviews; merge after #131; dev dry run of one variant once Adhi's poisoned dev sweep exists.
+
 **Last updated:** 2026-12-01 (#134 review fix, Sonika's blocker): `held_out_sweep()`'s marker check keys a held-out
 poisoned sweep (manifest `poison.variant` = V, `poison.held_out` true) on V's own `poison[V].sweep_id` in Adhi's
 marker (#131's format), not the top-level `sweep_id`; a poison claim does not admit an unpoisoned sweep or another
@@ -345,6 +372,7 @@ prototypes. Gate 1 (rule G1c) may change their build order or definitions.
 
 | Task | What | State |
 |---|---|---|
+| 4.1 | Poisoned-mode verifier producer (`sweep_verdicts --poison-dir --variant`, main arm, attempt 1, checks read through the overlay; held-out mode with a per-variant claim); verdict record 1.3.0 `poison` block | **Open PR** (`rohit/poisoned-verdicts`; Sonika, Pavani). Merges after #131, before M2. Needs Sonika's `_check_score` fix and an R3 exemption in #122. [POISON_VERDICTS.md](POISON_VERDICTS.md) |
 | 2.3 / 2.6 | Main-arm multi-case driver `router/main_arm.py` (retry loop over a case list, first-pass sharing, BARO filter + rankers, resume, D16 (5) re-run path) | **Open, #100** (`rohit/main-arm-driver`, stacked on #92). D10 real-Ollama test passed 2026-11-26. [MAIN_ARM.md](MAIN_ARM.md) |
 | 0.4 | Verdict-record schema v1.1.0 | **On dev** (#2, #3; config-hash rule #5, #8). [VERDICT_RECORD.md](VERDICT_RECORD.md) |
 | 0.4 / D9 (c) | Verdict record v1.2.0: `score` = passes over the applicable checks; router rule 4a "no check applies" | **Open, [#57](https://github.com/Adhithyan245/OpsPilot/pull/57)** (`rohit/score-applicable-checks`). Verdicts, router actions and feedback unchanged (exhaustive test); config hash unchanged (`bc5ad633…`). Sonika's harness side merged (#61); xfail removed, joinable fixtures 1.2.0; waiting for re-approval |
@@ -702,6 +730,7 @@ real `test_re2_tt_004_real_checks_and_baro` (local store, RCAEval 1.12.0) passed
 | Interface | State | Used by |
 |---|---|---|
 | Verdict record v1.1.0 (`schemas/verdict_record.v1.json`, `opspilot.verifier.record`) | On dev. One record per attempt; `checks[]` lists every check configured for the arm (rule 9); `score` = pass count (V3); `versions.verifier_config_sha256` must match the config (rule 10). [VERDICT_RECORD.md](VERDICT_RECORD.md). **v1.2.0 in an open PR:** `score` = passes over the applicable checks (D9 (c)), a number in 0..1, 0.0 when none applies; 1.1.0 records still validate | Sonika |
+| Verdict record **v1.3.0** (`poison: {variant, overlay_sha256}`, rule 11; only on poisoned-overlay records) and `make_record(..., poison=)`, `AuditLog(poison=)` | `rohit/poisoned-verdicts` (open PR). Clean records stay 1.2.0. Harness `_check_score` must accept 1.3.0 (Sonika) | Sonika |
 | `configs/verifier.toml` | On dev. Sections `[checks]`, `[check1]`(+3 field tables), `[onset]`, `[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`, `[router]`, `[baro]`, `[baro.valid_services]`, `[service_aliases]`. Dev hash `bc5ad633…` since #35 (the Gate 0 run above used `04cbeb00…`). Every value PROVISIONAL (D5). `[checks].opspilot` is still `check1`–`check3` (checks 4, 5, 7 join after Gate 1) | Sonika (via the hash) |
 | `configs/fault_signatures.toml` | On dev. DRAFT library, every entry `source = "hypothesis"`, hash pinned in `[check5]` | — |
 | Detector `persistence_unit` (`onset.py`: `with_unit`, `parse_persistence_unit`) and the `persistence_unit` key in `[check2]`, `[check3]`, `[check4]`, `[check5]`, `[check7]`; `[check5] verify_claims` | `rohit/check5-strengthen` (#78; G1a recorded, #81 merged). `verify_claims` unset (off). All units unset (key absent) = `"points"`, so no verdict changes; D5 records them as `unset`, the same rule as #76 and #77 | Sonika (config hash) |
@@ -1026,6 +1055,10 @@ dev until M2, never sets a `[NEEDS]` value, and requires any PR that changes a p
 to update its table in the same PR.
 
 ## Next step
+
+00000. **4.1 poisoned verifier producer (`rohit/poisoned-verdicts`, PR into dev; Sonika, Pavani):** merge after #131 and
+   before M2. Sonika: `_check_score` must accept 1.3.0, and #122 must skip R3 for poisoned folders. Then one dev variant
+   end to end on Adhi's poisoned dev sweep (check the folder against the reserved list first).
 
 - **Dry run 2026-12-01:** follow [DRY_RUN_2026-12-01.md](DRY_RUN_2026-12-01.md) (PR #116). #92, #100, #103, #104,
   #107, #111, #117, #120 and #121 are on dev, and #132 recorded Sonika's R5 OK in `main_arm.py` (F8). Before the day:
