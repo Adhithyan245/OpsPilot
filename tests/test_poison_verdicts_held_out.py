@@ -49,7 +49,24 @@ def _psweep(world, sha, *, variant=VARIANT, cases=SUBSET, held_out=True, edit=No
     (d / MK).mkdir()
     for c in cases:
         (d / MK / f"{c}.json").write_text(json.dumps(_run(c, model_key=MK)))
+    if held_out:
+        _claim_poison_variant(world, d.name, variant, sha, len(cases))
     return d
+
+
+def _claim_poison_variant(world, sweep_id, variant, sha, n_cases):
+    """What #131's _claim_held_out_poison leaves: the variant's claim under "poison" in the agent's committed marker
+    docs/agent/held_out_sweep.json, after the main held-out sweep's claim; committed. #134's held_out_sweep() accepts
+    a poisoned sweep only under its own poison[<variant>].sweep_id."""
+    marker = world["repo"] / "docs" / "agent" / "held_out_sweep.json"
+    data = (json.loads(marker.read_text()) if marker.exists()
+            else {"sweep_id": "heldout-main", "freeze_record_sha256": REC, "model_keys": [MK]})
+    data.setdefault("poison", {})[variant] = {"sweep_id": sweep_id, "model_keys": [MK],
+                                              "subset_cases_csv_sha256": sha, "n_cases": n_cases,
+                                              "started_at": "2026-12-05T00:00:00+00:00"}
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps(data, indent=2))
+    _commit_markers(world)
 
 
 def _go(world, sweep, overlay, spy=None, **kw):
