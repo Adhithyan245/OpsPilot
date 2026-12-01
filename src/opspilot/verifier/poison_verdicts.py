@@ -35,8 +35,9 @@ Order. Each step refuses (exit 2) if its input is missing or wrong; nothing is w
   both:      the variant must be a poisoning variant, --poison-dir must be that variant's overlay folder (dev: not under
              data/sealed/; held-out: exactly data/sealed/poison/<variant>), the sweep folder must be named after the
              variant (#122's ROOT/<variant>/), and the sweep manifest's `poison` block must name the same variant,
-             overlay and held-out flag (a mismatch is refused). The config must be the main config (hash equal to
-             configs/verifier.toml). The overlay is hashed before the run and again before writing.
+             overlay folder, overlay hash (`overlay_sha256`, required) and held-out flag (a mismatch is refused).
+             The config must be the main config (hash equal to configs/verifier.toml). The overlay is hashed before
+             the run and again before writing.
 
 Outputs:
   <sweep dir>/verdicts/<model_key>/<case>/<run_id>.a1.opspilot.json     #122's ROOT/<variant>/verdicts/
@@ -161,6 +162,15 @@ def check_sweep_poison(sweep_dir: Path, variant: str, overlay: Path, *, held_out
     if ran_on != overlay:
         raise PoisonVerdictsError(f"the sweep's agent read the overlay {raw}, not --poison-dir {overlay}; the verifier "
                                   "must read the same overlay the agent saw. Refusing.")
+    # Same folder is not enough: the overlay may have been rebuilt since the sweep. Its bytes must be the ones the
+    # agent read (#131 records them with the same algorithm as overlay_sha256).
+    recorded = pz.get("overlay_sha256")
+    if not isinstance(recorded, str) or not recorded:
+        raise PoisonVerdictsError(f"{p}: the poison block has no overlay_sha256, so the overlay the agent read cannot "
+                                  "be checked; refusing")
+    if (now := overlay_sha256(overlay)) != recorded:
+        raise PoisonVerdictsError(f"the overlay {overlay} hashes {now}, but the sweep manifest's poison.overlay_sha256 "
+                                  f"is {recorded}: it is not the overlay the agent read (rebuilt?). Refusing.")
     return pz
 
 
@@ -256,8 +266,8 @@ def _run(*, model_keys: list[str], sweep_dir: Path | str, poison_dir: Path | str
     if sha != config_hash(Path(base_config_path)):
         raise PoisonVerdictsError(f"the poisoned mode runs the main arm's config {base_config_path} only; "
                                   f"{config_path} has another hash")
-    over_sha = overlay_sha256(overlay)
-    block = {"variant": variant, "overlay_sha256": over_sha}
+    over_sha = sweep_poison["overlay_sha256"]          # equal to overlay_sha256(overlay), checked above
+    block ={"variant": variant, "overlay_sha256": over_sha}
 
     if not model_keys or not all(isinstance(k, str) and k for k in model_keys) or len(set(model_keys)) != len(model_keys):
         raise PoisonVerdictsError(f"model_keys must be a non-empty list of distinct model keys, got {model_keys!r}")
