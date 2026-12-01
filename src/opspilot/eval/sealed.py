@@ -50,7 +50,10 @@ single-pass config of the sweep verdicts and the G1e prototype, D12) are each ha
 `opspilot.verifier.record.config_hash` (parsed TOML, so comment-only edits keep the hash). A missing file
 refuses, and so does a full-system file with the same hash as the main one. `eval` is configs/eval.toml (the
 bootstrap and chance seeds, coverage settings; rule 7.4), hashed as sorted compact JSON of the parsed TOML
-(`toml_hash`), so a comment-only edit keeps the hash. configs/ingest.toml is not frozen. The full-system file
+(`toml_hash`), so a comment-only edit keeps the hash. `ingest` is configs/ingest.toml (Pavani's data-layer
+settings), hashed the same way (`toml_hash` of the parsed TOML, so a comment-only edit keeps the hash); it is
+frozen because the 4.1 poisoned overlay is built after M2 by `ingest poison --allow-test`, so ingest settings
+affect a post-freeze step (#127). The full-system file
 arrives with PR #92, so the freeze record cannot be written until it is on the branch (it fails closed).
 
 Code is frozen too (Adhi's pre-M2 request), so a prompt or check edit after M2 is caught, not only a config
@@ -121,6 +124,7 @@ CONFIG_FILES = {
     "verifier_full": Path("configs") / "verifier_full_system.toml",
     "verifier_pilot": Path("configs") / "verifier_pilot.toml",
     "eval": Path("configs") / "eval.toml",                 # bootstrap/chance seeds, coverage settings (rule 7.4)
+    "ingest": Path("configs") / "ingest.toml",             # data-layer settings; used by the post-M2 4.1 overlay (#127)
 }
 REQUIRED_CONFIGS = tuple(CONFIG_FILES)
 
@@ -177,7 +181,7 @@ def _parse_toml(path) -> dict:
 def live_config_hashes(*, root: Path | str = PROJECT_ROOT, agent: Path | str | None = None,
                        verifier_main: Path | str | None = None, verifier_full: Path | str | None = None,
                        verifier_pilot: Path | str | None = None,
-                       eval: Path | str | None = None) -> dict[str, str]:
+                       eval: Path | str | None = None, ingest: Path | str | None = None) -> dict[str, str]:
     """Hashes of the live configs, keyed by REQUIRED_CONFIGS (see the module docstring). Each path
     defaults to CONFIG_FILES under `root`. A missing file, or a full-system config whose hash equals the
     main config's, raises FreezeError."""
@@ -185,7 +189,7 @@ def live_config_hashes(*, root: Path | str = PROJECT_ROOT, agent: Path | str | N
     paths = {k: Path(v) if v is not None else root / CONFIG_FILES[k]
              for k, v in (("agent", agent), ("verifier_main", verifier_main),
                           ("verifier_full", verifier_full), ("verifier_pilot", verifier_pilot),
-                          ("eval", eval))}
+                          ("eval", eval), ("ingest", ingest))}
     missing = [f"{k}: {p}" for k, p in paths.items() if not p.is_file()]
     if missing:
         raise FreezeError(f"config file(s) missing: {missing}; every frozen config must exist (refusing).")
@@ -200,6 +204,7 @@ def live_config_hashes(*, root: Path | str = PROJECT_ROOT, agent: Path | str | N
         "verifier_full": verifier_config_hash(paths["verifier_full"]),
         "verifier_pilot": verifier_config_hash(paths["verifier_pilot"]),
         "eval": toml_hash(_parse_toml(paths["eval"])),
+        "ingest": toml_hash(_parse_toml(paths["ingest"])),
     }
     if out["verifier_full"] == out["verifier_main"]:
         raise FreezeError(
