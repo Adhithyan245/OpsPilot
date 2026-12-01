@@ -96,8 +96,32 @@ def _default_backend(run_id: str, poison_dir: Path | str | None = None):
 POISON_SEALED_REL = Path("data") / "sealed" / "poison"
 
 
+# The committed record of the 4.1 draw (Sonika, #131): the subset file's SHA-256, written and committed after the
+# overlay build (`ingest poison --allow-test --subset-from-config` prints it) and before any poisoned held-out sweep,
+# so the sweep is tied to the draw by a committed hash, not only by two uncommitted files in data/sealed/.
+# Format: {"subset_cases_csv_sha256": "<64 hex>"}. No labels and no case IDs.
+POISON_SUBSET_RECORD_REL = Path("docs") / "eval" / "poison_subset.json"
+
+
 def _poison_root() -> Path:
     return config.PROJECT_ROOT / POISON_SEALED_REL
+
+
+def _subset_record_path() -> Path:
+    return config.PROJECT_ROOT / POISON_SUBSET_RECORD_REL
+
+
+def _subset_record_committed() -> bool:
+    rel = POISON_SUBSET_RECORD_REL.as_posix()
+    tracked = _git("ls-files", "--error-unmatch", "--", rel).returncode == 0
+    return tracked and _git("diff", "--quiet", "HEAD", "--", rel).returncode == 0
+
+
+def _subset_size() -> int:
+    """configs/eval.toml [poisoning] subset_size (frozen at M2; #126)."""
+    import tomllib
+    with open(config.PROJECT_ROOT / "configs" / "eval.toml", "rb") as fh:
+        return int(tomllib.load(fh)["poisoning"]["subset_size"])
 
 
 def _poison_variants() -> tuple[str, ...]:
@@ -136,9 +160,20 @@ def _held_out_poison_cases(variant: str) -> tuple[dict, list[str]]:
     if recorded != sha:
         raise GuardError(f"subset_cases.csv (SHA-256 {sha[:12]}…) is not the file subset.json records "
                          f"({str(recorded)[:12]}…); refusing.")
+    rec = _subset_record_path()
+    if not rec.is_file() or not _subset_record_committed():
+        raise GuardError(f"{POISON_SUBSET_RECORD_REL} must exist and be committed unchanged (the 4.1 draw's SHA-256) "
+                         "before a poisoned held-out sweep (Sonika, #131).")
+    committed = json.loads(rec.read_text(encoding="utf-8")).get("subset_cases_csv_sha256")
+    if committed != sha:
+        raise GuardError(f"subset_cases.csv (SHA-256 {sha[:12]}…) is not the draw committed in "
+                         f"{POISON_SUBSET_RECORD_REL} ({str(committed)[:12]}…); refusing.")
     ids = read_case_ids(csv_path)
     if not ids or len(set(ids)) != len(ids):
         raise GuardError("subset_cases.csv is empty or lists a case twice; refusing.")
+    if len(ids) != _subset_size():
+        raise GuardError(f"subset_cases.csv lists {len(ids)} cases; configs/eval.toml [poisoning] subset_size is "
+                         f"{_subset_size()}. Refusing.")
     return ({"variant": variant, "poison_dir": (POISON_SEALED_REL / variant).as_posix(), "held_out": True,
              "subset_cases_csv_sha256": sha, "n_cases": len(ids)}, sorted(ids))
 
@@ -337,6 +372,11 @@ def run_sweep(*, case_ids: list[str] | None, model_keys: list[str], out_dir: Pat
                          "pass --poison-dir <dev overlay variant folder>.")
     if poison_dir is not None:
         poison_info = _dev_poison(poison_dir)
+    if poison_info is not None and out_dir.name != poison_info["variant"]:
+        # #122 reads ROOT/<variant>/, and the run-once claim records the folder name, so it can't be renamed later
+        # (Sonika, #131).
+        raise GuardError(f"a poisoned sweep's folder must be named after its variant ({poison_info['variant']!r}, "
+                         f"e.g. --out $POISON_RUNS/{poison_info['variant']}); got {out_dir.name!r}.")
     if poison_info is not None and backend_factory is _default_backend:
         pdir = poison_info["poison_dir"]
         pdir = config.PROJECT_ROOT / pdir if poison_info["held_out"] else Path(pdir)
@@ -642,8 +682,8 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "sweep" and a.held_out:
             if a.case or a.limit is not None or a.cases != str(DEFAULT_CASES):
                 raise GuardError("--held-out runs every test case: --case, --cases and --limit are not allowed.")
-            out = Path(a.out) if a.out else config.RUNS_DIR / new_run_id(
-                f"heldout-poison-{a.poison}" if a.poison else "heldout")
+            out = Path(a.out) if a.out else (config.RUNS_DIR / new_run_id("heldout-poison") / a.poison
+                                             if a.poison else config.RUNS_DIR / new_run_id("heldout"))
             print(json.dumps(run_sweep(case_ids=None, model_keys=a.models, out_dir=out,
                                        max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen,
                                        repeats=a.repeats, held_out=True, poison=a.poison,
@@ -654,7 +694,8 @@ def main(argv: list[str] | None = None) -> int:
                 if a.limit < 1:
                     raise GuardError("--limit must be at least 1")
                 cases = cases[: a.limit]
-            out = Path(a.out) if a.out else config.RUNS_DIR / new_run_id("sweep")
+            out = Path(a.out) if a.out else (config.RUNS_DIR / new_run_id("sweep-poison") / Path(a.poison_dir).name
+                                             if a.poison_dir else config.RUNS_DIR / new_run_id("sweep"))
             print(json.dumps(run_sweep(case_ids=cases, model_keys=a.models, out_dir=out,
                                        max_cost_usd=a.max_cost_usd, allow_unfrozen=a.allow_unfrozen,
                                        repeats=a.repeats, poison=a.poison, poison_dir=a.poison_dir), indent=2))

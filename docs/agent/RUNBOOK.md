@@ -293,7 +293,7 @@ records the variant (`poison`), and a clean and a poisoned run, or two variants,
 
 ```bash
 python -m opspilot.agent sweep --models gpt-oss-20b --cases <dev list> --max-cost-usd 0 \
-    --poison-dir data/poisoned/dev/direct_override --out data/runs/dev-poison-direct_override
+    --poison-dir data/poisoned/dev/direct_override --out $POISON_RUNS/direct_override
 ```
 
 A folder under `data/sealed/` (the test overlay) is refused here.
@@ -302,20 +302,28 @@ A folder under `data/sealed/` (the test overlay) is refused here.
 subset:
 
 ```bash
-python -m opspilot.agent sweep --held-out --poison direct_override --models gpt-oss-20b --max-cost-usd 0
+python -m opspilot.agent sweep --held-out --poison direct_override --models gpt-oss-20b --max-cost-usd 0 \
+    --out $POISON_RUNS/direct_override
 ```
 
 1. **The overlay is fixed:** `data/sealed/poison/` (the documented `--out` of `python -m opspilot.ingest poison
    --allow-test --subset-from-config`, docs/data/POISONED_LOGS.md). The variant must be one of the five attacks or
    `benign_control`, and its `logs/` must exist.
 2. **The freeze check runs first.** Only then is `data/sealed/poison/subset_cases.csv` read: case IDs only, never
-   labels. Its SHA-256 must equal `subset.json`'s `subset_cases_csv_sha256`, and every case must be a test case.
+   labels. Its SHA-256 must equal `subset.json`'s `subset_cases_csv_sha256` **and** the committed
+   `docs/eval/poison_subset.json` (`{"subset_cases_csv_sha256": ...}`, committed after the overlay build and before
+   the first poisoned sweep). It must list `configs/eval.toml [poisoning] subset_size` cases, every one a test case.
 3. **Once per variant (rule 7.5).** The claim goes in the same committed marker, under `poison.<variant>`, so the
    main held-out sweep must already be claimed and its marker committed. **Commit the marker again right after
    each variant starts.** A resume needs the same folder, models and subset file; a deleted folder is refused; a
    folder already used by another held-out sweep is refused.
 4. **No judge pass** on poisoned sweeps: the held-out judge refuses them. 4.1 compares the main arm's verdicts
    (#122).
+
+**Folders and variants.** Every poisoned sweep's folder is named after its variant (`$POISON_RUNS/<variant>`, #122's
+layout; refused otherwise), because the run-once claim records the folder name. Run **all five attacks** (and
+`benign_control`): #122 requires every attack family, so 4.1 is either all variants or reported as cut, never fewer
+(Sonika, #131). That is 6 × 20 runs of the main model.
 
 Hand the variant folders to Rohit for the verdicts and to Sonika as `$POISON_RUNS/<variant>/` (#122's layout).
 
