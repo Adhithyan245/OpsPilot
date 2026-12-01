@@ -177,7 +177,7 @@ def test_cli_passes_the_subset_flag_with_no_case_list(monkeypatch):
 
 
 @pytest.mark.skipif(not (config.STORE_DIR / "cases").exists(), reason="store not built")
-def test_subset_drawn_inside_the_sealed_read_end_to_end(tmp_path, monkeypatch):
+def test_subset_drawn_inside_the_sealed_read_end_to_end(tmp_path, monkeypatch, capsys):
     """Dev cases stand in for test cases (their dev labels, returned by a fake loader); a temp config draws 3."""
     from opspilot.eval.io import Label
     from opspilot.ingest import poison
@@ -211,6 +211,11 @@ def test_subset_drawn_inside_the_sealed_read_end_to_end(tmp_path, monkeypatch):
     assert list(sub.columns) == ["case_id", "dataset", "system"]          # no label columns in the list
     assert len(sub) == 3 and info["groups_reached"] == 3
     assert info["numpy_version"] and info["pandas_version"] and len(info["config_toml_hash"]) == 64
+    import hashlib
+    file_sha = hashlib.sha256((out / "subset_cases.csv").read_bytes()).hexdigest()
+    assert info["subset_cases_csv_sha256"] == file_sha             # what #131 checks
+    printed = capsys.readouterr().out
+    assert f"subset_cases_csv_sha256 {file_sha}" in printed and "commit this one" in printed
     assert summary["direct_override"]["cases_poisoned"] == 3
     inj = pd.read_csv(out / "direct_override" / "injections_EVAL_ONLY.csv")
     assert set(inj.case_id) == set(sub.case_id) and "true_root_cause" not in inj.columns
