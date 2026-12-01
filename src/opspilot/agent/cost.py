@@ -64,10 +64,34 @@ class CostLog:
         return cost
 
     def entries(self) -> list[dict]:
+        """Every complete line. A cut-off LAST line (a hard kill mid-write) is skipped, never a line in the
+        middle: that would mean a corrupt log, and it still raises. The file itself is never rewritten."""
         if not self.path.exists():
             return []
         with open(self.path, encoding="utf-8") as fh:
-            return [json.loads(l) for l in fh if l.strip()]
+            lines = [ln for ln in fh.read().split("\n") if ln.strip()]
+        out = []
+        for i, ln in enumerate(lines):
+            try:
+                out.append(json.loads(ln))
+            except json.JSONDecodeError:
+                if i == len(lines) - 1:
+                    break
+                raise
+        return out
+
+    def cut_last_line(self) -> bool:
+        """True if the last line is cut off (not valid JSON): partial output of an interrupted call."""
+        if not self.path.exists():
+            return False
+        lines = [ln for ln in self.path.read_text(encoding="utf-8").split("\n") if ln.strip()]
+        if not lines:
+            return False
+        try:
+            json.loads(lines[-1])
+            return False
+        except json.JSONDecodeError:
+            return True
 
     def total(self) -> float:
         """Priced spend only. Calls with a missing price are counted by `unpriced_calls()`;
