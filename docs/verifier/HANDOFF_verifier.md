@@ -1,5 +1,37 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**Last updated:** 2026-12-01 (#134 review fix, Sonika's blocker): `held_out_sweep()`'s marker check keys a held-out
+poisoned sweep (manifest `poison.variant` = V, `poison.held_out` true) on V's own `poison[V].sweep_id` in Adhi's
+marker (#131's format), not the top-level `sweep_id`; a poison claim does not admit an unpoisoned sweep or another
+variant's folder. Tests: two variants claimed separately, each accepted; cross-variant and main/poison mix-ups
+refused; uncommitted marker and other freeze record refused. Checked in a scratch merge of #135 + #131 + #134: #135's
+3 held-out tests pass once its fixture claims its variant in the agent marker, as #131 does, so **#135 needs that
+fixture change** (its `_psweep`) after #134 merges. Message for Sonika: "#134: held_out_sweep now accepts a
+poisoned sweep under its own poison[<variant>].sweep_id, tested with two variants; re-requested."
+Before that: 2026-11-30, later (`rohit/runonce-history`, from `origin/dev` `efe844e`; PR into dev, reviewers
+Sonika and Adhi). **#127 item 2 (must fix before M2) and Rohit's should-fix.** Status: done, in review.
+(1) The held-out run-once claim can no longer be reset by deleting both the committed marker and the claimed folder.
+`held_out.marker_history` runs `git log --all` on the marker path; `held_out.refuse_if_claimed_before` refuses a
+NEW claim if the marker was ever committed, naming the commit that first added it. It fails closed on a git error or
+a marker outside the repo. Used by `held_out.claim` (every #104 producer, via `held_out_runs.claim`, and
+`sweep_verdicts`) before both the fresh claim and the crash-between-manifest-and-marker re-claim, and by the
+main-arm driver (`main_arm.refuse_if_claimed_before`) before a new claim. (2) `held_out.held_out_sweep()` now also
+requires the sweep folder to be the one Adhi's committed marker `docs/agent/held_out_sweep.json` names (`sweep_id`),
+under the same freeze record, committed unchanged in HEAD. This is my code (`verifier/held_out.py`); it only reads
+Adhi's marker. Tests: real temp git repos, a deleted marker + folder refused with the deletion committed and not,
+on another branch (`--all`), for `claim`, each `held_out_runs` task, `sweep_verdicts` and the driver; fail-closed
+cases; the sweep-marker checks. One existing driver assertion changed: `H.marker_path("main_arm-<mk>")` is the
+same file as the driver's marker once both are in one repo (they always were in production), so the end-to-end test
+now checks that no `held_out_manifest.json` is written instead. Docs: HELD_OUT.md (rule 5 and 7), MAIN_ARM.md.
+Touches `src/`, so must land before M2 (docs/eval/m2_freeze.json). Full suite: see the PR.
+Operator step (Sonika's, #127): `git log --all` sees only fetched history, so commit **and push** each marker the
+moment it is written; the docs say so.
+Open: #127 items 1, 3, 4 and Adhi's should-fixes are not in this PR (Adhi's code or team decisions).
+Message for Sonika and Adhi: "#127 item 2 and my should-fix: a deleted run-once marker with git history now refuses a
+new held-out claim (driver and every verifier producer), and held_out_sweep() checks the folder named in
+docs/agent/held_out_sweep.json. Please review; Adhi, it only reads your marker."
+Next: reviews; then the main arm in the 2026-12-01 dry run from dev.
+
 **2026-11-30, later ([#116](https://github.com/Adhithyan245/OpsPilot/pull/116), docs only, merged up to `origin/dev`
 `efe844e`):** #121 (`13758b6`) and #132 (`efe844e`) are on dev, so F8 and F14 now say #121 is merged and F8 says
 #132 recorded Sonika's R5 OK in `main_arm.py`. Her R5 condition holds for a dry run from dev at or after `13758b6`.
@@ -58,7 +90,7 @@ Needs #104 (F10); #104 is already merged to dev (2026-11-28, `f3c1a1a`), and 0.1
 Message for Sonika: "The Dec 1 dry run now also writes 3.3 BARO-onset and 4.2 hidden-fault outputs in dev mode on the
 53 cases (step 4c), under `$VDIR/stage34_dev/`. I'll send you both folder paths that day for your main_study readers."
 
-**Last updated:** 2026-11-30 (`rohit/r5-docstring`, from `origin/dev` `13758b6`; PR into dev, reviewer Sonika).
+Before that: 2026-11-30 (`rohit/r5-docstring`, from `origin/dev` `13758b6`; PR into dev, reviewer Sonika).
 **#121 is merged** (`13758b6`, 2026-11-30), so #119 A-D are on dev (driver 1.4.0, summary format v3). This PR is docs
 and comment only: `main_arm.py`'s module docstring now records Sonika's R5 OK in place of
 `[NEEDS Sonika's OK under R5]` (#119; #116 F8, her 2026-11-28/29 reviews): abandon-and-rerun, the only re-run path
