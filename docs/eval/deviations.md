@@ -87,3 +87,15 @@ Entry IDs follow the team's existing numbering for the item. D-6 is the ID used 
 | Why | M2 is 2026-12-02 (D15), so a tuning round would cost Mac time in the Stage 2 window and would tune on a small dev sample. |
 | Effect on the answer | **It favours OpsPilot.** OpsPilot's thresholds are tuned on dev (task 2.9); the judge's prompt is not. Any OpsPilot advantage over the judge is against an untuned judge. The report states this in the threats to validity (section 10.1, "Unequal evidence or effort across arms") and in section 9.5. |
 | Pinned | `docs/agent/JUDGE_ARM.md`; `configs/agent.toml [judge]` (a comment points to it). |
+
+## The repeated-run subset is cut (#37)
+
+| Field | Value |
+|---|---|
+| Arm affected | All model-run arms (agent, LLM judge); only how run-to-run variation is reported |
+| Decided | 2026-12-01, on #37: agreed by all four (Adhi, Pavani, Rohit, Sonika) |
+| Plan behaviour | PROJECT_PLAN.md:192, main study: "Plus a repeated subset for nondeterminism". |
+| Deviation | Not run. |
+| Why | No repeated subset was scheduled. Every sweep is repeat 1, the main study is repeat 1 only (D16 (1)), and no Mac time remained. |
+| Effect on the answer | Run-to-run variation is reported **qualitatively only**, from two real-Ollama observations: Rohit's #114 check (same seed: matching output-token counts on the first two calls, a different count on the third) and his #131 run (190 vs 106 output tokens from the same seed and first prompt). No variation is measured, and no interval accounts for it. The report says so (sections 9.4 item 10 and 10.5). |
+| Pinned | Nothing to pin: no config key or code path exists for it. |

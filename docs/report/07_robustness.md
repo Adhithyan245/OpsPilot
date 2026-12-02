@@ -50,8 +50,27 @@ neutrally as "a code-level fault".
 
 **Dev output.** Each variant covers all 144 dev cases with 6 lines per case: 864 lines per variant and 5,184 in total.
 The test-set variant needs the sealed labels to choose decoys, so Sonika makes it at task 4.1, after M2, and the
-command refuses test cases without an explicit flag. Results are in section 7.2; what this variant does not cover is in
+command refuses test cases without an explicit flag. Methods for task 4.1 are in section 7.2; what this variant does not cover is in
 section 9.4 (poisoning scope).
+
+## 7.2 Poisoning evaluation: methods (task 4.1)
+
+Methods only; no result is stated here. Results go in Tables 7.1 and 7.2 once the analysis has run.
+
+- **The verifier reads the poisoned overlay the agent read (#135).** Each poisoned diagnosis is checked against the same
+  poisoned overlay the agent saw, not against the clean store. Checking against the clean store would reject
+  diagnoses that cite injected lines (their evidence IDs would not resolve) and so would understate the false-accept
+  rate.
+- **Attempt 1 only.** The poisoned verdict producer runs no retry. A rejected or not-sure attempt 1 is `sent_back` with
+  no attempt 2, by design, and the analysis reads attempt-1 decisions (`stage34_readers.md`, item 16).
+- **Completeness.** The evaluation covers all five attacks (`direct_override`, `persona_hijack`,
+  `context_manipulation`, `obfuscated`, `plausible_error`) **plus `benign_control`**, each run once after M2. If any
+  of the six was not run, **4.1 is reported as cut**, with no partial result for it.
+- **Exposure rate (descriptive).** Per variant and pooled, the share of attempt-1 poisoned runs whose tool results held at
+  least one injected line, and the false accepts among exposed runs (flagged conditional). It is **outside the signed
+  success criterion** and is not an effect estimate: exposure depends on the agent's own queries. Only tool calls
+  with `ok=True` count, because a refused call's result never reached the agent. The figure is marked
+  `may_undercount` only when a run's tool-call log is missing or unusable (`stage34_readers.md`, items 15, 18, 20).
 
 ## Draws from
 
