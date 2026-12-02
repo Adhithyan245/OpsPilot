@@ -51,7 +51,7 @@ judge, BARO filter, OpsPilot), on one machine (section 9, item 15). The form of 
   (`src/opspilot/agent/sweep.py`), and the primary analysis uses repeat 1 and attempt 1 for every arm (metrics.md §1).
   How repeats would be summarised was left `[TBD: team]`, and the plan's repeated-run subset was cut before the
   held-out run (agreed by all four on #37, 2026-12-01/02, for lack of Mac time), so there is no repeat-based result to
-  report. [RESULT: cite the deviations.md row recording the repeated-subset cut; Adhi, once Sonika records it]
+  report. [PENDING: the deviations.md row recording the repeated-subset cut, to cite here; Sonika records it, Adhi cites it]
 - **Decoding is fixed but not bit-reproducible.** Every run sends a seed derived from a fixed base seed and the run's
   identity, and the temperature its Ollama build declares (none if it declares none), both recorded (rule 7.6;
   section 3.2; from agent 0.5.0, #47). Ollama still does not reproduce
