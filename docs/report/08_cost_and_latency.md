@@ -49,14 +49,19 @@ judge, BARO filter, OpsPilot), on one machine (section 9, item 15). The form of 
 
 - **No repeats in the main study.** The held-out sweep runs one repeat per case; `sweep --held-out` refuses any other
   (`src/opspilot/agent/sweep.py`), and the primary analysis uses repeat 1 and attempt 1 for every arm (metrics.md §1).
-  How repeats would be summarised was left `[TBD: team]`, and no repeated-run subset was run, so there is no
-  repeat-based result to report.
+  How repeats would be summarised was left `[TBD: team]`, and the plan's repeated-run subset was cut before the
+  held-out run (agreed by all four on #37, 2026-12-01/02, for lack of Mac time), so there is no repeat-based result to
+  report. [RESULT: cite the deviations.md row recording the repeated-subset cut; Adhi, once Sonika records it]
 - **Decoding is fixed but not bit-reproducible.** Every run sends a seed derived from a fixed base seed and the run's
   identity, and the temperature its Ollama build declares (none if it declares none), both recorded (rule 7.6;
   section 3.2; from agent 0.5.0, #47). Ollama still does not reproduce
-  runs exactly: with the same seed and first prompt, output token counts matched on the first calls and then diverged
-  (Rohit's real-Ollama check on #114, 2026-11-30; section 10.5). So a rerun of a case gives a comparable run, not the
-  identical one. That is why the held-out set runs once and every verdict is replayed from stored evidence, not by
+  runs exactly. With the same seed and the same first prompt (gpt-oss-20b, Ollama 0.40.11, agent 0.8.1):
+  - Rohit's #114 check: the output-token counts matched on the first two calls (100, 82), then differed on the
+    third (109 vs 90);
+  - his #131 check: the first call gave 190 output tokens in one run and 106 in the other (posted on #37, 2026-12-02).
+
+  The likely cause is Ollama's prompt cache, not this code (section 10.5). So a rerun of a case gives a comparable
+  run, not the identical one. The variation is described from these two checks, not measured. That is why the held-out set runs once and every verdict is replayed from stored evidence, not by
   re-calling the model.
 
 ## Draws from
