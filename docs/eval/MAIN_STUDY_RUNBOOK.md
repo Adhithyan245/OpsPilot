@@ -1,7 +1,7 @@
 # Main-study runbook: Sonika's part of Dec 1–6
 
 Owner: Sonika (evaluation). Written 2026-11-28 from `origin/dev` at `87802f6` and from the open PRs
-#116, #118, #121 and #122 (updated 2026-11-28 for #125, merged, and Pavani's 4.1 subset PR #126, merged; updated 2026-11-30 for #131, #133 and #135, open). **Every command here was checked against code or docs on dev or on one of those four PRs; none
+#116, #118, #121 and #122 (updated 2026-11-28 for #125, merged, and Pavani's 4.1 subset PR #126, merged; updated 2026-11-30 for #131, #133 and #135; #133 is merged as of 2026-12-01). **Every command here was checked against code or docs on dev or on one of those four PRs; none
 was run** (no dry-run bundle exists yet, and the held-out data must not be touched before M2).
 
 Nothing in this file is a result, a threshold or a decision. Where a value is not decided anywhere in the repo it is
@@ -13,12 +13,12 @@ marked **[OPEN]** and left for the team. D15 (dates, scope), D16 (analysis rules
 
 | Mark | PR | What this runbook uses from it | Until it merges |
 |---|---|---|---|
-| ⚠ #116 | `rohit/dry-run-checklist-4c` (docs only) | The dry-run checklist `docs/verifier/DRY_RUN_2026-12-01.md`: the names `$DRV`, `$FS`, `$ONSET`, `$HF`, the step 5 `main_study` command, step 6.5 digests | The folder layout below is read from the PR branch (`git show pr116:…`), not from dev |
+| #116 (**merged**) | `rohit/dry-run-checklist-4c` (docs only) | The dry-run checklist `docs/verifier/DRY_RUN_2026-12-01.md`: the names `$DRV`, `$FS`, `$ONSET`, `$HF`, the step 5 `main_study` command, step 6.5 digests | Nothing to wait for; the layout is on dev |
 | ⚠ #118 | `sonika/main-study-hooks` | `--final-test`, `--sealed-reread-reason`, per-variant verifier hashes in the report | Sections 4 and 5 cannot run. Section 2 runs without them (dev mode) |
 | ⚠ #121 | `rohit/issue-119-resume` | Main-arm driver 1.4.0 (resume fixes A–D; `abandonments.by_action`, summary format v3) | The dry run, if it ran on dev without #121, used driver 1.3.0 (see 1.4) |
 | ⚠ #122 | `sonika/main-study-readers` | `--baro-onset`, `--hidden-fault`, `--path-sanity` (3.4), `--poison-runs`, `--poison-decoys` (dev only), `SEALED_POISON_REL`, `load_sealed_poison_decoys` | Section 2's flags and section 5's 4.1 analysis cannot run |
 | ⚠ #131 | `adhi/poison-sweep` | The poisoned agent sweep: `python -m opspilot.agent sweep --held-out --poison <variant> --out …` (section 5.2) | Section 5.2's agent step cannot run |
-| ⚠ #133 | `pavani/grouped-overlay-ids` | `overlay_evidence_ids` in the tool-call log (grouped `search_logs`), read by #122's `--poison-tool-calls` (section 5.3) | Exposure may undercount (`may_undercount`) |
+| #133 (**merged**) | `pavani/grouped-overlay-ids` | `overlay_evidence_ids` in the tool-call log (grouped `search_logs`), read by #122's `--poison-tool-calls` (section 5.3) | Nothing to wait for. Exposure is marked `may_undercount` only for a run whose tool-call log is missing |
 | ⚠ #135 | `rohit/poisoned-verdicts` | The poisoned verdicts producer `sweep_verdicts --poison-dir … --variant …` and verdict record 1.3.0 (section 5.2); #122 needs #135's record format | Section 5.2's verdict step cannot run, and #122's 1.3.0 tests skip |
 
 Pavani's 4.1 subset PR (#126) is **merged**: `[poisoning]` is in `configs/eval.toml` and `--subset-from-config` is in `python -m opspilot.ingest poison` (section 5.1).
@@ -56,7 +56,7 @@ Paths marked `<…>` are the only things you fill in. Everything else is copy-pa
 Rohit runs the dry run on his Mac (D15 (2)) and posts a bundle. **The repo does not define the bundle's format.** The
 only precedent is the judge bundle (zip + SHA-256 posted on #37, DECISIONS D14). The zip is unpacked into its own new folder (`$HOME/OpsPilot-bundles/`), not into the checkout; Rohit has said #116 will match this. Ask him, before the run ends, what the zip
 holds. This runbook assumes it mirrors the checklist's variables: the sweep (with `judge/`), the main-arm driver output,
-the full-system verdicts, `configs/`, the 3.3 and 4.2 dev folders, and `sha256.txt` (checklist step 6.5).
+the full-system verdicts, `configs/`, the 3.3 and 4.2 dev folders, and nothing else is assumed. The checklist's step 6.5 `sha256.txt` is **not** expected inside the bundle: Rohit posts the zip's SHA-256 with the bundle (1.1).
 
 ### 1.1 Verify the SHA-256
 
@@ -111,7 +111,7 @@ export DRV=$(ls -d $VDIR/main_arm/*-gpt-oss-20b-* | head -1)
 export FS=$(ls -d $VDIR/sweep_verdicts/*-full_system-* | head -1)
 export ONSET=$(ls -d $VDIR/stage34_dev/baro-onset-* | head -1)
 export HF=$(ls -d $VDIR/stage34_dev/hidden-fault-* | head -1)
-export PSAN=$(ls -d $VDIR/stage34_dev/path-sanity-* | head -1)   # ⚠ needs #116: Rohit adds the held_out_runs path-sanity step and this folder to the bundle
+export PSAN=$(ls -d $VDIR/stage34_dev/path-sanity-* | head -1)
 export CASES=splits/dryrun_cases.csv
 printf '%s\n' "$SWEEP" "$DRV" "$FS" "$ONSET" "$HF" "$PSAN" "$OPSPILOT_VERIFIER_DIR"
 ```
@@ -137,7 +137,7 @@ Do not recompute the folder digests (checklist 6.5) unless Rohit posted them; if
 
 ## 2. Dec 1–2: the dry-run analysis
 
-**Needs ⚠ #122** for `--baro-onset`, `--hidden-fault` and `--path-sanity`; **`--path-sanity "$PSAN"` also needs ⚠ #116** (no producer of the folder yet: Rohit is adding it); drop the flag for the dry run until then; **⚠ #118** is not needed (dev mode, no `--final-test`). Without #122 the same command works without those three flags (the validity section for them then says "not run").
+**Needs ⚠ #122** for `--baro-onset`, `--hidden-fault` and `--path-sanity`; `--path-sanity "$PSAN"` needs the path-sanity folder in the bundle (#116 is merged); **⚠ #118** is not needed (dev mode, no `--final-test`). Without #122 the same command works without those three flags (the validity section for them then says "not run").
 
 ### 2.1 Small B first (a smoke test; B here is not the study's B)
 
@@ -227,6 +227,8 @@ sed -n '1,/^## /p' reports/$DRY-main_study-smoke/main_study_report.md | head -80
 ---
 
 ## 3. Dec 2: M2, the freeze
+
+**Status (2026-12-01): section 3 is done.** M2 is recorded at dev `52fa961` (the freeze-record merge, #141), and the sealed preflight (3.4) gave MATCH. The steps below are kept as the record of what was run; do not repeat 3.2 or 3.4.
 
 D15 (2): M2 is 2026-12-02. After it, no parameter, threshold, prompt, check or code change (rule 7.4). The freeze record hashes the
 six configs, the git-tracked `src/` tree and the versions (`src/opspilot/eval/sealed.py`).
@@ -492,7 +494,7 @@ python -m opspilot.verifier.sweep_verdicts --sweep-dir $POISON_RUNS/<variant> --
 - `<variant>` is the same in both commands, in the folder name, in `--poison-dir` and in `--variant`; #135 refuses a mismatch with the sweep's manifest.
 - #135 writes the records to `$POISON_RUNS/<variant>/verdicts/` as verdict schema 1.3.0 (a `poison` block), attempt 1 only, main arm (`configs/verifier.toml`). A rejected attempt 1 is `sent_back` with no attempt 2 by design; #122 reads these folders as attempt-1 decisions and does not apply R3 (`stage34_readers.md`, item 16).
 - #131 and #135 each claim once per variant in committed markers (`poison.<variant>` for the sweep; `docs/verifier/held_out/sweep_verdicts-poison-<variant>.json` for the verdicts). Check that both are committed before the analysis.
-- Hand-over of the tool-call logs: the injected IDs inside grouped log searches (⚠ #133) are only in each run's tool-call log `<store>/tool_calls/<run_id>.jsonl`. Ask Adhi for that folder with the sweep (5.3 `--poison-tool-calls`).
+- Hand-over of the tool-call logs: the injected IDs inside grouped log searches (⚠ #133) are only in each run's tool-call log `<store>/tool_calls/<run_id>.jsonl`. Ask Adhi for that folder with the sweep; 5.3 passes it as `--poison-tool-calls` (#133 is merged).
 
 #122 expects:
 
@@ -508,7 +510,7 @@ Same command as 4.3, plus the 4.1 inputs, a new `--out`, and a reason for the la
 
 ```bash
 export POISON_RUNS=<root of the poisoned runs, 5.2>
-export POISON_TOOL_CALLS=<the tool-call logs of those runs, 5.2; optional (⚠ #122, ⚠ #133): drop the flag and exposure may undercount>
+export POISON_TOOL_CALLS=<the tool-call logs of those runs, 5.2; passed with every held-out 4.1 run>
 python scripts/main_study.py --final-test \
     --sealed-reread-reason "4.1 poisoning analysis on the M2-frozen subset (D15 (4))" \
     --sweep "$HSWEEP" \

@@ -144,8 +144,13 @@ Behaviour choices that D5 explicitly leaves **open** and that could affect resul
     (role, case, repeat, attempt; for the judge also the judged run's ID; `loop.run_seed`), so every run is reproducible from its record while repeats of a case get different
     seeds. The temperature is not set by the team: it is the default each model's Ollama build declares (read from Ollama's
     `/api/show` on the run's first request and sent explicitly; if a build declares none, none is sent and the record says so), recorded with its source in `temperature_source`. Because the temperature is
-    above zero, the seed fixes a run only on the same model digest, Ollama version and settings; run-to-run variation
-    is still measured on the repeated subset (rule 7.6). The versions differ between Gate 1 and the main study
+    above zero, the seed fixes a run only on the same model digest, Ollama version and settings. **Run-to-run variation is
+    not measured:** the repeated-run subset was cut (agreed by all four on #37, 2026-12-01; deviations.md, "The
+    repeated-run subset is cut"), because no repeated subset was scheduled, every sweep is repeat 1, the main study is
+    repeat 1 only (D16 (1)) and no Mac time remained. Variation is reported qualitatively, from two real-Ollama
+    observations (rule 7.6): in Rohit's #114 check (D10), the same seed gave matching output-token counts on the first
+    two calls but not the third (109 vs 90); and in his run, 190 vs 106 output tokens (posted on #37: https://github.com/Adhithyan245/OpsPilot/issues/37#issuecomment-7334252381). The
+    versions differ between Gate 1 and the main study
     (section 9.11).
 11. **Frozen roster, no later change.** After M2 no parameter, threshold, prompt or check changes, and the held-out
     test runs once. A mistake found after M2 is reported, not fixed.
@@ -337,3 +342,19 @@ on in `protect-dev`.
 
 **Effect on the study.** Some merged code (the driver, the verifier's held-out path) was reviewed after merging
 rather than before; #127 is that review (section 9.9). No claim is made that every merged line had a second review.
+
+## 9.13 Run handling in the held-out path
+
+- **Abandoned runs are counted and reported (D16 (5)(b)).** A case with no saved run record because the process was
+  interrupted by an infrastructure fault (a crash, a kill, a machine restart) is completed from scratch with the same
+  seed; the interrupted partial output is moved to `abandoned/`, kept, and never read by any analysis. Every
+  abandonment is counted here.
+  [PENDING: the number of abandoned runs, per sweep (agent, judge) and per driver run, from the `abandoned/` indexes and the driver's `abandonments` summary; Adhi (sweep and judge) and Rohit (driver)]
+- **The driver has no skip for error cases on `--resume`.** Item D of #100 (a skip of cases whose record is an error)
+  was not built (Rohit, 2026-11-30). Model failures are already recorded as `api_error` runs and do not block a resume.
+  A verifier or BARO crash is not an `api_error`; it falls under D16 (5)(a): the code is fixed and the verdicts or
+  rankings are re-made from the saved runs, with no new model calls. A ranker `error` record (the ranker ran but could
+  not rank the case) counts as recorded.
+- **Task 2.9's tie.** `samples_or_duration` tied **exactly** with `distinct_samples` on the tuning data and lost only on
+  the pre-registered sweep-order tie-break, not on any difference in outcome (section 9.7). The adoption of
+  `distinct_samples` therefore rests on that rule, not on a measured advantage over `samples_or_duration`.
