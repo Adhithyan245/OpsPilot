@@ -51,7 +51,7 @@ judge, BARO filter, OpsPilot), on one machine (section 9, item 15). The form of 
   (`src/opspilot/agent/sweep.py`), and the primary analysis uses repeat 1 and attempt 1 for every arm (metrics.md §1).
   How repeats would be summarised was left `[TBD: team]`, and the plan's repeated-run subset was cut before the
   held-out run (agreed by all four on #37, 2026-12-01/02, for lack of Mac time), so there is no repeat-based result to
-  report. [PENDING: the deviations.md row recording the repeated-subset cut, to cite here; Sonika records it, Adhi cites it]
+  report. The cut is recorded in [deviations.md](../eval/deviations.md), "The repeated-run subset is cut (#37)".
 - **Decoding is fixed but not bit-reproducible.** Every run sends a seed derived from a fixed base seed and the run's
   identity, and the temperature its Ollama build declares (none if it declares none), both recorded (rule 7.6;
   section 3.2; from agent 0.5.0, #47). Ollama still does not reproduce
@@ -61,8 +61,8 @@ judge, BARO filter, OpsPilot), on one machine (section 9, item 15). The form of 
   - his #131 check: the first call gave 190 output tokens in one run and 106 in the other (posted on #37, 2026-12-02).
 
   The likely cause is Ollama's prompt cache, not this code (section 10.5). So a rerun of a case gives a comparable
-  run, not the identical one. The variation is described from these two checks, not measured. That is why the held-out set runs once and every verdict is replayed from stored evidence, not by
-  re-calling the model.
+  run, not the identical one. The variation is described from these two checks, not measured. That is why the
+  held-out set runs once and every verdict is replayed from stored evidence, not by re-calling the model.
 
 ## Draws from
 
