@@ -94,7 +94,7 @@ wrong, what the design does about it, and what remains. Threats that are limitat
   2026-12-01; section 9.4, point 10). Results are read with it in mind, and the two observations below are the only
   evidence.
 - **Ollama runs are not exactly reproducible (rule 7.6).** With the same seed and the same first prompt, `gpt-oss` gave
-  190 output tokens in one run and 106 in another (Rohit's run, posted on #131). In Rohit's #114 check the same seed gave
+  190 output tokens in one run and 106 in another (Rohit's run, posted on #37: https://github.com/Adhithyan245/OpsPilot/issues/37#issuecomment-7334252381). In Rohit's #114 check the same seed gave
   matching token counts on the first two calls and a different one on the third (109 vs 90). The likely cause is the
   prompt cache; this has not been tested. A recorded seed therefore does not guarantee the same run, and no repeated
   subset exists to measure the variation.

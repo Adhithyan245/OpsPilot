@@ -149,7 +149,7 @@ Behaviour choices that D5 explicitly leaves **open** and that could affect resul
     repeated-run subset is cut"), because no repeated subset was scheduled, every sweep is repeat 1, the main study is
     repeat 1 only (D16 (1)) and no Mac time remained. Variation is reported qualitatively, from two real-Ollama
     observations (rule 7.6): in Rohit's #114 check (D10), the same seed gave matching output-token counts on the first
-    two calls but not the third (109 vs 90); and in his #131 run, 190 vs 106 output tokens (posted on #131). The
+    two calls but not the third (109 vs 90); and in his run, 190 vs 106 output tokens (posted on #37: https://github.com/Adhithyan245/OpsPilot/issues/37#issuecomment-7334252381). The
     versions differ between Gate 1 and the main study
     (section 9.11).
 11. **Frozen roster, no later change.** After M2 no parameter, threshold, prompt or check changes, and the held-out
