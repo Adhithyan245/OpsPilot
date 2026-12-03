@@ -1,0 +1,7 @@
+{
+  "first_read_utc": "2026-12-03T00:28:37+00:00",
+  "harness_commit": "2d64c9f162a7560f30372387ce691799201faaf1",
+  "labels_sha256": "8bce290c664859f7176ea6f252d2f8ef267e6cdbca3fb714846e6f0149696fb7",
+  "m2_freeze_record_sha256": "1cb79708be705faf761717fdb03c424eb0917da44e8a16b031deef10536c84a9",
+  "note": "Label-free record of the first sealed-label read (src/opspilot/eval/sealed.py). Commit it."
+}
