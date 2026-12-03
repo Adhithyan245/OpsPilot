@@ -25,13 +25,19 @@ def load_settings(path: Path = SETTINGS_FILE) -> dict:
         return tomllib.load(fh)["server"]
 
 
-def handle(verifier: Verifier, method: str, path: str, body: bytes | None, *, max_body_bytes: int) -> tuple[int, dict]:
+def handle(verifier: Verifier, method: str, path: str, body: bytes | None, *, max_body_bytes: int,
+           max_evidence_ids: int = 50) -> tuple[int, dict]:
     """(status, JSON body) for one request. Framework-free, so the tests call it directly as well as over HTTP."""
-    from urllib.parse import urlsplit
-    path = urlsplit(path).path
+    from urllib.parse import parse_qs, urlsplit
+    parts = urlsplit(path)
+    path, query = parts.path, parse_qs(parts.query)
     try:
         if method == "GET" and path == "/v1/openapi.json":
             return 200, openapi()
+        if method == "GET" and path == "/v1/evidence":
+            case = (query.get("case_id") or [None])[0]
+            ids = [x for v in query.get("ids", []) for x in v.split(",") if x]
+            return 200, verifier.evidence(case, ids, max_ids=max_evidence_ids)
         if method == "GET" and path == "/v1/health":
             return 200, {"api_version": API_VERSION, **verifier.health()}
         if method == "GET" and path == "/v1/schemas/diagnosis":
@@ -95,6 +101,14 @@ def openapi() -> dict:
                 "responses": {"200": ok("the verdict, per-check results, router feedback, the full verdict record, "
                                         "versions and the freeze match"),
                               **{c: err for c in ("403", "404", "409", "411", "413", "422", "500")}}}},
+            "/v1/evidence": {"get": {
+                "summary": "Stored records for evidence IDs of one dev case, untrusted fields masked",
+                "parameters": [{"name": "case_id", "in": "query", "required": True, "schema": {"type": "string"}},
+                               {"name": "ids", "in": "query", "required": True,
+                                "description": "comma-separated evidence IDs of that case",
+                                "schema": {"type": "string"}}],
+                "responses": {"200": ok("records by evidence ID (null if not found)"),
+                              **{c: err for c in ("403", "404", "422", "500")}}}},
             "/v1/health": {"get": {"summary": "Versions, config hash, and whether the M2 freeze record matches",
                                    "responses": {"200": ok("health")}}},
             "/v1/schemas/diagnosis": {"get": {"summary": "The diagnosis schema an agent must produce",
@@ -104,7 +118,7 @@ def openapi() -> dict:
             "type": "object", "description": "schemas/diagnosis.v1.json (see /v1/schemas/diagnosis)"}}}}
 
 
-def make_handler(verifier: Verifier, max_body_bytes: int):
+def make_handler(verifier: Verifier, max_body_bytes: int, max_evidence_ids: int = 50):
     class Handler(BaseHTTPRequestHandler):
         server_version = f"opspilot-api/{API_VERSION}"
 
@@ -117,7 +131,8 @@ def make_handler(verifier: Verifier, max_body_bytes: int):
             self.wfile.write(data)
 
         def do_GET(self):
-            self._send(*handle(verifier, "GET", self.path, None, max_body_bytes=max_body_bytes))
+            self._send(*handle(verifier, "GET", self.path, None, max_body_bytes=max_body_bytes,
+                               max_evidence_ids=max_evidence_ids))
 
         def do_POST(self):
             n = self.headers.get("Content-Length")
@@ -139,4 +154,5 @@ def make_server(verifier: Verifier | None = None, *, host: str | None = None, po
     from opspilot.agent.config import PROJECT_ROOT
     v = verifier or Verifier(request_log=PROJECT_ROOT / s["request_log"])   # relative to the repo root
     cap = int(max_body_bytes if max_body_bytes is not None else s["max_body_bytes"])
-    return HTTPServer((host or s["host"], int(s["port"] if port is None else port)), make_handler(v, cap))
+    return HTTPServer((host or s["host"], int(s["port"] if port is None else port)),
+                      make_handler(v, cap, int(s["max_evidence_ids"])))
