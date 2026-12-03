@@ -223,3 +223,12 @@ def test_no_model_is_called_and_each_request_is_logged(client, monkeypatch):
     line = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
     assert line["case_id"] == CID and line["verdict"] == r.json()["verdict"] and len(line["request_sha256"]) == 64
     assert "diagnosis" not in line                                # a hash of the request, not the request
+
+
+# ----------------------------------------------------------------------------- 6. openapi.json
+def test_openapi_lists_every_endpoint(client):
+    c, _, _ = client
+    spec = c.get("/v1/openapi.json").json()
+    assert spec["openapi"].startswith("3.1")
+    assert set(spec["paths"]) == {"/v1/verify", "/v1/health", "/v1/schemas/diagnosis", "/v1/openapi.json"}
+    assert c.get("/v1/nope").status_code == 404

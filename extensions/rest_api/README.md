@@ -31,6 +31,7 @@ python extensions/rest_api/demo.py
 | `POST /v1/verify` | Verifies one diagnosis (below) |
 | `GET /v1/health` | Versions, the checks that run, the config SHA-256, and whether the live configs, `src/` tree and versions match the M2 freeze record |
 | `GET /v1/schemas/diagnosis` | The diagnosis schema an agent must produce |
+| `GET /v1/openapi.json` | An OpenAPI 3.1 description of these endpoints (written by hand; no framework generates it) |
 
 `POST /v1/verify` body:
 
@@ -81,3 +82,20 @@ built.
 No authentication, so localhost only. SSO and multi-tenancy are Out of scope this term (roadmap Phase 3). One
 request at a time. Each verify request appends one line to `data/api/requests.jsonl`: case, request SHA-256, verdict
 and versions, not the request itself. That file is under `data/` and never committed.
+
+## Verification card
+
+`extensions/verification_card/card.py` renders one diagnosis of one dev case as a self-contained HTML page:
+- the verdict and each check's result with its reason;
+- each claim, with its claimed metric drawn as a timeline: the baseline p05–p95 band, the cited readings, the alert
+  and the claimed onset;
+- the cited evidence resolved from the store, with untrusted text escaped and marked;
+- the feedback a retry would get.
+
+It uses the same service as the API, so the verdict is the frozen verifier's own.
+
+```powershell
+python extensions/verification_card/card.py --case re2-tt-004 --diagnosis tests/fixtures/verifier/re2-tt-004.wrong_service.json
+```
+
+The page is written to `data/cards/` (never committed).

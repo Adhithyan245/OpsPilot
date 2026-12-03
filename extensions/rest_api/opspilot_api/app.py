@@ -27,7 +27,11 @@ def load_settings(path: Path = SETTINGS_FILE) -> dict:
 
 def handle(verifier: Verifier, method: str, path: str, body: bytes | None, *, max_body_bytes: int) -> tuple[int, dict]:
     """(status, JSON body) for one request. Framework-free, so the tests call it directly as well as over HTTP."""
+    from urllib.parse import urlsplit
+    path = urlsplit(path).path
     try:
+        if method == "GET" and path == "/v1/openapi.json":
+            return 200, openapi()
         if method == "GET" and path == "/v1/health":
             return 200, {"api_version": API_VERSION, **verifier.health()}
         if method == "GET" and path == "/v1/schemas/diagnosis":
@@ -57,6 +61,47 @@ def handle(verifier: Verifier, method: str, path: str, body: bytes | None, *, ma
     except Exception:
         log.exception("verification failed")
         return 500, {"error": "verification failed; see the server log"}
+
+
+def openapi() -> dict:
+    """A hand-written OpenAPI 3.1 description of the endpoints (no framework generates it)."""
+    obj = {"type": "object"}
+    err = {"description": "refused", "content": {"application/json": {"schema": {
+        "type": "object", "properties": {"error": {"type": "string"}, "errors": {"type": "array"}}}}}}
+    run_context = {"type": "object", "properties": {
+        "run_id": {"type": "string"}, "model_id": {"type": "string"},
+        "previous_run_id": {"type": ["string", "null"]},
+        "cited_but_unseen_evidence_ids": {"type": "array", "items": {"type": "string"}}}}
+    verify_body = {"type": "object", "required": ["case_id", "diagnosis"],
+                   "properties": {"case_id": {"type": "string"},
+                                  "diagnosis": {"$ref": "#/components/schemas/Diagnosis"},
+                                  "attempt": {"type": "integer", "minimum": 1, "default": 1},
+                                  "variant": {"type": "string", "enum": ["main"], "default": "main"},
+                                  "run_context": run_context}}
+
+    def ok(text):
+        return {"description": text, "content": {"application/json": {"schema": obj}}}
+
+    return {
+        "openapi": "3.1.0",
+        "info": {"title": "OpsPilot verification API", "version": API_VERSION,
+                 "description": "Verifies one LLM root-cause diagnosis with OpsPilot's frozen deterministic checks. "
+                                "Dev cases only; no model calls. An extension, not part of the measured study."},
+        "servers": [{"url": "http://127.0.0.1:8765"}],
+        "paths": {
+            "/v1/verify": {"post": {
+                "summary": "Verify one diagnosis",
+                "requestBody": {"required": True, "content": {"application/json": {"schema": verify_body}}},
+                "responses": {"200": ok("the verdict, per-check results, router feedback, the full verdict record, "
+                                        "versions and the freeze match"),
+                              **{c: err for c in ("403", "404", "409", "411", "413", "422", "500")}}}},
+            "/v1/health": {"get": {"summary": "Versions, config hash, and whether the M2 freeze record matches",
+                                   "responses": {"200": ok("health")}}},
+            "/v1/schemas/diagnosis": {"get": {"summary": "The diagnosis schema an agent must produce",
+                                              "responses": {"200": ok("JSON Schema")}}},
+            "/v1/openapi.json": {"get": {"summary": "This description", "responses": {"200": ok("OpenAPI 3.1")}}}},
+        "components": {"schemas": {"Diagnosis": {
+            "type": "object", "description": "schemas/diagnosis.v1.json (see /v1/schemas/diagnosis)"}}}}
 
 
 def make_handler(verifier: Verifier, max_body_bytes: int):
