@@ -1,0 +1,376 @@
+# Agent, model-roster and cost settings (owner: Adhi). CLAUDE.md rule 0.3: no hidden numbers.
+# Every value says where it came from. "Adhi's proposal" values are NOT in the plans and are
+# frozen (or changed) at task 1.3 / M2.
+
+[roster]
+# Task 1.3 "Freeze the model roster (record IDs, versions, prices)".
+# frozen = false means the roster is NOT frozen yet. The sweep refuses to run until it is
+# frozen, unless --allow-unfrozen is passed for a smoke test.
+frozen = true
+freeze_date = "2026-11-15"   # Adhi (task 1.3 owner), 2026-11-15
+# The frozen roster: the only model keys a sweep or judge pass may use (sweep.check_guards).
+# Adhi's freeze, 2026-11-15, after Pavani's $0 proposal on issue #37 (no API budget): three
+# open-weights models served by Ollama, from different families and sizes so that G1d has a
+# strongest model and a cheaper one to compare. Every other [[roster.models]] entry below is kept
+# for the record (Gate 0 attempts, the original paid candidates) and is NOT in the frozen roster.
+# Still to be recorded by the team: budget = $0 and the D3 amendment (runs on Rohit's Mac), in
+# docs/DECISIONS.md, plus a docs/eval/deviations.md row (frontier sweep -> open-weights sweep).
+frozen_keys = ["gpt-oss-20b", "qwen3-14b", "qwen3-8b"]
+
+# One [[roster.models]] block per candidate. Candidate list from docs/PROJECT_PLAN.md (Stage 1).
+# Prices are USD per million tokens. Anthropic prices below come from Anthropic's model table
+# (cached 2026-10-06) and must be re-checked on the freeze date (plan: "confirm availability
+# and price on the freeze date"). Cache-write price = 1.25 x input (Anthropic docs, 5-minute TTL).
+[[roster.models]]
+key = "opus-5.5"
+provider = "anthropic"
+model_id = "claude-opus-5-5"
+input_per_mtok = 4.00
+output_per_mtok = 20.00
+cache_read_per_mtok = 0.20
+cache_write_per_mtok = 5.00
+# Effort level sent with every request. Claude Opus 5.5 defaults to "medium" if unset, so it is
+# set explicitly. The value is Adhi's proposal; freeze at 1.3.
+effort = "high"
+
+[[roster.models]]
+key = "sonnet-5.5"
+provider = "anthropic"
+model_id = "claude-sonnet-5-5"
+input_per_mtok = 2.00
+output_per_mtok = 10.00
+cache_read_per_mtok = 0.20
+cache_write_per_mtok = 2.50
+effort = "high"
+
+[[roster.models]]
+# Google Gemini 4 Carbon. Source: aistudio.google.com/docs/models/gemini-4-carbon ("Stable:
+# gemini-4-carbon") and aistudio.google.com/docs/pricing#gemini-4-carbon, both read 2026-11-11.
+# Standard paid tier; there is NO free tier for this model. Output price includes thinking tokens.
+# PRICES CHANGE ON 2026-12-01 to input 4.00 / output 20.00 / cache read 0.20: update these (and
+# record it) if any run happens on or after that date. Implicit caching only (no explicit cache,
+# no cache-write charge), so cache_write_per_mtok = 0. Re-check everything on the freeze date.
+key = "gemini-4-carbon"
+provider = "google"
+model_id = "gemini-4-carbon"
+input_per_mtok = 2.00
+output_per_mtok = 10.00
+cache_read_per_mtok = 0.10
+cache_write_per_mtok = 0.0
+# effort unset: the model's default thinking. Setting it maps to Gemini's thinking_level
+# (minimal/low/medium/high). Adhi's proposal; decide at the freeze.
+
+[[roster.models]]
+# Google Gemini 3.8 Flash on the FREE tier: for the Gate 0 pipeline check only, not a roster
+# candidate. Source: aistudio.google.com/docs/models/gemini-3.8-flash ("Stable: gemini-3.8-flash",
+# function calling supported) and aistudio.google.com/docs/pricing ("Free of charge" input and
+# output; free tier "Used to improve our products": Yes), read 2026-11-11. Free-tier rate limits are
+# not published. Prices are 0 because the free tier charges nothing; a paid key would be billed at
+# paid rates that are NOT recorded here, so use a free-tier key only.
+key = "gemini-3.8-flash-free"
+provider = "google"
+model_id = "gemini-3.8-flash"
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+
+[[roster.models]]
+# Free-tier fallbacks for the Gate 0 pipeline check, in case gemini-3.8-flash is overloaded
+# (503 "high demand", issue #23). Not roster candidates. Source: aistudio.google.com/docs/models
+# ("Stable", function calling supported) and aistudio.google.com/docs/pricing ("Free of charge"
+# input and output), both read 2026-11-11. Same free-tier terms as above: use a key from a project
+# without billing; Google may use free-tier prompts to improve its products.
+key = "gemini-3.6-flash-free"
+provider = "google"
+model_id = "gemini-3.6-flash"
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+
+[[roster.models]]
+key = "gemini-3.5-flash-lite-free"
+provider = "google"
+model_id = "gemini-3.5-flash-lite"
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+
+[[roster.models]]
+# Local Ollama model chosen per machine with OPSPILOT_OLLAMA_MODEL (Gate 0 pipeline check and
+# smoke tests of new models). NOT in the frozen roster: a sweep refuses it without --allow-unfrozen.
+# model_id is the Ollama model name, e.g. from `ollama list`; empty until someone picks and pulls
+# one, and the adapter refuses to run while it is empty. Local inference costs no API money.
+key = "ollama-local"
+provider = "ollama"
+model_id = ""
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+
+# ---- The frozen roster (frozen_keys above). Ollama on Rohit's Mac, $0. ----
+# Tags and sizes from ollama.com/library/gpt-oss/tags and ollama.com/library/qwen3/tags, read
+# 2026-11-15: gpt-oss:20b 14GB, 128K context; qwen3:14b 9.3GB, 40K; qwen3:8b 5.2GB, 40K. Both
+# families list "tools" support. Prices are 0: local inference costs no API money.
+# `digest` pins the exact weights: the 64-hex digest that GET /api/tags reports for the tag
+# (`ollama list` shows its first 12 characters). Empty = not pinned yet: every run still records
+# the digest it was served, and once it is filled in, the adapter refuses any other digest.
+# Pinned 2026-11-16 from Rohit's roster test runs on #42 (the sweep machine).
+# `num_ctx` (Ollama options.num_ctx) per model; unset = [ollama] num_ctx below. A roster model's own
+# num_ctx always wins over OPSPILOT_OLLAMA_NUM_CTX, which only changes the [ollama] default (frozen
+# settings can't be changed per machine). A run whose prompt Ollama cuts or fills stops as api_error
+# with "ContextLimitError" (models.OllamaSession._check_context).
+[[roster.models]]
+# Completed Gate 0 on Rohit's Mac with num_ctx 65536 (run agent-ollama-local-20261113T050848Z-37bd5e,
+# peak 44k), but the roster test on #42 filled all 65,536 (agent-gpt-oss-20b-20261116T012411Z-f951fb):
+# the same tool results (Pavani, #42), just broader queries that run. 131072 is the model's 128K
+# context (ollama.com); Rohit measured it on his 24 GB Mac: about 15.6 GB in use, 100% GPU (#42).
+key = "gpt-oss-20b"
+provider = "ollama"
+model_id = "gpt-oss:20b"
+num_ctx = 131072
+# Pre-send guard rate (characters per token for new content). Rohit's batch on #52 (compact text, 18 runs):
+# gpt-oss measured median 1.988, min 1.887 (tokenizer check min 1.914). 1.8 is about 5% below the minimum.
+guard_chars_per_token = 1.8
+# Reply cap (num_predict) and, since a reply can't exceed it, the guard's reply reserve. Rohit's reply sizes on
+# sweep a09b6f (#49, non-reserved runs that didn't run away): largest normal gpt-oss reply 4,834 tokens.
+# 5,000 cuts none of them and adds no early stops. Agent and judge both use min(role cap, this).
+max_tokens = 5000
+digest = "f38aa0c53da5f8c49d08c43a99df24ff53167fe68e24664a7777288e7656fdfe"   # Rohit's Mac, Ollama 0.40.11, roster test on #42 (2026-11-16)
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+
+[[roster.models]]
+# Ran at Gate 0 on Rohit's Mac (num_ctx 16384); its duplicate-candidate submission led to the
+# agent 0.3.2 rejection message. Roster test on #42: submitted, peak 13,462 of 16,384, too close
+# to the limit for a 60-case sweep. 32768 fits inside the model's 40K context (ollama.com).
+key = "qwen3-14b"
+provider = "ollama"
+model_id = "qwen3:14b"
+num_ctx = 32768
+# Rohit's batch on #52: qwen3-14b measured median 1.320, min 1.293 (tokenizer check min 1.298); qwen
+# tokenises digits one per token and the compact text is mostly digits. At 1.8 the estimate was low on
+# 26 of 43 requests, by up to 2,578 tokens; it errs high on that sample only at about 1.26 or below.
+# 1.2 is about 5% below that.
+guard_chars_per_token = 1.2
+# Reply cap: largest normal qwen3-14b reply on a09b6f was 4,067 tokens (#49). 4,500 cuts none of them; with
+# the reserve equal to it, only 4 runs would have stopped one request earlier, all already guard stops.
+# The 16,000 cap let a runaway reply overflow 32,768 (re2-tt-046).
+max_tokens = 4500
+digest = "bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8"   # Rohit's Mac, Ollama 0.40.11, roster test on #42 (2026-11-16)
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+
+[[roster.models]]
+# The small, fast model for G1d's "cheapest within delta". Roster test on #42 at 16384: Ollama cut
+# its prompt three times without saying so, and it then invented services and an evidence ID
+# (agent-qwen3-8b-20261116T012917Z-778684). Then 32768; raised to 40960, the model's own context
+# length (ollama.com lists 40K; Rohit asked for more headroom before the sweep, 2026-11-16), so
+# bigger cases have room without going past what the model supports.
+key = "qwen3-8b"
+provider = "ollama"
+model_id = "qwen3:8b"
+num_ctx = 40960
+# Rohit's batch on #52: qwen3-8b measured median 1.355, min 1.315 (tokenizer check min 1.331); low at 1.8
+# on 33 of 52 requests. Same 1.2 as qwen3-14b (same tokenizer family).
+guard_chars_per_token = 1.2
+# Reply cap: largest normal qwen3-8b reply on a09b6f was 6,369 tokens, leaving out flagged re2-ss-063 (#49);
+# 8,000 would have stopped re3-tt-005, which submitted. 6,500 is just above; Rohit confirmed the table at
+# 6,500 (#65). Its 16,000-token runaway replies (18 max_tokens runs on non-reserved cases, 19 counting
+# re2-ss-063) now end at 6,500.
+max_tokens = 6500
+digest = "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"   # Rohit's Mac, Ollama 0.40.11, roster test on #42 (2026-11-16)
+input_per_mtok = 0.0
+output_per_mtok = 0.0
+cache_read_per_mtok = 0.0
+cache_write_per_mtok = 0.0
+
+# Plan candidates NOT in the frozen roster (no API budget, issue #37): Claude Opus/Sonnet 5.5 and
+# Gemini 4 Carbon above; the OpenAI flagship, extra open-weights and low-cost slots were never filled.
+
+[gate1]
+# CLAUDE.md rule 7.2: Gate 1 rules and success thresholds are written, dated and signed off BEFORE
+# Stage 1 runs. Until signed_off = true, the runner allows only a single run (the Gate 0 case);
+# any sweep or judge pass with more than one run is refused. There is no flag to override this.
+# Set it in the same PR that records the sign-off (Sonika's docs/eval/gate1_rules.md), together
+# with signed_off_date. A test checks that the record file exists and mentions that date.
+# Signed off by Adhi, Pavani, Rohit and Sonika at the team sync on 2026-11-15 (PR #22).
+# tests/test_agent.py::test_gate1_sign_off_is_recorded_consistently checks the date against the record file.
+signed_off = true
+signed_off_date = "2026-11-15"  # must appear on the sign-off line of the record file
+record = "docs/eval/gate1_rules.md"
+
+[gemini]
+# HTTP settings for the Gemini adapter (google-genai HttpOptions). Without a timeout the SDK waits
+# forever; Pavani's free-tier run hung 17 minutes on the first request (issue #23). Adhi's proposal.
+# A timed-out request ends the run as status api_error, with the error recorded.
+timeout_s = 300
+# Attempts per request, including the first (SDK HttpRetryOptions.attempts). The SDK retries on
+# 408, 429 and 5xx, and on timeouts / connection errors, with exponential backoff. 1 = no retries.
+# Raised from 3 after the free tier returned 503 "high demand" on every retry (issue #23,
+# attempts 4 and 5): with the SDK's default 1 s first wait, 3 attempts were all spent within a few
+# seconds of one busy spike. Adhi's proposal.
+retry_attempts = 6
+# Backoff (seconds): first wait, doubling up to max_delay_s (SDK HttpRetryOptions initial_delay /
+# max_delay). 5, 10, 20, 40, 60 s between the 6 attempts, about 2 minutes of waiting in total.
+retry_initial_delay_s = 5
+retry_max_delay_s = 60
+# HTTP codes that are retried (SDK HttpRetryOptions.http_status_codes; timeouts and connection
+# errors are retried regardless). 429 is NOT retried: on the free tier it means the daily cap of
+# 20 requests per model is used up (GenerateRequestsPerDayPerProjectPerModel-FreeTier, Pavani's
+# overnight run, issue #23), and every retry counts against that cap. Adhi's proposal.
+retry_status_codes = [408, 500, 502, 503, 504]
+
+[ollama]
+# Ollama server (Ollama docs use http://localhost:11434 in every example). Override with the
+# OPSPILOT_OLLAMA_URL environment variable.
+base_url = "http://localhost:11434"
+# Context window requested from Ollama (options.num_ctx). Ollama models default to a small window;
+# too small silently drops the start of a long investigation. Adhi's proposal; it must be at most
+# what the chosen model supports, and larger values need more RAM. Was 32768: on Adhi's 14 GB
+# laptop that reserved a 4.6 GB KV cache and generation fell to ~0.27 tokens/s (Gate 0 attempt
+# agent-ollama-local-20261111T211624Z-2cedd7 timed out after 3h17m with 0 turns).
+num_ctx = 16384
+# Ollama's `think` request field (docs: true/false, or a level for some models). false = answer
+# without a separate thinking phase, which on a CPU can run to thousands of tokens. Adhi's
+# proposal, 2026-11-11. Remove the key to use the model's default.
+think = false
+# Seconds to wait for one local response. CPU-only inference is slow. Adhi's proposal.
+timeout_s = 900
+# On an HTTP error from /api/chat, keep at most this many characters of Ollama's response body in the run
+# record's `error` (Ollama puts its reason there). Only bounds the record's size; it changes no run. Adhi's
+# proposal after #37 (8 judge runs ended on HTTP 500s with no reason recorded).
+error_body_max_chars = 2000
+# Pre-send context guard (models.OllamaSession._check_fits): before each request, estimate the prompt
+# as last prompt + last reply + NEW characters / guard_chars_per_token, and stop if that plus a reply
+# reserve reaches num_ctx, so Ollama never cuts it (#49, #47).
+# guard_chars_per_token: a DENSE rate, so the estimate errs high. This is the DEFAULT for models without
+# their own value; each roster model has its own, measured on the compact text (#52), because tokenizers
+# differ (qwen ~1.3, gpt-oss ~1.9 characters per token). Rohit's guard-test on #47 gave the original 1.8.
+guard_chars_per_token = 1.8
+# Reply reserve for a model WITHOUT its own max_tokens: the largest reply so far in the run, but at least this
+# many tokens (on #47 a reply that started at 99% of the window was context-shifted). Roster models have their
+# own max_tokens, and reserve exactly that (#49). Adhi's proposal.
+guard_reply_reserve_min = 2048
+# BASE seed (rule 7.6). Each run's options.seed is derived from it and the run's identity:
+# sha256("<seed>:<role>:<case_id>:<repeat>:<attempt>[:<judged run>]"), first 31 bits (loop.run_seed).
+# So every run is reproducible from its record, but repeats of a case get different seeds and the
+# repeated subset still measures run-to-run variation (Sonika's design, #46). Ollama API docs:
+# options.seed is "Random seed used for reproducible outputs". The value is arbitrary, in the team's
+# date convention, fixed before any sweep or judge result was seen. Adhi's proposal.
+seed = 20261117
+# options.temperature. UNSET = each model's OWN default, read from its published parameters
+# (POST /api/show, `parameters`) at the start of every run, sent explicitly and recorded, so it is
+# fixed and visible without the team picking a number (Gate 0 and the #42 roster tests used the same
+# defaults, implicitly). If a model publishes none, nothing is sent and the record says so. Setting a
+# value here overrides every model (e.g. 0 for greedy, the docs' "reproducible outputs" example);
+# that changes model behaviour, so only with team agreement.
+# temperature = 0
+
+[decoding]
+# Plan section 8 / rule 7.6 ask for "fixed seeds and decoding".
+# - Claude (API models, not in the frozen roster): Opus 5.5 rejects temperature/top_p/top_k (HTTP 400) and
+#   Sonnet 5.5 rejects any non-default value, so decoding can't be fixed there. Recorded so nobody adds a
+#   temperature parameter and breaks every request.
+# - Ollama (the frozen roster): decoding CAN be fixed. See [ollama] seed and temperature below. Before
+#   agent 0.5.0 neither was sent, so every local run up to then used the server's default sampling.
+# Nondeterminism that remains is measured on the plan's repeated subset (section 5).
+fixed_decoding_supported = false   # API models only; the Ollama roster uses [ollama] seed
+
+[agent]
+# Hard caps per agent run, so cost per case is bounded. Adhi's proposal; freeze at M2.
+max_tool_calls = 25
+max_turns = 30
+max_tokens = 16000
+# How many times the agent may resubmit a diagnosis that fails schema validation.
+max_submit_attempts = 3
+# Tool calls run per model turn; any beyond this get "Not run: at most N per turn" and don't count
+# against max_tool_calls. Sweep 7812a7 (#49): 17 of qwen3-8b's 28 full-window runs made a 25-call
+# burst in their first 2-3 turns. Adhi's proposal (5); Rohit to check it against the per-turn counts
+# of the sweep's non-burst runs before the rerun. Same for every model.
+max_tool_calls_per_turn = 5
+# Version tag recorded in every diagnosis (produced_by.agent_version). Bump when prompts change.
+agent_version = "0.8.1"   # 0.2.0: f1-f5 meanings in the prompt; 0.3.0: f1-f5 hint reworded to the paper's claim only,
+                          # retries told to cite only evidence re-fetched in that attempt; path order
+                          # and exact signal names spelled out (PR #15/#16 reviews)
+                          # 0.3.1: an unknown-service rejection lists the closest and all valid names
+                          # 0.3.2: a duplicate-candidate rejection names the repeated pair
+                          # 0.3.3: missing-field rejection names the claim and field; empty query_metrics gives metric-name hints
+                          # 0.3.4: query_metrics default max_points 300 -> 60 ([tools] max_points_default)
+                          # 0.3.5: diagnosis schema v1.1.0 (anomaly claims need `signal`; issue #23)
+                          # 0.4.0: case services = the store's valid_services view minus the D-7 exclusions
+                          # 0.4.1: frozen roster (3 Ollama models); per-model num_ctx; served digest recorded
+                          # 0.4.2: a cut or full Ollama context stops the run (ContextLimitError); num_ctx 131072/32768/32768
+                          # 0.4.3: prompt size = prompt_eval_count alone (0.4.2 added the cached count twice; Rohit, #42)
+                          # 0.4.4: qwen3-8b num_ctx 32768 -> 40960 (its own context length)
+                          # 0.5.0: per-run Ollama seed from (case, repeat, attempt) and the model's own temperature, both
+                          #        sent and recorded (rule 7.6); digest in cost log; Ollama version in run records
+                          # 0.6.0: sweep 7812a7 fixes (#49): pre-send context guard (no shrink check); max_result_chars
+                          #        60000 -> 24000 for every model; at most 5 tool calls per turn; an output-cap hit
+                          #        is max_tokens even with tool calls
+                          # 0.6.1: guard counts new content at a dense rate (1.8 chars/token) and reserves room for
+                          #        the reply (#47 guard-test); window-full request is cost-logged; per-turn refusals counted
+                          # 0.7.0: compact query_metrics text (Pavani, #52; interface 1.1.0) and a prompt line on
+                          #        building full UTC times from date_utc + ts
+                          # 0.7.1: per-model guard_chars_per_token (gpt-oss 1.8, qwen 1.2) from Rohit's #52 batch
+                          # 0.8.0: per-model reply cap (gpt-oss 5000, qwen3-14b 4500, qwen3-8b 6500, #49) and the
+                          #        guard reserves exactly that cap; for the judge passes and the main study
+                          # 0.8.1: an Ollama HTTP error keeps its response body in `error` (#37); no change to any run
+
+[tools]
+# Limits on tool arguments and results the model sees. Adhi's proposal; freeze at M2.
+# A result larger than max_result_chars is NOT truncated: the model gets an error asking it to
+# narrow the query (rule 0.6: nothing silently cut).
+# Was 60000. Sweep 7812a7 (#49): single results of 17-25k tokens overflowed qwen's 32k window.
+# 24000 lets one result use at most about a quarter of the smallest roster window (32,768 tokens),
+# at the densest ratio seen (~3 characters per token: 60k-character results were up to ~20-25k
+# tokens). The SAME cap for every model, so all three see the same evidence (fair comparison).
+# Bigger results are refused with "narrow the query". Adhi's proposal; Rohit tests it on the failing cases.
+max_result_chars = 24000
+max_points_min = 10
+max_points_max = 1000
+# Readings per series when the model doesn't set max_points (was a hard-coded 300 in tools/backend.py
+# and tools/interface.py). Lowered to 60 because Gate 0 runs on re2-tt-004 filled a 65,536-token
+# context with query_metrics results of ~290 points each (#23; Pavani's proposal, Adhi's OK
+# 2026-11-12). The model can still ask for up to max_points_max. Freeze at M2.
+max_points_default = 60
+# Significant digits for metric values in the compact query_metrics text the model sees
+# (tools.backend.render_tool_result; the stored result and every evidence ID are unchanged).
+# Pavani's proposal on #47, 2026-11-17: measured on 12 dev cases (1,229 varying series), 6 digits hide
+# 0.49% of real point-to-point changes and flatten no series; 4 digits hide 5.2% and flatten 5.
+# Freeze at M2.
+compact_value_digits = 6
+logs_limit_max = 200
+max_hops_max = 10
+
+[judge]
+# LLM-judge arm (tasks 1.5 / 2.5). Rule 7.7: the judge gets the same evidence as OpsPilot and a
+# recorded prompt-effort budget. These caps are its run budget; the full record (one prompt version, never tuned)
+# is docs/agent/JUDGE_ARM.md (D17). Adhi's proposal; freeze at M2.
+max_tool_calls = 15
+max_turns = 20
+max_tokens = 8000
+judge_version = "0.2.1"   # 0.2.0: judge replies capped at min([judge] max_tokens, the model's max_tokens) (#49)
+                          # 0.2.1: an Ollama HTTP error keeps its response body in `error` (#37); nothing else changes
+
+[fault_types]
+# Fault types the agent may name. Observed in labels/dev_labels.csv (fault_type column) and
+# in src/opspilot/ingest/config.py (RE2_FAULTS). RE3 code-level faults are labelled f1-f5 in the
+# data. Their meaning comes from the RCAEval paper (arXiv 2412.17015, section 3.2): f1 incorrect
+# parameter values, f2 missing parameters, f3 missing function call, f4 incorrect return values,
+# f5 missing exception handlers. The same section says these root causes are found from stack
+# traces in the service's logs. In our dev labels f5 occurs only in Online Boutique, matching the
+# RCAEval README. "unknown" lets the agent say it cannot tell.
+allowed = ["cpu", "mem", "disk", "delay", "loss", "socket", "f1", "f2", "f3", "f4", "f5", "unknown"]
+
+[paths]
+# Run outputs (diagnoses, transcripts, cost log). Under data/, so git-ignored (rule 7.3 log
+# stays local; Adhi reports the running total).
+runs_dir = "data/runs"

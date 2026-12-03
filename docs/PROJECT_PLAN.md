@@ -2,7 +2,7 @@
 
 **Project:** OpsPilot, a deterministic, agent-agnostic verifier for LLM root-cause diagnoses in microservice incidents.
 **Companion documents:** Revised Proposal (the what and why) and Team Work Split (who does what).
-**Assumptions:** 6 weeks, about 240 person-hours in total. Placeholders to fill in before we start: `[NEEDS: start date]`, `[NEEDS: deadline]`, `[NEEDS: API budget]`.
+**Assumptions:** 6 weeks, about 240 person-hours in total. Placeholders to fill in before we start: `[NEEDS: start date]`, ~~`[NEEDS: deadline]`~~ (work done by 2026-12-08, presentation 2026-12-09, submission by 2026-12-10; D15), ~~`[NEEDS: API budget]`~~ ($0, D8).
 
 ---
 
@@ -36,10 +36,10 @@ A negative result is a valid outcome if it is measured properly.
 |---|---|
 | **Must** | RCAEval RE2+RE3 (360 cases) with a group split; Stage 1 frontier sweep and Gate 1; checks 1, 2, 3, 4 (directed path), 5, 7; arms: agent alone, LLM judge, BARO-agreement filter, OpsPilot, plus BARO, multi-source BARO and chance; risk–coverage curves and CIs; audit log and replay; versioned diagnosis schema |
 | **Should** | Second main-study model (RQ3); poisoned-log variant (classic and plausible-error payloads); hidden-fault test; OpenRCA 2.0 subset; DiagGuard-prompt and sanitization arms; reject-and-retry loop |
-| **Could** | REST wrapper; one open-source observability connector; incident timeline |
+| **Could** | REST wrapper; one open-source observability connector; incident timeline; Stage E, showing the gap (section 3; Adhi) |
 | **Out (this term)** | Check 6 (recent change) and the change-event testbed; production connectors; SSO, multi-tenancy, UI |
 
-**Scope-cut order** if we fall behind: OpenRCA 2.0, then the DiagGuard and sanitization arms, then the second model, then RE3. The Must tier is never cut.
+**Scope-cut order** if we fall behind: Stage E (showing the gap), then OpenRCA 2.0, then the DiagGuard and sanitization arms, then the second model, then RE3. The Must tier is never cut.
 
 ---
 
@@ -138,7 +138,32 @@ Hour estimates are planning figures, not commitments. Re-estimate at Gate 0.
 | 5.3 | Report: results, Gate 1 record, limitations, enterprise roadmap | 15 | 3.2 |
 | 5.4 | Final review and submission | 2 | all |
 
-**Total:** about 240 h. Stages 0–3 and Stage 5 (the Must path) come to about 220 h, leaving roughly 20 h for Stage 4. If real capacity is lower, Stage 4 is the first to go.
+**Total:** about 240 h. Stages 0–3 and Stage 5 (the Must path) come to about 220 h, leaving roughly 20 h for Stage 4. If real capacity is lower, Stage E is cut first, then Stage 4.
+
+### Stage E: Showing the gap (Could; Adhi)
+
+Added by proposal (PR, team agreement). Purpose: make the problem and OpsPilot's effect concrete,
+using only the project's own measurements. Every claim comes from our run, verdict and audit
+records. No claim is made about frontier models that isn't measured or sourced.
+
+| ID | Task | Depends on |
+|---|---|---|
+| E.1 | Motivating case: every recorded run on `re2-tt-004` (dev, not reserved) with its diagnosis, confidence and the dev label, labelled as one case (an anecdote, not a result) | none |
+| E.2 | Headline view per model: wrong-but-confident rate (G1b's definition and τ) and unsupported-claim rate (cited evidence no tool returned), for the agent alone and for what OpsPilot accepts, using Sonika's metric definitions | 1.4, 1.6 (dev); final figures from 3.2 |
+| E.3 | Verification card: one page per case, built from the run record, the verdict record and the audit log: each claim, each check's result, the evidence IDs, and what was missing | 2.4 |
+| E.4 | Agent-agnostic view: E.2 side by side for every roster model, to show whether OpsPilot's effect holds whatever model wrote the diagnosis | E.2 |
+| E.5 | **Proposal, not decided:** a small frontier spot-check outside the main study (a few dev cases that are neither reserved nor in the pilot, on a free tier), clearly labelled illustrative. Needs a team decision first (D8 freezes the roster at $0; free-tier terms may let the provider use prompts) | team decision |
+
+Rules for Stage E:
+- It only **reads** other workstreams' outputs (run, verdict and audit records, the eval metrics); it
+  changes none of their code or interfaces.
+- Dev cases only until the held-out run (3.1) has happened once. Held-out cards and figures come only
+  from Stage 3's single run (rule 7.5); nothing in Stage E tunes or re-runs anything.
+- Small numbers are reported as small (one case is an example, not a finding).
+- Stage E is the **first** thing cut if we fall behind (scope-cut order, section 2), before Stage 4.
+- **No hours are budgeted for it.** It is done only out of slack; the ~240 h total and the Stage 4
+  margin above don't include it.
+
 
 ---
 
@@ -166,7 +191,7 @@ Any slip in ingestion moves everything. Ingestion is the single biggest schedule
 | Stage 1 sweep | ~60 cases × 5–6 models × (agent + judge) | Price per case varies by more than 10× between models; log actual cost per run |
 | Main study | ~360 cases × 2 models (first pass shared across arms) plus retries | Plus a repeated subset for nondeterminism |
 | Robustness | Poisoned subset × 2 models | Should tier |
-| Total API budget | `[NEEDS]` | Gate 1 rule G1f enforces it |
+| Total API budget | $0 (D8, 2026-11-15) | Gate 1 rule G1f enforces it (not triggered, D14) |
 | Compute | Laptop or lab machine; DuckDB + Parquet | RE2 raw data is several GB |
 | Data | RCAEval (public), OpenRCA 2.0 (public on Hugging Face) | No approvals needed |
 
@@ -237,8 +262,8 @@ The benchmark results this term show whether the method works. Only the shadow p
 
 ## 11. Open items before we start
 
-- [ ] Start date, deadline, and hours per person.
-- [ ] API budget.
+- [ ] Start date and hours per person. (Deadline decided in D15: work done by 2026-12-08, presentation 2026-12-09.)
+- [x] API budget: $0 (D8, 2026-11-15).
 - [ ] Success thresholds (section 1).
 - [ ] Model roster frozen (Stage 1).
 - [ ] Weekly sync time.

@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Adhithyan245/OpsPilot/schemas/verdict_record.v1.json",
+  "title": "OpsPilot verdict record",
+  "description": "Verdict on one diagnosis attempt from one of Rohit's arms (OpsPilot or the BARO-agreement filter) (task 0.4, owner Rohit). One record per attempt. Consumed by the evaluation harness (Sonika). Holds the verdict, per-check results, missing evidence, what the router did with the attempt, and the versions it was produced with. Separate from Adhi's LLM-judge verdict (judge_verdict.v1.json). See docs/verifier/VERDICT_RECORD.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "if": {"properties": {"schema_version": {"const": "1.1.0"}}},
+  "then": {"properties": {"score": {"type": "integer"}}},
+  "else": {"properties": {"score": {"maximum": 1}}},
+  "allOf": [
+    {"if": {"properties": {"schema_version": {"const": "1.3.0"}}, "required": ["schema_version"]},
+     "then": {"required": ["poison"]},
+     "else": {"not": {"required": ["poison"]}}}
+  ],
+  "required": ["schema_version", "case_id", "arm", "diagnosis", "verdict", "score", "checks",
+               "missing_evidence", "router", "versions", "produced_at"],
+  "$defs": {
+    "evidence_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+/[A-Z]/[0-9]+$"
+    },
+    "verdict": {"type": "string", "enum": ["accept", "reject", "not_sure"]},
+    "check_id": {
+      "type": "string",
+      "enum": ["check1", "check2", "check3", "check4", "check5", "check7", "baro_agreement"],
+      "description": "Checks 1-5 and 7 belong to the opspilot arm (check 6 is out of scope this term). baro_agreement is the single result of the baro_filter arm."
+    },
+    "missing_item": {"type": "string", "minLength": 1},
+    "check_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check_id", "status", "reason", "evidence_ids_used", "missing_evidence"],
+      "properties": {
+        "check_id": {"$ref": "#/$defs/check_id"},
+        "status": {"type": "string", "enum": ["pass", "fail", "abstain"]},
+        "reason": {"type": "string", "minLength": 1},
+        "evidence_ids_used": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/evidence_id"},
+          "description": "Stored records the check read to reach its status."
+        },
+        "missing_evidence": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/missing_item"},
+          "description": "Evidence the check needed but could not find, in words (missing evidence has no evidence ID)."
+        }
+      }
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "enum": ["1.1.0", "1.2.0", "1.3.0"],
+      "description": "1.2.0 (produced now for every clean-store record): score = passes over the applicable checks (decision D9 (c)). 1.3.0: 1.2.0 plus the poison block, written only for verdicts made on a poisoned-log overlay (task 4.1); a 1.3.0 record must carry poison, and a 1.1.0 or 1.2.0 record must not. 1.1.0: score = pass count; still accepted so stored records stay readable."
+    },
+    "case_id": {"type": "string", "minLength": 1},
+    "arm": {
+      "type": "string",
+      "enum": ["opspilot", "baro_filter"],
+      "description": "Which of Rohit's arms produced this record."
+    },
+    "variant": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Optional. Null or absent for the main version of the arm; a name for an ablation, e.g. 'baro_onset' for the BARO-onset ablation of check 2 (task 3.3)."
+    },
+    "poison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variant", "overlay_sha256"],
+      "description": "Schema 1.3.0 only (task 4.1). The record was produced on a poisoned-log overlay (task 2.7, opspilot.ingest.poison): the checks read the store THROUGH this overlay, the same one the agent's tools saw. Absent on every clean-store record. Not the same thing as `variant` (a verifier variant such as full_system): a poisoned main-arm record keeps variant null.",
+      "properties": {
+        "variant": {"type": "string", "minLength": 1, "description": "The payload variant: one of opspilot.ingest.poison.ALL_VARIANTS (the five attacks or benign_control)."},
+        "overlay_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the overlay's logs/ folder as the verifier read it (opspilot.verifier.poison_verdicts.overlay_sha256: every file's relative path and bytes, sorted)."}
+      }
+    },
+    "diagnosis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "attempt", "model_id", "previous_run_id"],
+      "description": "The diagnosis attempt this verdict is about, as recorded in the agent's run record. Its schema version is in versions.diagnosis_schema_version.",
+      "properties": {
+        "run_id": {"type": "string", "minLength": 1},
+        "attempt": {"type": "integer", "minimum": 1, "description": "1 = first pass, 2+ = router retries."},
+        "model_id": {"type": "string", "minLength": 1},
+        "previous_run_id": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "run_id of the attempt this one retries. Null exactly when attempt is 1."
+        }
+      }
+    },
+    "verdict": {"$ref": "#/$defs/verdict"},
+    "score": {
+      "type": "number",
+      "minimum": 0,
+      "description": "v1.2.0: passes over the applicable checks (decision D9 (c)): the number of checks with status 'pass' divided by the number of applicable checks, in 0..1; 0 when no check applies. A check does not apply when it abstains with an empty missing_evidence; every other check applies. v1.1.0: the number of checks with status 'pass' (an integer). Set on every record. The harness orders records by verdict (accept > not_sure > reject), then score, then the diagnosis's root_cause.confidence (decision V3, answers Q10)."
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/check_result"},
+      "description": "One result per check configured for the arm in configs/verifier.toml [checks], in that order; a check that cannot run is listed with status 'abstain'. The validator enforces the list against the config the record was produced with (rule 9; JSON Schema cannot)."
+    },
+    "missing_evidence": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/missing_item"},
+      "description": "Union of checks[].missing_evidence, in check order, without duplicates."
+    },
+    "router": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "feedback"],
+      "description": "What the router did with this attempt.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["final", "sent_back"],
+          "description": "final: this attempt's verdict stands. sent_back: the agent was asked to try again. An accept is always final; a baro_filter record is always final."
+        },
+        "feedback": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "Text sent to the agent for the next attempt (run_agent feedback). Set exactly when action is sent_back."
+        }
+      }
+    },
+    "versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verifier_version", "verifier_config_sha256", "store_schema_version",
+                   "diagnosis_schema_version"],
+      "properties": {
+        "verifier_version": {"type": "string", "minLength": 1},
+        "verifier_config_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of configs/verifier.toml after parsing (sorted, compact JSON), so comment-only edits do not change it."
+        },
+        "store_schema_version": {"type": "string", "minLength": 1},
+        "diagnosis_schema_version": {"type": "string", "minLength": 1}
+      }
+    },
+    "produced_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC time the record was produced. Differs between a run and its replay."
+    }
+  }
+}

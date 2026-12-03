@@ -1,0 +1,150 @@
+{
+  "record_type": "agent_run",
+  "run_id": "example-agent-run-a2",
+  "case_id": "re2-tt-004",
+  "attempt": 2,
+  "model_key": "example",
+  "model_id": "example-model",
+  "provider": "example",
+  "served_models": [
+    "example-model"
+  ],
+  "effort": null,
+  "agent_version": "0.2.0",
+  "interface_version": "1.0.0",
+  "diagnosis_schema_version": "1.0.0",
+  "store_schema_version": "1.3.0",
+  "roster_frozen": false,
+  "status": "submitted",
+  "diagnosis": {
+    "schema_version": "1.0.0",
+    "case_id": "re2-tt-004",
+    "root_cause": {
+      "service": "ts-order-service",
+      "fault_type": "disk",
+      "confidence": 0.8
+    },
+    "ranked_candidates": [
+      {
+        "service": "ts-order-service",
+        "fault_type": "disk",
+        "confidence": 0.8
+      },
+      {
+        "service": "ts-order-service",
+        "fault_type": "mem",
+        "confidence": 0.1
+      }
+    ],
+    "claims": [
+      {
+        "claim_id": "c1",
+        "type": "anomaly",
+        "service": "ts-order-service",
+        "signal": "container-fs-writes-bytes-total",
+        "onset_ts": "2024-01-23T04:48:06Z",
+        "statement": "Filesystem write bytes jumped to about 1.04e7 at 04:48:06, far above the baseline p95 of about 2.24e5.",
+        "evidence_ids": [
+          "re2-tt-004/M/1159008",
+          "re2-tt-004/B/894"
+        ]
+      },
+      {
+        "claim_id": "c2",
+        "type": "fault_signature",
+        "service": "ts-order-service",
+        "signal": "container-blkio-device-usage-total",
+        "statement": "Block I/O usage rose from a baseline p95 of about 2.24e7 to a peak of about 1.6e10, consistent with a disk fault.",
+        "evidence_ids": [
+          "re2-tt-004/M/1150362",
+          "re2-tt-004/M/1151024",
+          "re2-tt-004/B/888"
+        ]
+      },
+      {
+        "claim_id": "c3",
+        "type": "propagation_path",
+        "service": "ts-order-service",
+        "path": [
+          "ts-order-service",
+          "ts-ui-dashboard"
+        ],
+        "statement": "ts-ui-dashboard calls ts-order-service directly, so the disk fault reaches the alerting entry service.",
+        "evidence_ids": [
+          "re2-tt-004/E/64"
+        ]
+      }
+    ],
+    "summary": "A disk fault in ts-order-service (write and block I/O far above baseline from 04:48:06) propagated to ts-ui-dashboard.",
+    "produced_by": {
+      "model_id": "example-model",
+      "provider": "example",
+      "agent_version": "0.2.0",
+      "run_id": "example-agent-run-a2",
+      "attempt": 2
+    }
+  },
+  "rejected_submission": null,
+  "validation_errors": [],
+  "refusal_category": null,
+  "error": null,
+  "turns": 5,
+  "tool_calls_used": 3,
+  "submit_attempts": 1,
+  "caps": {
+    "max_tool_calls": 25,
+    "max_turns": 30,
+    "max_tokens": 16000
+  },
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation_input_tokens": 0
+  },
+  "cost_usd": 0.0,
+  "latency_s": 0.0,
+  "tool_calls": [
+    {
+      "tool": "query_metrics",
+      "args": {
+        "service": "ts-order-service",
+        "metric": "%fs-writes%"
+      },
+      "ok": true,
+      "evidence_ids": [
+        "re2-tt-004/M/1159008",
+        "re2-tt-004/B/894"
+      ],
+      "error": null
+    },
+    {
+      "tool": "query_metrics",
+      "args": {
+        "service": "ts-order-service",
+        "metric": "%blkio%"
+      },
+      "ok": true,
+      "evidence_ids": [
+        "re2-tt-004/M/1150362",
+        "re2-tt-004/M/1151024",
+        "re2-tt-004/B/888"
+      ],
+      "error": null
+    },
+    {
+      "tool": "get_trace_path",
+      "args": {
+        "source": "ts-ui-dashboard",
+        "target": "ts-order-service"
+      },
+      "ok": true,
+      "evidence_ids": [
+        "re2-tt-004/E/64"
+      ],
+      "error": null
+    }
+  ],
+  "cited_but_unseen_evidence_ids": [],
+  "finished_at": "2026-11-09T12:10:00+00:00"
+}

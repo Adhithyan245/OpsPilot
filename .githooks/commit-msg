@@ -1,0 +1,9 @@
+#!/bin/sh
+# Strips AI co-author / attribution lines from commit messages (CLAUDE.md section 8).
+# Enable once per clone:  git config core.hooksPath .githooks
+msg="$1"
+tmp="$msg.tmp"
+grep -v -i -E '^Co-Authored-By:.*(claude|anthropic|copilot|openai|codex|cursor|gemini)|Generated with .?Claude Code' "$msg" > "$tmp"
+# drop trailing blank lines
+sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$tmp" > "$msg"
+rm -f "$tmp"

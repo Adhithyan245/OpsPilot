@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.2.0",
+  "case_id": "re2-tt-004",
+  "arm": "baro_filter",
+  "variant": null,
+  "diagnosis": {
+    "run_id": "example-agent-run-a1",
+    "attempt": 1,
+    "model_id": "example-model",
+    "previous_run_id": null
+  },
+  "verdict": "accept",
+  "score": 1.0,
+  "checks": [
+    {
+      "check_id": "baro_agreement",
+      "status": "pass",
+      "reason": "Illustrative: BARO's top-ranked service equals root_cause.service.",
+      "evidence_ids_used": [],
+      "missing_evidence": []
+    }
+  ],
+  "missing_evidence": [],
+  "router": {
+    "action": "final",
+    "feedback": null
+  },
+  "versions": {
+    "verifier_version": "0.2.0",
+    "verifier_config_sha256": "685acb46aee631cd0bc327ce4a7b24dce83ca40ac8ecfb09eae0f2a11f21517c",
+    "store_schema_version": "1.3.0",
+    "diagnosis_schema_version": "1.0.0"
+  },
+  "produced_at": "2026-11-09T12:01:00+00:00"
+}

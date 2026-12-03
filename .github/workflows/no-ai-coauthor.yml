@@ -1,0 +1,39 @@
+name: no-ai-coauthor
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+jobs:
+  commit-messages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Reject AI co-author or attribution lines in new commits
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            RANGE="$PR_BASE..$PR_HEAD"
+          elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            RANGE="$AFTER"
+          else
+            RANGE="$BEFORE..$AFTER"
+          fi
+          PATTERN='^Co-Authored-By:.*(claude|anthropic|copilot|openai|codex|cursor|gemini)|Generated with .?Claude Code'
+          BAD=$(git log --format='%H%n%B%n--END--' "$RANGE" | awk -v pat="$PATTERN" '
+            /^[0-9a-f]{40}$/ {sha=$0; next}
+            tolower($0) ~ tolower(pat) {print sha}' | sort -u)
+          if [ -n "$BAD" ]; then
+            echo "These commits name an AI tool as co-author (CLAUDE.md section 8):"
+            echo "$BAD"
+            echo "Amend the message to drop that line before pushing."
+            exit 1
+          fi
+          echo "No AI co-author lines in $RANGE."

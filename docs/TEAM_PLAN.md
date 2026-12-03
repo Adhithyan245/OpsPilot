@@ -2,7 +2,7 @@
 
 **Team:** Adhi · Pavani · Rohit · Sonika
 
-This plan follows the revised proposal (Stages 0–5, Gate 1). It assumes a 6-week plan at about 10 hours per person per week. Adjust the week labels once we confirm the deadline: `[NEEDS: deadline]`.
+This plan follows the revised proposal (Stages 0–5, Gate 1). It assumes a 6-week plan at about 10 hours per person per week. Adjust the week labels once we confirm the deadline: ~~`[NEEDS: deadline]`~~ work done by 2026-12-08, presentation 2026-12-09, submission by 2026-12-10 (D15).
 
 Owners are assigned by workstream. If someone is stronger in another area, swap owners. Keep the interfaces in section 3 unchanged, because everyone else's work depends on them.
 
@@ -95,6 +95,15 @@ Owners are assigned by workstream. If someone is stronger in another area, swap 
 - **Adhi:** documentation for the diagnosis schema and the enterprise roadmap section.
 - **Sonika:** assemble the report; everyone writes their own section.
 
+### Stage E: Showing the gap (Could; Adhi, alongside the stages above)
+
+- **Adhi:** all of Stage E (PROJECT_PLAN section 3): the motivating case (E.1) now; the headline view per model (E.2)
+  and the agent-agnostic view (E.4) once the sweep and the prototype verdicts exist; the verification card (E.3) once
+  the audit log is in (2.4). It reads the other workstreams' records and changes none of their code.
+- **Everyone:** E.5 (a frontier spot-check) is a proposal for the team to decide, not an assignment.
+- Stage E is cut first if we fall behind, then Stage 4. It has no hours of its own: it comes out of
+  slack only.
+
 ---
 
 ## 3. Interfaces (agree in week 1, then do not change without telling everyone)
@@ -121,7 +130,7 @@ Owners are assigned by workstream. If someone is stronger in another area, swap 
 
 ## 5. Open items before we start
 
-- [ ] Confirm the deadline and hours per person.
+- [ ] Confirm hours per person. (Deadline decided in D15.)
 - [ ] Confirm the API budget.
 - [ ] Set the success thresholds (coverage target, precision margin, poisoning threshold).
 - [ ] Confirm or swap owners based on skills.

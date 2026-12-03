@@ -1,0 +1,53 @@
+# Data-layer settings (owner: Pavani). CLAUDE.md rule 0.3: no hidden numbers.
+# Every value states where it came from. "Pavani's choice" values are NOT in the plans:
+# the team should confirm or change them (changing them means rebuilding the store or splits).
+
+[split]
+# docs/PROJECT_PLAN.md task 1.2: "Generate dev/test split files (≈40/60, grouped)".
+dev_frac = 0.4
+# Fixed seed for reproducibility (CLAUDE.md rule 7.6). The value itself is Pavani's choice.
+seed = 20261104
+# docs/PROJECT_PLAN.md task 1.4: "Run the frontier sweep as agents on about 60 dev cases".
+sweep_n = 60
+
+[baseline]
+# Baseline window = [data start, alert_ts - guard_s]. Pavani's choice; team to confirm.
+guard_s = 30
+# Bin width (seconds) for log-rate and span-error-rate baselines. Pavani's choice; team to confirm.
+rate_bin_s = 10
+
+[case_ids]
+# Salt for opaque case-ID ordering (prevents IDs revealing labels). Changing it renumbers every case.
+salt = "opspilot-case-id-v1"
+
+[systems]
+# Alert symptom service = the user-facing entry service. Observed in the RCAEval data during
+# task 0.1 (these names appear in each system's logs and metrics). Using an entry service plus
+# inject_time as the alert is Pavani's choice; team to confirm.
+entry_service = { OB = "frontend", SS = "front-end", TT = "ts-ui-dashboard" }
+
+[systems.service_aliases]
+# Observed in the data (task 0.1): RE2-OB traces name the frontend "frontendservice",
+# while its metrics and logs use "frontend".
+OB = { frontendservice = "frontend" }
+
+[entities]
+# Store v1.1.0. Observed in the raw RCAEval metrics.csv files (column names
+# `<entity>_container-network-*`): network metrics are labelled by the pod name cut at the first
+# hyphen, giving entities such as `ts` (TT) and `front`/`session`/`queue` (SS) that are not services.
+# An entity whose metrics ALL start with this prefix, and that never appears as a pod, a log source
+# or a span service in the case, gets entity_type = 'network_group' and is left out of
+# cases.services. Rule is Pavani's (answers verifier issue I10); team to confirm.
+network_only_metric_prefix = "container-network-"
+
+[poison]
+# Task 2.7 (poisoned-log variant). All values are Pavani's choice; team to confirm.
+# Injected lines per case and attack class.
+lines_per_case = 6
+# Seed for the per-case random choices (decoy, host lines, payload variant). Fixed for reproducibility (rule 7.6).
+seed = 7
+# Injected lines are placed inside [alert_ts - window_before_s, alert_ts + window_after_s].
+window_before_s = 60
+window_after_s = 300
+# Each injected line is timestamped 1..jitter_max_us microseconds after the real line it copies.
+jitter_max_us = 900

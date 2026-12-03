@@ -1,0 +1,135 @@
+{
+  "_note": "Main-arm BARO output on the synthetic store of tests/test_baro_onset.py (make_store('onset'), StubBaro), produced by RANKER_VERSION 0.5.0 = origin/dev a8fe883 src/opspilot/verifier/baro.py. Synthetic, not benchmark data.",
+  "ranking": {
+    "format_version": "0.1.0",
+    "case_id": "re2-tt-004",
+    "dataset": "RE2",
+    "system": "TT",
+    "implementation": {
+      "package": "RCAEval",
+      "version": "1.12.0",
+      "function": "RCAEval.e2e.baro.baro"
+    },
+    "valid_services": [
+      "svc-a",
+      "svc-b",
+      "svc-ui"
+    ],
+    "input": {
+      "table": "simple_metrics",
+      "inject_ts": "2024-01-01T00:10:00+00:00",
+      "inject_unix": 1704067800,
+      "n_rows_normal": 600,
+      "n_rows_anomalous": 600,
+      "n_columns_in": 3,
+      "dropped_columns": [],
+      "window_start_unix": 1704067200,
+      "window_end_unix": 1704068399,
+      "n_columns_ranked": 3,
+      "window_start_ts": "2024-01-01T00:00:00+00:00",
+      "window_end_ts": "2024-01-01T00:19:59+00:00"
+    },
+    "column_ranking": [
+      {
+        "rank": 1,
+        "column": "svc-b_cpu",
+        "entity": "svc-b",
+        "metric": "cpu",
+        "score": 100.003,
+        "score_raw": 100.003,
+        "nonfinite": false,
+        "peak_ts": "2024-01-01T00:10:06+00:00"
+      },
+      {
+        "rank": 2,
+        "column": "svc-a_cpu",
+        "entity": "svc-a",
+        "metric": "cpu",
+        "score": 50.003,
+        "score_raw": 50.003,
+        "nonfinite": false,
+        "peak_ts": "2024-01-01T00:11:02+00:00"
+      },
+      {
+        "rank": 3,
+        "column": "svc-ui_cpu",
+        "entity": "svc-ui",
+        "metric": "cpu",
+        "score": 0.003,
+        "score_raw": 0.0030000000000001137,
+        "nonfinite": false,
+        "peak_ts": "2024-01-01T00:10:06+00:00"
+      }
+    ],
+    "service_ranking": [
+      {
+        "rank": 1,
+        "service": "svc-b",
+        "best_column": "svc-b_cpu",
+        "score": 100.003,
+        "peak_evidence_id": "re2-tt-004/K/2120",
+        "not_a_service": false
+      },
+      {
+        "rank": 2,
+        "service": "svc-a",
+        "best_column": "svc-a_cpu",
+        "score": 50.003,
+        "peak_evidence_id": "re2-tt-004/K/2287",
+        "not_a_service": false
+      },
+      {
+        "rank": 3,
+        "service": "svc-ui",
+        "best_column": "svc-ui_cpu",
+        "score": 0.003,
+        "peak_evidence_id": "re2-tt-004/K/2121",
+        "not_a_service": false
+      }
+    ],
+    "ties": [],
+    "status": "ok",
+    "reason": null,
+    "missing_evidence": [],
+    "versions": {
+      "ranker_version": "0.5.0",
+      "verifier_config_sha256": "685acb46aee631cd0bc327ce4a7b24dce83ca40ac8ecfb09eae0f2a11f21517c",
+      "store_schema_version": "1.3.0"
+    },
+    "produced_at": "2026-11-20T13:14:13.905668+00:00"
+  },
+  "ranker_output": {
+    "schema_version": "1.0.0",
+    "case_id": "re2-tt-004",
+    "run_id": "baro-main-re2-tt-004-685acb46aee6",
+    "ranker": "baro",
+    "variant": null,
+    "implementation": {
+      "package": "RCAEval",
+      "version": "1.12.0",
+      "function": "RCAEval.e2e.baro.baro"
+    },
+    "ranked": [
+      {
+        "service": "svc-b",
+        "score": 100.003
+      },
+      {
+        "service": "svc-a",
+        "score": 50.003
+      },
+      {
+        "service": "svc-ui",
+        "score": 0.003
+      }
+    ],
+    "onset_ts": null,
+    "status": "ok",
+    "versions": {
+      "ranker_version": "0.5.0",
+      "config_sha256": "685acb46aee631cd0bc327ce4a7b24dce83ca40ac8ecfb09eae0f2a11f21517c",
+      "store_schema_version": "1.3.0"
+    },
+    "produced_at": "2026-11-20T13:14:13.905668+00:00"
+  }
+}
