@@ -258,6 +258,46 @@ def test_the_evidence_endpoint_refuses_a_non_dev_case_and_too_many_ids(tmp_path)
     assert c.get(f"/v1/evidence?case_id={CID}&ids={many}").status_code == 422
 
 
+def _raw_untrusted_texts(records):
+    """Every untrusted string value (8+ characters, so short codes like a log level can't match by chance)."""
+    return [str(rec[k]) for rec in records if rec for k in rec.get("_untrusted") or []
+            if rec.get(k) is not None and len(str(rec[k])) >= 8]
+
+
+@needs_store
+def test_the_evidence_endpoint_never_returns_raw_log_text(client):
+    """Pavani's #147 review: the masked fields really are gone, not just flagged, across several log records."""
+    c, _, _ = client
+    from opspilot.tools.backend import EvidenceTools
+    t = EvidenceTools(log_calls=False)
+    ids = [r["evidence_id"] for r in t.search_logs(CID, query="error", limit=10)["records"]]
+    raw = _raw_untrusted_texts(t.get_evidence(ids).values())
+    assert raw, "the case should have log text to mask"
+    r = c.get(f"/v1/evidence?case_id={CID}&ids={'%20,%20'.join(ids)}")     # spaces around commas are allowed
+    assert r.status_code == 200, r.text
+    assert all(x not in r.text for x in raw)
+    assert set(r.json()["records"]) == set(ids)
+
+
+@needs_store
+def test_a_verify_response_never_contains_raw_untrusted_text(client):
+    """Pavani's #147 review: a diagnosis that cites a log line gets checked, and no part of the response (checks,
+    feedback, verdict record, notes) carries that line's untrusted text, only its evidence ID."""
+    c, _, _ = client
+    from opspilot.tools.backend import EvidenceTools
+    t = EvidenceTools(log_calls=False)
+    log = t.search_logs(CID, query="error", limit=1)["records"][0]
+    raw = _raw_untrusted_texts(t.get_evidence([log["evidence_id"]]).values())
+    assert raw
+    d = _diag("correct")
+    d["claims"].append({"claim_id": "c99", "type": "log_evidence", "service": log["service"],
+                        "statement": "an error line in this service's logs", "evidence_ids": [log["evidence_id"]]})
+    r = c.post("/v1/verify", json={"case_id": CID, "diagnosis": d, "run_context": {"cited_but_unseen_evidence_ids": []}})
+    assert r.status_code == 200, r.text
+    assert log["evidence_id"] in r.text                                  # the claim was really checked
+    assert all(x not in r.text for x in raw)
+
+
 def test_openapi_lists_every_endpoint(client):
     c, _, _ = client
     spec = c.get("/v1/openapi.json").json()

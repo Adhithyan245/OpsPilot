@@ -36,7 +36,7 @@ def handle(verifier: Verifier, method: str, path: str, body: bytes | None, *, ma
             return 200, openapi()
         if method == "GET" and path == "/v1/evidence":
             case = (query.get("case_id") or [None])[0]
-            ids = [x for v in query.get("ids", []) for x in v.split(",") if x]
+            ids = [x.strip() for v in query.get("ids", []) for x in v.split(",") if x.strip()]
             return 200, verifier.evidence(case, ids, max_ids=max_evidence_ids)
         if method == "GET" and path == "/v1/health":
             return 200, {"api_version": API_VERSION, **verifier.health()}
