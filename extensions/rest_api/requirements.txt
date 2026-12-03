@@ -1,0 +1,2 @@
+# The verification API needs nothing beyond the OpsPilot package itself: its HTTP layer is Python's standard
+# library (http.server), so the frozen package's install (pyproject.toml) is unchanged and nothing extra is installed.

@@ -1,0 +1,83 @@
+# OpsPilot verification API (extension)
+
+A local HTTP service that verifies one LLM root-cause diagnosis at a time with OpsPilot's frozen deterministic
+checks, and returns **Accept / Reject / Not sure** with the reasons. Any agent can call it. Design:
+[docs/agent/REST_API_DESIGN.md](../../docs/agent/REST_API_DESIGN.md).
+
+**It is an extension, not part of the measured study.** It lives outside `src/`, imports the frozen `opspilot`
+package and changes nothing in it, so the M2 freeze hashes don't move. It serves **dev cases only** (the test split
+and the reserved groups are refused), makes **no model call**, and binds to localhost.
+
+## Run it
+
+From the repo root, with the package installed (`pip install -e ".[dev]"`) and the store built
+(`docs/data/DATA_SETUP.md`). It needs nothing else: the HTTP layer is Python's standard library.
+
+```powershell
+$env:PYTHONPATH = "extensions/rest_api"; python -m opspilot_api
+```
+
+It listens on `http://127.0.0.1:8765` (`settings.toml`). The demo starts its own server on a free port and verifies
+three dev diagnoses of `re2-tt-004`:
+
+```powershell
+python extensions/rest_api/demo.py
+```
+
+## Endpoints
+
+| Method and path | What it does |
+|---|---|
+| `POST /v1/verify` | Verifies one diagnosis (below) |
+| `GET /v1/health` | Versions, the checks that run, the config SHA-256, and whether the live configs, `src/` tree and versions match the M2 freeze record |
+| `GET /v1/schemas/diagnosis` | The diagnosis schema an agent must produce |
+
+`POST /v1/verify` body:
+
+```json
+{
+  "case_id": "re2-tt-004",
+  "diagnosis": { "schema_version": "1.1.0", "case_id": "re2-tt-004", "root_cause": {}, "...": "..." },
+  "attempt": 1,
+  "run_context": {
+    "run_id": "my-run",
+    "model_id": "my-agent",
+    "cited_but_unseen_evidence_ids": [],
+    "previous_run_id": null
+  }
+}
+```
+
+- **`diagnosis`** follows `schemas/diagnosis.v1.json`. It's checked with the same rules as the agent's own submit
+  step, and an invalid one gets a 422 with the list of problems.
+- **`cited_but_unseen_evidence_ids`** lets check 1 apply its rule that a diagnosis may cite only evidence the agent's
+  tools returned. If you leave it out, that rule isn't applied, and `notes` says so.
+- **`attempt` and `previous_run_id`** let an agent use the reject-and-retry loop. A non-accepted attempt 1 or 2 comes
+  back with `router.action = "sent_back"` and feedback for the agent. A later attempt names the run it retries.
+- **`variant`** is `"main"` only: checks 1, 2, 3 and 5, `configs/verifier.toml`.
+
+The response gives `verdict`, `score`, per-check results (`checks`), `missing_evidence`, `router` (action and
+feedback), the full verdict record (`verdict_record`, the same record the batch producers write), `versions`,
+`frozen` (the freeze match) and `notes`.
+
+| Status | When |
+|---|---|
+| 403 | the case is outside the dev split or in a reserved group (one message for both) |
+| 404 | the case isn't in the store |
+| 409 | the store was built with another schema version |
+| 411 / 413 | no `Content-Length`, or a body over `max_body_bytes` |
+| 422 | the body, the diagnosis or a field is invalid |
+| 500 | anything else; the details stay in the server log |
+
+## Tests
+
+`extensions/rest_api/tests/` runs with the rest of the suite (`pytest -q`). The main test is **parity**: on the
+three fixture diagnoses, the API returns the same verdict record as the batch producers' path
+(`pilot.CHECKS` + `router.make_record`), apart from `produced_at`. The tests that need the store skip when it isn't
+built.
+
+## Limits
+
+No authentication, so localhost only. SSO and multi-tenancy are Out of scope this term (roadmap Phase 3). One
+request at a time. Each verify request appends one line to `data/api/requests.jsonl`: case, request SHA-256, verdict
+and versions, not the request itself. That file is under `data/` and never committed.

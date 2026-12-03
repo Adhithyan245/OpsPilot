@@ -1,0 +1,225 @@
+"""The verification API (an extension; docs/agent/REST_API_DESIGN.md, section 6).
+
+The parity test is the main one: the API must give the verdict the batch producers give, not be a second verifier.
+Dev data only (the re2-tt-004 fixture diagnoses in tests/fixtures/verifier/, the same case Gate 0 used); tests that
+read the store skip when it isn't built. No model is called, and no test or sealed data is read.
+"""
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+from opspilot_api.app import make_server
+from opspilot_api.service import REFUSED_CASE, Verifier
+
+from opspilot.agent.config import PROJECT_ROOT
+from opspilot.ingest import config as ingest_config
+from opspilot.router.router import make_record
+from opspilot.verifier import pilot
+from opspilot.verifier.record import CONFIG_PATH, config_hash, configured_checks
+
+
+class _Resp:
+    def __init__(self, status, data):
+        self.status_code, self.text = status, data.decode("utf-8")
+
+    def json(self):
+        return json.loads(self.text)
+
+
+class _Client:
+    """A real HTTP server on a free localhost port, in a thread, and a tiny client for it (urllib)."""
+
+    def __init__(self, verifier, max_body_bytes=None):
+        self.server = make_server(verifier, host="127.0.0.1", port=0, max_body_bytes=max_body_bytes)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def _call(self, method, path, data=None, headers=None):
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                return _Resp(r.status, r.read())
+        except urllib.error.HTTPError as e:
+            return _Resp(e.code, e.read())
+
+    def post(self, path, json=None, content=None, headers=None):
+        body = content.encode("utf-8") if isinstance(content, str) else content
+        if json is not None:
+            body = __import__("json").dumps(json).encode("utf-8")
+        return self._call("POST", path, body, {"Content-Type": "application/json", **(headers or {})})
+
+    def get(self, path):
+        return self._call("GET", path)
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def TestClient(verifier, max_body_bytes=None):
+    c = _Client(verifier, max_body_bytes)
+    _OPEN.append(c)
+    return c
+
+
+_OPEN: list = []
+
+
+@pytest.fixture(autouse=True)
+def _close_servers():
+    yield
+    while _OPEN:
+        _OPEN.pop().close()
+
+CID = "re2-tt-004"
+FIX = PROJECT_ROOT / "tests" / "fixtures" / "verifier"
+NAMES = ("correct", "wrong_service", "nonexistent_evidence")
+needs_store = pytest.mark.skipif(not (ingest_config.STORE_DIR / "cases").exists(), reason="store not built")
+
+
+def _diag(name):
+    return json.loads((FIX / f"re2-tt-004.{name}.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def client(tmp_path):
+    v = Verifier(reserved=frozenset(), request_log=tmp_path / "requests.jsonl")
+    return TestClient(v), v, tmp_path / "requests.jsonl"
+
+
+def _batch(name, attempt=1):
+    """What the batch producers compute for the same run: pilot.Judge.judge_opspilot's steps (every configured check
+    through pilot.CHECKS, then router.make_record), on a run record with the agent's fields."""
+    d = _diag(name)
+    run = {"record_type": "agent_run", "case_id": CID, "run_id": f"parity-{name}", "model_id": "parity",
+           "attempt": attempt, "diagnosis": d, "diagnosis_schema_version": d["schema_version"],
+           "store_schema_version": ingest_config.SCHEMA_VERSION, "cited_but_unseen_evidence_ids": []}
+    ctx = pilot.StoreContext()
+    results = [pilot.CHECKS[c](CID, run, CONFIG_PATH, ctx) for c in configured_checks(CONFIG_PATH)["opspilot"]]
+    return make_record(run, results, previous_run_id=None, config_path=CONFIG_PATH).model_dump()
+
+
+# ----------------------------------------------------------------------------- 1. parity with the batch path
+@needs_store
+@pytest.mark.parametrize("name", NAMES)
+def test_the_api_gives_the_batch_producers_verdict(client, name):
+    c, _, _ = client
+    r = c.post("/v1/verify", json={"case_id": CID, "diagnosis": _diag(name),
+                                   "run_context": {"run_id": f"parity-{name}", "model_id": "parity",
+                                                   "cited_but_unseen_evidence_ids": []}})
+    assert r.status_code == 200, r.text
+    got, want = r.json(), _batch(name)
+    assert got["verdict"] == want["verdict"] and got["score"] == want["score"]
+    assert [(x["check_id"], x["status"], x["reason"]) for x in got["checks"]] == \
+           [(x["check_id"], x["status"], x["reason"]) for x in want["checks"]]
+    assert got["missing_evidence"] == want["missing_evidence"] and got["router"] == want["router"]
+    assert got["versions"] == want["versions"]
+    assert got["versions"]["verifier_config_sha256"] == config_hash(CONFIG_PATH)
+    rec = got["verdict_record"]
+    assert {k: v for k, v in rec.items() if k != "produced_at"} == {k: v for k, v in want.items() if k != "produced_at"}
+
+
+@needs_store
+def test_the_three_fixtures_get_three_different_outcomes(client):
+    """The fixtures were made to differ (a supported diagnosis, a wrong service, a cited ID that doesn't exist)."""
+    c, _, _ = client
+    out = {n: c.post("/v1/verify", json={"case_id": CID, "diagnosis": _diag(n),
+                                         "run_context": {"cited_but_unseen_evidence_ids": []}}).json() for n in NAMES}
+    status = {n: {x["check_id"]: x["status"] for x in o["checks"]} for n, o in out.items()}
+    assert out["correct"]["verdict"] != "reject"
+    assert out["wrong_service"]["verdict"] == "reject"
+    assert status["nonexistent_evidence"]["check1"] == "fail" and status["correct"]["check1"] == "pass"
+
+
+@needs_store
+def test_without_unseen_ids_check_1_skips_that_rule_and_says_so(client):
+    c, _, _ = client
+    r = c.post("/v1/verify", json={"case_id": CID, "diagnosis": _diag("correct")}).json()
+    assert any("unseen-evidence rule was not applied" in n for n in r["notes"])
+    assert r["checks"][0]["check_id"] == "check1"
+
+
+# ----------------------------------------------------------------------------- 2. refusals
+def test_a_case_outside_the_dev_split_and_a_reserved_case_get_the_same_refusal(tmp_path):
+    v = Verifier(reserved=frozenset({"re2-dev-r"}), dev_cases=frozenset({"re2-dev-r", CID}),
+                 request_log=tmp_path / "log.jsonl")
+    c = TestClient(v)
+    a = c.post("/v1/verify", json={"case_id": "re2-not-dev", "diagnosis": {}})
+    b = c.post("/v1/verify", json={"case_id": "re2-dev-r", "diagnosis": {}})
+    assert a.status_code == b.status_code == 403 and a.json() == b.json() == {"error": REFUSED_CASE}
+    assert not (tmp_path / "log.jsonl").exists()                 # nothing logged or written for a refusal
+
+
+@needs_store
+def test_an_unknown_case_an_invalid_diagnosis_and_bad_fields(tmp_path):
+    v = Verifier(reserved=frozenset(), dev_cases=frozenset({CID, "re9-xx-999"}), request_log=tmp_path / "l.jsonl")
+    c = TestClient(v)
+    assert c.post("/v1/verify", json={"case_id": "re9-xx-999", "diagnosis": {}}).status_code == 404
+    bad = _diag("correct")
+    bad["root_cause"]["service"] = "no-such-service"
+    r = c.post("/v1/verify", json={"case_id": CID, "diagnosis": bad})
+    assert r.status_code == 422 and r.json()["errors"]
+    assert c.post("/v1/verify", json={"case_id": CID, "diagnosis": _diag("correct"),
+                                      "variant": "full_system"}).status_code == 422
+    assert c.post("/v1/verify", json={"case_id": CID, "diagnosis": _diag("correct"), "attempt": 0}).status_code == 422
+    assert c.post("/v1/verify", json={"case_id": CID}).status_code == 422          # no diagnosis
+    assert not (tmp_path / "l.jsonl").exists()
+
+
+def test_an_oversized_body_is_refused(tmp_path):
+    c = TestClient(Verifier(reserved=frozenset(), request_log=tmp_path / "l.jsonl"), max_body_bytes=100)
+    r = c.post("/v1/verify", content=json.dumps({"case_id": CID, "diagnosis": {"x": "y" * 200}}),
+               headers={"content-type": "application/json"})
+    assert r.status_code == 413
+
+
+# ----------------------------------------------------------------------------- 3. the router
+@needs_store
+def test_a_rejected_attempt_1_is_sent_back_with_feedback_and_attempt_3_is_final(client):
+    c, _, _ = client
+    body = {"case_id": CID, "diagnosis": _diag("wrong_service"), "run_context": {"cited_but_unseen_evidence_ids": []}}
+    first = c.post("/v1/verify", json={**body, "attempt": 1}).json()
+    assert first["verdict"] == "reject" and first["router"]["action"] == "sent_back" and first["router"]["feedback"]
+    rc3 = {**body["run_context"], "previous_run_id": "attempt-2-run"}
+    third = c.post("/v1/verify", json={**body, "attempt": 3, "run_context": rc3}).json()
+    assert third["router"] == {"action": "final", "feedback": None}
+    assert third["verdict_record"]["diagnosis"]["previous_run_id"] == "attempt-2-run"
+    assert c.post("/v1/verify", json={**body, "attempt": 2}).status_code == 422        # no previous_run_id
+    assert c.post("/v1/verify", json={**body, "attempt": 4, "run_context": rc3}).status_code == 422  # over the cap
+
+
+# ----------------------------------------------------------------------------- 4. health and the freeze
+def test_health_reports_the_frozen_verifier_and_a_mismatch(client, monkeypatch):
+    c, _, _ = client
+    h = c.get("/v1/health").json()
+    assert h["verifier_config_sha256"] == config_hash(CONFIG_PATH)
+    assert h["checks"] == configured_checks(CONFIG_PATH)["opspilot"]
+    from opspilot.eval import sealed
+    if (PROJECT_ROOT / "docs" / "eval" / "m2_freeze.json").exists():
+        live = sealed.live_config_hashes()
+        monkeypatch.setattr(sealed, "live_config_hashes", lambda **kw: {**live, "verifier_main": "edited"})
+        h2 = c.get("/v1/health").json()["frozen"]
+        assert h2["matches_m2_record"] is False and h2["differs"] == ["verifier_main"]
+
+
+def test_the_diagnosis_schema_endpoint(client):
+    c, _, _ = client
+    s = c.get("/v1/schemas/diagnosis").json()
+    assert "root_cause" in json.dumps(s)
+
+
+# ----------------------------------------------------------------------------- 5. no model call; the request log
+@needs_store
+def test_no_model_is_called_and_each_request_is_logged(client, monkeypatch):
+    from opspilot.agent import models
+    for name in ("OllamaSession", "AnthropicSession", "GeminiSession"):
+        monkeypatch.setattr(models, name, lambda *a, **k: (_ for _ in ()).throw(AssertionError("model called")))
+    c, _, log = client
+    r = c.post("/v1/verify", json={"case_id": CID, "diagnosis": _diag("correct"),
+                                   "run_context": {"cited_but_unseen_evidence_ids": []}})
+    assert r.status_code == 200
+    line = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["case_id"] == CID and line["verdict"] == r.json()["verdict"] and len(line["request_sha256"]) == 64
+    assert "diagnosis" not in line                                # a hash of the request, not the request

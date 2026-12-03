@@ -1,0 +1,97 @@
+"""HTTP layer over `service.Verifier`, on the standard library only (`http.server`), so the extension adds no
+dependency to install. Endpoints: POST /v1/verify, GET /v1/health, GET /v1/schemas/diagnosis.
+
+Errors keep their status and return only a message (and, for 422, the validation errors). Anything unexpected is a
+plain 500 whose details stay in the server log, as sweep_verdicts keeps them out of its records. Requests are served
+one at a time (`HTTPServer`, not threaded), which also keeps the single DuckDB connection safe."""
+from __future__ import annotations
+
+import json
+import logging
+import tomllib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+from . import API_VERSION
+from .service import Verifier, VerifyError
+
+SETTINGS_FILE = Path(__file__).resolve().parents[1] / "settings.toml"
+log = logging.getLogger("opspilot_api")
+VERIFY_FIELDS = {"case_id", "diagnosis", "attempt", "variant", "run_context"}
+
+
+def load_settings(path: Path = SETTINGS_FILE) -> dict:
+    with open(path, "rb") as fh:
+        return tomllib.load(fh)["server"]
+
+
+def handle(verifier: Verifier, method: str, path: str, body: bytes | None, *, max_body_bytes: int) -> tuple[int, dict]:
+    """(status, JSON body) for one request. Framework-free, so the tests call it directly as well as over HTTP."""
+    try:
+        if method == "GET" and path == "/v1/health":
+            return 200, {"api_version": API_VERSION, **verifier.health()}
+        if method == "GET" and path == "/v1/schemas/diagnosis":
+            return 200, verifier.diagnosis_schema()
+        if method == "POST" and path == "/v1/verify":
+            if body is not None and len(body) > max_body_bytes:
+                return 413, {"error": f"request body over {max_body_bytes} bytes"}
+            try:
+                req = json.loads(body or b"")
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return 422, {"error": "the body is not valid JSON"}
+            if not isinstance(req, dict):
+                return 422, {"error": "the body must be a JSON object"}
+            extra = sorted(set(req) - VERIFY_FIELDS)
+            if extra:
+                return 422, {"error": f"unknown field(s): {', '.join(extra)}"}
+            if "diagnosis" not in req or "case_id" not in req:
+                return 422, {"error": "case_id and diagnosis are required"}
+            return 200, verifier.verify(req["case_id"], req["diagnosis"], attempt=req.get("attempt", 1),
+                                        variant=req.get("variant", "main"), run_context=req.get("run_context"))
+        return 404, {"error": f"no endpoint {method} {path}"}
+    except VerifyError as e:
+        out = {"error": e.message}
+        if e.errors:
+            out["errors"] = e.errors
+        return e.status, out
+    except Exception:
+        log.exception("verification failed")
+        return 500, {"error": "verification failed; see the server log"}
+
+
+def make_handler(verifier: Verifier, max_body_bytes: int):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = f"opspilot-api/{API_VERSION}"
+
+        def _send(self, status: int, payload: dict) -> None:
+            data = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self._send(*handle(verifier, "GET", self.path, None, max_body_bytes=max_body_bytes))
+
+        def do_POST(self):
+            n = self.headers.get("Content-Length")
+            if n is None or not n.isdigit():
+                return self._send(411, {"error": "Content-Length is required"})
+            if int(n) > max_body_bytes:                         # refuse before reading the body
+                return self._send(413, {"error": f"request body over {max_body_bytes} bytes"})
+            self._send(*handle(verifier, "POST", self.path, self.rfile.read(int(n)), max_body_bytes=max_body_bytes))
+
+        def log_message(self, fmt, *args):                      # no request bodies or paths with data in the log
+            log.info("%s %s", self.command, self.path)
+
+    return Handler
+
+
+def make_server(verifier: Verifier | None = None, *, host: str | None = None, port: int | None = None,
+                max_body_bytes: int | None = None) -> HTTPServer:
+    s = load_settings()
+    from opspilot.agent.config import PROJECT_ROOT
+    v = verifier or Verifier(request_log=PROJECT_ROOT / s["request_log"])   # relative to the repo root
+    cap = int(max_body_bytes if max_body_bytes is not None else s["max_body_bytes"])
+    return HTTPServer((host or s["host"], int(s["port"] if port is None else port)), make_handler(v, cap))
