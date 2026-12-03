@@ -232,3 +232,19 @@ def test_openapi_lists_every_endpoint(client):
     assert spec["openapi"].startswith("3.1")
     assert set(spec["paths"]) == {"/v1/verify", "/v1/health", "/v1/schemas/diagnosis", "/v1/openapi.json"}
     assert c.get("/v1/nope").status_code == 404
+
+
+def test_a_client_that_hangs_up_prints_no_traceback(client, capfd):
+    """Pavani (#148): a port probe that disconnects at once (GET /json/version, then close) must not spill a
+    BrokenPipe or ConnectionReset traceback, and the server keeps serving."""
+    import socket
+    c, _, _ = client
+    host, port = c.server.server_address[:2]
+    for path in ("/", "/json/version"):
+        s = socket.create_connection((host, port))
+        s.sendall(f"GET {path} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")   # reset on close
+        s.close()
+    assert c.get("/v1/health").status_code == 200                      # still serving
+    err = capfd.readouterr().err
+    assert "Traceback" not in err and "BrokenPipeError" not in err

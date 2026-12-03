@@ -108,6 +108,14 @@ def make_handler(verifier: Verifier, max_body_bytes: int):
     class Handler(BaseHTTPRequestHandler):
         server_version = f"opspilot-api/{API_VERSION}"
 
+        def handle(self):
+            # A client that hangs up mid-request (a port probe such as GET /json/version, a closed tab) is not an
+            # error: one quiet log line instead of a traceback (Pavani, #148).
+            try:
+                super().handle()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError) as e:
+                log.info("client disconnected (%s)", type(e).__name__)
+
         def _send(self, status: int, payload: dict) -> None:
             data = json.dumps(payload).encode("utf-8")
             self.send_response(status)

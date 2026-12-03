@@ -33,6 +33,8 @@ sys.path[:0] = [str(ROOT / "extensions" / "rest_api"), str(ROOT / "src")]
 
 from opspilot_api.service import Verifier
 
+from opspilot.agent.diagnosis import SCHEMA_VERSION as DIAGNOSIS_SCHEMA_VERSION
+
 VERDICT_COLOR = {"accept": "var(--ok)", "reject": "var(--bad)", "not_sure": "var(--warn)"}
 STATUS_COLOR = {"pass": "var(--ok)", "fail": "var(--bad)", "abstain": "var(--muted)"}
 
@@ -158,7 +160,8 @@ def build(case_id: str, diagnosis: dict, *, verifier: Verifier | None = None, ti
     fz = result["frozen"]
     parts.append(f"</section><footer>verifier {e(ver['verifier_version'])} · config "
                  f"<code>{e(ver['verifier_config_sha256'][:12])}</code> · store schema {e(ver['store_schema_version'])}"
-                 f" · diagnosis schema {e(ver['diagnosis_schema_version'])} · matches the M2 freeze record: "
+                 f" · diagnosis written in schema {e(ver['diagnosis_schema_version'])} (the API accepts 1.0.0 and "
+                 f"1.1.0; current {e(DIAGNOSIS_SCHEMA_VERSION)}) · matches the M2 freeze record: "
                  f"{e(fz['matches_m2_record'])}<br>{'<br>'.join(e(n) for n in result['notes'])}"
                  "<br>Generated from stored evidence by the frozen verifier; no model call. Dev case.</footer>")
     return PAGE.replace("{TITLE}", e(title or f"Verification card {case_id}")).replace("{BODY}", "".join(parts))

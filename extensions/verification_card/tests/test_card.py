@@ -46,3 +46,5 @@ def test_a_card_for_a_fixture_diagnosis(name, verdict):
     for c in diag["claims"]:
         assert c["claim_id"] in page
     assert page.count("class='chart'") >= 1 and "matches the M2 freeze record" in page
+    # the footer names the diagnosis's own schema and the current one (Pavani, #148)
+    assert f"diagnosis written in schema {diag['schema_version']}" in page and "current 1.1.0" in page

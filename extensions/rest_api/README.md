@@ -13,14 +13,22 @@ and the reserved groups are refused), makes **no model call**, and binds to loca
 From the repo root, with the package installed (`pip install -e ".[dev]"`) and the store built
 (`docs/data/DATA_SETUP.md`). It needs nothing else: the HTTP layer is Python's standard library.
 
+macOS or Linux:
+
+```bash
+PYTHONPATH=extensions/rest_api:src python -m opspilot_api
+```
+
+Windows (PowerShell):
+
 ```powershell
-$env:PYTHONPATH = "extensions/rest_api"; python -m opspilot_api
+$env:PYTHONPATH = "extensions/rest_api;src"; python -m opspilot_api
 ```
 
 It listens on `http://127.0.0.1:8765` (`settings.toml`). The demo starts its own server on a free port and verifies
-three dev diagnoses of `re2-tt-004`:
+three dev diagnoses of `re2-tt-004` (it sets its own import path, so the same command works on every system):
 
-```powershell
+```bash
 python extensions/rest_api/demo.py
 ```
 
@@ -94,8 +102,10 @@ and versions, not the request itself. That file is under `data/` and never commi
 
 It uses the same service as the API, so the verdict is the frozen verifier's own.
 
-```powershell
+```bash
 python extensions/verification_card/card.py --case re2-tt-004 --diagnosis tests/fixtures/verifier/re2-tt-004.wrong_service.json
 ```
+
+(The same command on macOS, Linux and Windows: the script sets its own import path.)
 
 The page is written to `data/cards/` (never committed).
