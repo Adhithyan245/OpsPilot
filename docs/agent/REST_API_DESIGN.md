@@ -21,7 +21,7 @@ roadmap's pilot phase, and it gives the Dec 9 presentation a live demo.
 
 | Constraint | How the design meets it |
 |---|---|
-| M2 freeze: nothing under `src/` or `configs/` changes (rule 7.4; `docs/eval/m2_freeze.json` hashes the git-tracked `src/` tree and seven configs) | The code lives in a new top-level folder, `extensions/rest_api/`, outside `src/`, and only **imports** the frozen `opspilot` package. Its dependencies go in `extensions/rest_api/requirements.txt`, not `pyproject.toml`. The held-out freeze checks keep passing |
+| M2 freeze: nothing under `src/` or `configs/` changes (rule 7.4; `docs/eval/m2_freeze.json` hashes the git-tracked `src/` tree and seven configs) | The code lives in a new top-level folder, `extensions/rest_api/`, outside `src/`, and only **imports** the frozen `opspilot` package. It adds **no dependency**: the HTTP layer is the standard library's `http.server` (the installed FastAPI 0.115.0 doesn't run with the installed Starlette 1.10.0, and a new dependency isn't worth it), so `pyproject.toml` is unchanged. The held-out freeze checks keep passing |
 | The test set is sealed (rule 7.1) | Dev cases only. Every check already calls `guards.assert_cases_allowed([case_id], None)`, which refuses a test case without a `HeldOutPass`. The API never calls `open_held_out()`, so it can't verify, or probe, a test case. Reserved (D6) cases are refused too (`pilot.load_reserved`) |
 | Tools are read-only (CLAUDE.md section 4) | The API reads the store through `EvidenceTools(log_calls=False)`, the same read-only connection the batch producers use. It writes only its own request log under `data/` (never committed) |
 | No invented numbers (rule 0.3) | It adds no threshold or setting: every check reads `configs/verifier.toml` (or `verifier_full_system.toml`) exactly as frozen. Its only settings (host, port, request-size cap) are in `extensions/rest_api/settings.toml`, each with its source |
@@ -42,7 +42,8 @@ Request:
   "run_context": {
     "run_id": "my-agent-run-42",
     "model_id": "my-agent",
-    "cited_but_unseen_evidence_ids": []
+    "cited_but_unseen_evidence_ids": [],
+    "previous_run_id": null
   }
 }
 ```
@@ -51,7 +52,8 @@ Request:
   schema and semantic rules the agent's submit step uses. An invalid diagnosis gets a 422 with the error list, the
   same messages the agent sees.
 - `attempt` (default 1): which attempt this is, so the router can send a non-accepted diagnosis back up to
-  `max_retries` (2 in the main config) with feedback (`router.build_feedback`).
+  `max_retries` (2 in the main config) with feedback (`router.build_feedback`). `run_context.previous_run_id` is
+  required exactly when `attempt > 1` (verdict-record rule 4), and an attempt over the router's cap is a 422.
 - `variant`: `"main"` (checks 1, 2, 3, 5; `configs/verifier.toml`) or `"full_system"` (checks 1–5 and 7;
   `configs/verifier_full_system.toml`, exploratory per D15 (5)).
 - `run_context` (optional): an external agent's own run ID and model ID for the record. If it also gives
@@ -138,9 +140,9 @@ Synthetic or dev data only, as in the rest of the suite.
 | Step | Size |
 |---|---|
 | Team OK on this design (it is new code after the freeze) | done, 2026-12-03 |
-| `extensions/rest_api/` with the three endpoints, FastAPI (0.115.0 is installed on Adhi's machine; versions pinned in `requirements.txt`) | about half a day |
-| Tests 1–5 | about half a day |
-| A demo script posting one real dev diagnosis, and a README section | an hour |
+| `extensions/rest_api/` with the three endpoints, on `http.server` (no new dependency) | done (branch `adhi/rest-api`) |
+| Tests 1–5 | done: 12 tests, parity on the three `re2-tt-004` fixtures |
+| A demo script posting real dev diagnoses, and a README | done: `extensions/rest_api/demo.py`, `README.md` |
 | PR into dev with one approval (D10). No real-Ollama check is needed: it makes no model call | — |
 
 **Merge timing.** Its files are outside `src/` and `configs/`, so merging doesn't change the freeze hashes. To keep
