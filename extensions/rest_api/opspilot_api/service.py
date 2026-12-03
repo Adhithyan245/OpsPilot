@@ -134,6 +134,30 @@ class Verifier:
         self._log_request(case_id, diagnosis, attempt, rc, out)
         return out
 
+    def evidence(self, case_id, evidence_ids, *, max_ids: int) -> dict:
+        """Stored records for evidence IDs of one dev case, with every `_untrusted` field masked (the roadmap's
+        Phase 2 "redaction of untrusted fields"): text an attacker could have written into a log never reaches the
+        caller, only its length and SHA-256, so a person or an agent can tell two values apart without reading them."""
+        if not isinstance(case_id, str) or not case_id:
+            raise VerifyError(422, "case_id must be a non-empty string")
+        if not isinstance(evidence_ids, list) or not evidence_ids or not all(isinstance(x, str) for x in evidence_ids):
+            raise VerifyError(422, "ids must be a non-empty list of evidence IDs")
+        if len(evidence_ids) > max_ids:
+            raise VerifyError(422, f"at most {max_ids} evidence IDs per request")
+        if any(not x.startswith(case_id + "/") for x in evidence_ids):
+            raise VerifyError(422, f"every evidence ID must belong to case {case_id!r} ({case_id}/<kind>/<seq>)")
+        with self._lock:
+            state = self._get_state()
+            if case_id not in self._dev() or case_id in state.reserved:
+                raise VerifyError(403, REFUSED_CASE)
+            try:
+                state.ctx.tools.get_alert(case_id)
+            except KeyError as e:
+                raise VerifyError(404, f"case {case_id!r} is not in the evidence store") from e
+            found = state.ctx.tools.get_evidence(list(dict.fromkeys(evidence_ids)))
+        return {"case_id": case_id, "records": {k: mask_untrusted(v) for k, v in found.items()},
+                "note": "fields listed in _untrusted are masked: their text is replaced by its length and SHA-256"}
+
     def health(self) -> dict:
         return {"verifier_version": VERIFIER_VERSION, "verifier_config_sha256": config_hash(self.config_path),
                 "store_schema_version": ingest_config.SCHEMA_VERSION, "checks": configured_checks(self.config_path)[ARM],
@@ -165,6 +189,21 @@ def _run_check(check_id: str, case_id: str, run: dict, check_run: dict | None, c
         return run_check1(case_id, run["diagnosis"], None, tools=ctx.tools, cfg=load_check1_config(config_path),
                           held_out=None)
     return pilot.CHECKS[check_id](case_id, check_run if check_run is not None else run, config_path, ctx)
+
+
+def mask_untrusted(rec: dict | None) -> dict | None:
+    """A copy of a stored record with each `_untrusted` field replaced by {"masked": true, "chars", "sha256"}."""
+    if rec is None:
+        return None
+    out = {k: v for k, v in rec.items() if k != "_table"}
+    for k in rec.get("_untrusted") or []:
+        v = rec.get(k)
+        if v is None:
+            continue
+        txt = str(v)
+        out[k] = {"masked": True, "chars": len(txt), "sha256": hashlib.sha256(txt.encode("utf-8")).hexdigest()}
+    out["table"] = rec.get("_table")
+    return out
 
 
 def frozen_status() -> dict:
