@@ -1,0 +1,9 @@
+{
+  "producer": "baro-onset",
+  "folder": "baro-onset-685acb46aee6",
+  "freeze_record_sha256": "1cb79708be705faf761717fdb03c424eb0917da44e8a16b031deef10536c84a9",
+  "verifier_version": "0.2.0",
+  "n_cases": 216,
+  "cases_sha256": "4098260d8dc6ee54c6a1bb3c121d9409bb3e42943841feef5f3e16ac36b18f95",
+  "started_at": "2026-12-04T19:44:33+00:00"
+}
