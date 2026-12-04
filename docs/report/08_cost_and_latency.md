@@ -28,12 +28,13 @@ Measured per model and arm, as wall-clock seconds:
 - **Time per accepted diagnosis** = the arm's total time over all `N` cases divided by the number it accepted
   (D9 (f), metrics.md §12.4). An arm that accepts nothing has no value, not 0.
 - **What is timed.** The agent's time per run, and the judge's own time for the judge arm. The verifier's time is not
-  recorded in the verdict record, so OpsPilot's figure is the agent's time alone and is labelled so.
+  recorded in the verdict record, so OpsPilot's figure is the agent's time alone and is labelled so. Times are
+  `latency_s`, measured with `time.perf_counter()`, which on macOS does not advance while the machine sleeps, so any
+  sleep of Rohit's Mac during the runs is excluded from the measured times.
 - **When the times compare.** Only because all roster models run on Rohit's Mac, one at a time, under the same load
   (D8; the condition on D9 (e) and (f)). A run made otherwise is reported apart.
 
 [RESULT: time per case in seconds with 95% CI, per model and arm; Table 8.2; Adhi and Sonika, task 3.2]
-[RESULT: time per accepted diagnosis, per arm; Table 8.2; Adhi and Sonika, task 3.2]
 
 ## 8.3 What RQ3 can say
 
@@ -43,7 +44,11 @@ RQ3 model comparison. So RQ3 is limited to time per accepted diagnosis of that o
 judge, BARO filter, OpsPilot), on one machine (section 9, item 15). The form of the RQ3 margin is undecided (D9 (f),
 `[TBD: team]`), so section 8.2's times are reported as measured, with no margin test.
 
-[RESULT: time per accepted diagnosis by arm for gpt-oss-20b, with 95% CIs; Table 8.3; Adhi and Sonika, task 3.2]
+Table 8.3 gives **point estimates only**: the harness computes an interval for time per accepted diagnosis, but the
+frozen report does not export it, and exporting it would change `src/` after M2. For the agent-alone arm the
+denominator is the submitted diagnoses; for BARO and chance, the ranked cases.
+
+[RESULT: time per accepted diagnosis by arm for gpt-oss-20b, point estimates; Table 8.3; Adhi, scripts/cost_latency_tables.py]
 
 ## 8.4 Repeats and nondeterminism
 

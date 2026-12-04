@@ -89,3 +89,34 @@ def test_the_cli_writes_all_three_tables(sweep, tmp_path, capsys):
     for h in ("Table 8.1", "Table 8.2", "Table 8.3", "held-out", "| agent | 4 | 3 | 0.00 |", "300.0", "n/a"):
         assert h in md, h
     assert T.main(["--sweep", str(tmp_path / "nothing")]) == 2
+
+
+def test_a_cut_off_fragment_logged_twice_counts_once(tmp_path):
+    """Sonika (#149): a crash between logging a fragment and cutting it logs the same fragment again on resume."""
+    s = tmp_path / "s"
+    (s / "abandoned").mkdir(parents=True)
+    (s / "cost_log.jsonl").write_text(_line("a"), encoding="utf-8")
+    cut = {"run_id": "cut_cost_line", "sha256": "f" * 64}
+    (s / "abandoned" / "index.jsonl").write_text(
+        "\n".join(json.dumps(e) for e in (cut, cut, {"run_id": "cut_cost_line", "sha256": "e" * 64})) + "\n",
+        encoding="utf-8")
+    assert T.spend(s, "agent")["cut_cost_lines"] == 2
+
+
+def test_coverage_is_labelled_by_what_it_means_per_arm(tmp_path):
+    rep = {"arms": [{"model_key": "m", "arm": a, "variant": None, "judge_model_key": None,
+                     "metrics": {"time_per_case_s": _est(10.0), "coverage": _est(0.5)}}
+                    for a in ("agent_alone", "opspilot", "chance")]}
+    rows = {r["arm"]: r for r in T.arm_times(rep)}
+    assert rows["agent_alone"]["coverage_means"] == "share submitted"
+    assert rows["agent_alone"]["per_accepted_means"] == "time per submitted diagnosis"
+    assert rows["chance"]["coverage_means"] == "share ranked"
+    assert rows["opspilot"]["coverage_means"] == "coverage"
+
+
+def test_the_notes_state_scope_sleep_and_no_exported_interval(sweep, tmp_path):
+    md = T.render([T.spend(sweep, "agent")], T.arm_times(json.loads(_report(tmp_path).read_text(encoding="utf-8"))),
+                  None, True)
+    for s in ("every model call logged in the folder", "no tool time", "does not advance while the machine sleeps",
+              "does not export it", "(coverage)"):
+        assert s in md, s
