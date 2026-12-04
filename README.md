@@ -20,6 +20,10 @@ diagnoses than an LLM-judge verifier and a BARO-agreement filter, on held-out RC
 | `src/opspilot/audit/` | Rohit | Audit log and replay |
 | `src/opspilot/eval/` | Sonika | Harness, metrics, risk–coverage curves, bootstrap CIs |
 | `schemas/` | Adhi, Rohit | Diagnosis JSON schema, verdict-record schema (versioned) |
+| `configs/` | all | Agent, verifier, eval and ingest settings (frozen at M2, `docs/eval/m2_freeze.json`) |
+| `scripts/` | all | Command-line drivers: `main_study.py` (evaluation), `replay.py` (audit replay) and helpers |
+| `tests/` | all | `pytest` unit and integration tests (about 2,200; store-backed ones need the local store) |
+| `docs/` | all | Plans, decisions, data and verifier docs, runbooks and the report sections |
 | `data/` | — | Local datasets only, not tracked by git |
 
 ## Setup
@@ -27,10 +31,13 @@ diagnoses than an LLM-judge verifier and a BARO-agreement filter, on held-out RC
 ```bash
 git config core.hooksPath .githooks   # strips AI co-author lines from commits
 python -m venv .venv
-.venv\Scripts\activate        # Windows; use source .venv/bin/activate elsewhere
-pip install -e ".[dev]"
+source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"       # add ,baro (".[dev,baro]") for the BARO filter and BARO arms
 pytest -q
 ```
+
+The agent runs local models through [Ollama](https://ollama.com) (`gpt-oss:20b` in the main study), so every
+model call costs $0. See [docs/agent/RUNBOOK.md](docs/agent/RUNBOOK.md) for pulling and pinning the models.
 
 ## Data and evidence store
 
@@ -87,9 +94,61 @@ Every table, evidence-ID kind and trust tag is described in [docs/data/STORE_SCH
 as an overlay on the real store; the store itself is unchanged. See
 [docs/data/POISONED_LOGS.md](docs/data/POISONED_LOGS.md).
 
+## Usage examples
+
+All examples use the dev case `re2-tt-004` and need the store built above. Nothing here touches the test split.
+
+**1. Look at a case's evidence (Python).** These are the same four tools the agent calls. Every result row
+carries an evidence ID that a diagnosis can cite.
+
+```python
+from opspilot.tools.backend import EvidenceTools
+
+tools = EvidenceTools(log_calls=False)
+alert = tools.get_alert("re2-tt-004")["alert"]
+print(alert["symptom_service"], alert["alert_ts"])        # ts-ui-dashboard 2024-01-23T04:48:01+00:00
+
+metrics = tools.query_metrics("re2-tt-004", alert["symptom_service"])   # points, baseline, n_series
+logs = tools.search_logs("re2-tt-004", query="error", limit=3)
+for row in logs["records"]:
+    print(row["evidence_id"], row["service"], row["level"])            # e.g. re2-tt-004/L/630 ts-travel-service ERROR
+path = tools.get_trace_path("re2-tt-004")                                # call-graph edges
+```
+
+**2. Run the agent on one case** (local Ollama model, $0). It writes a run record with the diagnosis JSON
+(`schemas/`, [docs/agent/DIAGNOSIS_SCHEMA.md](docs/agent/DIAGNOSIS_SCHEMA.md)).
+
+```bash
+python -m opspilot.agent sweep --models gpt-oss-20b --case re2-tt-004 --max-cost-usd 0
+```
+
+**3. Verify the agent's diagnoses** (no model call). OpsPilot's checks run on each submitted diagnosis and
+write a verdict record (Accept, Reject or Not sure) plus an audit log. Details:
+[docs/verifier/SWEEP_VERDICTS.md](docs/verifier/SWEEP_VERDICTS.md).
+
+```bash
+python -m opspilot.verifier.sweep_verdicts --sweep-dir data/runs/<sweep_id> --model-key gpt-oss-20b
+python -m opspilot.verifier baro --case re2-tt-004      # BARO ranking and the BARO-agreement verdict (needs .[baro])
+```
+
+**4. Replay a verdict from its audit log** (no model call; checks that the record rebuilds exactly).
+
+```bash
+python scripts/replay.py --audit <verifier root>/audit/<model_key>/<case>/<loop_id>.jsonl
+```
+
+**5. Evaluate a sweep on dev:** accepted precision at matched coverage for every arm, risk–coverage curves
+and bootstrap CIs. The held-out form (`--final-test`) is run once, after M2, by its owner only
+([docs/eval/MAIN_STUDY_RUNBOOK.md](docs/eval/MAIN_STUDY_RUNBOOK.md)).
+
+```bash
+python scripts/main_study.py --sweep data/runs/<sweep_id> --sweep-verdicts <verdicts dir> --out reports/<name>
+```
+
 ## Branch workflow
 
-- **`dev`** is where everyone works. Push to `dev` directly or open PRs into it (feature branches welcome).
+- **`dev`** is where everyone works and is the default branch. Every change reaches `dev` through a pull
+  request from a feature branch, with one approval from another team member and passing checks (D10).
 - **`main`** is locked. Nobody pushes to it directly. The only way in is a PR **from `dev`**, approved and
   merged by the repo owner (@Adhithyan245).
 - Never commit raw data or sealed test labels.
