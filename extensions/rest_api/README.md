@@ -39,6 +39,7 @@ python extensions/rest_api/demo.py
 | `POST /v1/verify` | Verifies one diagnosis (below) |
 | `GET /v1/health` | Versions, the checks that run, the config SHA-256, and whether the live configs, `src/` tree and versions match the M2 freeze record |
 | `GET /v1/schemas/diagnosis` | The diagnosis schema an agent must produce |
+| `GET /v1/evidence?case_id=…&ids=a,b` | Stored records for evidence IDs of one dev case, with every `_untrusted` field masked to its length and SHA-256 (at most `max_evidence_ids` per request) |
 | `GET /v1/openapi.json` | An OpenAPI 3.1 description of these endpoints (written by hand; no framework generates it) |
 
 `POST /v1/verify` body:
