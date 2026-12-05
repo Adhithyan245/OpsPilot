@@ -150,9 +150,11 @@ refuses any folder that isn't the marker's main `sweep_id`.
 | Judge version | 0.2.1 |
 | Tool interface version | 1.1.0 |
 | Verifier version | 0.2.0 (ranker 0.6.1, harness 1.0.0, store schema 1.3.0) |
-| Main arm's checks | 1, 2, 3 and 5 (`configs/verifier.toml [checks].opspilot`; D15 (5)) |
+| Main arm's checks | 1, 2, 3 and 5, up to 2 retries (`configs/verifier.toml`; D15 (5)) |
 | Verifier config, main arm | `685acb46aee6…` |
-| Verifier config, full system (checks 1–5 and 7) | `8e2d267cd1a6…` |
+| Verifier config, full system (checks 1–5 and 7, single pass, no retries) | `8e2d267cd1a6…` |
+| Verifier config, pilot (checks 1–3, frozen, D12) | `0e7d95f3458f…` |
+| Settings chosen at task 2.9 | check 2 counts persistence in distinct samples (#120); check 5 treats a fault type with no signature as not applicable (#92), and RE3 f1–f5 have none (#111) |
 | Agent config / judge section | `19c942f918f0…` / `ee86ed562226…` |
 | Eval and ingest configs | `996c85d837ea…` / `4488b7069b54…` |
 | `src/` tree (96 git-tracked files) | `6a1ed2374e05…` |
