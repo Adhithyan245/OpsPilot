@@ -8,6 +8,26 @@ diagnoses than an LLM-judge verifier and a BARO-agreement filter, on held-out RC
 - Full plan: [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md)
 - Who does what: [docs/TEAM_PLAN.md](docs/TEAM_PLAN.md)
 
+## Results
+
+Tested once on the 216 held-out RCAEval cases (gpt-oss-20b agent, Dec 2026). The full report and CSVs are in
+[docs/eval/results/heldout-20261204/](docs/eval/results/heldout-20261204/main_study_report.md).
+
+| Arm (first diagnosis) | Coverage | Accepted precision [95% CI] |
+|---|---|---|
+| Agent alone | 46.8% submitted | 31.7% [23.2, 40.4] |
+| LLM judge (gpt-oss-20b) | 34.7% | 37.3% [27.5, 47.3] |
+| BARO-agreement filter | 1.9% | 100% [100, 100] |
+| OpsPilot (checks 1, 2, 3, 5) | 12.0% | 26.9% [10.0, 45.8] |
+
+- **Core question:** not met. No arm reached 50% coverage, so precision was compared at OpsPilot's 12.0%
+  (D16): OpsPilot minus the judge is −15.9 points [−36.4, +5.2], minus the BARO filter −17.5 [−39.1, +5.0].
+  Both intervals include 0.
+- **Retry loop** (separate analysis): with verifier feedback, OpsPilot accepts 25.5% at 43.6% precision,
+  +16.7 points [+4.1, +30.2] over the first attempt, for 35% more time per case.
+- **Why:** check 4 passes 58.3% of wrong services that have a directed path (task 3.4), and check 5 stops
+  blocking for fault types missing from its signature library (task 4.2).
+
 ## Layout
 
 | Path | Owner | Contents |
@@ -144,6 +164,24 @@ and bootstrap CIs. The held-out form (`--final-test`) is run once, after M2, by 
 ```bash
 python scripts/main_study.py --sweep data/runs/<sweep_id> --sweep-verdicts <verdicts dir> --out reports/<name>
 ```
+
+## Engineering
+
+- **Separation of concerns:** one package, one module per stage (ingest, tools, agent, verifier, router,
+  audit, eval), each with one owner. Modules talk only through frozen, versioned interfaces: the store schema,
+  the tool API, and the diagnosis and verdict JSON schemas in `schemas/`.
+- **Environment isolation:** everything installs into a virtual environment from `pyproject.toml`
+  (`pip install -e ".[dev]"`); models run locally through Ollama with pinned digests, so no API key is needed.
+  Data, sealed labels and run outputs stay outside git (`.gitignore`).
+- **Automation and reproducibility:** each stage is one command (see Usage examples), configs are frozen at
+  M2 with their hashes in `docs/eval/m2_freeze.json`, the store build is deterministic and checked against a
+  fingerprint (`verify-store`), the bootstrap uses a fixed seed, and every verdict can be rebuilt from its audit
+  log with no model call (`scripts/replay.py`).
+- **Error handling:** diagnoses and tool calls are validated against their schemas; a model call that fails is recorded as an
+  error (or, for the judge, an abstain) instead of stopping a sweep; outputs are write-once, so a rerun cannot
+  overwrite a result; guards refuse the sealed test labels except for the one recorded held-out read; and the
+  evaluation driver refuses to run (exit 2, `REFUSED:`) when a hash, count or layout check fails.
+- **Tests:** about 2,200 `pytest` tests, run by GitHub Actions on every pull request.
 
 ## Branch workflow
 
