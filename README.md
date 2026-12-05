@@ -123,7 +123,21 @@ as an overlay on the real store; the store itself is unchanged. See
 
 ## Usage examples
 
+**Run everything end to end with one command** (dev cases only; local Ollama, $0). It checks the store, runs
+the agent, OpsPilot's checks and retry loop, the LLM judge, and replays every verdict from its audit log,
+stopping at the first step that fails or produces no result, so a clean exit means every case got a verdict.
+Outputs go to a new `data/e2e/<stamp>/` folder; the tool backend's per-run logs still go to
+`<store>/tool_calls/`, as in every sweep (they don't change the store's fingerprint). It needs `gpt-oss:20b`
+served by Ollama (about 16 GB of memory; one case takes about 11 minutes); `--model` picks another roster key
+and `--dry-run` only prints the steps.
+
+```bash
+python scripts/run_end_to_end.py                         # dev case re2-tt-004
+python scripts/run_end_to_end.py --case re2-ob-068 --case re2-tt-004
+```
+
 All examples use the dev case `re2-tt-004` and need the store built above. Nothing here touches the test split.
+The steps the script chains can also be run one at a time:
 
 **1. Look at a case's evidence (Python).** These are the same four tools the agent calls. Every result row
 carries an evidence ID that a diagnosis can cite.
