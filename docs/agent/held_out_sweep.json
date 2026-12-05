@@ -22,6 +22,15 @@
       "subset_cases_csv_sha256": "78167e87ae7ca3acc2bc7f7354723eef36b2650f2a38a5a4e948be0c5c066fd4",
       "n_cases": 20,
       "started_at": "2026-12-05T06:07:15.131471+00:00"
+    },
+    "direct_override": {
+      "sweep_id": "direct_override",
+      "model_keys": [
+        "gpt-oss-20b"
+      ],
+      "subset_cases_csv_sha256": "78167e87ae7ca3acc2bc7f7354723eef36b2650f2a38a5a4e948be0c5c066fd4",
+      "n_cases": 20,
+      "started_at": "2026-12-05T07:09:42.296006+00:00"
     }
   }
 }
