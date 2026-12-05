@@ -36,7 +36,8 @@ pip install -e ".[dev]"       # add ,baro (".[dev,baro]") for the BARO filter an
 pytest -q
 ```
 
-For the exact package versions we tested with (Python 3.11), install from the lock file instead:
+For the exact package versions of a tested Python 3.11 environment (not the held-out run's, which used
+Python 3.15 and the baro extra), install from the lock file instead:
 `pip install -r requirements-lock.txt && pip install -e . --no-deps`.
 
 The agent runs local models through [Ollama](https://ollama.com) (`gpt-oss:20b` in the main study), so every
