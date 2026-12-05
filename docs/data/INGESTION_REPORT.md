@@ -86,8 +86,8 @@ Totals: 360 cases. Sum of per-case time is 28.1 min (run with 3 workers in paral
 
 | tool | median | max |
 |---|---|---|
-| get_evidence(3) | 18.07 | 21.54 |
-| get_trace_path | 4.68 | 30.35 |
-| query_metrics | 16.20 | 25.47 |
-| search_logs | 23.41 | 96.27 |
-| search_logs(grouped) | 57.69 | 63.33 |
+| get_evidence(3) | 20.07 | 24.04 |
+| get_trace_path | 5.68 | 141.14 |
+| query_metrics | 16.91 | 20.51 |
+| search_logs | 22.54 | 96.02 |
+| search_logs(grouped) | 55.79 | 70.49 |
