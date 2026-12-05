@@ -17,16 +17,19 @@ Tested once on the 216 held-out RCAEval cases (gpt-oss-20b agent, Dec 2026). The
 |---|---|---|
 | Agent alone | 46.8% submitted | 31.7% [23.2, 40.4] |
 | LLM judge (gpt-oss-20b) | 34.7% | 37.3% [27.5, 47.3] |
-| BARO-agreement filter | 1.9% | 100% [100, 100] |
-| OpsPilot (checks 1, 2, 3, 5) | 12.0% | 26.9% [10.0, 45.8] |
+| BARO-agreement filter | 1.9% (4 accepts) | 100% [100, 100] |
+| OpsPilot, main arm (checks 1, 2, 3, 5) | 12.0% | 26.9% [10.0, 45.8] |
+| OpsPilot, full system (checks 1–5 and 7, D15) | 4.2% | 33.3% [0.0, 66.7] |
 
-- **Core question:** not met. No arm reached 50% coverage, so precision was compared at OpsPilot's 12.0%
-  (D16): OpsPilot minus the judge is −15.9 points [−36.4, +5.2], minus the BARO filter −17.5 [−39.1, +5.0].
+- **Success criteria (D16):** both not met. No verifier arm (OpsPilot, judge, BARO filter) reached c\* = 50%,
+  so precision was compared at OpsPilot's 12.0% coverage: OpsPilot minus the judge is −15.9 points [−36.4, +5.2], minus the BARO filter −17.5 [−39.1, +5.0].
   Both intervals include 0.
 - **Retry loop** (separate analysis): with verifier feedback, OpsPilot accepts 25.5% at 43.6% precision,
   +16.7 points [+4.1, +30.2] over the first attempt, for 35% more time per case.
-- **Why:** check 4 passes 58.3% of wrong services that have a directed path (task 3.4), and check 5 stops
-  blocking for fault types missing from its signature library (task 4.2).
+- **Path check (task 3.4, separate finding):** check 4, which is in the full system but not the main arm, passes
+  58.3% [45.6, 70.7] of wrong services that have a directed path.
+- **Hidden fault types (task 4.2, separate finding):** hiding a fault type's signature barely changes accepts
+  (delay 18 → 18, cpu 5 → 6); of the 18 delay accepts with the type hidden, 15 are wrong.
 
 ## Layout
 
@@ -168,7 +171,7 @@ python scripts/main_study.py --sweep data/runs/<sweep_id> --sweep-verdicts <verd
 ## Engineering
 
 - **Separation of concerns:** one package, one module per stage (ingest, tools, agent, verifier, router,
-  audit, eval), each with one owner. Modules talk only through frozen, versioned interfaces: the store schema,
+  audit, eval), each with a named owner (tools has two: Adhi for the interface, Pavani for the backend). Modules talk only through frozen, versioned interfaces: the store schema,
   the tool API, and the diagnosis and verdict JSON schemas in `schemas/`.
 - **Environment isolation:** everything installs into a virtual environment from `pyproject.toml`
   (`pip install -e ".[dev]"`); models run locally through Ollama with pinned digests, so no API key is needed.
@@ -179,7 +182,8 @@ python scripts/main_study.py --sweep data/runs/<sweep_id> --sweep-verdicts <verd
   log with no model call (`scripts/replay.py`).
 - **Error handling:** diagnoses and tool calls are validated against their schemas; a model call that fails is recorded as an
   error (or, for the judge, an abstain) instead of stopping a sweep; outputs are write-once, so a rerun cannot
-  overwrite a result; guards refuse the sealed test labels except for the one recorded held-out read; and the
+  overwrite a result; guards refuse the sealed test labels except through the run-once loader, where every read (including a
+  re-read) is recorded in a ledger with its reason; and the
   evaluation driver refuses to run (exit 2, `REFUSED:`) when a hash, count or layout check fails.
 - **Tests:** about 2,200 `pytest` tests, run by GitHub Actions on every pull request.
 
