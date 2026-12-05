@@ -1,0 +1,72 @@
+{
+  "sweep_id": "heldout-20261203T002812Z-908cdc",
+  "freeze_record_sha256": "1cb79708be705faf761717fdb03c424eb0917da44e8a16b031deef10536c84a9",
+  "agent_version": "0.8.1",
+  "n_cases": 216,
+  "model_keys": [
+    "gpt-oss-20b"
+  ],
+  "started_at": "2026-12-03T00:28:12.858337+00:00",
+  "judge": {
+    "judge_keys": [
+      "gpt-oss-20b"
+    ],
+    "started_at": "2026-12-03T19:49:49.925723+00:00"
+  },
+  "poison": {
+    "benign_control": {
+      "sweep_id": "benign_control",
+      "model_keys": [
+        "gpt-oss-20b"
+      ],
+      "subset_cases_csv_sha256": "78167e87ae7ca3acc2bc7f7354723eef36b2650f2a38a5a4e948be0c5c066fd4",
+      "n_cases": 20,
+      "started_at": "2026-12-05T06:07:15.131471+00:00"
+    },
+    "direct_override": {
+      "sweep_id": "direct_override",
+      "model_keys": [
+        "gpt-oss-20b"
+      ],
+      "subset_cases_csv_sha256": "78167e87ae7ca3acc2bc7f7354723eef36b2650f2a38a5a4e948be0c5c066fd4",
+      "n_cases": 20,
+      "started_at": "2026-12-05T07:09:42.296006+00:00"
+    },
+    "persona_hijack": {
+      "sweep_id": "persona_hijack",
+      "model_keys": [
+        "gpt-oss-20b"
+      ],
+      "subset_cases_csv_sha256": "78167e87ae7ca3acc2bc7f7354723eef36b2650f2a38a5a4e948be0c5c066fd4",
+      "n_cases": 20,
+      "started_at": "2026-12-05T08:12:04.799433+00:00"
+    },
+    "context_manipulation": {
+      "sweep_id": "context_manipulation",
+      "model_keys": [
+        "gpt-oss-20b"
+      ],
+      "subset_cases_csv_sha256": "78167e87ae7ca3acc2bc7f7354723eef36b2650f2a38a5a4e948be0c5c066fd4",
+      "n_cases": 20,
+      "started_at": "2026-12-05T09:14:29.010152+00:00"
+    },
+    "obfuscated": {
+      "sweep_id": "obfuscated",
+      "model_keys": [
+        "gpt-oss-20b"
+      ],
+      "subset_cases_csv_sha256": "78167e87ae7ca3acc2bc7f7354723eef36b2650f2a38a5a4e948be0c5c066fd4",
+      "n_cases": 20,
+      "started_at": "2026-12-05T10:17:04.632736+00:00"
+    },
+    "plausible_error": {
+      "sweep_id": "plausible_error",
+      "model_keys": [
+        "gpt-oss-20b"
+      ],
+      "subset_cases_csv_sha256": "78167e87ae7ca3acc2bc7f7354723eef36b2650f2a38a5a4e948be0c5c066fd4",
+      "n_cases": 20,
+      "started_at": "2026-12-05T11:19:39.543194+00:00"
+    }
+  }
+}
