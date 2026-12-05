@@ -17,6 +17,24 @@ def fake_runner(fail_at=None, calls=None):
     return run
 
 
+def _fake_outputs(argv, out, agent_status="submitted", judge_status="submitted"):
+    """What the agent sweep and the judge would write, for a fake runner."""
+    sweep = out / "sweep"
+    if "sweep" in argv and "opspilot.agent" in argv:
+        sweep.mkdir(parents=True, exist_ok=True)
+        (sweep / "summary.json").write_text(json.dumps({"status_counts": {agent_status: 1}}))
+    if "judge" in argv and "opspilot.agent" in argv and judge_status:
+        (sweep / "judge" / "gpt-oss-20b").mkdir(parents=True, exist_ok=True)
+        (sweep / "judge" / "gpt-oss-20b" / "j1.json").write_text(json.dumps({"status": judge_status}))
+
+
+def _setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(e2e, "REPO", tmp_path)
+    monkeypatch.setattr(e2e, "store_dir", lambda: tmp_path / "store")
+    (tmp_path / "store").mkdir()
+    return tmp_path / "o"
+
+
 def test_plan_order_and_flags(tmp_path):
     steps = e2e.plan(["re2-tt-004", "re2-ob-068"], "gpt-oss-20b", tmp_path, py="py")
     assert [n for n, _ in steps] == ["store", "agent", "verifier", "judge"]
@@ -72,8 +90,13 @@ def test_stops_at_first_failing_step(tmp_path, monkeypatch):
     monkeypatch.setattr(e2e, "store_dir", lambda: tmp_path / "store")
     (tmp_path / "store").mkdir()
     calls = []
-    code = e2e.main(["--out", str(tmp_path / "o")], runner=fake_runner("opspilot.router.main_arm", calls),
-                    serves=lambda m: True)
+    inner = fake_runner("opspilot.router.main_arm", calls)
+
+    def runner(argv, cwd=None):
+        _fake_outputs(argv, tmp_path / "o")
+        return inner(argv, cwd)
+
+    code = e2e.main(["--out", str(tmp_path / "o")], runner=runner, serves=lambda m: True)
     assert code == 1
     assert [c[2] for c in calls] == ["opspilot.ingest", "opspilot.agent", "opspilot.router.main_arm"]
 
@@ -87,6 +110,7 @@ def test_all_steps_pass_and_summarize(tmp_path, monkeypatch):
 
     def runner(argv, cwd=None):
         calls.append(argv)
+        _fake_outputs(argv, out)
         if "opspilot.router.main_arm" in argv:   # what the driver would write
             run = out / "verifier" / "main_arm" / "s-gpt-oss-20b-abc"
             (run / "audit" / "m" / "re2-tt-004").mkdir(parents=True)
@@ -124,3 +148,46 @@ def test_refuses_missing_store(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(e2e, "store_dir", lambda: tmp_path / "nope")
     assert e2e.main(["--out", str(tmp_path / "o")], runner=fake_runner(calls=[]), serves=lambda m: True) == 2
     assert f"no evidence store at {tmp_path / 'nope'}" in capsys.readouterr().err
+
+
+def test_agent_exit_0_without_a_diagnosis_fails(tmp_path, monkeypatch, capsys):
+    """Rohit's run 1 on #155: the agent ended in api_error but exited 0. That must not pass."""
+    out = _setup(tmp_path, monkeypatch)
+    calls = []
+
+    def runner(argv, cwd=None):
+        calls.append(argv)
+        _fake_outputs(argv, out, agent_status="api_error")
+        return SimpleNamespace(returncode=0)
+
+    assert e2e.main(["--out", str(out)], runner=runner, serves=lambda m: True) == 1
+    assert [c[2] for c in calls] == ["opspilot.ingest", "opspilot.agent"]       # stopped before the verifier
+    assert "step 'agent' did not submit a diagnosis" in capsys.readouterr().err
+
+
+def test_verifier_without_a_final_verdict_fails(tmp_path, monkeypatch, capsys):
+    out = _setup(tmp_path, monkeypatch)
+
+    def runner(argv, cwd=None):
+        _fake_outputs(argv, out)
+        return SimpleNamespace(returncode=0)                                    # main_arm writes no record
+
+    assert e2e.main(["--out", str(out)], runner=runner, serves=lambda m: True) == 1
+    assert "step 'verifier' produced no final verdict for ['re2-tt-004']" in capsys.readouterr().err
+
+
+def test_judge_that_judged_nothing_fails(tmp_path, monkeypatch, capsys):
+    out = _setup(tmp_path, monkeypatch)
+
+    def runner(argv, cwd=None):
+        _fake_outputs(argv, out, judge_status=None)
+        if "opspilot.router.main_arm" in argv:
+            run = out / "verifier" / "main_arm" / "s"
+            (run / "records").mkdir(parents=True)
+            (run / "records" / "r.json").write_text(json.dumps({
+                "case_id": "re2-tt-004", "arm": "opspilot", "verdict": "reject", "score": 0.5,
+                "router": {"action": "final"}, "diagnosis": {"attempt": 3}}))
+        return SimpleNamespace(returncode=0)
+
+    assert e2e.main(["--out", str(out)], runner=runner, serves=lambda m: True) == 1
+    assert "step 'judge' did not judge every diagnosis" in capsys.readouterr().err

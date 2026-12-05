@@ -19,7 +19,14 @@ data/e2e/<stamp>/ (sweep/ and verifier/), so a run never overwrites an earlier o
 (accepted precision at matched coverage, bootstrap CIs) need many cases: run scripts/main_study.py on a
 full dev sweep for those (README, usage example 5).
 
-Exit codes: 0 all steps passed; 1 a step failed (its name and exit code are printed);
+A step that exits 0 but produced nothing is a failure too: after the agent every case must have a submitted
+diagnosis, after the verifier every case must have a final OpsPilot verdict, and after the judge every
+diagnosis must have a submitted judge run. So exit 0 always means a verdict was produced.
+
+Not self-contained: the tool backend writes its per-run tool-call logs to <store>/tool_calls/ (as in every
+sweep), not to the run folder. They do not change the store's fingerprint (verify-store still passes).
+
+Exit codes: 0 all steps passed and every case has a verdict; 1 a step failed or produced no result (the step and reason are printed);
 2 bad arguments or a missing prerequisite (the store, or Ollama not serving the model).
 """
 from __future__ import annotations
@@ -39,9 +46,51 @@ OLLAMA_TAGS = "http://localhost:11434/api/tags"
 
 
 class StepFailed(RuntimeError):
-    def __init__(self, name: str, code: int):
-        super().__init__(f"step '{name}' failed with exit code {code}")
+    def __init__(self, name: str, code: int | None = None, reason: str | None = None):
+        super().__init__(f"step '{name}' " + (f"failed with exit code {code}" if reason is None else reason))
         self.name, self.code = name, code
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def check_agent(sweep: Path, cases: list[str]) -> str | None:
+    """None if every case has a submitted diagnosis, else the reason."""
+    counts = (_read_json(sweep / "summary.json") or {}).get("status_counts")
+    if counts is None:
+        return "wrote no sweep summary"
+    bad = {k: v for k, v in counts.items() if k != "submitted"}
+    if bad or counts.get("submitted", 0) < len(cases):
+        return f"did not submit a diagnosis for every case (status counts {counts})"
+    return None
+
+
+def final_verdicts(verifier: Path) -> dict[str, dict]:
+    """case_id -> the final OpsPilot verdict record of each retry loop."""
+    out = {}
+    for run_dir in sorted((verifier / "main_arm").glob("*/")):
+        for rec in sorted((run_dir / "records").rglob("*.json")):
+            r = _read_json(rec) or {}
+            if r.get("arm") == "opspilot" and (r.get("router") or {}).get("action") == "final":
+                out[r.get("case_id")] = r
+    return out
+
+
+def check_verifier(verifier: Path, cases: list[str]) -> str | None:
+    missing = sorted(set(cases) - set(final_verdicts(verifier)))
+    return f"produced no final verdict for {missing}" if missing else None
+
+
+def check_judge(sweep: Path, cases: list[str]) -> str | None:
+    recs = [_read_json(p) or {} for p in sorted((sweep / "judge").glob("*/*.json"))]
+    statuses = [r.get("status") for r in recs]
+    if len(statuses) < len(cases) or any(s != "submitted" for s in statuses):
+        return f"did not judge every diagnosis (statuses {statuses})"
+    return None
 
 
 def plan(cases: list[str], model: str, out: Path, py: str = sys.executable) -> list[tuple[str, list[str]]]:
@@ -89,26 +138,21 @@ def model_id_of(key: str) -> str:
     return config.MODELS[key].model_id
 
 
-def run(steps, runner=subprocess.run) -> None:
+def run(steps, runner=subprocess.run, checks: dict | None = None) -> None:
+    """Run each step; stop on a non-zero exit, or when the step's check finds it produced nothing."""
     for name, argv in steps:
         print(f"\n== {name}: {' '.join(argv)}", flush=True)
         code = runner(argv, cwd=REPO).returncode
         if code != 0:
             raise StepFailed(name, code)
+        reason = (checks or {}).get(name, lambda: None)()
+        if reason:
+            raise StepFailed(name, reason=reason)
 
 
 def summarize(verifier: Path) -> list[str]:
-    lines = []
-    for run_dir in sorted((verifier / "main_arm").glob("*/")):
-        for rec in sorted((run_dir / "records").rglob("*.json")):
-            try:
-                r = json.loads(rec.read_text())
-            except (OSError, ValueError):
-                continue
-            if r.get("arm") == "opspilot" and (r.get("router") or {}).get("action") == "final":
-                att = (r.get("diagnosis") or {}).get("attempt", "?")
-                lines.append(f"{r.get('case_id')}: {r.get('verdict')} (score {r.get('score')}, attempt {att})")
-    return lines
+    return [f"{cid}: {r.get('verdict')} (score {r.get('score')}, attempt {(r.get('diagnosis') or {}).get('attempt', '?')})"
+            for cid, r in sorted(final_verdicts(verifier).items())]
 
 
 def main(argv: list[str] | None = None, runner=subprocess.run, serves=ollama_serves) -> int:
@@ -144,8 +188,11 @@ def main(argv: list[str] | None = None, runner=subprocess.run, serves=ollama_ser
         return 2
     out.mkdir(parents=True)
     try:
-        run(steps, runner)
-        run(replay_steps(out / "verifier"), runner)
+        sweep, verifier = out / "sweep", out / "verifier"
+        run(steps, runner, checks={"agent": lambda: check_agent(sweep, cases),
+                                   "verifier": lambda: check_verifier(verifier, cases),
+                                   "judge": lambda: check_judge(sweep, cases)})
+        run(replay_steps(verifier), runner)
     except StepFailed as e:
         print(f"\nFAILED: {e}. Outputs so far are in {out}", file=sys.stderr)
         return 1
