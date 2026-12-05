@@ -141,7 +141,24 @@ Each poisoned sweep records the overlay's SHA-256 (the same algorithm as the ver
 No judge pass is run on poisoned sweeps, because 4.1 compares the main arm's verdicts; on held-out the judge
 refuses any folder that isn't the marker's main `sweep_id`.
 
-[RESULT: agent_version, judge_version and interface version frozen at M2, and the git tree hash they were frozen with; Table 3.1; Adhi, M2 (2026-12-02)]
+**Table 3.1: what was frozen at M2** (`docs/eval/m2_freeze.json`, SHA-256 `1cb79708be705faf…`, written
+2026-12-01 19:25 UTC at dev `1024942`; merged in #141). Every held-out run checked these before reading any test case.
+
+| What | Frozen value |
+|---|---|
+| Agent version | 0.8.1 |
+| Judge version | 0.2.1 |
+| Tool interface version | 1.1.0 |
+| Verifier version | 0.2.0 (ranker 0.6.1, harness 1.0.0, store schema 1.3.0) |
+| Main arm's checks | 1, 2, 3 and 5 (`configs/verifier.toml [checks].opspilot`; D15 (5)) |
+| Verifier config, main arm | `685acb46aee6…` |
+| Verifier config, full system (checks 1–5 and 7) | `8e2d267cd1a6…` |
+| Agent config / judge section | `19c942f918f0…` / `ee86ed562226…` |
+| Eval and ingest configs | `996c85d837ea…` / `4488b7069b54…` |
+| `src/` tree (96 git-tracked files) | `6a1ed2374e05…` |
+
+The held-out records carry the same values: the run-once markers (#146) name the freeze record `1cb79708…`, and the
+held-out report's verifier provenance names `685acb46…` (main) and `8e2d267c…` (full system).
 
 ## 3.3 Diagnosis schema
 
