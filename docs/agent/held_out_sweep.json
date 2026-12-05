@@ -1,0 +1,16 @@
+{
+  "sweep_id": "heldout-20261203T002812Z-908cdc",
+  "freeze_record_sha256": "1cb79708be705faf761717fdb03c424eb0917da44e8a16b031deef10536c84a9",
+  "agent_version": "0.8.1",
+  "n_cases": 216,
+  "model_keys": [
+    "gpt-oss-20b"
+  ],
+  "started_at": "2026-12-03T00:28:12.858337+00:00",
+  "judge": {
+    "judge_keys": [
+      "gpt-oss-20b"
+    ],
+    "started_at": "2026-12-03T19:49:49.925723+00:00"
+  }
+}
