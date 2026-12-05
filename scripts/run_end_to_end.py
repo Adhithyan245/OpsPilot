@@ -78,6 +78,12 @@ def ollama_serves(model_id: str, url: str = OLLAMA_TAGS) -> bool:
     return model_id in names or f"{model_id}:latest" in names
 
 
+def store_dir() -> Path:
+    """The evidence store the ingest code uses: data/store, or OPSPILOT_STORE_DIR (ingest/config.py)."""
+    from opspilot.ingest import config
+    return Path(config.STORE_DIR)
+
+
 def model_id_of(key: str) -> str:
     from opspilot.agent import config
     return config.MODELS[key].model_id
@@ -123,9 +129,10 @@ def main(argv: list[str] | None = None, runner=subprocess.run, serves=ollama_ser
     if out.exists():
         print(f"REFUSED: {out} already exists (outputs are write-once; pick a new --out)", file=sys.stderr)
         return 2
-    if not (REPO / "data" / "store").exists():
-        print("REFUSED: no evidence store at data/store; build it first (README, 'Data and evidence store')",
-              file=sys.stderr)
+    store = store_dir()
+    if not store.exists():
+        print(f"REFUSED: no evidence store at {store}; build it first (README, 'Data and evidence store'), "
+              "or set OPSPILOT_STORE_DIR", file=sys.stderr)
         return 2
     try:
         mid = model_id_of(a.model)

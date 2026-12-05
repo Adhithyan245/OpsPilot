@@ -52,7 +52,8 @@ def test_refuses_existing_out(tmp_path):
 
 def test_refuses_when_ollama_not_serving(tmp_path, monkeypatch):
     monkeypatch.setattr(e2e, "REPO", tmp_path)
-    (tmp_path / "data" / "store").mkdir(parents=True)
+    monkeypatch.setattr(e2e, "store_dir", lambda: tmp_path / "store")
+    (tmp_path / "store").mkdir()
     calls = []
     code = e2e.main(["--out", str(tmp_path / "o")], runner=fake_runner(calls=calls), serves=lambda m: False)
     assert code == 2 and calls == [] and not (tmp_path / "o").exists()
@@ -60,14 +61,16 @@ def test_refuses_when_ollama_not_serving(tmp_path, monkeypatch):
 
 def test_refuses_unknown_model(tmp_path, monkeypatch):
     monkeypatch.setattr(e2e, "REPO", tmp_path)
-    (tmp_path / "data" / "store").mkdir(parents=True)
+    monkeypatch.setattr(e2e, "store_dir", lambda: tmp_path / "store")
+    (tmp_path / "store").mkdir()
     assert e2e.main(["--out", str(tmp_path / "o"), "--model", "no-such-model"],
                     runner=fake_runner(calls=[]), serves=lambda m: True) == 2
 
 
 def test_stops_at_first_failing_step(tmp_path, monkeypatch):
     monkeypatch.setattr(e2e, "REPO", tmp_path)
-    (tmp_path / "data" / "store").mkdir(parents=True)
+    monkeypatch.setattr(e2e, "store_dir", lambda: tmp_path / "store")
+    (tmp_path / "store").mkdir()
     calls = []
     code = e2e.main(["--out", str(tmp_path / "o")], runner=fake_runner("opspilot.router.main_arm", calls),
                     serves=lambda m: True)
@@ -77,7 +80,8 @@ def test_stops_at_first_failing_step(tmp_path, monkeypatch):
 
 def test_all_steps_pass_and_summarize(tmp_path, monkeypatch):
     monkeypatch.setattr(e2e, "REPO", tmp_path)
-    (tmp_path / "data" / "store").mkdir(parents=True)
+    monkeypatch.setattr(e2e, "store_dir", lambda: tmp_path / "store")
+    (tmp_path / "store").mkdir()
     out = tmp_path / "o"
     calls = []
 
@@ -96,3 +100,27 @@ def test_all_steps_pass_and_summarize(tmp_path, monkeypatch):
     assert e2e.main(["--out", str(out)], runner=runner, serves=lambda m: True) == 0
     assert any("replay.py" in " ".join(c) for c in calls)
     assert e2e.summarize(out / "verifier") == ["re2-tt-004: not_sure (score 0.75, attempt 1)"]
+
+
+def test_store_check_honours_opspilot_store_dir(tmp_path, monkeypatch):
+    import importlib
+
+    from opspilot.ingest import config
+    elsewhere = tmp_path / "my-store"
+    elsewhere.mkdir()
+    monkeypatch.setenv("OPSPILOT_STORE_DIR", str(elsewhere))
+    try:
+        importlib.reload(config)
+        assert e2e.store_dir() == elsewhere
+        calls = []
+        code = e2e.main(["--out", str(tmp_path / "o")], runner=fake_runner(calls=calls), serves=lambda m: False)
+        assert code == 2 and calls == []          # got past the store check, stopped at Ollama
+    finally:
+        monkeypatch.delenv("OPSPILOT_STORE_DIR")
+        importlib.reload(config)
+
+
+def test_refuses_missing_store(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(e2e, "store_dir", lambda: tmp_path / "nope")
+    assert e2e.main(["--out", str(tmp_path / "o")], runner=fake_runner(calls=[]), serves=lambda m: True) == 2
+    assert f"no evidence store at {tmp_path / 'nope'}" in capsys.readouterr().err
