@@ -34,7 +34,21 @@ Measured per model and arm, as wall-clock seconds:
 - **When the times compare.** Only because all roster models run on Rohit's Mac, one at a time, under the same load
   (D8; the condition on D9 (e) and (f)). A run made otherwise is reported apart.
 
-[RESULT: time per case in seconds with 95% CI, per model and arm; Table 8.2; Adhi and Sonika, task 3.2]
+**Table 8.2: time per case (s), held-out, gpt-oss-20b, attempt 1** (from `docs/eval/results/heldout-20261204/` (#152); 216 cases; 95% cluster-bootstrap
+intervals over 70 groups, B = 10,000)
+
+| Arm | Time per case | 95% CI | What is timed |
+|---|---:|---|---|
+| Agent alone | 215.9 | [202.5, 230.9] | the agent's runs |
+| OpsPilot, main arm | 215.9 | [202.5, 230.9] | the agent's runs (the verifier's time isn't recorded) |
+| OpsPilot, full system | 215.9 | [202.5, 230.9] | the same |
+| BARO-agreement filter | 215.9 | [202.5, 230.9] | the same |
+| LLM judge (gpt-oss-20b) | 256.9 | [241.6, 273.8] | the agent's runs plus the judge's own |
+| BARO, chance | n/a | | not recorded for these arms |
+
+The four arms built on the agent's diagnoses share its time, because the verifier's own time isn't recorded, so they
+differ only in what they accept. The judge adds about 41 s per case. With the retry loop (a separate analysis), the
+main arm's time per case summed over each case's whole chain is 291.2 s (59 of 216 cases retried, 78 retry runs).
 
 ## 8.3 What RQ3 can say
 
@@ -48,7 +62,22 @@ Table 8.3 gives **point estimates only**: the harness computes an interval for t
 frozen report does not export it, and exporting it would change `src/` after M2. For the agent-alone arm the
 denominator is the submitted diagnoses; for BARO and chance, the ranked cases.
 
-[RESULT: time per accepted diagnosis by arm for gpt-oss-20b, point estimates; Table 8.3; Adhi, scripts/cost_latency_tables.py]
+**Table 8.3: time per accepted diagnosis (s), held-out, gpt-oss-20b, attempt 1, point estimates** (time per case
+÷ coverage, from `docs/eval/results/heldout-20261204/` (#152); computed with `scripts/cost_latency_tables.py`'s method)
+
+| Arm | Coverage (accepted of 216) | Time per accepted |
+|---|---:|---:|
+| Agent alone | 46.8% submitted (101) | 461.7 per submitted diagnosis |
+| LLM judge (gpt-oss-20b) | 34.7% (75) | 739.9 |
+| OpsPilot, main arm | 12.0% (26) | 1,793.5 |
+| OpsPilot, full system | 4.2% (9) | 5,181.3 |
+| BARO-agreement filter | 1.9% (4) | 11,658.0 |
+
+All of an arm's time counts against what it accepts, so the more an arm withholds, the more each accepted diagnosis
+costs. On this measure the judge is the cheapest verifier arm per accepted diagnosis, about 2.4 times cheaper than
+OpsPilot's main arm. Read with section 6: the judge's point estimate of precision was also higher (37.3% against
+26.9%; the difference's interval, −10.4 points [−28.4, +8.9], includes zero), so on these held-out cases OpsPilot was
+neither cheaper per accepted diagnosis nor shown to be more precise. These are point estimates: the frozen report doesn't export the interval.
 
 ## 8.4 Repeats and nondeterminism
 
