@@ -1,0 +1,9 @@
+{
+  "producer": "sweep_verdicts-poison-context_manipulation",
+  "folder": "sweep_verdicts-poison-context_manipulation-685acb46aee6",
+  "freeze_record_sha256": "1cb79708be705faf761717fdb03c424eb0917da44e8a16b031deef10536c84a9",
+  "verifier_version": "0.2.0",
+  "n_cases": 20,
+  "cases_sha256": "0336ff8c9ee9b3e0052c082afe89c9a1840b0e24486f4711a0872b8dafe1c166",
+  "started_at": "2026-12-05T17:54:31+00:00"
+}
