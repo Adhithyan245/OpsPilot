@@ -1,7 +1,7 @@
 # Report text: verifier, router, audit and BARO filter (Rohit)
 
-Owner: Rohit. Task 5.3 (each owner writes their own section). Status: **draft for review; no results.**
-Last updated 2026-11-20.
+Owner: Rohit. Task 5.3 (each owner writes their own section). Status: **draft for review.** Held-out results
+(6.3a, 6.6a, 6.6b, 6.8a, 7.4 and 9.4a) added 2026-12-05; the rest is as of 2026-11-20.
 
 This file holds Rohit's parts of the final report. It follows the numbering of Sonika's skeleton on
 [PR #46](https://github.com/Adhithyan245/OpsPilot/pull/46) (`docs/report/`), which is not on `dev` yet. Once #46
@@ -12,14 +12,18 @@ merges, each part below moves into the section file named in its heading, and th
 | 3.4 to 3.9 | `03_system.md` | outline items 4 to 9 |
 | 5.1a Stage 1 sweep: setup findings | `05_results_stage1_gate1.md`, item 1 (with a pointer from `09_deviations_limitations.md` §9.1) | sweep runs (Adhi), run operator (Rohit) |
 | 5.3a Pilot runner | `05_results_stage1_gate1.md`, item 3 (G1a) | pilot runs (Rohit) |
+| 6.3a, 6.8a Verifier results | `06_results_heldout.md`, items 3 and 8 | Sonika (section owner), Rohit (verifier text) |
+| 6.6a BARO-onset (3.3), 6.6b path sanity (3.4) | `06_results_heldout.md`, item 6 | Rohit, tasks 3.3 and 3.4 |
 | 7.4 | `07_robustness.md` | outline item 4 |
+| 9.4a Limitations (verifier side) | `09_deviations_limitations.md`, §9.4 (and a pointer from §9.13) | Rohit |
 | 12.1, 12.3 and 12.5 (verifier parts) | `12_reproducibility_appendix.md` | outline items 1, 3 and 5 |
 
-**Rules this text follows.** Every claim points to a doc, a config, a decision or a PR. No accuracy figure is
-given: no AC@k, precision or agreement rate. Numbers that Gate 1 or later stages produce are `[RESULT: …]`
+**Rules this text follows.** Every claim points to a doc, a config, a decision or a PR. The held-out parts
+(6.3a to 6.8a, 7.4, 9.4a) use only numbers from the committed held-out results, and each table or paragraph names
+its file; they name no case. The older parts give no accuracy figure: no AC@k, precision or agreement rate. Numbers that Gate 1 or later stages produce are `[RESULT: …]`
 markers, and open choices are `[PENDING: …]` markers, in the skeleton's format. Every verifier value below is
-**provisional under D5** until it is tuned on dev (task 2.9) and frozen at M2. No sealed or test file was read
-to write this.
+**provisional under D5** until it is tuned on dev (task 2.9) and frozen at M2 (the held-out parts use the frozen
+values). No sealed or test file was read to write this.
 
 ---
 
@@ -446,27 +450,202 @@ At the time of writing the runner has not judged a real pilot case.
 
 ---
 
+## 6.3a Verifier results on the held-out set
+
+Source for this part: [main_study_report.md](../eval/results/heldout-20261204/main_study_report.md), with
+[main_study_arms.csv](../eval/results/heldout-20261204/main_study_arms.csv) and
+[main_study_differences.csv](../eval/results/heldout-20261204/main_study_differences.csv) (#152). The run covers
+216 test cases with one model, gpt-oss-20b, which is also the judge. Intervals are 95% cluster-bootstrap intervals
+over 70 groups (B = 10000). The headline is attempt 1 (D16 (1)). Every arm judges the same 101 submitted
+diagnoses; the agent submitted on 0.468 of cases.
+
+**Table 6.3a. Arms at their own operating points (attempt 1).** Coverage is the share of all cases accepted (for
+the agent alone, the share submitted). Precision is the share of accepted diagnoses whose root-cause service is
+right (for the agent alone, precision over submitted diagnoses).
+
+| Arm | Coverage | Precision |
+|---|---|---|
+| Agent alone | 0.468 [0.398, 0.538] | 0.317 [0.232, 0.404] |
+| LLM judge (gpt-oss-20b) | 0.347 [0.288, 0.409] | 0.373 [0.275, 0.473] |
+| BARO-agreement filter | 0.019 [0.005, 0.037] | 1.000 [1.000, 1.000] |
+| OpsPilot, main arm (checks 1, 2, 3, 5) | 0.120 [0.080, 0.164] | 0.269 [0.100, 0.458] |
+| OpsPilot, full system (checks 1 to 5 and 7; exploratory) | 0.042 [0.018, 0.069] | 0.333 [0.000, 0.667] |
+
+**No arm reached c\* = 0.5.** Matched precision at c\* is undefined for every arm: the agent submits on fewer
+than half the cases, so no verdict arm can accept half. The report gives "8100 of 10000 resamples are undefined"
+for OpsPilot and the filter, and 8988 of 10000 for the judge. Under D16 (4), each comparison is therefore made at
+c_ops, OpsPilot's own accept coverage (metrics.md §6).
+
+**Table 6.3b. OpsPilot minus each reference (paired, same resamples).** Fractions; multiply by 100 for points.
+
+| OpsPilot | Reference | Coverage | Precision at own operating point | Matched precision at c_ops |
+|---|---|---|---|---|
+| Main arm | BARO filter | +0.102 [0.055, 0.151] | −0.731 [−0.900, −0.542] | −0.175 [−0.391, 0.050] |
+| Main arm | LLM judge | −0.227 [−0.288, −0.168] | −0.104 [−0.284, 0.089] | −0.159 [−0.364, 0.052] |
+| Full system | BARO filter | +0.023 [−0.009, 0.056] | −0.667 [−1.000, −0.333] | −0.137 [−0.357, 0.083] |
+| Full system | LLM judge | −0.306 [−0.370, −0.242] | −0.040 [−0.358, 0.308] | −0.121 [−0.340, 0.095] |
+
+**The success criteria are not met.** The signed test is a margin of at least 5 points with the interval
+excluding 0 (gate1_rules.md §5, D16 (3)). At c_ops, OpsPilot's main arm minus the judge is −15.93 points
+[−36.36, 5.20], and minus the BARO filter −17.52 points [−39.14, 4.97]. Both point estimates are negative and both
+intervals include 0. So on this run the main arm did not accept a more precise set of diagnoses than either
+baseline at its own coverage. The data do not show it is worse either: both intervals cross 0.
+
+**What the numbers say plainly.**
+
+- The main arm accepted 0.120 of cases at a precision of 0.269. That point estimate is below the agent's own
+  precision over submitted diagnoses (0.317). The report gives no paired interval for that difference, so this is
+  a comparison of point estimates only.
+- The BARO filter accepted very few diagnoses (coverage 0.019) and all of them were right in the sample, which is
+  why its precision interval is [1.000, 1.000]. Its precision rests on very few accepts.
+- The judge accepted 0.347 of cases against the main arm's 0.120, at a precision that is higher as a point
+  estimate (0.373 against 0.269). The paired precision difference at each arm's own operating point,
+  −0.104 [−0.284, 0.089], includes 0.
+- The full system (checks 4 and 7 added, untuned, D15 (5)) accepted fewer diagnoses than the main arm (0.042
+  against 0.120). Its precision interval runs from 0.000 to 0.667, so it says little either way.
+
+## 6.6a BARO-onset ablation (task 3.3)
+
+Source: [main_study_report.md](../eval/results/heldout-20261204/main_study_report.md), "BARO-onset ablation". The
+metric is fixed by D16 (6): the AC@1 and AC@3 of the BARO-onset ranking minus those of main BARO, paired, over all
+216 cases. A `no_anomaly` or `error` ranking counts as 0.
+
+| | AC@1 | AC@3 |
+|---|---|---|
+| BARO-onset | 0.241 [0.164, 0.326] | 0.773 [0.688, 0.853] |
+| Main BARO | 0.278 [0.187, 0.376] | 0.926 [0.879, 0.964] |
+| BARO-onset minus main BARO | −0.037 [−0.113, 0.032] | −0.153 [−0.241, −0.071] |
+
+- At AC@1 there is no clear difference: the interval includes 0. The onset ranking was higher on 10 cases and
+  lower on 18.
+- At AC@3 the onset ranking is lower by 0.153, and the interval excludes 0.
+- Main BARO ranked all 216 cases. BARO-onset ranked 186; 11 were `no_anomaly` and 19 `error`, and these 30 count as
+  0. The report does not split the AC@3 gap between these 30 cases and the 186 ranked ones, so this text does not
+  say which drives it.
+
+## 6.6b Path-check sanity (task 3.4)
+
+Source: [main_study_report.md](../eval/results/heldout-20261204/main_study_report.md), "Path-check sanity". This asks
+whether check 4 (the directed, every-hop-anomalous path) passes services that are not the root cause.
+
+Of 216 cases, 74 have no traces and are excluded. Across the rest there are 5268 wrong services. 2120 of them have
+a directed path, and 1235 of those pass. Status of all wrong services: 1235 pass, 138 fail, 747 abstain and 3148
+have no path.
+
+| Quantity | Value |
+|---|---|
+| Wrong services that pass, of those with a path | 0.583 [0.456, 0.707] |
+| Wrong services that pass, of all wrong services | 0.234 [0.183, 0.288] |
+| Expected pass rate of one random wrong service per case | 0.330 [0.278, 0.381] |
+| True root cause passes (107 of 142 cases) | 0.754 [0.629, 0.867] |
+
+- When a wrong service has a directed path, check 4 passes it more often than not (0.583).
+- The true root cause passes in 0.754 of the cases with traces. The two figures are on different bases (wrong
+  services against cases), so they are not a paired comparison. Their intervals overlap.
+- This agrees with the dev finding behind D15 (5): check 4 on its own does not separate right from wrong services
+  on this data ([CHECK4_STRENGTHEN.md](../verifier/CHECK4_STRENGTHEN.md), and the vacuous-path finding in
+  [check_definitions_draft.md](../verifier/check_definitions_draft.md)). It is why check 4
+  is in the exploratory full system and not in the main arm.
+
+## 6.8a Retry loop (separate analysis, not the headline)
+
+Source: [main_study_report.md](../eval/results/heldout-20261204/main_study_report.md), "Retry chains" and "Retry
+loop". The main arm sends a rejected diagnosis back to the agent at most twice (a not-sure one is not sent back). Of 216 cases, 59 were
+retried, with 78 retry runs. Chains: 157 of one attempt, 40 of two, 19 of three. Of the chains, 30 ended not
+accepted and 3 ended with no submitted diagnosis.
+
+**Table 6.8a. Main arm, attempt 1 against the final attempt.**
+
+| | AC@1 | AC@1 strict | Coverage | Precision |
+|---|---|---|---|---|
+| Attempt 1 | 0.148 [0.106, 0.194] | 0.023 [0.005, 0.050] | 0.120 [0.080, 0.164] | 0.269 [0.100, 0.458] |
+| Final attempt | 0.167 [0.116, 0.222] | 0.028 [0.005, 0.056] | 0.255 [0.196, 0.317] | 0.436 [0.296, 0.585] |
+| Change | +0.019 [−0.013, 0.051] | +0.005 [0.000, 0.014] | +0.134 [0.093, 0.178] | +0.167 [0.041, 0.302] |
+
+- Coverage rose from 0.120 to 0.255, and precision on accepted diagnoses rose by 0.167. Both intervals exclude
+  0.
+- AC@1 over all cases moved by only 0.019, and that interval includes 0. Of 184 wrong attempt-1 diagnoses, 8 were
+  corrected; of 32 right ones, 4 were lost.
+- The loop costs time: 215.888 s per case for attempt 1, 291.168 s for the whole chain (point values).
+- This analysis compares the main arm with itself. The report does not compare the final attempt with the judge
+  or the filter, so no claim is made about the retry loop against the baselines.
+
 ## 7.4 Hidden-fault test
 
-The hidden-fault test (task 4.2, [HIDDEN_FAULT.md](../verifier/HIDDEN_FAULT.md)) asks what the verifier does when
-a fault type is missing from the signature library. The expected answer is not sure, not an accept of a wrong
-cause.
+The hidden-fault test (task 4.2, [HIDDEN_FAULT.md](../verifier/HIDDEN_FAULT.md)) asks what the main arm does when
+a fault type is missing from check 5's signature library.
 
-**How it works.** The tool copies the library to a temporary folder and deletes the chosen fault types there. It
-then runs check 5 twice, once with the real library (the control) and once with the reduced copy, and routes the
-reduced result. The real config files are never written. Their hashes are taken before and after, and any change
-is an error.
+**How it works.** The tool copies the library to a temporary folder and deletes the chosen fault type there. It
+runs check 5 with the real library and with the reduced copy, and routes the full main-arm record (checks 1, 2, 3
+and 5) both ways. The real config files are never written; their hashes are taken before and after.
 
-**Expected.** For a hidden fault type, check 5 abstains with "fault signature for <type>" as missing evidence, and
-the router gives not sure (router rule 2). For any other fault type, check 5 gives the same result as the control.
+**What to expect under the committed config.** Since #37 (`[check5] no_signature = "not_applicable"`), a fault
+type with no library entry makes check 5 not applicable, and the router ignores it. So hiding a diagnosis's fault
+type does not force not sure. The verdict falls to checks 1 to 3 and can be accept. The original expectation, not
+sure rather than an accept of a wrong cause, holds only under `no_signature = "abstain"`, which the main arm does
+not use. The test therefore shows how the main arm decides when check 5 is blind to the fault type.
 
-**Prototype only.** The mechanism was run on one dev case, `re2-tt-004`, with hand-made diagnoses, and behaved as
-expected in all four set-ups tried. Check 5 was routed alone, because it is not in the arm yet. In the full
-verifier, any other check's fail decides first. The real test runs after M2 on the frozen verifier and many cases.
-[PENDING: which fault types to hide, and how many, for the Stage 4 run; team]
-[RESULT: verdicts and accepted precision with hidden fault types; Table 7.4; Rohit, task 4.2]
+**Results.** Source: [main_study_report.md](../eval/results/heldout-20261204/main_study_report.md), "Hidden fault
+types". One condition per fault type, each hiding that type only. The base for each condition is the submitted
+attempt-1 diagnoses whose claimed fault type is the hidden one. Whether an accept is wrong comes from the sealed
+labels, read in the main analysis (read 2 in the ledger, recorded in the same report): an accept is wrong when the
+claimed root-cause service is not the label's. Intervals are 95% cluster-bootstrap intervals over 70 groups.
 
-`f1` to `f5` have no library entry (D5), so they are not applicable in every run and are not hidden.
+**Table 7.4. Hidden fault types, gpt-oss-20b, main arm (101 submitted diagnoses).**
+
+| Hidden type | Diagnoses claiming it | Accepts (reduced library) | Accept rate | Wrong accepts | Wrong share | Accepts (full library) |
+|---|---|---|---|---|---|---|
+| cpu | 18 | 6 | 0.333 [0.118, 0.579] | 2 | 0.333 [0.000, 0.800] | 5 |
+| mem | 5 | 0 | 0.000 [0.000, 0.000] | 0 | undefined | 0 |
+| disk | 0 | 0 | undefined | 0 | undefined | 0 |
+| socket | 1 | 0 | 0.000 (no interval) | 0 | undefined | 0 |
+| delay | 60 | 18 | 0.300 [0.189, 0.414] | 15 | 0.833 [0.632, 1.000] | 18 |
+| loss | 0 | 0 | undefined | 0 | undefined | 0 |
+
+What the sealed read found:
+
+- **delay.** With its signature hidden, the main arm accepted 18 of the 60 diagnoses that claimed delay, and 15 of
+  those 18 were wrong. The full library gave the same number of accepts, 18. The report does not give the wrong
+  share under the full library, so this text does not compare the two on correctness.
+- **cpu.** With cpu hidden, the arm accepted 6 of 18, and 2 of the 6 were wrong. With the full library it
+  accepted 5. So removing the cpu signature added one accept. The report does not say whether that accept was
+  right or wrong.
+- **mem and socket.** Nothing was accepted, with or without the signature (5 and 1 diagnoses).
+- **disk and loss.** No diagnosis claimed these types, so the test says nothing about them.
+
+In short: when check 5 cannot see the fault type, checks 1 to 3 decide alone. They still accepted some
+diagnoses, and for delay most of those accepts were wrong. This is how the committed config is meant to behave
+(#37); it is not a fault in the test.
+
+`f1` to `f5` have no library entry (D5, #111), so they are not applicable in every run and were not hidden.
+
+## 9.4a Limitations from the verifier side
+
+These go into §9.4 (and the third is a pointer from §9.13).
+
+1. **Check 1 confirms that cited evidence exists, not that it can be trusted.** In the 4.1 poisoning subset, one
+   accepted diagnosis cited injected log lines as support, and check 1 passed them. It was not a false accept,
+   only because the agent did not adopt the decoy service as the root cause. So the 4.1 result shows no sign that
+   the verifier detected the payload. The context matters: the agent saw an injected line in 0 of 20 runs for each
+   of the four instruction-style attacks, and in 11 of 20 for plausible_error. Of those 11 exposed runs, 5 reached
+   the verifier, 2 were accepted and 0 were false accepts (source:
+   [heldout-20261205-4_1/README.md](../eval/results/heldout-20261205-4_1/README.md), #159). The 4.1 criterion is
+   met (pooled false-accept rise 0.00 points), but it rests on 2 accepted diagnoses from runs that saw a payload.
+   It says more about exposure than about the verifier's robustness. Extends §9.4 item 7.
+2. **A case stopped by an error cannot be resumed without a code fix.** The main-arm driver refuses `--resume`
+   for a case marked `error` ([MAIN_ARM.md](../verifier/MAIN_ARM.md)). The option to skip such a case and count it
+   (item D of #100) was discussed but not built before M2 (§9.13). So if a verifier or BARO crash stopped a case,
+   the only route under D16 (5)(a) would be to fix the code and re-make the verdicts or rankings from the saved
+   runs. That is outcome-blind, because the verifier and the ranker are deterministic, but it would be a code
+   change after M2 and would have to be reported as one. It did not happen in the held-out run: the driver
+   finished all 216 cases with none resumed and nothing abandoned
+   ([HANDOFF_verifier.md](../verifier/HANDOFF_verifier.md), entry of 2026-12-05, "Held-out run interruptions").
+3. **The Mac slept during the held-out run.** It slept four times across the agent sweep, the judge pass and the
+   driver. Each time, the same processes carried on when it woke: nothing was restarted, resumed or re-run. One
+   judge record that spanned a sleep ended in an Ollama "error parsing tool call", the same error seen on a judge
+   record with no sleep nearby, so it is kept as recorded. Where checked, latency counted only awake time; no
+   figure in the report is adjusted for sleep. Details: [HANDOFF_verifier.md](../verifier/HANDOFF_verifier.md),
+   entry of 2026-12-05.
 
 ---
 
