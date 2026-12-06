@@ -321,3 +321,37 @@ def test_a_client_that_hangs_up_prints_no_traceback(client, capfd):
     assert c.get("/v1/health").status_code == 200                      # still serving
     err = capfd.readouterr().err
     assert "Traceback" not in err and "BrokenPipeError" not in err
+
+
+# ----------------------------------------------------------------------------- 7. the demo page (demo-only extension)
+def test_the_demo_page_is_served_at_the_root(client):
+    c, _, _ = client
+    r = c.get("/")
+    assert r.status_code == 200 and "<title>OpsPilot demo</title>" in r.text
+    assert "outside the study" in r.text and "dev cases only" in r.text      # labelled as a demo extension
+
+
+def test_the_demo_fixtures_are_the_three_dev_diagnoses(client):
+    c, _, _ = client
+    fx = c.get("/v1/demo/fixtures").json()
+    assert [f["name"] for f in fx] == ["correct", "wrong_service", "nonexistent_evidence"]
+    assert all(f["case_id"] == CID and f["diagnosis"]["case_id"] == CID for f in fx)
+
+
+@needs_store
+def test_the_card_endpoint_renders_the_frozen_verifiers_verdict(client):
+    c, _, _ = client
+    r = c.post("/v1/card", json={"case_id": CID, "diagnosis": _diag("wrong_service")})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    want = _batch("wrong_service")
+    assert out["verdict"] == want["verdict"] == "reject" and out["score"] == want["score"]
+    assert out["html"].startswith("<!doctype html>") and ">REJECT<small>" in out["html"]
+
+
+def test_the_card_endpoint_refuses_like_verify(tmp_path):
+    v = Verifier(reserved=frozenset(), dev_cases=frozenset({CID}), request_log=tmp_path / "l.jsonl")
+    c = TestClient(v)
+    assert c.post("/v1/card", json={"case_id": "re2-not-dev", "diagnosis": {}}).json() == {"error": REFUSED_CASE}
+    assert c.post("/v1/card", json={"case_id": CID, "diagnosis": {}, "attempt": 2}).status_code == 422
+    assert c.post("/v1/card", json={"case_id": CID}).status_code == 422

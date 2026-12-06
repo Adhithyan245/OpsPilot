@@ -116,7 +116,8 @@ def evidence_row(eid: str, rec: dict | None) -> str:
             f"<td>{'; '.join(shown)}</td></tr>")
 
 
-def build(case_id: str, diagnosis: dict, *, verifier: Verifier | None = None, title: str | None = None) -> str:
+def build(case_id: str, diagnosis: dict, *, verifier: Verifier | None = None, title: str | None = None,
+          with_result: bool = False):
     v = verifier or Verifier(request_log=None)
     result = v.verify(case_id, diagnosis, run_context={"run_id": "card", "model_id": "card",
                                                        "cited_but_unseen_evidence_ids": []})
@@ -164,7 +165,8 @@ def build(case_id: str, diagnosis: dict, *, verifier: Verifier | None = None, ti
                  f"1.1.0; current {e(DIAGNOSIS_SCHEMA_VERSION)}) · matches the M2 freeze record: "
                  f"{e(fz['matches_m2_record'])}<br>{'<br>'.join(e(n) for n in result['notes'])}"
                  "<br>Generated from stored evidence by the frozen verifier; no model call. Dev case.</footer>")
-    return PAGE.replace("{TITLE}", e(title or f"Verification card {case_id}")).replace("{BODY}", "".join(parts))
+    page = PAGE.replace("{TITLE}", e(title or f"Verification card {case_id}")).replace("{BODY}", "".join(parts))
+    return (page, result) if with_result else page
 
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">

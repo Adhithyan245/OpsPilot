@@ -110,3 +110,17 @@ python extensions/verification_card/card.py --case re2-tt-004 --diagnosis tests/
 (The same command on macOS, Linux and Windows: the script sets its own import path.)
 
 The page is written to `data/cards/` (never committed).
+
+## Demo page (demo-only extension, outside the plan's scope)
+
+CLAUDE.md lists UI as out of scope this term. This page is a demo of the API only, agreed as a demo-only extension
+(Pavani, 2026-12-05), and not part of the study or its results. With the server running, open
+`http://127.0.0.1:8765/`:
+- pick a dev case and one of three diagnoses (supported, wrong root cause, made-up evidence), or paste your own JSON;
+- press **Verify**: the verification card appears, live from the frozen verifier.
+
+`http://127.0.0.1:8765/?fixture=wrong_service&run=1` opens straight to a result, which is useful for presenting. The
+card is shown in a sandboxed frame with no scripts. The page uses two more endpoints:
+- `GET /v1/demo/fixtures`: the three dev diagnoses;
+- `POST /v1/card`: the card's HTML for one diagnosis, with the same refusals as `/v1/verify`, attempt 1 of the main arm
+  only.
