@@ -391,3 +391,57 @@ def test_the_console_endpoint_refuses_like_verify(tmp_path):
     c = TestClient(v)
     assert c.post("/v1/demo/console", json={"case_id": "re2-not-dev", "diagnosis": {}}).json() == {"error": REFUSED_CASE}
     assert c.post("/v1/demo/console", json={"case_id": CID}).status_code == 422
+
+
+# ----------------------------------------------------------------------------- 8. the control room's workspace (demo)
+def test_the_page_assets_are_served_and_nothing_else(client):
+    c, _, _ = client
+    js, css = c.get("/static/app.js"), c.get("/static/app.css")
+    assert js.status_code == 200 and "/v1/demo/console" in js.text
+    assert css.status_code == 200 and ":root" in css.text
+    for bad in ("/static/../app.py", "/static/..%2Fapp.py", "/static/missing.js", "/static/app.py"):
+        assert c.get(bad).status_code == 404, bad
+
+
+@needs_store
+def test_the_workspace_reads_one_dev_case_through_the_tools(client):
+    c, _, _ = client
+    q = c.get("/v1/demo/cases").json()
+    assert CID in [x["case_id"] for x in q["cases"]] and q["ingested_here"] >= 1
+    i = c.get(f"/v1/demo/incident?case_id={CID}").json()
+    assert i["alert"]["service"] in i["case"]["services"] and i["edges"]
+    assert all(isinstance(t["template"], dict) and t["template"]["masked"] for t in i["log_templates"] if t.get("template"))
+    s = c.get(f"/v1/demo/service?case_id={CID}&name=ts-order-service").json()
+    assert s["series"]["disk"]["band"]["p05"] <= s["series"]["disk"]["band"]["p95"]
+    assert c.get(f"/v1/demo/service?case_id={CID}&name=not-a-service").status_code == 404
+
+
+def test_the_workspace_refuses_cases_outside_the_dev_split(tmp_path):
+    v = Verifier(reserved=frozenset(), dev_cases=frozenset({CID}), request_log=tmp_path / "l.jsonl")
+    c = TestClient(v)
+    assert c.get("/v1/demo/incident?case_id=re2-not-dev").json() == {"error": REFUSED_CASE}
+    assert c.post("/v1/demo/tool", json={"tool": "get_alert", "args": {"case_id": "re2-not-dev"}}).status_code == 403
+    assert c.post("/v1/demo/build", json={"case_id": "re2-not-dev", "service": "x", "fault_type": "cpu"}).status_code == 403
+
+
+@needs_store
+def test_the_tool_console_runs_only_read_only_tools_with_capped_masked_output(client):
+    c, _, _ = client
+    assert c.post("/v1/demo/tool", json={"tool": "get_evidence", "args": {"case_id": CID}}).status_code == 422
+    assert c.post("/v1/demo/tool", json={"tool": "get_alert", "args": {"case_id": CID, "x": 1}}).status_code == 422
+    r = c.post("/v1/demo/tool", json={"tool": "search_logs", "args": {"case_id": CID, "limit": 1000}}).json()
+    assert r["args"]["limit"] <= 40 and len(r["result"]["records"]) <= 40
+    assert all(rec["message"]["masked"] for rec in r["result"]["records"] if rec.get("message"))
+
+
+@needs_store
+def test_the_builder_makes_a_valid_diagnosis_the_verifier_then_judges(client):
+    c, _, _ = client
+    b = c.post("/v1/demo/build", json={"case_id": CID, "service": "ts-route-service", "fault_type": "cpu"}).json()
+    d = b["diagnosis"]
+    assert d["root_cause"] == {"service": "ts-route-service", "fault_type": "cpu", "confidence": 0.7}
+    assert {cl["type"] for cl in d["claims"]} >= {"anomaly", "fault_signature"}
+    out = c.post("/v1/demo/console", json={"case_id": CID, "diagnosis": d})
+    assert out.status_code == 200 and out.json()["verdict"] in ("accept", "reject", "not_sure")
+    assert c.post("/v1/demo/build", json={"case_id": CID, "service": "ts-route-service",
+                                          "fault_type": "gremlins"}).status_code == 422

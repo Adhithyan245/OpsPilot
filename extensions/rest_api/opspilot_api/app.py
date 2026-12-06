@@ -17,6 +17,9 @@ from .service import Verifier, VerifyError
 
 SETTINGS_FILE = Path(__file__).resolve().parents[1] / "settings.toml"
 DEMO_PAGE = Path(__file__).resolve().parent / "demo.html"
+DEMO_STATIC = Path(__file__).resolve().parent / "demo_static"     # the demo page's own CSS and JavaScript
+STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                ".svg": "image/svg+xml"}
 REPO = Path(__file__).resolve().parents[3]
 # The demo's ready-made diagnoses: the verifier's own dev fixtures for re2-tt-004 (tests/fixtures/verifier/).
 DEMO_FIXTURES = (
@@ -79,6 +82,25 @@ def handle(verifier: Verifier, method: str, path: str, body: bytes | None, *, ma
         if method == "GET" and path == "/v1/demo/results":
             from .results import results
             return 200, results()
+        if method == "GET" and path in ("/v1/demo/cases", "/v1/demo/incident", "/v1/demo/service"):
+            from . import workspace
+            case = (query.get("case_id") or [None])[0]
+            if path == "/v1/demo/cases":
+                return 200, workspace.cases(verifier)
+            if path == "/v1/demo/incident":
+                return 200, workspace.incident(verifier, case)
+            return 200, workspace.service(verifier, case, (query.get("name") or [None])[0])
+        if method == "POST" and path in ("/v1/demo/tool", "/v1/demo/build"):
+            if body is not None and len(body) > max_body_bytes:
+                return 413, {"error": f"request body over {max_body_bytes} bytes"}
+            try:
+                req = json.loads(body or b"")
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return 422, {"error": "the body is not valid JSON"}
+            if not isinstance(req, dict):
+                return 422, {"error": "the body must be a JSON object"}
+            from . import workspace
+            return 200, (workspace.tool if path.endswith("tool") else workspace.build)(verifier, req)
         if method == "GET" and path == "/v1/health":
             return 200, {"api_version": API_VERSION, **verifier.health()}
         if method == "GET" and path == "/v1/schemas/diagnosis":
@@ -214,9 +236,24 @@ def make_handler(verifier: Verifier, max_body_bytes: int, max_evidence_ids: int 
             self.end_headers()
             self.wfile.write(data)
 
+        def _send_static(self, name: str) -> None:
+            f = (DEMO_STATIC / name).resolve()
+            if f.parent != DEMO_STATIC.resolve() or f.suffix not in STATIC_TYPES or not f.is_file():
+                return self._send(404, {"error": "not found"})
+            data = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", STATIC_TYPES[f.suffix])
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
+
         def do_GET(self):
-            if self.path.split("?")[0] in ("/", "/demo"):
+            route = self.path.split("?")[0]
+            if route in ("/", "/demo"):
                 return self._send_page()
+            if route.startswith("/static/"):
+                return self._send_static(route[len("/static/"):])
             self._send(*handle(verifier, "GET", self.path, None, max_body_bytes=max_body_bytes,
                                max_evidence_ids=max_evidence_ids))
 
