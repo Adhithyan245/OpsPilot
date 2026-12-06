@@ -1,6 +1,6 @@
 # 8. Cost and latency (RQ3)
 
-Owner: Adhi. Status: **text drafted; results pending.** Under D8 the budget is $0 and every roster model costs $0, so
+Owner: Adhi. Status: **held-out results in.** Under D8 the budget is $0 and every roster model costs $0, so
 cost per case and per accepted diagnosis are 0 for every model and arm. Time takes the place of cost: G1d's tie-break
 uses time per case (D9 (e)), and RQ3's measure is time per accepted diagnosis (D9 (f), metrics.md §12.4). This section
 must not invent a cost.
@@ -16,8 +16,21 @@ sweep's `abandoned/` folder, with its model calls and time counted in `abandoned
 cost-log line cut off by a kill mid-write is moved out byte for byte to `cost_log.cutoff-<stamp>.txt` and logged, so
 every later line still parses (#121, #114; one rule agreed on #127).
 
-[RESULT: total API spend ($0) and number of logged model calls, agent and judge, including the calls of abandoned runs; Table 8.1; Adhi, from the held-out sweep's cost logs]
-[RESULT: number of abandoned runs (D16 (5)(b)), agent and judge, from abandoned/index.jsonl; Table 8.1; Adhi, held-out sweep]
+**Table 8.1: model calls and spend, held-out, gpt-oss-20b** (one cost-log line per model call; from Rohit's read-only count of the held-out run records on his Mac (cost logs, summary and manifest files, run log; #164, 2026-12-06))
+
+| Step | Runs | Logged model calls | Spend |
+|---|---:|---:|---:|
+| Agent sweep, attempt 1 (216 cases) | 216 | 4,247 | $0 |
+| LLM judge (one per submitted diagnosis) | 101 | 1,207 | $0 |
+| Main-arm driver, retry attempts 2 and 3 (59 cases retried) | 78 | 1,275 | $0 |
+| **Main study, total** | **395** | **6,729** | **$0** |
+| 4.1 poisoning sweeps (benign control and five payload families, 20 cases each) | 120 | 2,374 | $0 |
+
+Every line parses, has `cost_usd` 0 and `price_missing` false, and names the same model digest (Table 12.1). The
+counts include the calls of runs that ended in `api_error` or `turn_limit`: those runs are results, not abandoned runs.
+**Abandoned runs (D16 (5)(b)): 0 in every step**: `abandoned_now` is 0 for the agent sweep, the judge and each of the
+six 4.1 sweeps, and the driver's `abandonments.n_cases` is 0 (none resumed, none rerun from attempt 1), so no
+abandoned-run calls are added to the totals.
 
 ## 8.2 Latency per case and per accepted diagnosis
 
@@ -29,8 +42,9 @@ Measured per model and arm, as wall-clock seconds:
   (D9 (f), metrics.md §12.4). An arm that accepts nothing has no value, not 0.
 - **What is timed.** The agent's time per run, and the judge's own time for the judge arm. The verifier's time is not
   recorded in the verdict record, so OpsPilot's figure is the agent's time alone and is labelled so. Times are
-  `latency_s`, measured with `time.perf_counter()`, which on macOS does not advance while the machine sleeps, so any
-  sleep of Rohit's Mac during the runs is excluded from the measured times.
+  `latency_s`, measured with `time.perf_counter()`, which on macOS does not advance while the machine sleeps. Where
+  checked (a few runs that spanned a sleep of Rohit's Mac, not every run), latency counted only awake time; no figure
+  is adjusted for sleep (verifier section 9.4a).
 - **When the times compare.** Only because all roster models run on Rohit's Mac, one at a time, under the same load
   (D8; the condition on D9 (e) and (f)). A run made otherwise is reported apart.
 
