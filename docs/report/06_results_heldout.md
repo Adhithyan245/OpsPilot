@@ -61,8 +61,8 @@ none was computed, previewed or tuned before. The test split is sealed. Method i
    [RESULT: path-check and second-source pass rate on random wrong services; Table 6.7; task 3.4]
    [RESULT: per-check contribution (check ablation, if Alternative A leads); Table 6.8; Rohit and Sonika, per Gate 1]
 7. **Breakdowns.** By dataset and system, labelled as subsets, with no interval where fewer than 10 groups.
-8. **Retry loop.** A separate labelled analysis on the final attempt, never placed beside the judge's 37.3% selective
-   precision. Held-out text: [6.8a (verifier_sections.md)](verifier_sections.md#68a-retry-loop-separate-analysis-not-the-headline).
+8. **Retry loop.** A separate labelled analysis on the final attempt, never placed beside the judge's figure.
+   Held-out text: [6.8a (verifier_sections.md)](verifier_sections.md#68a-retry-loop-separate-analysis-not-the-headline).
    [RESULT: final-attempt accepted precision and coverage with the retry loop; Table 6.9; task 3.2]
 9. **Failure analysis of wrong accepts.** Which failure modes OpsPilot accepted; the residual M7 and M8.
    [RESULT: failure modes among OpsPilot's wrong accepts; Table 6.10; Sonika, after task 3.1]

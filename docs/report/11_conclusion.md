@@ -1,6 +1,6 @@
 # 11. Conclusion and enterprise roadmap
 
-Owner: Sonika (conclusion); Adhi (enterprise roadmap). Status: **the answers to items 1–3 are filled from the held-out results; the rest is an outline.**
+Owner: Sonika (conclusion); Adhi (enterprise roadmap). Status: **items 1 and 2 are filled from the held-out results; item 3 and the rest are an outline.**
 
 ## Outline
 
@@ -8,7 +8,8 @@ Owner: Sonika (conclusion); Adhi (enterprise roadmap). Status: **the answers to 
    scope: open-weights agents on RCAEval, held-out cases (section 9.1).
    **Answer: negative, as measured.** At c_ops (12.0%), OpsPilot minus the main LLM judge is −15.93 points
    [−36.36, +5.20] and OpsPilot minus the BARO-agreement filter is −17.52 points [−39.14, +4.97], both below the
-   5-point threshold (section 6, item 3). At c_ops the judge is scored on its most confident 12.0% of cases. One
+   5-point threshold (section 6, item 3). Both intervals include 0, so OpsPilot is not shown to be worse either.
+   At c_ops the judge is scored on its most confident 12.0% of cases. One
    model (`gpt-oss-20b`), 216 held-out cases, 70 groups.
 2. **Success thresholds** met or not met, one by one, as signed off on 2026-11-15, and the Gate 1 lead question.
    - OpsPilot minus the judge: **not met** at c_ops.

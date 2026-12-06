@@ -37,7 +37,7 @@ python scripts/list_report_placeholders.py
 | 8 | [08_cost_and_latency.md](08_cost_and_latency.md) | Adhi | outline; cost is $0 (D8); one model only (D15), so RQ3 has no model comparison |
 | 9 | [09_deviations_limitations.md](09_deviations_limitations.md) | Sonika | **written**, updated for everything since Gate 1 sign-off (9.5 to 9.12) |
 | 10 | [10_threats_to_validity.md](10_threats_to_validity.md) | Sonika | **written** |
-| 11 | [11_conclusion.md](11_conclusion.md) | Sonika; roadmap: Adhi | outline; roadmap draft in [enterprise_roadmap.md](enterprise_roadmap.md) |
+| 11 | [11_conclusion.md](11_conclusion.md) | Sonika; roadmap: Adhi | items 1–2 filled from the held-out results, the rest an outline; roadmap draft in [enterprise_roadmap.md](enterprise_roadmap.md) |
 | 12 | [12_reproducibility_appendix.md](12_reproducibility_appendix.md) | Rohit and Pavani | outline with pointers |
 
 ## Decisions the report depends on that are still open

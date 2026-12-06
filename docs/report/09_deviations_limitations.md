@@ -33,7 +33,7 @@ study is a proposal on Adhi's Stage E branch, not a decision.
   The RQ3 margin is still open. What RQ3 can say is an answer in seconds on one machine, not in dollars.
 - The signed-off Gate 1 rules and success thresholds apply to this roster; where a rule says "frontier model" it
   means a model of the roster.
-- G1f's budget is now 0, and its planned runs are closed (D14 (2)).
+- G1f is not triggered at $0 (D14 (2)).
 
 ### Time instead of cost (D9 (e) and (f))
 
@@ -169,7 +169,7 @@ Behaviour choices that D5 explicitly leaves **open** and that could affect resul
     [0.41, 1.0], and the full G1c order is stable in only 54.1% of resamples (section 5).
 18. **The plan's Must-tier multi-source BARO arm was not run.** BARO is reported as single-source BARO and in the
     BARO-onset ablation; D-6 (section 9.2) therefore never applied to a reported result. Neither success criterion
-    uses multi-source BARO (docs/eval/deviations.md, #167).
+    uses multi-source BARO (the multi-source BARO row of docs/eval/deviations.md, added in #167).
 
 ## 9.5 Deviations since Gate 1 sign-off
 
@@ -302,7 +302,8 @@ The sealed loader's ledger allows recorded re-reads: every read after the first 
 log cannot be written (`src/opspilot/eval/sealed.py`, #89, #123). The report lists every read. Reads, in order
 (Sonika; the labels are held only by Sonika):
 
-1. **Read 1: the 4.1 poisoned-overlay build** (`ingest poison --allow-test`), 2026-12-03; no metric was computed
+1. **Read 1: the 4.1 poisoned-overlay build** (`ingest poison --allow-test`), 2026-12-03 (`first_read_utc` 2026-12-03T00:28:37 in
+   `docs/eval/sealed_read.json`); no metric was computed
    (#125; the overlay is guarded like the labels, so its folder is under `data/sealed/` and its
    `injections_EVAL_ONLY.csv` has no `true_root_cause` column).
 2. **Read 2: the main analysis**, 2026-12-05 (main arms, retry loop, 3.3, 3.4, 4.2).

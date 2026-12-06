@@ -73,7 +73,8 @@ team sign-off.
 - The harness refuses `splits/test*` and `data/sealed/` through its guards, and the reserved and pilot loaders
   fail closed on a missing file or a hash mismatch.
 - **Adopted:** the sealed file's hash is re-checked before opening it, and the held-out report records the labels'
-  hash (`8bce290c…6fb7`), which matches the preflight (split_spec.md §5).
+  hash (`8bce290c…6fb7`), which equals `sealed_test_labels_sha256` in `splits/split_manifest.json` (the loader
+  refuses on a mismatch, `src/opspilot/eval/sealed.py`; split_spec.md §5).
 - **Not test-set leakage:** the store's `valid_services` view uses a metadata file computed once from all 360
   cases from telemetry presence only (whether an entity appears as a pod, a log source or a span service). It
   uses no labels, and that telemetry is model input at test time too (split_spec.md §6).

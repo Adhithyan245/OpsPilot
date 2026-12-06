@@ -24,7 +24,9 @@ Owner: Sonika. The motivating-case text is Adhi's (Stage E, task E.1; D15 (4) cu
    core question is negative as measured: neither success criterion is met. At OpsPilot's own accept coverage
    (c_ops, 12.0%), OpsPilot's accepted-answer precision is −15.93 points [−36.36, +5.20] against the LLM judge and
    −17.52 points [−39.14, +4.97] against the BARO-agreement filter; the threshold was +5 (section 6). The matched
-   target c* = 0.5 was not reachable for these arms.
+   target c* = 0.5 was not reachable for these arms. At c_ops the judge is scored on its most confident 12.0% of
+   cases, not at its own operating point (34.7% accepted), which is why the gap is larger than the per-arm table's
+   26.9% against 37.3%. Both intervals include 0, so OpsPilot is not shown to be worse either.
 8. **Reader's guide** to the sections.
 
 ## Draws from
