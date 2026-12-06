@@ -550,7 +550,7 @@ have no path.
 ## 6.8a Retry loop (separate analysis, not the headline)
 
 Source: [main_study_report.md](../eval/results/heldout-20261204/main_study_report.md), "Retry chains" and "Retry
-loop". The main arm sends a rejected or not-sure diagnosis back to the agent at most twice. Of 216 cases, 59 were
+loop". The main arm sends a rejected diagnosis back to the agent at most twice (a not-sure one is not sent back). Of 216 cases, 59 were
 retried, with 78 retry runs. Chains: 157 of one attempt, 40 of two, 19 of three. Of the chains, 30 ended not
 accepted and 3 ended with no submitted diagnosis.
 
