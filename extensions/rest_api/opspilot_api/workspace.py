@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import time
 
-from .service import REFUSED_CASE, Verifier, VerifyError, mask_untrusted
+from .service import REFUSED_CASE, Verifier, VerifyError, mask_untrusted, utc
 
 # The demo's own choice of one stored metric per fault type, named after the fault-signature library's signals
 # (configs/fault_signatures.toml: cpu, mem, diskio, socket, latency-90, error). Display and the builder only;
@@ -70,7 +70,7 @@ def cases(verifier: Verifier) -> dict:
                   "len(services) AS n_services FROM cases ORDER BY case_id")
     rows = [r for r in df.to_dict(orient="records") if r["case_id"] in set(allowed)]
     for r in rows:
-        r["alert_ts"] = r["alert_ts"].isoformat()
+        r["alert_ts"] = utc(r["alert_ts"].isoformat())
         r["n_services"] = int(r["n_services"] or 0)
         for k in ("has_metrics", "has_logs", "has_traces"):
             r[k] = bool(r[k])
@@ -87,11 +87,11 @@ def incident(verifier: Verifier, case_id) -> dict:
                               [case_id])["n"][0]) if case.get("has_logs") else 0
     return {
         "case": {"id": case_id, "dataset": case.get("dataset"), "system": case.get("system"),
-                 "start": case.get("data_start"), "end": case.get("data_end"),
-                 "baseline_start": case.get("baseline_start"), "baseline_end": case.get("baseline_end"),
+                 "start": utc(case.get("data_start")), "end": utc(case.get("data_end")),
+                 "baseline_start": utc(case.get("baseline_start")), "baseline_end": utc(case.get("baseline_end")),
                  "services": case.get("services") or [], "has_metrics": case.get("has_metrics"),
                  "has_logs": case.get("has_logs"), "has_traces": case.get("has_traces")},
-        "alert": {"service": alert.get("symptom_service"), "ts": alert.get("alert_ts"),
+        "alert": {"service": alert.get("symptom_service"), "ts": utc(alert.get("alert_ts")),
                   "evidence_id": alert.get("evidence_id")},
         "edges": [{k: e.get(k) for k in ("evidence_id", "src", "dst", "edge_type", "n_calls", "n_errors",
                                          "p50_duration_us")} for e in edges],
@@ -108,7 +108,7 @@ def service(verifier: Verifier, case_id, name) -> dict:
         series = {}
         for fault, metric in SIGNATURE_METRICS.items():
             q = tools.query_metrics(case_id, name, metric=metric, max_points=MAX_POINTS)
-            pts = [{"ts": p["ts"], "v": p["value"], "id": p["evidence_id"]} for p in q["points"]]
+            pts = [{"ts": utc(p["ts"]), "v": p["value"], "id": p["evidence_id"]} for p in q["points"]]
             base = q["baseline"][0] if q["baseline"] else None
             if pts:
                 series[fault] = {"metric": metric, "points": pts,

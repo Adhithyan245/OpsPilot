@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -190,6 +191,16 @@ def _run_check(check_id: str, case_id: str, run: dict, check_run: dict | None, c
                           held_out=None)
     return pilot.CHECKS[check_id](case_id, check_run if check_run is not None else run, config_path, ctx)
 
+
+
+_NAIVE_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$")
+
+
+def utc(ts):
+    """A timestamp string for the demo page, always with its UTC offset. The store's times are UTC (common UTC schema,
+    STORE_SCHEMA.md); some reach the tools without an offset (nanosecond columns, read through pandas), and a browser
+    would read those as local time. Non-strings and strings that already carry an offset pass through unchanged."""
+    return ts + "+00:00" if isinstance(ts, str) and _NAIVE_ISO.match(ts) else ts
 
 def mask_untrusted(rec: dict | None) -> dict | None:
     """A copy of a stored record with each `_untrusted` field replaced by {"masked": true, "chars", "sha256"}."""
