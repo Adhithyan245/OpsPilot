@@ -24,7 +24,15 @@ version of each was frozen.
 7. **Audit log and replay (Rohit).** What is logged, how a verdict is rebuilt from stored evidence with no model call.
 8. **Baselines.** The LLM-judge arm (Adhi): same evidence, recorded prompt-effort budget; the BARO-agreement filter
    and multi-source BARO (Rohit), with the deviations D-6 and D-7 cited (section 9.2).
-9. **Frozen configuration.** [RESULT: frozen verifier config hash, check set in the opspilot arm, and agent version at M2; Table 3.1; Rohit and Adhi, task 2.9]
+9. **Frozen configuration.** Table 3.1 (in Adhi's part, `agent_sections.md`, until it moves here), from the M2
+   freeze record (`docs/eval/m2_freeze.json`, `1cb79708…`):
+   - the main arm's verifier config `685acb46…` (checks 1, 2, 3 and 5; up to 2 retries);
+   - the full system's `8e2d267c…` (checks 1–5 and 7, single pass, no retries);
+   - the pilot's `0e7d95f3…` (checks 1–3, frozen, D12);
+   - verifier 0.2.0 (ranker 0.6.1);
+   - the task 2.9 settings: check 2 counts persistence in distinct samples (#120), and check 5 treats a fault type
+     with no signature as not applicable (#92), with RE3 f1–f5 having none (#111);
+   - agent 0.8.1, judge 0.2.1, interface 1.1.0 and the `src/` tree hash.
 
 ## Item 2, continued: tool backends (Pavani)
 

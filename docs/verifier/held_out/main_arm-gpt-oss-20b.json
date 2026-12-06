@@ -1,0 +1,10 @@
+{
+  "producer": "main_arm-gpt-oss-20b",
+  "folder": "main_arm-gpt-oss-20b-685acb46aee6",
+  "freeze_record_sha256": "1cb79708be705faf761717fdb03c424eb0917da44e8a16b031deef10536c84a9",
+  "driver_version": "1.4.0",
+  "model_key": "gpt-oss-20b",
+  "n_cases": 216,
+  "cases_sha256": "4098260d8dc6ee54c6a1bb3c121d9409bb3e42943841feef5f3e16ac36b18f95",
+  "started_at": "2026-12-04T02:10:31.097565+00:00"
+}

@@ -1,0 +1,15 @@
+# Settings of the verification API (an extension; docs/agent/REST_API_DESIGN.md). None of them changes a verdict:
+# every check reads configs/verifier.toml as frozen at M2. Adhi's choices, 2026-12-03.
+
+[server]
+# Localhost only: there is no authentication (SSO and multi-tenancy are Out of scope this term; roadmap Phase 3).
+host = "127.0.0.1"
+# An arbitrary free port for local use.
+port = 8765
+# Refuse larger request bodies (413). A diagnosis is a few kilobytes; 1 MiB leaves ample room.
+max_body_bytes = 1048576
+# GET /v1/evidence: at most this many evidence IDs per request. A diagnosis cites a few dozen at most; 50 keeps one
+# request small. Adhi's choice, 2026-12-03.
+max_evidence_ids = 50
+# One JSON line per verify request (case, request SHA-256, verdict, versions). Under data/, never committed.
+request_log = "data/api/requests.jsonl"
