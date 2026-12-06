@@ -110,3 +110,49 @@ python extensions/verification_card/card.py --case re2-tt-004 --diagnosis tests/
 (The same command on macOS, Linux and Windows: the script sets its own import path.)
 
 The page is written to `data/cards/` (never committed).
+
+## Demo page (demo-only extension, outside the plan's scope)
+
+CLAUDE.md lists UI as out of scope this term. This page is a demo of the API only, agreed as a demo-only extension
+(Pavani, 2026-12-05), and not part of the study or its results. With the server running, open
+`http://127.0.0.1:8765/`:
+It's a control room, laid out like an on-call observability tool, with seven screens (left rail; Ctrl+K opens a
+command palette; **Guided tour** plays a two-minute walkthrough that drives every screen, also via `/?tour=1`;
+`/?fixture=wrong_service&run=1` opens straight to a verified result):
+- **Overview:** what OpsPilot does, the pipeline (click a stage to open its screen), the live verifier and freeze
+  status, and the held-out headline.
+- **Incident:** the case's service map from the stored call graph (rings = call hops from the alerting service, edge
+  width = calls, red = errors), the incident timeline, and for any service its fault-signature metrics with baseline
+  bands, its calls and its log templates (text masked). **Blame** a service for a fault type: a rule-based builder
+  assembles a schema-1.0.0 diagnosis from stored evidence (a demo helper, not an LLM and not part of the study) and
+  the frozen verifier decides.
+- **Investigate:** the agent's read-only tools, run live with capped, masked output and their evidence IDs and result
+  hashes; **Play an investigation** runs the first calls an agent would make, scripted (no model).
+- **Verify:** the claimed metric drawn over the incident window with its baseline band, alert, claimed onset and cited
+  readings; the cited evidence; the checks one by one; the verdict and the retry feedback. Keys 1-3 pick a diagnosis,
+  Ctrl+Enter verifies.
+- **Attack lab:** eight one-change attacks on the supported diagnosis (invented or borrowed evidence, wrong fault type,
+  blaming the alerting service, a rewritten onset, no evidence, prompt injection, inflated confidence). Each is a real
+  verification; six should be caught and two should be ignored, and the scoreboard reports what happened, misses
+  included, with the verifier's own reasons. (On `re2-tt-004`, relabelling the disk fault as CPU is missed: check 5
+  finds a CPU onset on the same service too.)
+- **Audit:** every verification in the session with the SHA-256 of its input and the config hash; **Replay** re-sends
+  the input and compares verdict, score, each check's status and reason, and the config. Export as JSON.
+- **Post-mortem:** every arm's acceptance and precision with 95% intervals, the success criteria, an interactive
+  risk-coverage chart, the retry loop, path sanity, poisoning exposure and hidden fault types, parsed from the
+  committed held-out reports (`docs/eval/results/`, #152 and #159) by `opspilot_api/results.py`; nothing is
+  recomputed and no case ID is included.
+
+Only dev cases outside the reserved groups are served (the same refusal as `/v1/verify`); on this machine's store
+that is the cases that have been ingested. The page is `demo.html` plus `demo_static/app.css` and `app.js`, served at
+`/static/` (only those files). Endpoints the page uses, all read-only:
+- `GET /v1/demo/fixtures`: the three dev diagnoses; `GET /v1/demo/results`: the held-out numbers;
+- `GET /v1/demo/cases`, `GET /v1/demo/incident?case_id=`, `GET /v1/demo/service?case_id=&name=`
+  (`opspilot_api/workspace.py`);
+- `POST /v1/demo/tool`: one call of `get_alert`, `list_metrics`, `query_metrics`, `search_logs`, `get_trace_path` or
+  `get_recent_changes`, output capped and `_untrusted` fields masked;
+- `POST /v1/demo/build`: the rule-based diagnosis for `{case_id, service, fault_type}`;
+- `POST /v1/demo/console`: one verification (same call and refusals as `/v1/verify`) plus what the Verify screen draws
+  (`opspilot_api/console.py`).
+
+`POST /v1/card` (the verification card's HTML, attempt 1 of the main arm only) is still available.

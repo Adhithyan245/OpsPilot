@@ -16,6 +16,45 @@ from . import API_VERSION
 from .service import Verifier, VerifyError
 
 SETTINGS_FILE = Path(__file__).resolve().parents[1] / "settings.toml"
+DEMO_PAGE = Path(__file__).resolve().parent / "demo.html"
+DEMO_STATIC = Path(__file__).resolve().parent / "demo_static"     # the demo page's own CSS and JavaScript
+STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                ".svg": "image/svg+xml"}
+REPO = Path(__file__).resolve().parents[3]
+# The demo's ready-made diagnoses: the verifier's own dev fixtures for re2-tt-004 (tests/fixtures/verifier/).
+DEMO_FIXTURES = (
+    ("correct", "A supported diagnosis", "Blames the right service with real evidence"),
+    ("wrong_service", "The wrong root cause", "Confident, but blames a service whose data shows nothing"),
+    ("nonexistent_evidence", "Made-up evidence", "Cites an evidence ID that doesn't exist"),
+)
+
+
+def demo_fixtures() -> list[dict]:
+    """The demo page's three choices (dev case re2-tt-004)."""
+    out = []
+    for name, label, hint in DEMO_FIXTURES:
+        p = REPO / "tests" / "fixtures" / "verifier" / f"re2-tt-004.{name}.json"
+        out.append({"name": name, "label": label, "hint": hint, "case_id": "re2-tt-004",
+                    "diagnosis": json.loads(p.read_text(encoding="utf-8"))})
+    return out
+
+
+def _card_module():
+    """extensions/verification_card/card.py, loaded by path (it is a script, not a package)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("verification_card", REPO / "extensions" / "verification_card" / "card.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def card(verifier: Verifier, req: dict) -> dict:
+    """The verification card's HTML for one diagnosis, built by extensions/verification_card (the same verify call as
+    POST /v1/verify, so the same refusals apply), with the verdict and score for the page's status line."""
+    if req.get("variant", "main") != "main" or req.get("attempt", 1) != 1:
+        raise VerifyError(422, "the card shows attempt 1 of the main arm only")
+    html, out = _card_module().build(req["case_id"], req["diagnosis"], verifier=verifier, with_result=True)
+    return {"verdict": out["verdict"], "score": out["score"], "html": html}
 log = logging.getLogger("opspilot_api")
 VERIFY_FIELDS = {"case_id", "diagnosis", "attempt", "variant", "run_context"}
 
@@ -38,6 +77,30 @@ def handle(verifier: Verifier, method: str, path: str, body: bytes | None, *, ma
             case = (query.get("case_id") or [None])[0]
             ids = [x.strip() for v in query.get("ids", []) for x in v.split(",") if x.strip()]
             return 200, verifier.evidence(case, ids, max_ids=max_evidence_ids)
+        if method == "GET" and path == "/v1/demo/fixtures":
+            return 200, demo_fixtures()
+        if method == "GET" and path == "/v1/demo/results":
+            from .results import results
+            return 200, results()
+        if method == "GET" and path in ("/v1/demo/cases", "/v1/demo/incident", "/v1/demo/service"):
+            from . import workspace
+            case = (query.get("case_id") or [None])[0]
+            if path == "/v1/demo/cases":
+                return 200, workspace.cases(verifier)
+            if path == "/v1/demo/incident":
+                return 200, workspace.incident(verifier, case)
+            return 200, workspace.service(verifier, case, (query.get("name") or [None])[0])
+        if method == "POST" and path in ("/v1/demo/tool", "/v1/demo/build"):
+            if body is not None and len(body) > max_body_bytes:
+                return 413, {"error": f"request body over {max_body_bytes} bytes"}
+            try:
+                req = json.loads(body or b"")
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return 422, {"error": "the body is not valid JSON"}
+            if not isinstance(req, dict):
+                return 422, {"error": "the body must be a JSON object"}
+            from . import workspace
+            return 200, (workspace.tool if path.endswith("tool") else workspace.build)(verifier, req)
         if method == "GET" and path == "/v1/health":
             return 200, {"api_version": API_VERSION, **verifier.health()}
         if method == "GET" and path == "/v1/schemas/diagnosis":
@@ -58,6 +121,30 @@ def handle(verifier: Verifier, method: str, path: str, body: bytes | None, *, ma
                 return 422, {"error": "case_id and diagnosis are required"}
             return 200, verifier.verify(req["case_id"], req["diagnosis"], attempt=req.get("attempt", 1),
                                         variant=req.get("variant", "main"), run_context=req.get("run_context"))
+        if method == "POST" and path == "/v1/demo/console":
+            if body is not None and len(body) > max_body_bytes:
+                return 413, {"error": f"request body over {max_body_bytes} bytes"}
+            try:
+                req = json.loads(body or b"")
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return 422, {"error": "the body is not valid JSON"}
+            if not isinstance(req, dict) or "diagnosis" not in req or "case_id" not in req:
+                return 422, {"error": "case_id and diagnosis are required"}
+            from .console import console
+            return 200, console(verifier, req["case_id"], req["diagnosis"])
+        if method == "POST" and path == "/v1/card":
+            if body is not None and len(body) > max_body_bytes:
+                return 413, {"error": f"request body over {max_body_bytes} bytes"}
+            try:
+                req = json.loads(body or b"")
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return 422, {"error": "the body is not valid JSON"}
+            if not isinstance(req, dict) or "diagnosis" not in req or "case_id" not in req:
+                return 422, {"error": "case_id and diagnosis are required"}
+            extra = sorted(set(req) - VERIFY_FIELDS)
+            if extra:
+                return 422, {"error": f"unknown field(s): {', '.join(extra)}"}
+            return 200, card(verifier, req)
         return 404, {"error": f"no endpoint {method} {path}"}
     except VerifyError as e:
         out = {"error": e.message}
@@ -138,7 +225,35 @@ def make_handler(verifier: Verifier, max_body_bytes: int, max_evidence_ids: int 
             self.end_headers()
             self.wfile.write(data)
 
+        def _send_page(self) -> None:
+            data = DEMO_PAGE.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                             "frame-src 'self' about:; img-src 'self' data:")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _send_static(self, name: str) -> None:
+            f = (DEMO_STATIC / name).resolve()
+            if f.parent != DEMO_STATIC.resolve() or f.suffix not in STATIC_TYPES or not f.is_file():
+                return self._send(404, {"error": "not found"})
+            data = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", STATIC_TYPES[f.suffix])
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
+
         def do_GET(self):
+            route = self.path.split("?")[0]
+            if route in ("/", "/demo"):
+                return self._send_page()
+            if route.startswith("/static/"):
+                return self._send_static(route[len("/static/"):])
             self._send(*handle(verifier, "GET", self.path, None, max_body_bytes=max_body_bytes,
                                max_evidence_ids=max_evidence_ids))
 
