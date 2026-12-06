@@ -314,14 +314,16 @@ software, and Gate 1's recorded result is not re-derived on the main study's ver
 
 | Component | Gate 1 | Main study |
 |---|---|---|
-| Agent | 0.7.1 (sweep `a09b6f`, dev `e4d38b7`) | 0.8.1 or later [RESULT: agent version in the M2 freeze record; section 12; Adhi, M2] |
+| Agent | 0.7.1 (sweep `a09b6f`, dev `e4d38b7`) | 0.8.1 (M2 freeze record, `docs/eval/m2_freeze.json`) |
 | LLM judge | 0.2.0 (judge pass on agent 0.8.0, dev `45e1baf`; reply caps per model, #65; 8 gpt-oss HTTP 500 bodies not kept) | 0.2.1 (keeps the HTTP error body, #72; prompt unchanged, D17) |
 | Verifier | `configs/verifier_pilot.toml`, checks 1–3, `max_retries = 0`, hash `0e7d95f3…` | main arm: checks 1, 2, 3 and 5, check 2 on `distinct_samples`; full-system variant: checks 1–5 and 7 (frozen hashes at M2) |
 | Check 5 library | not run | f1–f5 entries dropped (#111) |
 | Failure-mode coding code | codebook 1, `uncatchable_mask` as at Gate 1 | `unknown` claimed type uncatchable (#128); Gate 1's result unchanged |
 | Retries | none (G1a pilot, G1e) | main arm with up to 2 retries as a separate labelled analysis (D16 (1)) |
 
-[RESULT: the full version table of the main study (agent, judge, verifier configs, Ollama, model digests, schemas); section 12; Rohit and Adhi, M2 freeze record]
+The full version and hash list of the main study (agent, judge, verifier configs, schemas) is Table 12.1
+(section 12.3), taken from the M2 freeze record. The Ollama version and model digests are not in that record; they
+come from the run operator's notes (Table 12.1).
 
 ## 9.12 Merges that bypassed review (D18)
 

@@ -1,6 +1,6 @@
 # Enterprise roadmap (report section)
 
-Owner: Adhi (team plan, week 6). Status: **draft for review; held-out results pending.** Last updated 2026-11-26.
+Owner: Adhi (team plan, week 6). Status: **draft for review; held-out results in.** Last updated 2026-12-05.
 Sources: [docs/PROJECT_PLAN.md](../PROJECT_PLAN.md) section 10 for the phases; the decisions and findings cited
 below for the lessons. Items marked `[NEEDS]` are undecided in the plan and stay that way here.
 
@@ -15,7 +15,23 @@ testbed, production connectors, SSO, multi-tenancy and a UI (CLAUDE.md section 2
 open for a pilot: Stage E (showing the gap), the DiagGuard-prompt and sanitization arms, and a second main-study
 model (all cut by D15).
 
-[RESULT: what the held-out comparison (task 3.2) implies for each phase below, positive or negative; section 6 and Table 6.1; Adhi, after 3.2]
+**What the held-out comparison says for the roadmap.** On the 216 held-out cases with gpt-oss-20b (section 6;
+`docs/eval/results/heldout-20261204/main_study_report.md`), OpsPilot's main arm accepted 12.0% of cases at 26.9%
+precision, the LLM judge (the same model) accepted 34.7% at 37.3%, and the BARO-agreement filter accepted 1.9%
+(4 cases), all correct. Neither success criterion against a baseline was met: at OpsPilot's coverage the differences
+were −15.93 points against the judge and −17.52 against the filter, both intervals including zero. The poisoning
+criterion was met on a 20-case subset, mainly because the payloads rarely reached the model
+(`docs/eval/results/heldout-20261205-4_1/README.md`). With up to two retries (a separate analysis, not the headline),
+the main arm's final-attempt precision was 43.6% at 25.5% coverage. For the phases below this means:
+- **Phase 2 (pilot readiness).** This term does not show that the deterministic checks beat an LLM judge, so the
+  case for building connectors rests on the properties in the next section (replayable, auditable verdicts with no
+  model call), not on a measured precision advantage. Phase 2 should keep the judge as a comparison arm.
+- **Phase 2b (shadow pilot).** The pilot has to answer the question this term left open: run OpsPilot and an LLM
+  judge side by side on the same real diagnoses, measure how often untrusted text actually reaches the agent as
+  well as false accepts (check 1 confirms that cited evidence exists, not that it is trustworthy; verifier section),
+  and include the retry loop as its own arm.
+- **Phase 3 (enterprise hardening).** Unchanged in content, but it depends on Phase 2b showing a benefit that this
+  term's benchmark did not.
 
 ## What carries over unchanged
 
@@ -62,7 +78,10 @@ Each point is a recorded finding of this term, not a projection.
 7. **Latency, not cost, is the constraint for paging.** Every model this term cost $0 (D8). The main model took about
    185 s per case on one machine (the Gate 1 record, G1d). For a verifier in the incident path, time to a verdict
    matters more than token cost, which is why Phase 2 has a latency target.
-   [RESULT: time per accepted diagnosis for each arm on the held-out set (D9 (f)); section 8, Table 8.1; Adhi, after 3.2]
+   On the held-out set the main model took 215.9 s per case (Table 8.2). Per accepted diagnosis (Table 8.3, point
+estimates): LLM judge 739.9 s, OpsPilot main arm 1,793.5 s, full system 5,181.3 s, BARO-agreement filter
+11,658.0 s; the agent alone took 461.7 s per submitted diagnosis. An arm that withholds more costs more time per
+accepted answer, so a verifier for paging has to be judged on time to an accepted verdict, not time per case.
 
 ## Phases
 
