@@ -68,7 +68,10 @@ The store schema version and fingerprint used at M2 are recorded with the other 
 The held-out report records the same verifier version and config hashes for each arm (main and BARO filter
 `685acb46…`, full system `8e2d267c…`). Model: roster key `gpt-oss-20b` (Ollama tag `gpt-oss:20b`) as agent and judge (`configs/eval.toml [main_study]`). Config hashes are taken over the parsed TOML, not the file bytes, so comment-only edits keep them (`opspilot.eval.sealed`, `live_config_hashes`).
 
-[RESULT: Ollama version and the gpt-oss:20b model digest used in the held-out run (not in the freeze record); Table 12.1; Rohit, run operator's notes]
+Not in the freeze record, from the run operator's records (Rohit, #164, 2026-12-06): **Ollama server 0.40.11** (one
+server start in its log, no restart across the sweep, the judge, the driver and the 4.1 sweeps) and **`gpt-oss:20b`
+digest `f38aa0c53da5f8c49d08c43a99df24ff53167fe68e24664a7777288e7656fdfe`**, the only digest in all nine cost logs
+and the one the sweep, driver and 4.1 manifests record.
 
 ## Draws from
 

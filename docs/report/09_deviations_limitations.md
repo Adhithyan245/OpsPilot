@@ -351,7 +351,8 @@ rather than before; #127 is that review (section 9.9). No claim is made that eve
   interrupted by an infrastructure fault (a crash, a kill, a machine restart) is completed from scratch with the same
   seed; the interrupted partial output is moved to `abandoned/`, kept, and never read by any analysis. Every
   abandonment is counted here.
-  [PENDING: the number of abandoned runs, per sweep (agent, judge) and per driver run, from the `abandoned/` indexes and the driver's `abandonments` summary; Adhi (sweep and judge) and Rohit (driver)]
+  Held-out: **0 abandoned runs** in the agent sweep, the judge, the main-arm driver and each of the six 4.1 sweeps
+  (`abandoned_now` 0; the driver's `abandonments.n_cases` 0; Rohit's count of the run records, #164; Table 8.1).
 - **The driver has no skip for error cases on `--resume`.** Item D of #100 (a skip of cases whose record is an error)
   was not built (Rohit, 2026-11-30). Model failures are already recorded as `api_error` runs and do not block a resume.
   A verifier or BARO crash is not an `api_error`; it falls under D16 (5)(a): the code is fixed and the verdicts or
