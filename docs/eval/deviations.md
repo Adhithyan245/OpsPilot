@@ -11,6 +11,8 @@ Entry IDs follow the team's existing numbering for the item. D-6 is the ID used 
 
 ## D-6: multi-source BARO trace columns use Pavani's service alias
 
+> **Never applied:** the multi-source BARO arm this row was written for was not run (see "The multi-source BARO arm was not run (#165)" below), so this deviation's effect on that arm never arose.
+
 | Field | Value |
 |---|---|
 | Arm affected | `baro_multisource` (verifier workstream, Rohit) |
@@ -98,4 +100,16 @@ Entry IDs follow the team's existing numbering for the item. D-6 is the ID used 
 | Deviation | Not run. |
 | Why | No repeated subset was scheduled. Every sweep is repeat 1, the main study is repeat 1 only (D16 (1)), and no Mac time remained. |
 | Effect on the answer | Run-to-run variation is reported **qualitatively only**, from two real-Ollama observations: Rohit's #114 check (same seed: matching output-token counts on the first two calls, a different count on the third) and his run posted on #37 ([comment](https://github.com/Adhithyan245/OpsPilot/issues/37#issuecomment-7334252381)): 190 vs 106 output tokens from the same seed and first prompt. No variation is measured, and no interval accounts for it. The report says so (sections 9.4 item 10 and 10.5). |
+| Pinned | Nothing to pin: no config key or code path exists for it. |
+
+## The multi-source BARO arm was not run (#165)
+
+| Field | Value |
+|---|---|
+| Arm affected | The multi-source BARO arm only. The BARO-agreement filter (a reference arm) and the BARO-onset ablation (3.3) use single-source BARO and are unaffected. |
+| Decided | Not decided in advance: recorded 2026-12-06 from Rohit's verifier section (#165), after the held-out run. |
+| Plan behaviour | PROJECT_PLAN.md §2 lists a multi-source BARO arm in the Must tier. |
+| Deviation | Not run. No multi-source BARO wrapper was built, and its open points D-1 to D-4 were never settled. |
+| Why | The wrapper was not built before the M2 freeze, and the held-out run could not add an arm after it. |
+| Effect on the answer | The report has no multi-source BARO result. BARO is reported as single-source BARO (AC@1 0.278 on the held-out set, the ranker behind the BARO filter) and the BARO-onset ablation (3.3). Neither success criterion uses multi-source BARO, so the headline is unaffected. |
 | Pinned | Nothing to pin: no config key or code path exists for it. |
