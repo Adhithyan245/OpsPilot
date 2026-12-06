@@ -21,8 +21,9 @@ named in the table; where it is placed or linked is Sonika's call as section own
 
 **Rules this text follows.** Every claim points to a doc, a config, a decision or a PR. The held-out parts
 (6.3a to 6.8a, 7.4, 9.4a) use only numbers from the committed held-out results, and each table or paragraph names
-its file; they name no case. The older parts give no accuracy figure: no AC@k, precision or agreement rate. Numbers that Gate 1 or later stages produce are `[RESULT: …]`
-markers, and open choices are `[PENDING: …]` markers, in the skeleton's format. The verifier values were
+its file; they name no case. The held-out replay result (12.5) comes from a replay run on 2026-12-06, described
+there. The older parts give no accuracy figure of their own; 5.3a quotes the G1a rate from section 5. As of
+2026-12-06 no `[RESULT: …]` or `[PENDING: …]` marker is left in this file. The verifier values were
 provisional under D5 until they were tuned on dev (task 2.9) and frozen at M2 on 2026-12-01 (section 3.9); the
 held-out parts use the frozen values. No sealed or test file was read to write this.
 
@@ -51,9 +52,11 @@ Sources: [docs/verifier/README.md](../verifier/README.md),
 
 **Status of the definitions.** The plans name the checks but do not define checks 1, 2, 3, 5 and 7. The rules
 below are Rohit's draft, for the team to confirm (decision V1 in the verifier handoff). Checks 4, 5 and 7 were
-built early, before Gate 1, as prototypes. In Stage 1 the `opspilot` arm runs checks 1 to 3 only
-(`configs/verifier.toml [checks]`). Checks 4, 5 and 7 join the arm after Gate 1, in the order rule G1c sets.
-[RESULT: check set in the opspilot arm after Gate 1, in G1c order; Table 3.1; Rohit, Gate 1 decision record]
+built early, before Gate 1, as prototypes. In Stage 1 the `opspilot` arm ran checks 1 to 3
+(the Gate 1 pilot config, `configs/verifier_pilot.toml`, D12). After Gate 1, D15 (5) set the main arm to checks 1,
+2, 3 and 5 (`configs/verifier.toml [checks] opspilot`). Checks 4 and 7 are built but not strengthened, and run only
+in the full-system variant (checks 1 to 5 and 7, `configs/verifier_full_system.toml`, single pass). Table 3.1 lists
+the frozen check sets.
 
 ### The shared onset detector
 
@@ -132,8 +135,9 @@ end at the symptom service. A partial path is context and never fails on its own
   service.
 - **Abstain, missing evidence:** there is no full path claim, or a hop has no usable signal.
 
-Whether a path claim should be **required** is still open
-[PENDING: is a path claim required for check 4; Adhi and Rohit].
+Whether a path claim should be **required** was not decided before M2, so it stayed open. Check 4 runs only in the
+full-system variant (D15 (5)), so the question does not touch the main arm. In the frozen full-system config, a
+diagnosis with no full path claim makes check 4 abstain (missing evidence), as above.
 
 ### Check 5: fault signature
 
@@ -276,8 +280,8 @@ Replayed records go to their own folder, never next to the originals, so the har
 twice. The exit code is 0 for a full match, 1 for any mismatch, 2 if replay could not run, and 3 for a log cut
 short by a crash where everything present matches.
 
-**Not covered yet:** replay does not rebuild `baro_filter` records.
-[PENDING: replay of baro_filter records from the saved BARO ranking; Rohit, task 2.4 follow-up]
+**Not covered:** replay of `baro_filter` records was not built. `scripts/replay.py` rebuilds `opspilot`-arm
+records only (`src/opspilot/audit/replay.py`), so the BARO filter's held-out records are not replayed.
 
 ## 3.8 Baselines: the BARO-agreement filter and multi-source BARO
 
@@ -355,8 +359,7 @@ The sweep also sent no seed and no temperature, so every run used the server's d
 
 The team agreed on #49 not to use `7812a7` for any metric. The whole sweep is rerun, every case and every model,
 so no run is picked by its outcome. The sweep folder and logs are kept, with their hashes, as evidence. D11
-records this ([PR #55](https://github.com/Adhithyan245/OpsPilot/pull/55), open at the time of writing).
-[PENDING: D11 merged into docs/DECISIONS.md; Adhi and Sonika]
+records this ([DECISIONS.md](../DECISIONS.md), D11, 2026-11-19; [PR #55](https://github.com/Adhithyan245/OpsPilot/pull/55)).
 
 ### The context-guard bugs, in order
 
@@ -434,11 +437,16 @@ Rohit's read-only setup check (posted on #49):
   empty `path` on claims that need no path, and the retry message did not tell the model to drop the field; and
   15 of qwen3-8b's 18 non-reserved max_tokens runs ran away on turn 2.
 
-Which of these runs count as setup failures is a team decision
-[PENDING: setup-failure flags for sweep a09b6f (re2-tt-046, re2-ss-063, six borderline guard stops); Sonika and Adhi, D11].
+The team decided the flags in D11 ([DECISIONS.md](../DECISIONS.md), "Flags on the rerun"), before anyone saw
+accuracy. The cut qwen3-14b reply is recorded as an api_error that would otherwise have been max_tokens, with no
+rerun and no exclusion. The early qwen3-8b stop is flagged as setup-caused and not rerun. The six borderline stops
+are recorded as unresolved. The main analysis counts every run as recorded; the Gate 1 report adds a sensitivity
+analysis without the flagged runs. The flags are in `docs/eval/flags/a09b6f_flags.json`.
 Still open for Adhi: the reply reserve does not cover a full 16,000-token reply on qwen3-14b.
 
-[RESULT: run status counts and coverage ceiling per model on sweep a09b6f, after the setup-failure decision; Table 5.1; Adhi runs (task 1.4), Sonika metrics (task 1.8)]
+Run statuses and per-model results are in Table 5.1 ([05_results_stage1_gate1.md](05_results_stage1_gate1.md),
+from the Gate 1 decision record, section 2). Of 180 runs, 87 were submitted, 45 invalid_submission, 27 api_error,
+19 max_tokens and 2 no_submission. Submitted per model, of 60: gpt-oss-20b 28, qwen3-14b 38, qwen3-8b 21.
 
 ## 5.3a Pilot runner (G1a input)
 
@@ -695,4 +703,19 @@ the saved agent run records, the store schema version, and every cited evidence 
 Exit code 0 means everything matched (section 3.7 lists the others). Replay writes to its own folder and a report
 beside it.
 
-[RESULT: replay match rate on the held-out verdicts; Table 12.2; Rohit, task 2.4 and 5.1]
+**Held-out replay (2026-12-06).** Every held-out audit log was replayed from the recorded checks (the default mode),
+with the frozen code: the main-arm driver's 216 logs and the full system's 101.
+
+**Table 12.2. Replay of the held-out verdicts.**
+
+| Arm | Audit logs | Exit 0 (matches and complete) | Verdict records rebuilt | Cited evidence IDs re-resolved |
+|---|---|---|---|---|
+| Main arm (driver) | 216 | 216 | 176 (attempt 1: 101, attempt 2: 57, attempt 3: 18) | 2532 of 2532 |
+| Full system | 101 | 101 | 101 | 2953 of 2953 |
+
+- The other 115 driver logs end with no diagnosis, so they have no record to rebuild; they still replay as
+  complete.
+- The store schema version matched in all 317 logs.
+- `baro_filter` records are not replayed (section 3.7).
+- The replay output went to a folder outside the held-out folders. The seven held-out folder digests were the same
+  before and after, and match the run's recorded list.
