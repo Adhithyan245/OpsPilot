@@ -371,3 +371,23 @@ def test_the_demo_results_come_from_the_committed_reports(client):
     assert [x["verdict"] for x in r["criteria"]] == ["not met", "not met", "met"]
     assert len(r["poisoning_exposure"]) == 7 and r["retry"][0][""] == "attempt 1"
     assert "re2-" not in json.dumps(r)                                    # aggregates only, no case IDs
+
+
+@needs_store
+def test_the_console_endpoint_gives_the_verdict_plus_what_the_console_draws(client):
+    c, _, _ = client
+    out = c.post("/v1/demo/console", json={"case_id": CID, "diagnosis": _diag("wrong_service")}).json()
+    want = _batch("wrong_service")
+    assert out["verdict"] == want["verdict"] == "reject" and out["score"] == want["score"]
+    assert out["alert"]["service"] and out["case"]["id"] == CID
+    s = next(cl["series"] for cl in out["claims"] if cl.get("series"))
+    assert s["points"] and s["band"]["p05"] <= s["band"]["p95"] and s["cited"]
+    missing = c.post("/v1/demo/console", json={"case_id": CID, "diagnosis": _diag("nonexistent_evidence")}).json()
+    assert None in missing["evidence"].values()                         # the made-up ID is shown as absent
+
+
+def test_the_console_endpoint_refuses_like_verify(tmp_path):
+    v = Verifier(reserved=frozenset(), dev_cases=frozenset({CID}), request_log=tmp_path / "l.jsonl")
+    c = TestClient(v)
+    assert c.post("/v1/demo/console", json={"case_id": "re2-not-dev", "diagnosis": {}}).json() == {"error": REFUSED_CASE}
+    assert c.post("/v1/demo/console", json={"case_id": CID}).status_code == 422

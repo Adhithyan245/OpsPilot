@@ -116,20 +116,23 @@ The page is written to `data/cards/` (never committed).
 CLAUDE.md lists UI as out of scope this term. This page is a demo of the API only, agreed as a demo-only extension
 (Pavani, 2026-12-05), and not part of the study or its results. With the server running, open
 `http://127.0.0.1:8765/`:
-It's a one-page showcase of the whole project:
-- **How it works:** the pipeline from alert to verdict, and the four checks.
-- **Try it live:** pick a dev case and one of three diagnoses (supported, wrong root cause, made-up evidence), or paste
-  your own JSON; press **Verify** and the verification card appears, live from the frozen verifier.
-- **Results:** every arm's acceptance and precision with 95% intervals, an interactive risk–coverage chart, the
-  success criteria, the retry-loop finding and time per accepted diagnosis.
-- **Robustness:** poisoning exposure, hidden fault types, path sanity, BARO-onset.
-- **What we learned.**
+It's an incident console, laid out like an on-call observability tool, with two tabs:
+- **Console:** pick one of three diagnoses for the dev case `re2-tt-004` (supported, wrong root cause, made-up
+  evidence) or edit the JSON, then press **Verify** (or Ctrl+Enter; keys 1-3 pick a diagnosis). The claimed metric is
+  drawn over the incident window with its baseline band (p05-p95), the alert, the claimed onset and the cited readings
+  pinned on it; the cited evidence is listed below with untrusted text masked; the checks then show one by one, then
+  the verdict and, for a reject, the feedback the retry loop would send back to the agent.
+- **Post-mortem · held-out:** every arm's acceptance and precision with 95% intervals, the success criteria, an
+  interactive risk-coverage chart, the retry-loop finding, path sanity, poisoning exposure and hidden fault types.
 
-Every number is parsed from the committed held-out reports (`docs/eval/results/`, #152 and #159) by
+Every post-mortem number is parsed from the committed held-out reports (`docs/eval/results/`, #152 and #159) by
 `opspilot_api/results.py` (`GET /v1/demo/results`); nothing is recomputed, and no case ID is included.
 
-`http://127.0.0.1:8765/?fixture=wrong_service&run=1` opens straight to a result, which is useful for presenting. The
-card is shown in a sandboxed frame with no scripts. The page uses two more endpoints:
+`http://127.0.0.1:8765/?fixture=wrong_service&run=1` opens straight to a result and `?view=pm` opens the post-mortem,
+which is useful for presenting. The page uses two more endpoints:
 - `GET /v1/demo/fixtures`: the three dev diagnoses;
-- `POST /v1/card`: the card's HTML for one diagnosis, with the same refusals as `/v1/verify`, attempt 1 of the main arm
-  only.
+- `POST /v1/demo/console`: one verification (same call and refusals as `/v1/verify`) plus what the console draws: the
+  alert and window, each metric claim's series (thinned by `query_metrics`' own stride), baseline band and cited
+  readings, and the cited evidence records with `_untrusted` fields masked (`opspilot_api/console.py`).
+
+`POST /v1/card` (the verification card's HTML, attempt 1 of the main arm only) is still available.

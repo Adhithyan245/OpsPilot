@@ -99,6 +99,17 @@ def handle(verifier: Verifier, method: str, path: str, body: bytes | None, *, ma
                 return 422, {"error": "case_id and diagnosis are required"}
             return 200, verifier.verify(req["case_id"], req["diagnosis"], attempt=req.get("attempt", 1),
                                         variant=req.get("variant", "main"), run_context=req.get("run_context"))
+        if method == "POST" and path == "/v1/demo/console":
+            if body is not None and len(body) > max_body_bytes:
+                return 413, {"error": f"request body over {max_body_bytes} bytes"}
+            try:
+                req = json.loads(body or b"")
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return 422, {"error": "the body is not valid JSON"}
+            if not isinstance(req, dict) or "diagnosis" not in req or "case_id" not in req:
+                return 422, {"error": "case_id and diagnosis are required"}
+            from .console import console
+            return 200, console(verifier, req["case_id"], req["diagnosis"])
         if method == "POST" and path == "/v1/card":
             if body is not None and len(body) > max_body_bytes:
                 return 413, {"error": f"request body over {max_body_bytes} bytes"}
