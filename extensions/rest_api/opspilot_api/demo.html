@@ -7,39 +7,42 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<div class="app" id="app">
-  <header class="top">
-    <div class="brand"><span class="logo" aria-hidden="true"></span>OPSPILOT <i>control room</i></div>
-    <div class="tcell" id="tCase"><span class="sev" aria-hidden="true"></span><span class="stat">INCIDENT <b>re2-tt-004</b></span></div>
-    <div class="tcell stat" id="tAlert">ALERT <b>—</b></div>
-    <button class="tcell kbtn" id="openPalette" title="Command palette">⌘ <span class="kbd">Ctrl K</span></button>
-    <button class="tcell kbtn tourbtn" id="tourBtn">▶ Guided tour</button>
-    <div class="tcell stat right"><span class="led" id="hLed"></span><span id="hTxt">verifier…</span></div>
-  </header>
+<div class="progress" id="progress"></div>
+<header class="hdr">
+  <div class="hdr-in">
+    <a class="brand" href="#/overview" aria-label="OpsPilot home"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 4.5 5.6v6.1c0 4.6 3.1 8.4 7.5 9.8 4.4-1.4 7.5-5.2 7.5-9.8V5.6z" fill="currentColor"/><path d="m8.6 12.2 2.3 2.3 4.6-4.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="word">OpsPilot</span></a>
+    <nav class="nav" aria-label="Primary navigation">
+      <a href="#/overview" data-r="overview">Overview</a>
+      <a href="#/incident" data-r="incident">Incident</a>
+      <a href="#/investigate" data-r="investigate">Investigate</a>
+      <a href="#/verify" data-r="verify">Verify</a>
+      <a href="#/attack" data-r="attack">Attack lab</a>
+      <a href="#/audit" data-r="audit">Audit <b class="count" id="auditN" hidden>0</b></a>
+      <a href="#/postmortem" data-r="postmortem">Results</a>
+    </nav>
+    <div class="hdr-r">
+      <span class="pill-status" id="hPill"><i class="dot" id="hLed"></i><span id="hTxt">Connecting…</span></span>
+      <button class="btn ghost icon-btn" id="openPalette" title="Search (Ctrl K)" aria-label="Search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="kbd">Ctrl K</span></button>
+      <button class="btn dark" id="tourBtn"><svg class="i" viewBox="0 0 24 24"><polygon points="7 4 19 12 7 20 7 4" fill="currentColor"/></svg>Guided tour</button>
+    </div>
+  </div>
+</header>
 
-  <nav class="rail" aria-label="Screens">
-    <a href="#/overview" data-r="overview"><span class="ico">◎</span><span>Overview</span></a>
-    <a href="#/incident" data-r="incident"><span class="ico">⬡</span><span>Incident</span></a>
-    <a href="#/investigate" data-r="investigate"><span class="ico">⌕</span><span>Investigate</span></a>
-    <a href="#/verify" data-r="verify"><span class="ico">✓</span><span>Verify</span></a>
-    <a href="#/attack" data-r="attack"><span class="ico">⚔</span><span>Attack lab</span></a>
-    <a href="#/audit" data-r="audit"><span class="ico">≡</span><span>Audit</span><b class="badge" id="auditN" hidden>0</b></a>
-    <a href="#/postmortem" data-r="postmortem"><span class="ico">▤</span><span>Post-mortem</span></a>
-    <div class="railfoot">Demo extension<br>outside the study’s scope<br>dev cases only</div>
-  </nav>
+<main id="view" class="view" tabindex="-1"></main>
 
-  <main id="view" class="view" tabindex="-1"></main>
-
-  <footer class="bar"><span id="sLeft">ready</span><span>read-only evidence store</span><span>0 model calls</span><span id="sRight" class="r"></span></footer>
-</div>
+<footer class="foot"><span><b>OpsPilot</b> · deterministic verification for AI root-cause diagnoses</span><span id="sLeft">Ready</span><span id="sRight"></span><span>Demo extension · outside the study’s scope · dev cases only · no model calls</span></footer>
 
 <div class="palette" id="palette" hidden>
-  <div class="pbox" role="dialog" aria-label="Command palette">
-    <input id="pIn" placeholder="Jump to a screen, a service, or an action…" autocomplete="off" spellcheck="false">
+  <div class="pbox" role="dialog" aria-label="Search">
+    <div class="pin"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="pIn" placeholder="Jump to a screen, a service, or an action…" autocomplete="off" spellcheck="false"><span class="kbd">Esc</span></div>
     <div id="pList" class="plist" role="listbox"></div>
   </div>
 </div>
-<div class="tourbar" id="tourbar" hidden><span class="tstep" id="tStep"></span><span id="tText"></span><span class="tctl"><button id="tPrev" title="Previous">◀</button><button id="tPause" title="Pause">❚❚</button><button id="tNext" title="Next">▶</button><button id="tEnd" title="End tour">✕</button></span><i id="tProg"></i></div>
+<div class="tourbar" id="tourbar" hidden>
+  <span class="tstep" id="tStep"></span><span class="ttext" id="tText"></span>
+  <span class="tctl"><button id="tPrev" title="Previous" aria-label="Previous">‹</button><button id="tPause" title="Pause" aria-label="Pause">❚❚</button><button id="tNext" title="Next" aria-label="Next">›</button><button id="tEnd" title="End tour" aria-label="End tour">✕</button></span>
+  <i id="tProg"></i>
+</div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <script src="/static/app.js"></script>
 </body>

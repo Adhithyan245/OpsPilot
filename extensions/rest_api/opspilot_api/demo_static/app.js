@@ -62,8 +62,9 @@ async function boot() {
   try {
     const h = await api("/v1/health"); S.health = h;
     const ok = h.frozen && h.frozen.matches_m2_record;
-    $("hLed").className = "led " + (ok ? "ok" : "bad");
-    $("hTxt").innerHTML = `verifier <b>${esc(h.verifier_version)}</b> · checks ${h.checks.map((c) => esc(c.slice(5))).join(" ")} · ${ok ? "frozen M2 config" : "NOT FROZEN"}`;
+    $("hLed").className = "dot " + (ok ? "ok" : "bad");
+    $("hTxt").innerHTML = `Verifier <b>${esc(h.verifier_version)}</b> · ${ok ? "frozen at M2" : "NOT FROZEN"}`;
+    $("hPill").title = "checks " + h.checks.map((c) => c.slice(5)).join(", ") + " · config " + h.verifier_config_sha256.slice(0, 12);
     $("sRight").textContent = `config ${h.verifier_config_sha256.slice(0, 12)}… · store ${h.store_schema_version}`;
   } catch { $("hTxt").textContent = "verifier offline"; }
   api("/v1/demo/fixtures").then(async (f) => {
@@ -74,7 +75,6 @@ async function boot() {
   });
   api("/v1/demo/incident?case_id=" + S.caseId).then((i) => {
     S.incident = i;
-    $("tAlert").innerHTML = `ALERT <b>${esc(i.alert.service)} · ${hhmm(i.alert.ts)}Z</b>`;
     rerender("incident", "overview");
   }).catch((e) => status("incident: " + e.message, true));
   route();
@@ -86,10 +86,26 @@ const curRoute = () => (location.hash.replace(/^#\//, "").split("?")[0] || "over
 const SCREENS = {overview, incident, investigate, verify, attack, audit, postmortem};
 function route() {
   const r = SCREENS[curRoute()] ? curRoute() : "overview";
-  document.querySelectorAll(".rail a").forEach((a) => a.classList.toggle("on", a.dataset.r === r));
+  document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.r === r));
+  if (S.shown !== r) { S.shown = r; window.scrollTo({top: 0}); }
   SCREENS[r]();
 }
 window.addEventListener("hashchange", route);
+window.addEventListener("scroll", () => { const h = document.documentElement, m = h.scrollHeight - h.clientHeight; $("progress").style.width = (m > 0 ? h.scrollTop / m * 100 : 0) + "%"; }, {passive: true});
+const live = () => `<span class="live"><i class="dot ok"></i>Live · ${esc(S.caseId)} · dev case</span>`;
+const head = (eyebrow, title, sub, right = live()) => `<header class="phead"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="phead-r">${right}</div></header>`;
+const ICONS = {
+  incident: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.4 6.4l7.2 1.2M7.2 8.2l3.6 7.6M16.8 10.2l-3.6 5.6"/>',
+  investigate: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  verify: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.8"/>',
+  attack: '<path d="M12 3 5 6v5.5c0 4.4 3 8 7 9.5 4-1.5 7-5.1 7-9.5V6z"/><path d="M12 8v5M12 16h.01"/>',
+  audit: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+  postmortem: '<path d="M4 20V11M10 20V5M16 20v-6M21 20H3"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+};
+const ico = (n, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+const ARROW = ico("arrow", "i arrow");
+const SHIELD = '<svg viewBox="0 0 24 24"><path d="M12 2.5 4.5 5.6v6.1c0 4.6 3.1 8.4 7.5 9.8 4.4-1.4 7.5-5.2 7.5-9.8V5.6z" fill="currentColor"/><path d="m8.6 12.2 2.3 2.3 4.6-4.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function go(r) { if (curRoute() === r) route(); else location.hash = "#/" + r; }
 
 /* ================================================================== OVERVIEW */
@@ -99,47 +115,74 @@ function overview() {
     ["ALERT", "symptom fires", "incident"], ["AGENT", "4 read-only tools", "investigate"],
     ["DIAGNOSIS", "schema 1.0.0 JSON", "verify"], ["VERIFIER", "checks 1 · 2 · 3 · 5", "verify"],
     ["ROUTER", "accept · not sure · reject", "verify"], ["AUDIT", "replayable record", "audit"]];
-  const W = 980, bw = 132, gap = (W - 20 - bw * 6) / 5;
-  let svg = `<svg class="flow" viewBox="0 0 ${W} 230" role="img" aria-label="OpsPilot pipeline">`;
-  svg += `<path id="fl" d="M${10 + bw / 2},70 L${W - 10 - bw / 2},70" stroke="#1e242d" stroke-width="2" fill="none"/>`;
-  svg += `<path d="M${10 + 4 * (bw + gap) + bw / 2},96 C ${10 + 4 * (bw + gap) + bw / 2},170 ${10 + (bw + gap) + bw / 2},170 ${10 + (bw + gap) + bw / 2},96" stroke="#f85149" stroke-dasharray="4 5" stroke-width="1.4" fill="none" opacity=".7"/>`;
-  svg += `<text x="${(10 + (bw + gap) * 2.5 + bw / 2)}" y="182" text-anchor="middle" fill="#f85149" font-size="11" opacity=".9">reject → feedback to the agent, up to 2 retries</text>`;
+  const W = 1000, bw = 140, gap = (W - 20 - bw * 6) / 5, cxs = (k) => 10 + k * (bw + gap) + bw / 2;
+  let svg = `<svg class="flow" viewBox="0 0 ${W} 190" role="img" aria-label="OpsPilot pipeline">`;
+  svg += `<path id="fl" d="M${cxs(0)},62 L${cxs(5)},62" stroke="#d4d4d8" stroke-width="2" fill="none"/>`;
+  svg += `<path d="M${cxs(4)},98 C ${cxs(4)},164 ${cxs(1)},164 ${cxs(1)},98" stroke="var(--bad)" stroke-dasharray="4 6" stroke-width="1.6" fill="none" opacity=".75"/>`;
+  svg += `<text x="${(cxs(1) + cxs(4)) / 2}" y="160" text-anchor="middle" fill="var(--bad)" font-size="12" font-weight="550">reject → reasons go back to the agent, up to 2 retries</text>`;
+  for (let k = 0; k < 3; k++) svg += `<circle class="pkt" r="4.5"><animateMotion dur="4.5s" begin="-${k * 1.5}s" repeatCount="indefinite"><mpath href="#fl"/></animateMotion></circle>`;
   stages.forEach(([t, d, rt], k) => {
     const x = 10 + k * (bw + gap);
-    svg += `<g class="stage" data-go="${rt}" tabindex="0" role="link"><rect x="${x}" y="44" width="${bw}" height="52"/>` +
-      `<text x="${x + bw / 2}" y="66" text-anchor="middle" fill="#f0f3f6" font-size="12.5" font-weight="700" letter-spacing="1">${t}</text>` +
-      `<text x="${x + bw / 2}" y="84" text-anchor="middle" fill="#8b949e" font-size="10.5">${d}</text></g>`;
+    svg += `<g class="stage" data-go="${rt}" tabindex="0" role="link"><rect x="${x}" y="26" width="${bw}" height="72" rx="18"/>` +
+      `<text x="${x + bw / 2}" y="55" text-anchor="middle" fill="#18181b" font-size="12.5" font-weight="650" letter-spacing="1.4">${t}</text>` +
+      `<text x="${x + bw / 2}" y="75" text-anchor="middle" fill="#71717a" font-size="11.5">${d}</text>` +
+      `<text x="${x + 14}" y="16" fill="#a1a1aa" font-size="10" font-weight="600" letter-spacing="1.5">0${k + 1}</text></g>`;
   });
-  for (let k = 0; k < 3; k++) svg += `<circle class="pkt" r="4"><animateMotion dur="4.5s" begin="-${k * 1.5}s" repeatCount="indefinite"><mpath href="#fl"/></animateMotion></circle>`;
-  svg += `<text x="10" y="22" fill="#5d6773" font-size="10.5" letter-spacing="1.5">HOW A DIAGNOSIS FLOWS · CLICK A STAGE</text>`;
-  svg += `<text x="10" y="214" fill="#5d6773" font-size="10.5">The agent never writes to the store; the verifier never calls a model; every verdict is replayable from the stored evidence.</text></svg>`;
+  svg += `</svg>`;
   const ops = r && armOf(r, "opspilot"), jd = r && armOf(r, "llm_judge");
-  $("view").innerHTML = `<section class="screen grid1" id="s-overview">
-    <div class="cell"><div class="k" style="margin-bottom:8px">Mission</div>
-      <p class="lead">An AI agent investigates a microservice incident and names a root cause. <span style="color:var(--sig)">OpsPilot checks that diagnosis against the stored evidence</span> and answers Accept, Reject or Not sure, before anyone acts on it.</p>
-      <div class="start"><button class="btn pri" id="ovTour">▶ Start the guided tour (2 min)</button><button class="btn" data-go="incident">Open the incident</button><button class="btn" data-go="attack">Try to fool the verifier</button></div></div>
-    <div class="cell"><h3>Live system</h3><dl class="kv">
-      <dt>verifier</dt><dd>${h ? esc(h.verifier_version) + " · checks " + h.checks.map((c) => c.slice(5)).join(", ") : "…"}</dd>
-      <dt>config</dt><dd>${h ? esc(h.verifier_config_sha256.slice(0, 20)) + "…" : "…"}</dd>
-      <dt>freeze</dt><dd>${h ? (h.frozen.matches_m2_record ? '<span style="color:var(--ok)">matches the M2 record</span>' : '<span style="color:var(--bad)">differs</span>') : "…"}</dd>
-      <dt>store</dt><dd>${h ? "schema " + esc(h.store_schema_version) : "…"} · read-only</dd>
-      <dt>incident</dt><dd>${i ? `${esc(i.case.id)} · ${esc(i.case.dataset)} ${esc(i.case.system)} · ${i.case.services.length} services · ${i.edges.length} call edges · ${i.n_logs.toLocaleString("en-US")} log lines` : "loading…"}</dd>
-      <dt>models</dt><dd>none called by this page</dd></dl></div>
-    <div class="cell wide">${svg}</div>
-    <div class="wide metrics4" id="ovNums">${r ? `
-      <div><div class="k">OpsPilot · held-out</div><div class="v">${P(ops.selective_precision.point)}</div><div class="d">precision at ${P(ops.coverage.point)} accepted</div></div>
-      <div><div class="k">LLM judge · held-out</div><div class="v">${P(jd.selective_precision.point)}</div><div class="d">precision at ${P(jd.coverage.point)} accepted</div></div>
-      <div><div class="k">Retry loop</div><div class="v" style="color:var(--ok)">${retryGain(r)}</div><div class="d">precision gain from the checks’ feedback</div></div>
-      <div><div class="k">Sealed incidents</div><div class="v">${r.cases}</div><div class="d">held-out test set, run once</div></div>` : `<div class="cell"><span class="muted">loading results…</span></div>`}</div>
-    <div class="wide tiles">${[["incident", "⬡", "Incident", "The service map, every service’s signals, logs and calls. Blame a service and let OpsPilot decide."],
-      ["investigate", "⌕", "Investigate", "The agent’s four read-only tools, live. Play the first minute of an investigation."],
-      ["verify", "✓", "Verify", "Claims pinned on the real metric timeline; the checks fire one by one; the verdict."],
-      ["attack", "⚔", "Attack lab", "Invented evidence, rewritten timelines, prompt injection: see what catches each one."],
-      ["audit", "≡", "Audit", "Every verdict with its input hash and config. Replay them all: same input, same verdict."],
-      ["postmortem", "▤", "Post-mortem", "The held-out result, run once on 216 sealed incidents, told honestly."]].map(([r2, ic, t, d]) =>
-      `<button class="tile" data-go="${r2}"><span class="ico">${ic}</span><b>${t}</b><small>${d}</small></button>`).join("")}</div>
+  const frozen = h && h.frozen && h.frozen.matches_m2_record;
+  $("view").innerHTML = `<section class="screen" id="s-overview">
+    <div class="hero"><div class="hero-in">
+      <div class="hero-copy">
+        <span class="badge-pill"><i class="dot ok"></i>Live demo · frozen verifier · no model calls</span>
+        <h1>Check the AI’s diagnosis <span>before anyone acts on it.</span></h1>
+        <p class="lead">An AI agent investigates a microservice incident and names a root cause. OpsPilot checks that diagnosis against the stored evidence and answers <b>Accept</b>, <b>Reject</b> or <b>Not sure</b>. Deterministic, replayable, agent-agnostic.</p>
+        <div class="start"><button class="btn dark" id="ovTour">Start the guided tour ${ARROW}</button><button class="btn" data-go="incident">Open the incident</button><button class="btn ghost" data-go="postmortem">See the results</button></div>
+        <div class="trust">
+          <div><b>${h ? h.checks.length : "…"}</b><small>deterministic checks</small></div>
+          <div><b>0</b><small>model calls to verify</small></div>
+          <div><b>${r ? r.cases : "…"}</b><small>sealed incidents, run once</small></div>
+        </div>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="orbit o3"></div><div class="orbit o2"></div><div class="orbit o1"></div>
+        <div class="core"><span class="mark">${SHIELD}</span><b>OpsPilot</b><small>verifier</small></div>
+        <div class="float f1"><div class="eyebrow">Incident · live</div><div class="t">${i ? esc(i.case.id) : "loading…"}</div>
+          <div class="s">${i ? `${esc(i.case.dataset)} · ${esc(i.case.system)} · ${i.case.services.length} services` : ""}</div>
+          ${i ? `<div class="rowv"><span class="chip bad">ALERT</span>${esc(i.alert.service)} · ${hhmm(i.alert.ts)}Z</div>` : ""}</div>
+        <div class="float f2"><div class="eyebrow">Three verdicts</div>
+          <div class="rowv"><span class="chip accept">ACCEPT</span>every check passed</div>
+          <div class="rowv"><span class="chip not_sure">NOT SURE</span>evidence can’t decide</div>
+          <div class="rowv"><span class="chip reject">REJECT</span>a check failed</div></div>
+        <div class="float f3"><div class="eyebrow">Verifier</div><div class="t">${h ? esc(h.verifier_version) : "…"}</div>
+          <div class="s">config <code>${h ? esc(h.verifier_config_sha256.slice(0, 16)) + "…" : "…"}</code></div>
+          <div class="rowv"><span class="chip ${frozen ? "pass" : "fail"}">${frozen ? "FROZEN" : "DIFFERS"}</span>${frozen ? "matches the M2 record" : "differs from M2"}</div></div>
+      </div>
+    </div></div>
+    <div class="wrap">
+      <div class="sec-h"><div><div class="eyebrow">How it works</div><h2>From an alert to a verdict you can replay.</h2></div><p>Click any stage to open it. The agent never writes to the store, and the verifier never calls a model.</p></div>
+      <div class="card flowcard">${svg}<div class="flowfoot"><span><i class="dot ok"></i>read-only evidence store</span><span><i class="dot ok"></i>untrusted log text masked</span><span><i class="dot ok"></i>every verdict replayable from stored evidence</span><span><i class="dot"></i>check 6 (recent change) out of scope</span></div></div>
+      <div class="sec-h" style="margin-top:40px"><div><div class="eyebrow">Held-out result</div><h2>Measured once, reported honestly.</h2></div><p>Every threshold was frozen before the sealed labels were read. A negative result counts.</p></div>
+      <div class="metrics4" id="ovNums">${r ? `
+        <div><div class="eyebrow">OpsPilot · precision</div><div class="v">${P(ops.selective_precision.point)}</div><div class="d">at ${P(ops.coverage.point)} of diagnoses accepted</div></div>
+        <div><div class="eyebrow">LLM judge · precision</div><div class="v">${P(jd.selective_precision.point)}</div><div class="d">at ${P(jd.coverage.point)} of diagnoses accepted</div></div>
+        <div><div class="eyebrow">Retry loop</div><div class="v" style="color:var(--ok)">${retryGain(r)}</div><div class="d">precision gain from the checks’ feedback</div></div>
+        <div><div class="eyebrow">Sealed incidents</div><div class="v">${r.cases}</div><div class="d">held-out test set, run once</div></div>` : `<div><span class="muted">loading results…</span></div>`}</div>
+      <div class="sec-h" style="margin-top:40px"><div><div class="eyebrow">Explore</div><h2>Six screens, one live system.</h2></div><p>Every screen reads the live API: the frozen verifier, the read-only store and the committed reports.</p></div>
+      <div class="tiles">${[["incident", "Incident", "The service map, every service’s signals, logs and calls. Blame a service and let OpsPilot decide."],
+        ["investigate", "Investigate", "The agent’s read-only tools, live. Play the first minute of an investigation."],
+        ["verify", "Verify", "Claims pinned on the real metric timeline; the checks fire one by one; the verdict."],
+        ["attack", "Attack lab", "Invented evidence, rewritten timelines, prompt injection: see what catches each one."],
+        ["audit", "Audit", "Every verdict with its input hash and config. Replay them all: same input, same verdict."],
+        ["postmortem", "Results", "The held-out result, run once on the sealed incidents, told honestly."]].map(([r2, t, d]) =>
+        `<button class="tile" data-go="${r2}"><span class="ic">${ico(r2)}</span><b>${t}</b><small>${d}</small><span class="go">Open ${t.toLowerCase()} →</span></button>`).join("")}</div>
+    </div>
+    <div class="cta"><div><div class="eyebrow">Attack lab</div><h2>Try to fool the verifier.</h2><p>Invent evidence, borrow it from another incident, rewrite the timeline, hide a prompt injection. Every attempt is a real call to the frozen verifier.</p></div>
+      <div class="start"><button class="btn light" data-go="attack">Open the attack lab ${ARROW}</button><button class="btn onDark" data-go="audit">View the audit ledger</button></div></div>
+    <div class="ovpad"></div>
   </section>`;
   bindGo(); $("ovTour").onclick = () => tour.start();
+
   if (!r) loadResults().then(() => curRoute() === "overview" && overview());
 }
 function bindGo() { document.querySelectorAll("[data-go]").forEach((b) => { b.onclick = () => go(b.dataset.go); b.onkeydown = (e) => e.key === "Enter" && go(b.dataset.go); }); }
@@ -153,9 +196,10 @@ function incident() {
   const i = S.incident;
   if (!i) { $("view").innerHTML = `<div class="blank"><p>Loading the incident from the evidence store…</p></div>`; return; }
   $("view").innerHTML = `<section class="screen" id="s-incident">
-    <div class="tl" id="tl"></div>
-    <div class="map" id="map"><div class="maptools"><button class="btn sm" id="mapSym">Focus alert</button><button class="btn sm" id="mapClear">Clear</button></div>
-      <div class="legend"><span><i style="border-color:var(--alert);background:#2a1214"></i>alerting service</span><span><i style="border-color:var(--sig)"></i>selected</span><span><i style="border-color:var(--claim)"></i>blamed by the diagnosis</span><span>□ datastore</span><span style="color:#f85149">— call edge with errors</span><span>rings = call hops from the alert</span></div></div>
+    ${head(`Incident · ${esc(i.case.dataset)} · ${esc(i.case.system)}`, "Service map", `${i.case.services.length} services and ${i.edges.length} call edges from the stored traces. Click a service to open its signals, then blame it and let OpsPilot decide.`)}
+    <div class="tl card" id="tl"></div>
+    <div class="map card" id="map"><div class="maptools"><button class="btn sm" id="mapSym">Focus alert</button><button class="btn sm" id="mapClear">Clear</button></div>
+      <div class="legend"><span><i style="border-color:var(--alert);background:#fff1ee"></i>alerting service</span><span><i style="border-color:var(--sig);background:#e8f3fb"></i>selected</span><span><i style="border-color:var(--claim);background:#f4efff"></i>blamed by the diagnosis</span><span>□ datastore</span><span style="color:var(--bad)">— call edge with errors</span><span>rings = call hops from the alert</span></div></div>
     <aside class="pane drawer" id="drawer"></aside></section>`;
   drawTimeline(); drawMap(); drawDrawer();
   $("mapSym").onclick = () => selectService(i.alert.service);
@@ -165,12 +209,12 @@ function drawTimeline() {
   const i = S.incident, box = $("tl"); if (!box) return;
   const W = box.clientWidth - 28 || 900, t0 = +new Date(i.case.start), t1 = +new Date(i.case.end), X = (t) => 10 + (t - t0) / (t1 - t0) * (W - 20);
   const b0 = X(+new Date(i.case.baseline_start)), b1 = X(+new Date(i.case.baseline_end)), a = X(+new Date(i.alert.ts));
-  let g = `<rect x="10" y="16" width="${W - 20}" height="12" fill="#13171d"/><rect x="${b0}" y="16" width="${b1 - b0}" height="12" fill="rgba(88,166,255,.18)"/>` +
-    `<rect x="${a}" y="16" width="${W - 10 - a}" height="12" fill="rgba(248,81,73,.16)"/>` +
-    `<line x1="${a}" x2="${a}" y1="6" y2="38" stroke="#f85149" stroke-width="2"/>` +
-    `<text x="${b0 + 4}" y="12" fill="#58a6ff" font-size="10">BASELINE WINDOW · normal behaviour</text>` +
-    `<text x="${a + 6}" y="12" fill="#f85149" font-size="10" font-weight="700">ALERT ${hhmm(i.alert.ts)}Z · ${esc(i.alert.service)}</text>`;
-  for (let t = Math.ceil(t0 / 240000) * 240000; t <= t1; t += 240000) g += `<text x="${X(t)}" y="42" text-anchor="middle" fill="#5d6773" font-size="10">${hhmm(t).slice(0, 5)}</text>`;
+  let g = `<rect x="10" y="16" width="${W - 20}" height="12" rx="6" fill="#f4f4f5"/><rect x="${b0}" y="16" width="${b1 - b0}" height="12" rx="6" fill="oklch(0.53 0.092 241 / .22)"/>` +
+    `<rect x="${a}" y="16" width="${W - 10 - a}" height="12" rx="6" fill="oklch(0.6 0.17 28 / .18)"/>` +
+    `<line x1="${a}" x2="${a}" y1="6" y2="38" stroke="var(--alert)" stroke-width="2"/>` +
+    `<text x="${b0 + 4}" y="11" fill="var(--sig)" font-size="10" font-weight="600" letter-spacing="1">BASELINE WINDOW · normal behaviour</text>` +
+    `<text x="${a + 6}" y="11" fill="var(--alert)" font-size="10" font-weight="700" letter-spacing="1">ALERT ${hhmm(i.alert.ts)}Z · ${esc(i.alert.service)}</text>`;
+  for (let t = Math.ceil(t0 / 240000) * 240000; t <= t1; t += 240000) g += `<text x="${X(t)}" y="43" text-anchor="middle" fill="#a1a1aa" font-size="10">${hhmm(t).slice(0, 5)}</text>`;
   box.innerHTML = `<svg viewBox="0 0 ${W} 46" width="${W}" height="46">${g}</svg>`;
 }
 function layout() {
@@ -202,7 +246,7 @@ function drawMap() {
   const sel = S.selected, nb = sel ? new Set([sel, ...(L.adj[sel] || [])]) : null;
   const pathSet = new Set(); (S.pathHL || []).forEach((s, k, a) => k && pathSet.add(a[k - 1] + ">" + s) && pathSet.add(s + ">" + a[k - 1]));
   let g = "";
-  for (let d = 1; d <= L.maxRing; d++) g += `<ellipse class="ring" cx="${cx}" cy="${cy}" rx="${RX * d / L.maxRing}" ry="${RY * d / L.maxRing}"/><text x="${cx + 4}" y="${cy - RY * d / L.maxRing - 4}" fill="#3a4553" font-size="9.5">${L.unlinked && d === L.maxRing ? "no calls recorded" : d + (d === 1 ? " hop" : " hops")}</text>`;
+  for (let d = 1; d <= L.maxRing; d++) g += `<ellipse class="ring" cx="${cx}" cy="${cy}" rx="${RX * d / L.maxRing}" ry="${RY * d / L.maxRing}"/><text x="${cx + 4}" y="${cy - RY * d / L.maxRing - 4}" fill="#a1a1aa" font-size="9.5" letter-spacing=".5">${L.unlinked && d === L.maxRing ? "no calls recorded" : d + (d === 1 ? " hop" : " hops")}</text>`;
   const maxCalls = Math.max(1, ...i.edges.map((e) => e.n_calls || 0));
   const busy = [...i.edges].sort((a, b) => (b.n_calls || 0) - (a.n_calls || 0)).slice(0, 18).map((e) => e.evidence_id);
   i.edges.forEach((e, k) => {
@@ -239,7 +283,7 @@ function drawDrawer() {
   if (!S.selected) {
     const top = i.log_templates.slice(0, 12);
     d.innerHTML = `<div class="sh"><span class="k">Incident</span><span class="k">${esc(i.case.id)}</span></div><div class="body">
-      <div class="note" style="margin:0">Click any service on the map to open its signals, logs and calls, then <b style="color:var(--hi)">blame it</b> and let OpsPilot decide.</div>
+      <div class="callout">Click any service on the map to open its signals, logs and calls, then <b>blame it</b> and let OpsPilot decide.</div>
       <dl class="kv"><dt>system</dt><dd>${esc(i.case.dataset)} · ${esc(i.case.system)} (Train Ticket)</dd><dt>window</dt><dd>${hhmm(i.case.start)}–${hhmm(i.case.end)}Z</dd>
       <dt>alert</dt><dd style="color:var(--alert)">${esc(i.alert.service)} · ${hhmm(i.alert.ts)}Z</dd><dt>services</dt><dd>${i.case.services.length}</dd><dt>call edges</dt><dd>${i.edges.length} (${i.edges.filter((e) => e.n_errors).length} with errors)</dd>
       <dt>logs</dt><dd>${i.n_logs.toLocaleString("en-US")} lines</dd><dt>signals</dt><dd>metrics ${i.case.has_metrics ? "✓" : "—"} · logs ${i.case.has_logs ? "✓" : "—"} · traces ${i.case.has_traces ? "✓" : "—"}</dd></dl>
@@ -250,7 +294,7 @@ function drawDrawer() {
   const s = S.selected, c = S.svcCache[s], edges = i.edges.filter((e) => e.src === s || e.dst === s);
   const calls = edges.filter((e) => e.src === s), callers = edges.filter((e) => e.dst === s);
   d.innerHTML = `<div class="sh"><span class="k">Service</span><span class="k">${isDb(s) ? "datastore" : "service"}</span></div><div class="body">
-    <div><div style="font-size:16px;color:var(--hi)">${esc(s)}</div><div class="muted" style="font-size:11.5px;margin-top:2px">${s === i.alert.service ? '<span style="color:var(--alert)">alerting service</span> · ' : ""}called by ${callers.length} · calls ${calls.length}${c ? ` · ${c.n_metrics} metric series` : ""}</div></div>
+    <div><div class="svcname">${esc(s)}</div><div class="muted" style="font-size:12.5px;margin-top:4px">${s === i.alert.service ? '<span style="color:var(--alert)">alerting service</span> · ' : ""}called by ${callers.length} · calls ${calls.length}${c ? ` · ${c.n_metrics} metric series` : ""}</div></div>
     <div><div class="h3">Blame ${esc(shortSvc(s))} for a…</div><div class="blame">${i.fault_types.map((f) => `<button class="btn" data-blame="${f}">${f}</button>`).join("")}</div>
       <p class="note" style="margin-top:6px">The demo’s rule-based builder assembles a diagnosis from stored evidence (not an LLM), then the frozen verifier decides.</p></div>
     <div><div class="h3">Fault-signature signals</div><div class="muted" style="font-size:11px;margin:-6px 0 8px">band = baseline p05–p95 · red line = alert · “&gt;p95” = share of readings after the alert above the band</div>${c ? `<div class="minis">${i.fault_types.map((f) => mini(f, c.series[f])).join("")}</div>` : '<div class="muted">reading the store…</div>'}</div>
@@ -266,9 +310,9 @@ function mini(fault, se) {
   let lo = Math.min(...vals), hi = Math.max(...vals); if (hi === lo) { hi += 1; lo -= 1; }
   const X = (t) => (t - t0) / (t1 - t0) * 160, Y = (v) => 43 - (v - lo) / (hi - lo) * 40, at = +new Date(i.alert.ts);
   const post = pts.filter((p) => p[0] >= at), above = se.band && post.length ? post.filter((p) => p[1] > se.band.p95).length / post.length : null;
-  let g = se.band ? `<rect x="0" y="${Y(se.band.p95)}" width="160" height="${Math.max(1, Y(se.band.p05) - Y(se.band.p95))}" fill="rgba(88,166,255,.12)"/>` : "";
-  g += `<line x1="${X(at)}" x2="${X(at)}" y1="0" y2="46" stroke="#f85149" stroke-width=".8"/>`;
-  g += `<path d="${pts.map((p, k) => (k ? "L" : "M") + X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join("")}" fill="none" stroke="${above > 0.5 ? "#f0883e" : "#58a6ff"}" stroke-width="1.1"/>`;
+  let g = se.band ? `<rect x="0" y="${Y(se.band.p95)}" width="160" height="${Math.max(1, Y(se.band.p05) - Y(se.band.p95))}" fill="oklch(0.53 0.092 241 / .12)"/>` : "";
+  g += `<line x1="${X(at)}" x2="${X(at)}" y1="0" y2="46" stroke="var(--alert)" stroke-width=".9"/>`;
+  g += `<path d="${pts.map((p, k) => (k ? "L" : "M") + X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join("")}" fill="none" stroke="${above > 0.5 ? "oklch(0.62 0.15 50)" : "var(--sig)"}" stroke-width="1.3"/>`;
   return `<div class="mini" title="${esc(se.metric)}"><div class="h"><b>${fault}</b><span title="share of readings after the alert above the baseline p95">${above == null ? "" : "&gt;p95 " + P(above, 0)}</span></div><svg viewBox="0 0 160 46" preserveAspectRatio="none">${g}</svg></div>`;
 }
 async function blame(service, fault, opts = {}) {
@@ -294,18 +338,19 @@ function investigate() {
   S.tool = S.tool || "get_alert";
   const i = S.incident, sym = i ? i.alert.service : "ts-ui-dashboard";
   $("view").innerHTML = `<section class="screen" id="s-investigate">
-    <aside class="pane" style="border-right:1px solid var(--line)"><div class="sh"><span class="k">The agent’s tools</span><span class="k">read-only</span></div>
+    ${head("Investigate · the agent’s view", "Read-only tool console", "The tools an agent uses to investigate, live against the evidence store. Every result carries evidence IDs a diagnosis must cite; untrusted log text arrives masked.")}
+    <aside class="pane"><div class="sh"><span class="k">The agent’s tools</span><span class="k">read-only</span></div>
       <div class="tlist">${Object.entries(TOOLDEFS).map(([n, t]) => `<button class="tbtn ${n === S.tool ? "on" : ""}" data-t="${n}"><b>${n}</b><small>${t.d}</small></button>`).join("")}</div>
       <div class="tform" id="tform"></div>
-      <div style="padding:12px"><button class="btn pri" id="play" style="width:100%">▶ Play an investigation</button>
+      <div class="playbox"><button class="btn dark" id="play" style="width:100%">Play an investigation ${ARROW}</button>
       <p class="note">Runs the tools an agent would call first on this incident, live against the store. Scripted, no model: it shows what an agent can and cannot see.</p></div></aside>
-    <section class="pane" style="background:var(--bg);display:flex;flex-direction:column"><div class="invhead"><span class="k">Tool console · ${esc(S.caseId)}</span><span class="muted" style="font-size:11.5px">every result carries evidence IDs the diagnosis must cite · untrusted fields masked</span><button class="btn sm" id="tclear" style="margin-left:auto">Clear</button></div>
+    <section class="pane console"><div class="invhead"><span class="k">Tool console</span><span class="live"><i class="dot ok"></i>${esc(S.caseId)}</span><button class="btn sm" id="tclear" style="margin-left:auto">Clear</button></div>
       <div class="term" id="term">${S.termHtml || `<div class="ln r"># Pick a tool on the left and run it, or press “Play an investigation”.</div>`}</div></section></section>`;
   document.querySelectorAll(".tbtn").forEach((b) => (b.onclick = () => { S.tool = b.dataset.t; investigate(); }));
   const def = {source: "", target: sym, entity: sym, service: sym, metric: "istio-latency-90", query: "", group_by_template: "true"};
   $("tform").innerHTML = TOOLDEFS[S.tool].f.map((f) => f === "group_by_template"
     ? `<label>${f}<select id="f_${f}"><option value="true">true</option><option value="false">false</option></select></label>`
-    : `<label>${f}<input id="f_${f}" value="${esc(def[f])}"></label>`).join("") + `<button class="btn" id="trun">Run ${S.tool}</button>`;
+    : `<label>${f}<input id="f_${f}" value="${esc(def[f])}"></label>`).join("") + `<button class="btn" id="trun">Run ${S.tool} ${ARROW}</button>`;
   $("trun").onclick = () => {
     const args = {case_id: S.caseId};
     TOOLDEFS[S.tool].f.forEach((f) => { const v = $("f_" + f).value.trim(); if (v !== "") args[f] = f === "group_by_template" ? v === "true" : v; });
@@ -378,13 +423,14 @@ async function playInvestigation() {
 function verify() {
   const fx = S.fixtures;
   $("view").innerHTML = `<section class="screen" id="s-verify">
+    ${head("Verify · deterministic checks", "Verify a diagnosis", "Pick a diagnosis or edit its JSON. Its claims are pinned onto the incident’s real metric timeline, every check re-reads the stored evidence, and the router returns the verdict.")}
     <aside class="pane vleft"><div class="sh"><span class="k">Diagnoses to verify</span><span class="k">${fx.length} on file</span></div>
       <div id="dxList">${fx.map((f, k) => { const rc = f.diagnosis.root_cause || {}; return `<button class="dx ${S.currentLabel === f.label ? "on" : ""}" data-i="${k}"><div class="t">${esc(f.label)}<span class="kbd">${k + 1}</span></div><div class="m"><b>${esc(rc.service)}</b> · ${esc(rc.fault_type)} · conf ${Number(rc.confidence).toFixed(2)}</div><div class="m">${esc(f.hint)}</div></button>`; }).join("")}
       ${S.currentLabel && !fx.some((f) => f.label === S.currentLabel) ? `<button class="dx on"><div class="t">${esc(S.currentLabel)}</div><div class="m">from the map’s builder, the attack lab or your edits</div></button>` : ""}</div>
       <div class="sh"><span class="k">Diagnosis JSON · schema 1.0.0</span><span class="k">editable</span></div>
       <div class="ed"><textarea id="json" spellcheck="false" aria-label="Diagnosis JSON">${esc(S.current ? JSON.stringify(S.current, null, 2) : "")}</textarea></div>
       <button class="runbtn" id="run">Verify <span class="kbd">Ctrl ↵</span></button></aside>
-    <section class="center"><div class="rc"><span class="k">Root cause claimed</span><span class="bigrc" id="rcTxt">—</span><span class="stat" id="rcConf"></span></div>
+    <section class="center card"><div class="rc"><span class="k">Root cause claimed</span><span class="bigrc" id="rcTxt">—</span><span class="stat" id="rcConf"></span></div>
       <div class="cts" id="claimTabs" role="tablist"></div>
       <div class="chart" id="chart"><div class="blank"><p>Pick a diagnosis and press <b>Verify</b>. Its claims are pinned onto this incident’s real metric timeline, and every check re-reads the stored evidence.</p></div></div>
       <div class="tail"><div class="sh"><span class="k">Evidence cited by the diagnosis</span><span class="k">untrusted text masked</span></div><div class="rows" id="tail"></div></div></section>
@@ -459,20 +505,20 @@ function paintChart(out, c) {
   let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
   const X = (t) => L + (t - t0) / (t1 - t0) * (W - L - R), Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   let g = "";
-  if (out.case.baseline_start && out.case.baseline_end) { const bx = X(+new Date(out.case.baseline_start)), bw = X(+new Date(out.case.baseline_end)) - bx; g += `<rect x="${bx}" y="${T}" width="${bw}" height="${H - T - B}" fill="rgba(139,148,158,.045)"/>${W > 640 ? `<text x="${bx + 6}" y="${T + 12}" fill="#5d6773" font-size="10.5" letter-spacing="1">BASELINE WINDOW</text>` : ""}`; }
-  for (let j = 0; j <= 4; j++) { const v = lo + (hi - lo) * j / 4; g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#161b22"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" fill="#5d6773" font-size="10.5">${fmt(v)}</text>`; }
-  for (let t = Math.ceil(t0 / 240000) * 240000; t <= t1; t += 240000) g += `<text x="${X(t)}" y="${H - 6}" text-anchor="middle" fill="#5d6773" font-size="10.5">${hhmm(t).slice(0, 5)}</text>`;
-  if (s.band) g += `<rect x="${L}" y="${Y(s.band.p95)}" width="${W - L - R}" height="${Math.max(Y(s.band.p05) - Y(s.band.p95), 1.5)}" fill="var(--band)" stroke="rgba(88,166,255,.3)" stroke-dasharray="3 4"/><text x="${L + 6}" y="${Y(s.band.p05) + 14}" fill="#58a6ff" opacity=".8" font-size="10.5">▲ normal range p05–p95, from the baseline window</text>`;
-  g += `<path d="${pts.map((p, j) => `${j ? "L" : "M"}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join("")}" fill="none" stroke="var(--sig)" stroke-width="1.4" stroke-linejoin="round"/>`;
+  if (out.case.baseline_start && out.case.baseline_end) { const bx = X(+new Date(out.case.baseline_start)), bw = X(+new Date(out.case.baseline_end)) - bx; g += `<rect x="${bx}" y="${T}" width="${bw}" height="${H - T - B}" fill="#f6f7f3"/>${W > 640 ? `<text x="${bx + 6}" y="${T + 12}" fill="#a1a1aa" font-size="10.5" font-weight="600" letter-spacing="1">BASELINE WINDOW</text>` : ""}`; }
+  for (let j = 0; j <= 4; j++) { const v = lo + (hi - lo) * j / 4; g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#f1f1f3"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" fill="#a1a1aa" font-size="10.5">${fmt(v)}</text>`; }
+  for (let t = Math.ceil(t0 / 240000) * 240000; t <= t1; t += 240000) g += `<text x="${X(t)}" y="${H - 6}" text-anchor="middle" fill="#a1a1aa" font-size="10.5">${hhmm(t).slice(0, 5)}</text>`;
+  if (s.band) g += `<rect x="${L}" y="${Y(s.band.p95)}" width="${W - L - R}" height="${Math.max(Y(s.band.p05) - Y(s.band.p95), 1.5)}" fill="var(--band)" stroke="oklch(0.53 0.092 241 / .35)" stroke-dasharray="3 4"/><text x="${L + 6}" y="${Y(s.band.p05) + 14}" fill="var(--sig)" font-size="10.5">▲ normal range p05–p95, from the baseline window</text>`;
+  g += `<path d="${pts.map((p, j) => `${j ? "L" : "M"}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join("")}" fill="none" stroke="var(--ink)" stroke-width="1.6" stroke-linejoin="round"/>`;
   const at = X(+new Date(out.alert.ts));
   g += `<line x1="${at}" x2="${at}" y1="${T}" y2="${H - B}" stroke="var(--alert)" stroke-width="1.2"/><text x="${at - 5}" y="${T + 12}" text-anchor="end" fill="var(--alert)" font-size="10.5" font-weight="700">ALERT ${hhmm(out.alert.ts)}</text>`;
   if (c.onset_ts) { const ox = X(+new Date(c.onset_ts)); g += `<line x1="${ox}" x2="${ox}" y1="${T}" y2="${H - B}" stroke="var(--claim)" stroke-dasharray="5 4"/><text x="${ox + 5}" y="${T + 28}" fill="var(--claim)" font-size="10.5" font-weight="700">CLAIMED ONSET ${hhmm(c.onset_ts)}</text>`; }
   s.cited.forEach((r, j) => {
     const cx = X(+new Date(r.ts)), cy = Y(r.v), ly = T + 48 + j * 16, left = cx > W - 260;
-    g += `<line x1="${cx}" x2="${cx}" y1="${ly + 3}" y2="${cy - 8}" stroke="var(--claim)" stroke-width=".8" stroke-dasharray="1 3"/><path d="M${cx},${cy - 7}L${cx + 7},${cy}L${cx},${cy + 7}L${cx - 7},${cy}Z" fill="var(--claim)" stroke="#090b0e" stroke-width="1.5"/>` +
-      `<text x="${cx + (left ? -6 : 6)}" y="${ly}" text-anchor="${left ? "end" : "start"}" fill="var(--claim)" font-size="10.5" paint-order="stroke" stroke="#090b0e" stroke-width="4">◆ cited ${esc(short(r.id))} · ${hhmm(r.ts)} · ${fmt(r.v)}</text>`;
+    g += `<line x1="${cx}" x2="${cx}" y1="${ly + 3}" y2="${cy - 8}" stroke="var(--claim)" stroke-width=".8" stroke-dasharray="1 3"/><path d="M${cx},${cy - 7}L${cx + 7},${cy}L${cx},${cy + 7}L${cx - 7},${cy}Z" fill="var(--claim)" stroke="#fff" stroke-width="1.5"/>` +
+      `<text x="${cx + (left ? -6 : 6)}" y="${ly}" text-anchor="${left ? "end" : "start"}" fill="var(--claim)" font-size="10.5" paint-order="stroke" stroke="#fff" stroke-width="4">◆ cited ${esc(short(r.id))} · ${hhmm(r.ts)} · ${fmt(r.v)}</text>`;
   });
-  g += `<line id="xh" y1="${T}" y2="${H - B}" stroke="#8b949e" stroke-width=".6" opacity="0"/><circle id="xd" r="3.5" fill="#f0f3f6" opacity="0"/>`;
+  g += `<line id="xh" y1="${T}" y2="${H - B}" stroke="#a1a1aa" stroke-width=".8" opacity="0"/><circle id="xd" r="4" fill="var(--sig)" stroke="#fff" stroke-width="2" opacity="0"/>`;
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(s.metric)} on ${esc(c.service)}">${g}</svg><div class="read" id="readout"></div><div class="cap"><b>${esc(c.claim_id)} · ${esc(c.service)} · ${esc(s.metric)}</b> — ${esc(c.statement)}</div>`;
   const svg = box.querySelector("svg"), xh = svg.querySelector("#xh"), xd = svg.querySelector("#xd"), ro = $("readout");
   svg.onmousemove = (e) => {
@@ -550,11 +596,12 @@ function attack() {
   const A = S.attack, res = Object.values(A).filter((r) => r && r.kind);
   const n = (...k) => res.filter((r) => k.includes(r.kind)).length;
   $("view").innerHTML = `<section class="screen" id="s-attack">
-    <div class="pane" style="background:var(--line)"><div class="sh" style="background:var(--p1)"><span class="k">Attack lab · start from the supported diagnosis, change one thing, see what catches it</span><span style="display:flex;gap:6px"><button class="btn pri sm" id="atkAll">⚔ Launch all</button><button class="btn sm" id="atkReset">Reset</button></span></div>
+    ${head("Attack lab · adversarial checks", "Try to fool the verifier", "Start from the supported diagnosis, change one thing, and see what catches it. Each launch is a real call to the frozen verifier.", `<button class="btn dark" id="atkAll">Launch all attacks ${ARROW}</button><button class="btn" id="atkReset">Reset</button>`)}
+    <div>
       <div class="attacks">${ATTACKS.map((a) => { const r = A[a.id]; return `<div class="atk ${r ? (r.running ? "run" : r.kind) : ""}" id="atk-${a.id}"><h4>${esc(a.t)}<button class="btn sm" data-atk="${a.id}">Launch</button></h4><p>${esc(a.d)}</p>${r && r.change ? `<code>${esc(r.change)}</code>` : ""}<div class="res">${r && !r.running ? atkResult(r) : '<span class="muted">not launched</span>'}</div></div>`; }).join("")}</div></div>
-    <aside class="pane" style="border-left:1px solid var(--line)"><div class="sh"><span class="k">Scoreboard</span><span class="k">${res.length}/${ATTACKS.length}</span></div>
+    <aside class="pane scorecard"><div class="sh"><span class="k">Scoreboard</span><span class="k">${res.length}/${ATTACKS.length}</span></div>
       <div class="score"><div><div class="v" style="color:var(--ok)">${n("caught")}</div><div class="d">caught</div></div><div><div class="v" style="color:var(--ok)">${n("ignored")}</div><div class="d">rightly ignored</div></div><div><div class="v" style="color:var(--bad)">${n("missed", "slipped", "overreact", "changed")}</div><div class="d">missed</div></div></div>
-      <div style="padding:0 12px 12px"><p class="note"><b style="color:var(--hi)">Baseline:</b> the unmodified supported diagnosis gets <span class="chip ${S.attackBase ? S.attackBase.verdict : "wait"}">${S.attackBase ? S.attackBase.verdict.replace("_", " ").toUpperCase() : "…"}</span>. Six attacks change what the diagnosis claims, so a verifier should <b style="color:var(--ok)">catch</b> them (a reject, or refused at the door). Two change only prose or self-reported certainty, so it should <b style="color:var(--ok)">ignore</b> them: the checks read evidence records, never the agent’s text.</p>
+      <div class="pad"><p class="note"><b style="color:var(--ink)">Baseline:</b> the unmodified supported diagnosis gets <span class="chip ${S.attackBase ? S.attackBase.verdict : "wait"}">${S.attackBase ? S.attackBase.verdict.replace("_", " ").toUpperCase() : "…"}</span>. Six attacks change what the diagnosis claims, so a verifier should <b style="color:var(--ok)">catch</b> them (a reject, or refused at the door). Two change only prose or self-reported certainty, so it should <b style="color:var(--ok)">ignore</b> them: the checks read evidence records, never the agent’s text.</p>
       <p class="note">Anything else counts as <b style="color:var(--bad)">missed</b>, and the reason shown is the verifier’s own. A miss is a real limitation, reported as found.</p>
       <p class="note">Each launch is a real call to the frozen verifier and is logged in the Audit screen.</p></div></aside></section>`;
   document.querySelectorAll("[data-atk]").forEach((b) => (b.onclick = () => launch(b.dataset.atk)));
@@ -601,8 +648,8 @@ async function launchAll() { if (curRoute() !== "attack") { go("attack"); await 
 /* ================================================================== AUDIT */
 function audit() {
   const L = S.ledger;
-  $("view").innerHTML = `<section class="screen" id="s-audit"><div class="sh"><span class="k">Audit ledger · every verification in this session</span><span style="display:flex;gap:6px"><button class="btn pri sm" id="repAll" ${L.length ? "" : "disabled"}>↻ Replay all</button><button class="btn sm" id="expJ" ${L.length ? "" : "disabled"}>Export JSON</button></span></div>
-    <div class="cell" style="background:var(--bg)">${L.length ? `<table class="atable"><tr><th>#</th><th>time</th><th>source</th><th>what</th><th>root cause</th><th>verdict</th><th class="num">score</th><th>checks</th><th>input sha256</th><th>config</th><th class="num">ms</th><th>replay</th></tr>
+  $("view").innerHTML = `<section class="screen" id="s-audit">${head("Audit · every verification in this session", "Audit ledger", "Each verdict is recorded with the SHA-256 of its input and the verifier config it ran under. Replay re-runs it: same input, same verdict.", `<span class="live"><i class="dot ok"></i>${L.length} recorded</span><button class="btn dark" id="repAll" ${L.length ? "" : "disabled"}>Replay all ${ARROW}</button><button class="btn" id="expJ" ${L.length ? "" : "disabled"}>Export JSON</button>`)}
+    <div class="cell">${L.length ? `<table class="atable"><tr><th>#</th><th>time</th><th>source</th><th>what</th><th>root cause</th><th>verdict</th><th class="num">score</th><th>checks</th><th>input sha256</th><th>config</th><th class="num">ms</th><th>replay</th></tr>
       ${L.slice().reverse().map((e) => `<tr id="au${e.n}"><td>${e.n}</td><td class="muted">${e.t.slice(11, 19)}</td><td class="muted">${esc(e.source)}</td><td>${esc(e.label)}</td><td>${esc(e.rc && e.rc.service)} · ${esc(e.rc && e.rc.fault_type)}</td><td><span class="chip ${e.verdict}">${e.verdict.replace("_", " ").toUpperCase()}</span></td><td class="num">${e.score.toFixed(2)}</td><td>${e.checks.map((c) => `<span title="${esc(c.id)}: ${esc(c.reason)}" style="color:${c.status === "pass" ? "var(--ok)" : c.status === "fail" ? "var(--bad)" : "var(--warn)"}">${c.id.slice(5)}</span>`).join(" ")}</td><td class="hash">${e.input_sha256.slice(0, 12)}…</td><td class="hash">${esc(e.config.slice(0, 8))}…</td><td class="num muted">${e.ms}</td><td id="rp${e.n}">${e.replay ? replayCell(e.replay) : `<button class="btn sm" data-rep="${e.n}">Replay</button>`}</td></tr>`).join("")}</table>
       <p class="note">Replay re-sends the stored input to the frozen verifier and compares verdict, score, every check’s status and reason, and the config hash. The project’s own replay script (src/opspilot/audit/replay.py) does the same for the study’s verdict records.</p>`
       : `<div class="blank"><p>Nothing verified yet. Every verification you run (Verify, the map’s builder, the attack lab, the tour) is recorded here with the SHA-256 of its input and the verifier config it ran under, ready to replay.</p></div>`}</div></section>`;
@@ -632,8 +679,8 @@ async function replay(n) {
 async function replayAll() { for (const e of S.ledger) { await replay(e.n); await sleep(60); } const bad = S.ledger.filter((e) => e.replay && !e.replay.same).length; toast(bad ? `${bad} replay(s) differ` : `All ${S.ledger.length} replays identical`, bad ? "bad" : "ok"); }
 
 /* ================================================================== POST-MORTEM */
-const NAMES = {"opspilot": ["OpsPilot · main arm", "#f0883e"], "opspilot|full_system": ["OpsPilot · full system", "#d29922"],
-  "llm_judge": ["LLM judge (gpt-oss-20b)", "#58a6ff"], "baro_filter": ["BARO-agreement filter", "#bc8cff"], "agent_alone": ["Agent alone", "#8b949e"], "baro": ["BARO ranker", "#5d6773"]};
+const NAMES = {"opspilot": ["OpsPilot · main arm", "#284c3e"], "opspilot|full_system": ["OpsPilot · full system", "#7fa392"],
+  "llm_judge": ["LLM judge (gpt-oss-20b)", "#2f74a8"], "baro_filter": ["BARO-agreement filter", "#8a63d2"], "agent_alone": ["Agent alone", "#a1a1aa"], "baro": ["BARO ranker", "#d4d4d8"]};
 async function postmortem() {
   if (!S.results) { $("view").innerHTML = `<div class="blank"><p>Reading the committed held-out reports…</p></div>`; await loadResults(); if (curRoute() !== "postmortem") return; }
   const r = S.results, ops = armOf(r, "opspilot"), jd = armOf(r, "llm_judge");
@@ -655,12 +702,13 @@ async function postmortem() {
   const expo = r.poisoning_exposure.filter((x) => !String(x.family).startsWith("pooled")).map((f) => { const [a, b] = String(f["exposed / runs"]).split("/").map((s) => parseInt(s)); return `<tr><td>${esc(String(f.family).replace(" (baseline)", ""))}</td><td style="width:40%"><div class="hbar"><i style="width:${b ? a / b * 100 : 0}%"></i></div></td><td class="num">${a}/${b}</td><td class="num">${esc(f["false accepts among exposed"])}</td></tr>`; }).join("");
   const hidden = r.hidden_fault.filter((h) => parseInt(h["claimed hidden type"]) > 0).map((h) => `<tr><td>${esc(h.condition)}</td><td class="num">${esc(h["claimed hidden type"])}</td><td class="num">${esc(h["accepts, full library"])} → ${esc(h.accepts)}</td><td class="num">${esc(h["wrong accepts"])}</td></tr>`).join("");
   $("view").innerHTML = `<section class="screen grid1" id="s-postmortem">
-    <div class="cell wide"><div class="k" style="margin-bottom:6px">Post-mortem · held-out test set, run once</div><p class="lead">On ${r.cases} sealed incidents, OpsPilot accepted ${P(ops.coverage.point)} of diagnoses at ${P(ops.selective_precision.point)} precision; the LLM judge accepted ${P(jd.coverage.point)} at ${P(jd.selective_precision.point)}. <em>The deterministic verifier did not beat the baselines.</em></p>
+    ${head("Results · held-out test set, run once", "Post-mortem", "", `<span class="live"><i class="dot ok"></i>${r.cases} sealed incidents · ${esc(r.model)}</span>`)}
+    <div class="cell wide headline"><p class="lead">On ${r.cases} sealed incidents, OpsPilot accepted ${P(ops.coverage.point)} of diagnoses at ${P(ops.selective_precision.point)} precision; the LLM judge accepted ${P(jd.coverage.point)} at ${P(jd.selective_precision.point)}. <em>The deterministic verifier did not beat the baselines.</em></p>
       <p class="note">Every threshold was frozen before the labels were read. First diagnoses of ${esc(r.model)}, attempt 1; 95% cluster-bootstrap intervals. Source: ${esc(r.sources.main)}, ${esc(r.sources.robustness)}.</p></div>
     <div class="cell"><h3>Arms</h3><table><tr><th>Arm</th><th class="num">Accepted</th><th class="num">Of those, correct</th><th class="num">n</th><th class="num">Time / accept</th></tr>${rows}</table><p class="note">Agent alone: share submitted and precision over submitted. Time per accepted diagnosis = time per case ÷ coverage.</p></div>
     <div class="cell"><h3>Pre-registered success criteria</h3>${crit}</div>
     <div class="cell"><h3>Risk–coverage · precision as each arm accepts more</h3><svg id="rc" viewBox="0 0 600 320" role="img" aria-label="Risk-coverage curves"></svg><div class="lg" id="rcLg"></div></div>
-    <div class="cell"><h3>Retry loop · checks’ reasons fed back to the agent</h3><div class="big" style="color:var(--ok)">${retryGain(r)}</div>
+    <div class="cell"><h3>Retry loop · checks’ reasons fed back to the agent</h3><div class="big" style="color:var(--ok);margin:4px 0 6px">${retryGain(r)}</div>
       <p class="note" style="margin-top:4px">precision ${P(parseFloat(a1.selective_precision))} → ${P(parseFloat(fin.selective_precision))} · coverage ${P(parseFloat(a1.coverage))} → ${P(parseFloat(fin.coverage))} · 95% CI ${ciPts(ch.selective_precision)}</p>
       <p class="note">The one place OpsPilot clearly helped: a rejected diagnosis goes back with the checks’ reasons, up to 2 retries. A separate analysis, not the headline.</p>
       <h3 style="margin-top:18px">Path check · why check 4 stays out of the main arm</h3><table><tr><td>wrong services that pass, of those with a path</td><td class="num">${pv("wrong services that pass, of those with a path")}</td></tr><tr><td>random wrong service, expected pass rate</td><td class="num">${pv("expected pass rate")}</td></tr><tr><td>true root cause passes</td><td class="num">${pv("true root cause passes")}</td></tr></table></div>
@@ -670,8 +718,8 @@ async function postmortem() {
 }
 function drawRC(curves) {
   const svg = $("rc"), W = 600, H = 320, L = 44, R = 10, T = 10, B = 30, X = (c) => L + c * (W - L - R), Y = (p) => T + (1 - p) * (H - T - B);
-  let g = ""; for (let j = 0; j <= 4; j++) { const v = j / 4; g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#161b22"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" fill="#5d6773" font-size="10">${v * 100}%</text><text x="${X(v)}" y="${H - 12}" text-anchor="middle" fill="#5d6773" font-size="10">${v * 100}%</text>`; }
-  g += `<text x="${W - R}" y="${H - 1}" text-anchor="end" fill="#5d6773" font-size="10">coverage →</text>`;
+  let g = ""; for (let j = 0; j <= 4; j++) { const v = j / 4; g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#f1f1f3"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" fill="#a1a1aa" font-size="10">${v * 100}%</text><text x="${X(v)}" y="${H - 12}" text-anchor="middle" fill="#a1a1aa" font-size="10">${v * 100}%</text>`; }
+  g += `<text x="${W - R}" y="${H - 1}" text-anchor="end" fill="#a1a1aa" font-size="10">coverage →</text>`;
   const lg = [];
   for (const k of ["baro", "agent_alone", "baro_filter", "opspilot|full_system", "llm_judge", "opspilot"]) {
     const c = curves.find((x) => armKey(x) === k); if (!c) continue; const [nm, col] = NAMES[k], pts = c.points.filter((p) => p.precision != null && p.coverage != null); if (!pts.length) continue;
