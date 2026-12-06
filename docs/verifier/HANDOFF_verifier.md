@@ -1,5 +1,21 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**Last updated:** 2026-12-05 (`rohit/report-verifier-results`, from `origin/dev` `ff1d2cf`; docs only; committed
+locally, not pushed, no PR yet). Task 5.3: held-out verifier text drafted in
+[docs/report/verifier_sections.md](../report/verifier_sections.md): 6.3a (main arm and full system against the judge
+and the BARO filter, c\* and c_ops), 6.6a (3.3 BARO-onset), 6.6b (3.4 path sanity), 6.8a (retry loop), 7.4 (4.2
+hidden fault, with the sealed-read wrong shares) and 9.4a (limitations: check 1 and injected evidence, promised on
+#159; error case on resume; the Mac sleeping). Numbers come only from
+`docs/eval/results/heldout-20261204/` (#152) and `docs/eval/results/heldout-20261205-4_1/README.md` (#159); no
+case IDs; no model run; `data/sealed/` not opened.
+Status: draft for Rohit's review. Nothing on dev changes. The parts move into Sonika's section files (6, 7, 9) when
+she assembles the report.
+Open: the Mac-sleep limitation has no committed run record behind it (from Rohit's account); 9.13's abandonment
+count (driver side) is still a PENDING marker.
+Message for Sonika: "My held-out verifier text is drafted in verifier_sections.md (6.3a, 6.6a, 6.6b, 6.8a, 7.4,
+9.4a), numbers from #152 and #159 only. PR to follow; tell me if you want it written straight into 06/07/09 instead."
+Next: Rohit reviews the draft; then push and open a docs PR into dev.
+
 **Last updated:** 2026-12-01, later (`rohit/poison-overlay-hash`, from `origin/dev` `999be07`; PR into dev, reviewers
 Sonika and Pavani; touches `src/`, so **must land before M2**). Task 4.1, Adhi's "Should do 1" in the #135 approval:
 `poison_verdicts.check_sweep_poison` now refuses the run if the overlay's `overlay_sha256()` differs from the
