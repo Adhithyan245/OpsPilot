@@ -1,5 +1,24 @@
 # Handoff: verifier and router workstream (Rohit)
 
+**2026-12-05: Held-out run interruptions** (summary of Rohit's manual interruption log,
+`~/dev/heldout-interruptions-20261202.md`, kept outside the repo; cited by §9.4a item 3 of
+[verifier_sections.md](../report/verifier_sections.md)). The Mac slept four times during task 3.1, all under
+`caffeinate -dimsu`, which cannot stop a low-battery or lid-closed sleep on battery. Times are UTC.
+
+| Step | Sleep window | Kind | Record in progress | What happened |
+|---|---|---|---|---|
+| Agent sweep | 2026-12-03 04:43:33 to 10:33:34 (about 5 h 51 min) | forced Low Power Sleep at 1% battery; woken by power attach | re2-ss-014, attempt 1 | the pending Ollama request completed with HTTP 200 after the wake; run submitted |
+| Judge pass | 2026-12-03 21:25:17 to 22:18:02 (lid closed; brief DarkWakes in between) | Clamshell Sleep on battery | re2-tt-050, re2-tt-057, re3-ss-003 (judge records) | re2-tt-057 and re3-ss-003 submitted; re2-tt-050 api_error (Ollama HTTP 500 "error parsing tool call", the same kind as re2-tt-029, which was not near a sleep) |
+| Judge pass | 2026-12-03 22:41:02 to 22:48:57 | Clamshell Sleep again | (same three records; about 55 min asleep across both judge sleeps) | as above |
+| Main-arm driver | 2026-12-04 04:12:02 to 16:14:59 (about 12 h 03 min) | forced Low Power Sleep, then hibernate; woken by power attach | re2-tt-016, retry attempt 2 | the pending request returned 200 at 16:17:23; attempt 2 reject/sent_back, attempt 3 (after the wake) accept/final |
+
+In every case **the same processes carried on** (sweep PID 4513, judge PID 19090, driver PID 23056, Ollama PID 3575
+throughout): **nothing was restarted, no resume path ran, nothing was re-run, and nothing was abandoned.** End
+states from the log: sweep 216/216, abandoned 0; judge 101 records, abandoned 0; driver done 216, resumed 0,
+abandoned 0, no `abandoned/` folder. Step 4 (no model calls) and the 4.1 poisoned sweeps and verdicts had no sleeps.
+Whether the judge api_error had anything to do with the sleep is not shown by the log; it is kept as recorded
+(rule 7.5). For Sonika: the driver-side count for §9.13's abandonment PENDING is 0 (log, driver end state).
+
 **Last updated:** 2026-12-05 (`rohit/report-verifier-results`, from `origin/dev` `ff1d2cf`; docs only; committed
 locally, not pushed, no PR yet). Task 5.3: held-out verifier text drafted in
 [docs/report/verifier_sections.md](../report/verifier_sections.md): 6.3a (main arm and full system against the judge
@@ -10,8 +29,8 @@ hidden fault, with the sealed-read wrong shares) and 9.4a (limitations: check 1 
 case IDs; no model run; `data/sealed/` not opened.
 Status: draft for Rohit's review. Nothing on dev changes. The parts move into Sonika's section files (6, 7, 9) when
 she assembles the report.
-Open: the Mac-sleep limitation has no committed run record behind it (from Rohit's account); 9.13's abandonment
-count (driver side) is still a PENDING marker.
+Open: 9.13's abandonment count (driver side) is still a PENDING marker in Sonika's file (the log gives 0; see the
+"Held-out run interruptions" entry above).
 Message for Sonika: "My held-out verifier text is drafted in verifier_sections.md (6.3a, 6.6a, 6.6b, 6.8a, 7.4,
 9.4a), numbers from #152 and #159 only. PR to follow; tell me if you want it written straight into 06/07/09 instead."
 Next: Rohit reviews the draft; then push and open a docs PR into dev.
