@@ -643,8 +643,9 @@ These go into §9.4 (and the third is a pointer from §9.13).
 3. **The Mac slept during the held-out run.** It slept four times across the agent sweep, the judge pass and the
    driver. Each time, the same processes carried on when it woke: nothing was restarted, resumed or re-run. One
    judge record that spanned a sleep ended in an Ollama "error parsing tool call", the same error seen on a judge
-   record with no sleep nearby, so it is kept as recorded. Latency figures count only awake time, and none are
-   adjusted for sleep. Details: [HANDOFF_verifier.md](../verifier/HANDOFF_verifier.md), entry of 2026-12-05.
+   record with no sleep nearby, so it is kept as recorded. Where checked, latency counted only awake time; no
+   figure in the report is adjusted for sleep. Details: [HANDOFF_verifier.md](../verifier/HANDOFF_verifier.md),
+   entry of 2026-12-05.
 
 ---
 
