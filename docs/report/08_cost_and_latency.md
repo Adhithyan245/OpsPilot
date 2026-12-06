@@ -1,6 +1,6 @@
 # 8. Cost and latency (RQ3)
 
-Owner: Adhi. Status: **held-out results in; Table 8.1's call counts pending.** Under D8 the budget is $0 and every roster model costs $0, so
+Owner: Adhi. Status: **held-out results in.** Under D8 the budget is $0 and every roster model costs $0, so
 cost per case and per accepted diagnosis are 0 for every model and arm. Time takes the place of cost: G1d's tie-break
 uses time per case (D9 (e)), and RQ3's measure is time per accepted diagnosis (D9 (f), metrics.md §12.4). This section
 must not invent a cost.
