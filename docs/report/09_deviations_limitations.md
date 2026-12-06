@@ -21,7 +21,7 @@ in [section 10](10_threats_to_validity.md). Source of the deviation entries:
 | Also changed | The sweep and judge runs happen on Rohit's Mac, which amends D3 (it had put them on Pavani's machine) |
 
 **The effect on the answer.** *The study's answer applies to open-weights agents of this size, not to frontier
-agents.* The core question is answered for the three roster models, on RCAEval, on held-out cases. Whether a
+agents.* The core question is answered for one model, `gpt-oss-20b` (also the judge), on RCAEval, on held-out cases: the main study used gpt-oss-20b only (D13 (c), D15 (4)), not the three roster models. Whether a
 frontier model makes fewer confident wrong diagnoses, and whether OpsPilot's effect on its diagnoses would be
 larger or smaller, is **not measured** and no claim is made about it. A frontier spot-check outside the main
 study is a proposal on Adhi's Stage E branch, not a decision.
@@ -33,7 +33,7 @@ study is a proposal on Adhi's Stage E branch, not a decision.
   The RQ3 margin is still open. What RQ3 can say is an answer in seconds on one machine, not in dollars.
 - The signed-off Gate 1 rules and success thresholds apply to this roster; where a rule says "frontier model" it
   means a model of the roster.
-- G1f's budget is now 0, but its planned runs and repeats are still open.
+- G1f's budget is now 0, and its planned runs are closed (D14 (2)).
 
 ### Time instead of cost (D9 (e) and (f))
 
@@ -125,7 +125,7 @@ Behaviour choices that D5 explicitly leaves **open** and that could affect resul
    not a rate; the held-out random-wrong-service control (task 3.4) measures it.
    [RESULT: path-check and second-source pass rate on random wrong services; Table 6.7; Rohit and Sonika, task 3.4]
 6. **Small dev sets, wide intervals.** The Gate 1 measurements use a 60-case sweep (41 groups) and a pilot of 32
-   cases. Intervals will be wide, and agreement on 30 cases moves in steps of about 3.3 points.
+   cases. Intervals will be wide, and agreement on the 17 submitted diagnoses moves in steps of about 5.9 points (1/17).
 7. **The deterministic checks only see what the store holds.** A check can confirm that cited evidence exists and
    that onsets and paths are consistent; it cannot confirm that a claim's wording matches what a tool returned,
    because tool outputs are not stored. Claim consistency is therefore limited to whether cited evidence was seen.
@@ -167,6 +167,9 @@ Behaviour choices that D5 explicitly leaves **open** and that could affect resul
     no form (section 9.5). The study reports them as negative findings, not as a verifier that uses them.
 17. **Gate 1 rests on small samples and a few accepted cases.** The G1e gap CI spans zero [−52.4, +8.5], κ's CI is
     [0.41, 1.0], and the full G1c order is stable in only 54.1% of resamples (section 5).
+18. **The plan's Must-tier multi-source BARO arm was not run.** BARO is reported as single-source BARO and in the
+    BARO-onset ablation; D-6 (section 9.2) therefore never applied to a reported result. Neither success criterion
+    uses multi-source BARO (docs/eval/deviations.md, #167).
 
 ## 9.5 Deviations since Gate 1 sign-off
 
@@ -296,14 +299,17 @@ and lock for the verifier and the driver. If a gap above is not closed by M2, se
 
 The sealed loader's ledger allows recorded re-reads: every read after the first is logged with its reason
 (`allow_reread_reason`), together with the freeze record hash and the labels hash, and nothing is returned if the
-log cannot be written (`src/opspilot/eval/sealed.py`, #89, #123). The report lists every read. Reads planned
+log cannot be written (`src/opspilot/eval/sealed.py`, #89, #123). The report lists every read. Reads, in order
 (Sonika; the labels are held only by Sonika):
 
-1. **Read 1: the main analysis** (Stage 3, after M2).
-2. **The 4.1 poisoned-overlay build** (`ingest poison --allow-test`), a recorded re-read with its reason (#125; the
-   overlay is guarded like the labels, so its folder is under `data/sealed/` and its `injections_EVAL_ONLY.csv` has no
-   `true_root_cause` column).
-3. **The 4.1 analysis**, a further recorded re-read.
+1. **Read 1: the 4.1 poisoned-overlay build** (`ingest poison --allow-test`), 2026-12-03; no metric was computed
+   (#125; the overlay is guarded like the labels, so its folder is under `data/sealed/` and its
+   `injections_EVAL_ONLY.csv` has no `true_root_cause` column).
+2. **Read 2: the main analysis**, 2026-12-05 (main arms, retry loop, 3.3, 3.4, 4.2).
+3. **Read 3: the 4.1 analysis**, 2026-12-05.
+
+Plus one recorded decoy read (decoy read 1, 2026-12-05, in the 4.1 analysis). Each read is recorded with its reason
+in the ledger.
 
 [RESULT: the full sealed-ledger listing (read number, date, reason, freeze record hash, labels hash) and the statement that no other read occurred; section 12; Sonika, Stage 3]
 

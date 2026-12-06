@@ -1,8 +1,9 @@
 # OpsPilot final report (task 5.3): index and status
 
-**Report status: DRAFT. Gate 1 results are in (section 5); no main-study result is.** The held-out test set is
-sealed and has not been run (Stage 3 has not started), so every main-study number is a marked placeholder. Scope was
-cut by D15 (Stage E, the DiagGuard-prompt and sanitization arms, the second main-study model). Last updated 2026-11-29.
+**Report status: DRAFT. Gate 1 results are in (section 5), and the main study has run once on the 216 test cases.**
+Its results are in `docs/eval/results/heldout-20261204/` (main study) and `docs/eval/results/heldout-20261205-4_1/`
+(task 4.1, with its README.md). Scope was cut by D15 (Stage E, the DiagGuard-prompt and sanitization arms, the
+second main-study model). Last updated 2026-12-06.
 
 Assembly: Sonika (task 5.3). Everyone writes their own section (TEAM_PLAN). Section files are Markdown, one per
 section, in this folder. Section numbers are stable: other sections refer to them (for example "section 4.9").
@@ -31,8 +32,8 @@ python scripts/list_report_placeholders.py
 | 3 | [03_system.md](03_system.md) | Adhi (agent), Rohit (verifier, router, audit), Pavani (store) | outline with pointers |
 | 4 | [04_evaluation_design.md](04_evaluation_design.md) | Sonika | **written** (no results; open items marked) |
 | 5 | [05_results_stage1_gate1.md](05_results_stage1_gate1.md) | Sonika (sweep runs: Adhi) | **written** from the Gate 1 decision record (dev only) |
-| 6 | [06_results_heldout.md](06_results_heldout.md) | Sonika | outline; results pending Stage 3 (M2 first) |
-| 7 | [07_robustness.md](07_robustness.md) | Sonika and Pavani (poisoning), Rohit (hidden fault); DiagGuard arms cut (D15) | outline; Should tier, pending Stage 4; a small subset only (D15) |
+| 6 | [06_results_heldout.md](06_results_heldout.md) | Sonika | held-out results from the single run on 216 test cases (see the file for what is still open) |
+| 7 | [07_robustness.md](07_robustness.md) | Sonika and Pavani (poisoning), Rohit (hidden fault); DiagGuard arms cut (D15) | Should tier; 4.1 and 4.2 results from the held-out run, a small subset only for 4.1 (D15) |
 | 8 | [08_cost_and_latency.md](08_cost_and_latency.md) | Adhi | outline; cost is $0 (D8); one model only (D15), so RQ3 has no model comparison |
 | 9 | [09_deviations_limitations.md](09_deviations_limitations.md) | Sonika | **written**, updated for everything since Gate 1 sign-off (9.5 to 9.12) |
 | 10 | [10_threats_to_validity.md](10_threats_to_validity.md) | Sonika | **written** |

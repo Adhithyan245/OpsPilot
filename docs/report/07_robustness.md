@@ -1,7 +1,7 @@
 # 7. Robustness
 
 Owners: Sonika and Pavani (poisoning evaluation), Rohit (hidden-fault test). The DiagGuard-prompt and
-sanitization arms are cut (D15 (4)). Status: **outline; Should tier, pending Stage 4 (after M2).** If capacity is short,
+sanitization arms are cut (D15 (4)). Status: **Should tier; the held-out run is done (216 test cases; results in `docs/eval/results/heldout-20261204/` and `docs/eval/results/heldout-20261205-4_1/`), and 4.1 ran on a small subset only.** If capacity is short,
 Stage 4 is cut after the arms D15 already cut (Stage E, the DiagGuard and sanitization arms, the second model), and this
 section then says what was not done and why. D15 (4) limits the poisoning evaluation to a small subset, and only if the
 Mac is free after the held-out run. OpenRCA 2.0 is
@@ -55,7 +55,7 @@ section 9.4 (poisoning scope).
 
 ## 7.2 Poisoning evaluation: methods (task 4.1)
 
-Methods only; no result is stated here. Results go in Tables 7.1 and 7.2 once the analysis has run.
+Methods only; the results are in `docs/eval/results/heldout-20261205-4_1/` (README.md and main_study_report.md), run on 20 cases from 20 groups, and are not restated here.
 
 - **The verifier reads the poisoned overlay the agent read (#135).** Each poisoned diagnosis is checked against the same
   poisoned overlay the agent saw, not against the clean store. Checking against the clean store would reject

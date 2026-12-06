@@ -20,7 +20,7 @@ version of each was frozen.
 5. **Router and retry loop (Rohit).** First matching rule wins: any fail rejects, an abstain with missing evidence
    gives not sure, otherwise accept only if at least one check passed; a rejected diagnosis returns to the agent
    with feedback.
-6. **Verdict record (Rohit).** Schema v1.1.0, the score, and the config hash.
+6. **Verdict record (Rohit).** Schema 1.2.0, and 1.3.0 for the 4.1 poisoned-overlay verdicts (`SCHEMA_VERSION` and `POISON_SCHEMA_VERSION` in `src/opspilot/verifier/record.py`); the score, and the config hash.
 7. **Audit log and replay (Rohit).** What is logged, how a verdict is rebuilt from stored evidence with no model call.
 8. **Baselines.** The LLM-judge arm (Adhi): same evidence, recorded prompt-effort budget; the BARO-agreement filter
    and multi-source BARO (Rohit), with the deviations D-6 and D-7 cited (section 9.2).

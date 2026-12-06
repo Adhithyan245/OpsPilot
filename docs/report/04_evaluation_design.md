@@ -44,7 +44,7 @@ data is synthesised (decision D1).
 | Seed | 20261104, fixed in `configs/ingest.toml` |
 | Dev groups | 47 (44 of size 3, 3 of size 4) |
 | Stage 1 sweep subset | 60 dev cases (`dev_sweep60.csv`), 41 groups (24 of size 1, 15 of size 2, 2 of size 3); a subset of cases, not of groups, so a group can straddle the sweep and the rest of dev |
-| Test group count | not recorded: it needs the sealed labels and is written down at Stage 3 |
+| Test group count | 70 (main report, `docs/eval/results/heldout-20261204/main_study_report.md`) |
 
 | Dataset | System | Dev | Test | Total |
 |---|---|---:|---:|---:|
@@ -72,8 +72,8 @@ team sign-off.
   labels are opened once, at Stage 3, and every Must arm runs once (CLAUDE.md §7.1, §7.4, §7.5).
 - The harness refuses `splits/test*` and `data/sealed/` through its guards, and the reserved and pilot loaders
   fail closed on a missing file or a hash mismatch.
-- **Proposed, not yet adopted:** re-check the sealed file's hash immediately before opening it at Stage 3, and
-  record the result in the Stage 3 run record (split_spec.md §5, open item).
+- **Adopted:** the sealed file's hash is re-checked before opening it, and the held-out report records the labels'
+  hash (`8bce290c…6fb7`), which matches the preflight (split_spec.md §5).
 - **Not test-set leakage:** the store's `valid_services` view uses a metadata file computed once from all 360
   cases from telemetry presence only (whether an entity appears as a pod, a log source or a span service). It
   uses no labels, and that telemetry is model input at test time too (split_spec.md §6).
