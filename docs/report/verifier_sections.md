@@ -306,22 +306,14 @@ to D-4 were not settled. Single-source BARO (the filter's ranker) and the BARO-o
 
 All parameters were frozen at M2, 2026-12-01T19:25:47Z, at harness commit `1024942a40fafa8bd51544a5d3274fcdb32e93c2`.
 The freeze record is [m2_freeze.json](../eval/m2_freeze.json) (SHA-256 `1cb79708be705faf761717fdb03c424eb0917da44e8a16b031deef10536c84a9`,
-the hash each held-out ledger entry names). Table 12.1 (section 12.3) gives the full list.
+the hash each held-out ledger entry names).
 
-**Table 3.1. Verifier side of the M2 freeze.**
-
-| Item | Value | Source |
-|---|---|---|
-| Main OpsPilot arm, check set | checks 1, 2, 3 and 5 (D15 (5)) | `configs/verifier.toml [checks] opspilot` |
-| Main arm and BARO filter, config SHA-256 | `685acb46aee631cd0bc327ce4a7b24dce83ca40ac8ecfb09eae0f2a11f21517c` | `m2_freeze.json` `verifier_main` |
-| Full system (checks 1 to 5 and 7), config SHA-256 | `8e2d267cd1a60267100c0a3f5463ae193f17dbb9cd398f181989aa9a39508ca7` | `m2_freeze.json` `verifier_full` |
-| Gate 1 pilot (checks 1 to 3), config SHA-256 | `0e7d95f3458f14e67a853813929998647547cb6ced64796a7e268ef596b8aa55` | `m2_freeze.json` `verifier_pilot` |
-| Verifier version | 0.2.0 | `m2_freeze.json` `versions.verifier` |
-| BARO ranker version | 0.6.1 | `m2_freeze.json` `versions.ranker` |
-| Agent version | 0.8.1 | `m2_freeze.json` `versions.agent` |
-
-Config hashes are taken over the parsed TOML, not the file bytes (`opspilot.eval.sealed`). The signature library's
-hash is pinned in `configs/verifier.toml [check5] library_sha256`, so it is part of the verifier config hash.
+The frozen values are in **Table 3.1** ("what was frozen at M2"), which `03_system.md` item 9 cites; the table is in
+Adhi's `agent_sections.md` until it moves there. That table already has the verifier side (each arm's checks and
+config hash, verifier and ranker versions). The full version and hash list is Table 12.1
+(`12_reproducibility_appendix.md`, 12.3). One verifier detail is not in Table 3.1: the signature library's hash is
+pinned in `configs/verifier.toml [check5] library_sha256`, so it is part of the verifier config hash, which is taken
+over the parsed TOML, not the file bytes (`opspilot.eval.sealed`).
 
 ---
 
@@ -677,14 +669,14 @@ one case. Multi-case runs go only through the pilot runner and the tuning harnes
 
 ### 12.3 Versions to record (verifier side)
 
-Frozen at M2 ([m2_freeze.json](../eval/m2_freeze.json)); these rows match Table 12.1 (section 12.3), which has the
-full list.
+Frozen at M2 ([m2_freeze.json](../eval/m2_freeze.json)); these rows match Table 12.1
+(`12_reproducibility_appendix.md`, 12.3), which has the full list.
 
 | Item | Where | Value at M2 |
 |---|---|---|
 | Verdict-record schema | `schemas/verdict_record.v1.json` | 1.2.0; 1.3.0 for task 4.1 poisoned-overlay verdicts |
 | Verifier version | `opspilot.verifier.VERIFIER_VERSION` | 0.2.0 |
-| Verifier config hash | `versions.verifier_config_sha256` in every record | main arm and filter `685acb46…`, full system `8e2d267c…`, pilot `0e7d95f3…` (Table 3.1) |
+| Verifier config hash | `versions.verifier_config_sha256` in every record | main arm and filter `685acb46…`, full system `8e2d267c…`, pilot `0e7d95f3…` (section 3.9) |
 | Signature library hash | `configs/verifier.toml [check5] library_sha256` | pinned; part of the config hash |
 | BARO ranker version | `opspilot.verifier.baro.RANKER_VERSION` | 0.6.1 |
 | BARO source | `pyproject.toml` extra `baro` | RCAEval 1.12.0 |
