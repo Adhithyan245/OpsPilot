@@ -21,7 +21,7 @@ in [section 10](10_threats_to_validity.md). Source of the deviation entries:
 | Also changed | The sweep and judge runs happen on Rohit's Mac, which amends D3 (it had put them on Pavani's machine) |
 
 **The effect on the answer.** *The study's answer applies to open-weights agents of this size, not to frontier
-agents.* The core question is answered for the three roster models, on RCAEval, on held-out cases. Whether a
+agents.* The core question is answered for one model, `gpt-oss-20b` (also the judge), on RCAEval, on held-out cases: the main study used gpt-oss-20b only (D13 (c), D15 (4)), not the three roster models. Whether a
 frontier model makes fewer confident wrong diagnoses, and whether OpsPilot's effect on its diagnoses would be
 larger or smaller, is **not measured** and no claim is made about it. A frontier spot-check outside the main
 study is a proposal on Adhi's Stage E branch, not a decision.
@@ -33,7 +33,7 @@ study is a proposal on Adhi's Stage E branch, not a decision.
   The RQ3 margin is still open. What RQ3 can say is an answer in seconds on one machine, not in dollars.
 - The signed-off Gate 1 rules and success thresholds apply to this roster; where a rule says "frontier model" it
   means a model of the roster.
-- G1f's budget is now 0, but its planned runs and repeats are still open.
+- G1f is not triggered at $0 (D14 (2)).
 
 ### Time instead of cost (D9 (e) and (f))
 
@@ -125,7 +125,7 @@ Behaviour choices that D5 explicitly leaves **open** and that could affect resul
    not a rate; the held-out random-wrong-service control (task 3.4) measures it.
    [RESULT: path-check and second-source pass rate on random wrong services; Table 6.7; Rohit and Sonika, task 3.4]
 6. **Small dev sets, wide intervals.** The Gate 1 measurements use a 60-case sweep (41 groups) and a pilot of 32
-   cases. Intervals will be wide, and agreement on 30 cases moves in steps of about 3.3 points.
+   cases. Intervals will be wide, and agreement on the 17 submitted diagnoses moves in steps of about 5.9 points (1/17).
 7. **The deterministic checks only see what the store holds.** A check can confirm that cited evidence exists and
    that onsets and paths are consistent; it cannot confirm that a claim's wording matches what a tool returned,
    because tool outputs are not stored. Claim consistency is therefore limited to whether cited evidence was seen.
@@ -167,6 +167,9 @@ Behaviour choices that D5 explicitly leaves **open** and that could affect resul
     no form (section 9.5). The study reports them as negative findings, not as a verifier that uses them.
 17. **Gate 1 rests on small samples and a few accepted cases.** The G1e gap CI spans zero [−52.4, +8.5], κ's CI is
     [0.41, 1.0], and the full G1c order is stable in only 54.1% of resamples (section 5).
+18. **The plan's Must-tier multi-source BARO arm was not run.** BARO is reported as single-source BARO and in the
+    BARO-onset ablation; D-6 (section 9.2) therefore never applied to a reported result. Neither success criterion
+    uses multi-source BARO (the multi-source BARO row of docs/eval/deviations.md, added in #167).
 
 ## 9.5 Deviations since Gate 1 sign-off
 
@@ -296,14 +299,18 @@ and lock for the verifier and the driver. If a gap above is not closed by M2, se
 
 The sealed loader's ledger allows recorded re-reads: every read after the first is logged with its reason
 (`allow_reread_reason`), together with the freeze record hash and the labels hash, and nothing is returned if the
-log cannot be written (`src/opspilot/eval/sealed.py`, #89, #123). The report lists every read. Reads planned
+log cannot be written (`src/opspilot/eval/sealed.py`, #89, #123). The report lists every read. Reads, in order
 (Sonika; the labels are held only by Sonika):
 
-1. **Read 1: the main analysis** (Stage 3, after M2).
-2. **The 4.1 poisoned-overlay build** (`ingest poison --allow-test`), a recorded re-read with its reason (#125; the
-   overlay is guarded like the labels, so its folder is under `data/sealed/` and its `injections_EVAL_ONLY.csv` has no
-   `true_root_cause` column).
-3. **The 4.1 analysis**, a further recorded re-read.
+1. **Read 1: the 4.1 poisoned-overlay build** (`ingest poison --allow-test`), 2026-12-03 (`first_read_utc` 2026-12-03T00:28:37 in
+   `docs/eval/sealed_read.json`); no metric was computed
+   (#125; the overlay is guarded like the labels, so its folder is under `data/sealed/` and its
+   `injections_EVAL_ONLY.csv` has no `true_root_cause` column).
+2. **Read 2: the main analysis**, 2026-12-05 (main arms, retry loop, 3.3, 3.4, 4.2).
+3. **Read 3: the 4.1 analysis**, 2026-12-05.
+
+Plus one recorded decoy read (decoy read 1, 2026-12-05, in the 4.1 analysis). Each read is recorded with its reason
+in the ledger.
 
 [RESULT: the full sealed-ledger listing (read number, date, reason, freeze record hash, labels hash) and the statement that no other read occurred; section 12; Sonika, Stage 3]
 
@@ -314,14 +321,16 @@ software, and Gate 1's recorded result is not re-derived on the main study's ver
 
 | Component | Gate 1 | Main study |
 |---|---|---|
-| Agent | 0.7.1 (sweep `a09b6f`, dev `e4d38b7`) | 0.8.1 or later [RESULT: agent version in the M2 freeze record; section 12; Adhi, M2] |
+| Agent | 0.7.1 (sweep `a09b6f`, dev `e4d38b7`) | 0.8.1 (M2 freeze record, `docs/eval/m2_freeze.json`) |
 | LLM judge | 0.2.0 (judge pass on agent 0.8.0, dev `45e1baf`; reply caps per model, #65; 8 gpt-oss HTTP 500 bodies not kept) | 0.2.1 (keeps the HTTP error body, #72; prompt unchanged, D17) |
 | Verifier | `configs/verifier_pilot.toml`, checks 1–3, `max_retries = 0`, hash `0e7d95f3…` | main arm: checks 1, 2, 3 and 5, check 2 on `distinct_samples`; full-system variant: checks 1–5 and 7 (frozen hashes at M2) |
 | Check 5 library | not run | f1–f5 entries dropped (#111) |
 | Failure-mode coding code | codebook 1, `uncatchable_mask` as at Gate 1 | `unknown` claimed type uncatchable (#128); Gate 1's result unchanged |
 | Retries | none (G1a pilot, G1e) | main arm with up to 2 retries as a separate labelled analysis (D16 (1)) |
 
-[RESULT: the full version table of the main study (agent, judge, verifier configs, Ollama, model digests, schemas); section 12; Rohit and Adhi, M2 freeze record]
+The full version and hash list of the main study (agent, judge, verifier configs, schemas) is Table 12.1
+(section 12.3), taken from the M2 freeze record. The Ollama version and model digests are not in that record; they
+come from the run operator's notes (Table 12.1).
 
 ## 9.12 Merges that bypassed review (D18)
 
@@ -349,7 +358,8 @@ rather than before; #127 is that review (section 9.9). No claim is made that eve
   interrupted by an infrastructure fault (a crash, a kill, a machine restart) is completed from scratch with the same
   seed; the interrupted partial output is moved to `abandoned/`, kept, and never read by any analysis. Every
   abandonment is counted here.
-  [PENDING: the number of abandoned runs, per sweep (agent, judge) and per driver run, from the `abandoned/` indexes and the driver's `abandonments` summary; Adhi (sweep and judge) and Rohit (driver)]
+  Held-out: **0 abandoned runs** in the agent sweep, the judge, the main-arm driver and each of the six 4.1 sweeps
+  (`abandoned_now` 0; the driver's `abandonments.n_cases` 0; Rohit's count of the run records, #164; Table 8.1).
 - **The driver has no skip for error cases on `--resume`.** Item D of #100 (a skip of cases whose record is an error)
   was not built (Rohit, 2026-11-30). Model failures are already recorded as `api_error` runs and do not block a resume.
   A verifier or BARO crash is not an `api_error`; it falls under D16 (5)(a): the code is fixed and the verdicts or

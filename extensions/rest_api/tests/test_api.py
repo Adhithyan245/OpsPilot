@@ -4,6 +4,7 @@ The parity test is the main one: the API must give the verdict the batch produce
 Dev data only (the re2-tt-004 fixture diagnoses in tests/fixtures/verifier/, the same case Gate 0 used); tests that
 read the store skip when it isn't built. No model is called, and no test or sealed data is read.
 """
+import csv
 import json
 import threading
 import urllib.error
@@ -77,6 +78,11 @@ CID = "re2-tt-004"
 FIX = PROJECT_ROOT / "tests" / "fixtures" / "verifier"
 NAMES = ("correct", "wrong_service", "nonexistent_evidence")
 needs_store = pytest.mark.skipif(not (ingest_config.STORE_DIR / "cases").exists(), reason="store not built")
+ACCEPT_CID = "re2-tt-019"
+DEMO_FIX = PROJECT_ROOT / "extensions" / "rest_api" / "opspilot_api" / "demo_fixtures"
+DEV_CASES = {r["case_id"] for r in csv.DictReader((PROJECT_ROOT / "labels" / "dev_labels.csv").open(encoding="utf-8"))}
+needs_full_store = pytest.mark.skipif(not (ingest_config.STORE_DIR / "cases" / f"case_id={ACCEPT_CID}").exists(),
+                                      reason=f"{ACCEPT_CID} not in the local store (build the full store)")
 
 
 def _diag(name):
@@ -331,11 +337,27 @@ def test_the_demo_page_is_served_at_the_root(client):
     assert "outside the study" in r.text and "dev cases only" in r.text      # labelled as a demo extension
 
 
-def test_the_demo_fixtures_are_the_three_dev_diagnoses(client):
+def test_the_demo_fixtures_are_the_four_dev_diagnoses(client):
     c, _, _ = client
     fx = c.get("/v1/demo/fixtures").json()
-    assert [f["name"] for f in fx] == ["correct", "wrong_service", "nonexistent_evidence"]
-    assert all(f["case_id"] == CID and f["diagnosis"]["case_id"] == CID for f in fx)
+    assert [f["name"] for f in fx] == ["correct", "wrong_service", "nonexistent_evidence", "accepted"]
+    assert all(f["case_id"] == f["diagnosis"]["case_id"] for f in fx)
+    assert [f["case_id"] for f in fx] == [CID, CID, CID, ACCEPT_CID]
+    assert all(f["case_id"] in DEV_CASES for f in fx)                       # dev cases only
+
+
+@needs_full_store
+def test_the_accepted_fixture_is_accepted_live_by_the_frozen_verifier(client):
+    """The fourth demo choice: every configured check passes on re2-tt-019, decided live (nothing stored)."""
+    c, _, _ = client
+    d = json.loads((DEMO_FIX / f"{ACCEPT_CID}.accepted.json").read_text(encoding="utf-8"))
+    r = c.post("/v1/verify", json={"case_id": ACCEPT_CID, "diagnosis": d,
+                                   "run_context": {"cited_but_unseen_evidence_ids": []}})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["verdict"] == "accept"
+    assert {x["status"] for x in out["checks"]} == {"pass"}
+    assert out["versions"]["verifier_config_sha256"] == config_hash(CONFIG_PATH)
 
 
 @needs_store
@@ -445,3 +467,12 @@ def test_the_builder_makes_a_valid_diagnosis_the_verifier_then_judges(client):
     assert out.status_code == 200 and out.json()["verdict"] in ("accept", "reject", "not_sure")
     assert c.post("/v1/demo/build", json={"case_id": CID, "service": "ts-route-service",
                                           "fault_type": "gremlins"}).status_code == 422
+
+
+def test_demo_timestamps_always_carry_their_utc_offset():
+    """Some store times reach the tools without an offset (they are UTC); the demo page must not read them as local."""
+    from opspilot_api.service import utc
+    assert utc("2024-01-24T01:55:52") == "2024-01-24T01:55:52+00:00"
+    assert utc("2024-01-24T01:55:52.123456") == "2024-01-24T01:55:52.123456+00:00"
+    assert utc("2024-01-23T04:48:01+00:00") == "2024-01-23T04:48:01+00:00"
+    assert utc(None) is None and utc(5) == 5 and utc("re2-tt-019") == "re2-tt-019"

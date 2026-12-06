@@ -21,22 +21,29 @@ DEMO_STATIC = Path(__file__).resolve().parent / "demo_static"     # the demo pag
 STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
                 ".svg": "image/svg+xml"}
 REPO = Path(__file__).resolve().parents[3]
-# The demo's ready-made diagnoses: the verifier's own dev fixtures for re2-tt-004 (tests/fixtures/verifier/).
+# The demo's ready-made diagnoses (dev cases only). The first three are the verifier's own fixtures for re2-tt-004
+# (tests/fixtures/verifier/). The fourth was assembled by the demo's rule-based builder (workspace.build) for dev case
+# re2-tt-019, the same fault as re2-tt-004's supported diagnosis on another Train Ticket run, where check 3 can time the
+# onset; it needs the full store (docs/data/DATA_SETUP.md). The verifier decides every verdict live; none is stored here.
+FIXTURE_DIR = REPO / "tests" / "fixtures" / "verifier"
+DEMO_FIXTURE_DIR = Path(__file__).resolve().parent / "demo_fixtures"
 DEMO_FIXTURES = (
-    ("correct", "A supported diagnosis", "Blames the right service with real evidence"),
-    ("wrong_service", "The wrong root cause", "Confident, but blames a service whose data shows nothing"),
-    ("nonexistent_evidence", "Made-up evidence", "Cites an evidence ID that doesn't exist"),
+    ("correct", "A supported diagnosis", "Right service, but check 3 can't time the onset on this case",
+     "re2-tt-004", FIXTURE_DIR / "re2-tt-004.correct.json"),
+    ("wrong_service", "The wrong root cause", "Confident, but blames a service whose data shows nothing",
+     "re2-tt-004", FIXTURE_DIR / "re2-tt-004.wrong_service.json"),
+    ("nonexistent_evidence", "Made-up evidence", "Cites an evidence ID that doesn't exist",
+     "re2-tt-004", FIXTURE_DIR / "re2-tt-004.nonexistent_evidence.json"),
+    ("accepted", "Every check can confirm it", "Same fault on another run, where all four checks can decide",
+     "re2-tt-019", DEMO_FIXTURE_DIR / "re2-tt-019.accepted.json"),
 )
 
 
 def demo_fixtures() -> list[dict]:
-    """The demo page's three choices (dev case re2-tt-004)."""
-    out = []
-    for name, label, hint in DEMO_FIXTURES:
-        p = REPO / "tests" / "fixtures" / "verifier" / f"re2-tt-004.{name}.json"
-        out.append({"name": name, "label": label, "hint": hint, "case_id": "re2-tt-004",
-                    "diagnosis": json.loads(p.read_text(encoding="utf-8"))})
-    return out
+    """The demo page's ready-made choices (dev cases re2-tt-004 and re2-tt-019)."""
+    return [{"name": name, "label": label, "hint": hint, "case_id": case_id,
+             "diagnosis": json.loads(path.read_text(encoding="utf-8"))}
+            for name, label, hint, case_id, path in DEMO_FIXTURES]
 
 
 def _card_module():

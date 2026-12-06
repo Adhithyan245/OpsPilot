@@ -196,8 +196,8 @@ The judge is the main baseline against which OpsPilot is compared (full record: 
 - **Output.** A verdict (`accept`, `reject` or `not_sure`) and a confidence: its probability that the diagnosed
   root-cause service is correct. The harness orders its risk–coverage curve by verdict tier, then confidence
   (`configs/eval.toml`, `judge_order = "tier_first"`).
-- **Which judge.** gpt-oss-20b, the top sweep model, judges for the head-to-head; the other two roster models are
-  reported alongside (D14).
+- **Which judge.** gpt-oss-20b, the top sweep model, judges for the head-to-head; on the Stage 1 dev
+  cases the other two roster models are reported alongside (D14); the held-out judge is gpt-oss-20b only.
 - **Prompt-effort budget** (rule 7.7). The run budget is 15 tool calls, 20 turns and a reply cap of
   min(8,000, the model's cap), with the same guard and result cap as the agent. The design effort is **one prompt,
   written on 2026-11-06 before any result and never tuned** (D17). No judge output was used to change it.

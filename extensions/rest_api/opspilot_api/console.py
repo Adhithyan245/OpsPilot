@@ -10,7 +10,7 @@ No model is called; nothing is written.
 """
 from __future__ import annotations
 
-from .service import Verifier, mask_untrusted
+from .service import Verifier, mask_untrusted, utc
 
 MAX_POINTS = 300          # the series is thinned by query_metrics' own stride, as the agent's tool would return it
 
@@ -26,6 +26,7 @@ def console(verifier: Verifier, case_id, diagnosis) -> dict:
     claims = []
     for c in diagnosis.get("claims", []):
         item = {k: c.get(k) for k in ("claim_id", "type", "service", "signal", "onset_ts", "statement")}
+        item["onset_ts"] = utc(item["onset_ts"])
         item["evidence_ids"] = list(c.get("evidence_ids", []))
         item["path"] = c.get("path")
         metric = c.get("signal") or next((records[i].get("metric") for i in item["evidence_ids"]
@@ -33,9 +34,9 @@ def console(verifier: Verifier, case_id, diagnosis) -> dict:
         if metric and c.get("service"):
             q = tools.query_metrics(case_id, c["service"], metric=metric, max_points=MAX_POINTS)
             base = next((b for b in q["baseline"] if b.get("metric") == metric), None)
-            pts = [{"ts": p["ts"], "v": p["value"]} for p in q["points"] if p.get("metric") == metric]
+            pts = [{"ts": utc(p["ts"]), "v": p["value"]} for p in q["points"] if p.get("metric") == metric]
             have = {p["evidence_id"] for p in q["points"] if p.get("metric") == metric}
-            readings = [{"id": i, "ts": records[i]["ts"], "v": records[i]["value"]} for i in item["evidence_ids"]
+            readings = [{"id": i, "ts": utc(records[i]["ts"]), "v": records[i]["value"]} for i in item["evidence_ids"]
                         if records.get(i) and records[i].get("_table") == "metrics"
                         and records[i].get("metric") == metric and records[i].get("entity") == c["service"]]
             item["series"] = {"metric": metric, "points": pts,
@@ -46,10 +47,10 @@ def console(verifier: Verifier, case_id, diagnosis) -> dict:
         "verdict": result["verdict"], "score": result["score"], "checks": result["checks"],
         "missing_evidence": result["missing_evidence"], "router": result["router"],
         "versions": result["versions"], "frozen": result["frozen"],
-        "alert": {"service": alert.get("symptom_service"), "ts": alert.get("alert_ts"), "evidence_id": alert.get("evidence_id")},
+        "alert": {"service": alert.get("symptom_service"), "ts": utc(alert.get("alert_ts")), "evidence_id": alert.get("evidence_id")},
         "case": {"id": case_id, "dataset": case.get("dataset"), "system": case.get("system"),
-                 "start": case.get("data_start"), "end": case.get("data_end"),
-                 "baseline_start": case.get("baseline_start"), "baseline_end": case.get("baseline_end"),
+                 "start": utc(case.get("data_start")), "end": utc(case.get("data_end")),
+                 "baseline_start": utc(case.get("baseline_start")), "baseline_end": utc(case.get("baseline_end")),
                  "services": case.get("services")},
         "diagnosis": {"root_cause": diagnosis.get("root_cause"), "ranked_candidates": diagnosis.get("ranked_candidates"),
                       "summary": diagnosis.get("summary")},

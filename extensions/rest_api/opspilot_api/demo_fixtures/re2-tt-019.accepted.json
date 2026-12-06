@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0.0",
+  "case_id": "re2-tt-019",
+  "root_cause": {
+    "service": "ts-order-service",
+    "fault_type": "disk",
+    "confidence": 0.8
+  },
+  "ranked_candidates": [
+    {
+      "service": "ts-order-service",
+      "fault_type": "disk",
+      "confidence": 0.8
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "c1",
+      "type": "anomaly",
+      "service": "ts-order-service",
+      "signal": "container-fs-writes-bytes-total",
+      "onset_ts": "2024-01-24T01:55:54Z",
+      "statement": "container-fs-writes-bytes-total reached 1.37e+06 at 01:55:54, above the baseline p95 of 1.93e+03.",
+      "evidence_ids": [
+        "re2-tt-019/M/1140230",
+        "re2-tt-019/B/869"
+      ]
+    },
+    {
+      "claim_id": "c2",
+      "type": "fault_signature",
+      "service": "ts-order-service",
+      "signal": "container-fs-writes-bytes-total",
+      "statement": "container-fs-writes-bytes-total peaked at 9.55e+07 after the alert, consistent with a disk fault.",
+      "evidence_ids": [
+        "re2-tt-019/M/1140492",
+        "re2-tt-019/M/1140230",
+        "re2-tt-019/B/869"
+      ]
+    },
+    {
+      "claim_id": "c3",
+      "type": "propagation_path",
+      "service": "ts-order-service",
+      "path": [
+        "ts-order-service",
+        "ts-ui-dashboard"
+      ],
+      "statement": "ts-order-service -> ts-ui-dashboard: the fault reaches the alerting service.",
+      "evidence_ids": [
+        "re2-tt-019/E/28"
+      ]
+    }
+  ],
+  "summary": "A disk fault in ts-order-service reached ts-ui-dashboard (assembled by the demo's rule-based builder)."
+}

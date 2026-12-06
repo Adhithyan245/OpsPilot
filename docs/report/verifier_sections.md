@@ -1,11 +1,12 @@
 # Report text: verifier, router, audit and BARO filter (Rohit)
 
-Owner: Rohit. Task 5.3 (each owner writes their own section). Status: **draft for review.** Held-out results
-(6.3a, 6.6a, 6.6b, 6.8a, 7.4 and 9.4a) added 2026-12-05; the rest is as of 2026-11-20.
+Owner: Rohit. Task 5.3 (each owner writes their own section). Status: **on dev, for placement.** Held-out results
+(6.3a, 6.6a, 6.6b, 6.8a, 7.4 and 9.4a) added 2026-12-05 (#161); versions, the M2 freeze, the G1a pointer and the
+multi-source BARO status updated 2026-12-06 (#164); the rest is as of 2026-11-20.
 
-This file holds Rohit's parts of the final report. It follows the numbering of Sonika's skeleton on
-[PR #46](https://github.com/Adhithyan245/OpsPilot/pull/46) (`docs/report/`), which is not on `dev` yet. Once #46
-merges, each part below moves into the section file named in its heading, and this file is deleted.
+This file holds Rohit's parts of the final report. It follows the numbering of Sonika's skeleton in `docs/report/`
+([PR #46](https://github.com/Adhithyan245/OpsPilot/pull/46), on dev). Each part below goes into the section file
+named in the table; where it is placed or linked is Sonika's call as section owner.
 
 | Part here | Goes into | Skeleton item |
 |---|---|---|
@@ -20,10 +21,11 @@ merges, each part below moves into the section file named in its heading, and th
 
 **Rules this text follows.** Every claim points to a doc, a config, a decision or a PR. The held-out parts
 (6.3a to 6.8a, 7.4, 9.4a) use only numbers from the committed held-out results, and each table or paragraph names
-its file; they name no case. The older parts give no accuracy figure: no AC@k, precision or agreement rate. Numbers that Gate 1 or later stages produce are `[RESULT: …]`
-markers, and open choices are `[PENDING: …]` markers, in the skeleton's format. Every verifier value below is
-**provisional under D5** until it is tuned on dev (task 2.9) and frozen at M2 (the held-out parts use the frozen
-values). No sealed or test file was read to write this.
+its file; they name no case. The held-out replay result (12.5) comes from a replay run on 2026-12-06, described
+there. The older parts give no accuracy figure of their own; 5.3a quotes the G1a rate from section 5. As of
+2026-12-06 no `[RESULT: …]` or `[PENDING: …]` marker is left in this file. The verifier values were
+provisional under D5 until they were tuned on dev (task 2.9) and frozen at M2 on 2026-12-01 (section 3.9); the
+held-out parts use the frozen values. No sealed or test file was read to write this.
 
 ---
 
@@ -50,9 +52,11 @@ Sources: [docs/verifier/README.md](../verifier/README.md),
 
 **Status of the definitions.** The plans name the checks but do not define checks 1, 2, 3, 5 and 7. The rules
 below are Rohit's draft, for the team to confirm (decision V1 in the verifier handoff). Checks 4, 5 and 7 were
-built early, before Gate 1, as prototypes. In Stage 1 the `opspilot` arm runs checks 1 to 3 only
-(`configs/verifier.toml [checks]`). Checks 4, 5 and 7 join the arm after Gate 1, in the order rule G1c sets.
-[RESULT: check set in the opspilot arm after Gate 1, in G1c order; Table 3.1; Rohit, Gate 1 decision record]
+built early, before Gate 1, as prototypes. In Stage 1 the `opspilot` arm ran checks 1 to 3
+(the Gate 1 pilot config, `configs/verifier_pilot.toml`, D12). After Gate 1, D15 (5) set the main arm to checks 1,
+2, 3 and 5 (`configs/verifier.toml [checks] opspilot`). Checks 4 and 7 are built but not strengthened, and run only
+in the full-system variant (checks 1 to 5 and 7, `configs/verifier_full_system.toml`, single pass). Table 3.1 lists
+the frozen check sets.
 
 ### The shared onset detector
 
@@ -131,8 +135,9 @@ end at the symptom service. A partial path is context and never fails on its own
   service.
 - **Abstain, missing evidence:** there is no full path claim, or a hop has no usable signal.
 
-Whether a path claim should be **required** is still open
-[PENDING: is a path claim required for check 4; Adhi and Rohit].
+Whether a path claim should be **required** was not decided before M2, so it stayed open. Check 4 runs only in the
+full-system variant (D15 (5)), so the question does not touch the main arm. In the frozen full-system config, a
+diagnosis with no full path claim makes check 4 abstain (missing evidence), as above.
 
 ### Check 5: fault signature
 
@@ -214,13 +219,15 @@ Other rules of the loop:
 - When the root cause is the symptom service, check 3 does not apply. So such a diagnosis scores at most 2 of 3
   and always ranks below a 3-pass accept (a known bias Sonika recorded; [CHECKS_2_3.md](../verifier/CHECKS_2_3.md),
   open point 7). D9(c) removes this bias: the score counts passes over the applicable checks only
-  ([#57](https://github.com/Adhithyan245/OpsPilot/pull/57), open at the time of writing).
+  ([#57](https://github.com/Adhithyan245/OpsPilot/pull/57), merged; verdict record 1.2.0).
 
 ## 3.6 Verdict record
 
 Each attempt in each of Rohit's arms gets one verdict record, not only the final attempt. This lets the harness
-compute first-pass metrics. The schema is `schemas/verdict_record.v1.json`, **version 1.1.0** on `dev` at the time of writing
-([VERDICT_RECORD.md](../verifier/VERDICT_RECORD.md)). [PENDING: verdict-record schema 1.2.0 from #57; Rohit]
+compute first-pass metrics. The schema is `schemas/verdict_record.v1.json`, **version 1.2.0**
+([VERDICT_RECORD.md](../verifier/VERDICT_RECORD.md); `SCHEMA_VERSION` in `src/opspilot/verifier/record.py`). Verdicts
+on the task 4.1 poisoned overlay are written as **1.3.0** (`POISON_SCHEMA_VERSION`, same file). 1.2.0 came with D9(c)
+(#57): the score counts passes over the applicable checks.
 
 A record holds:
 
@@ -234,11 +241,9 @@ A record holds:
 - the versions it was made with: verifier version, store schema version, diagnosis schema version, and the
   **SHA-256 of the verifier config**.
 
-**Score.** Today `score` is the number of passing checks (decision V3). The harness orders records by verdict,
-then score, then the agent's confidence, to draw the risk–coverage curve. D9(c) changes the score to count passes
-over the **applicable** checks only, before check 4 joins the arm. That change is
-[#57](https://github.com/Adhithyan245/OpsPilot/pull/57) (verdict record 1.2.0).
-[PENDING: #57 merged, applicable-checks score; Rohit]
+**Score.** Under 1.2.0, `score` counts passes over the **applicable** checks only (D9(c),
+[#57](https://github.com/Adhithyan245/OpsPilot/pull/57)); in 1.1.0 it was the number of passing checks (decision V3).
+The harness orders records by verdict, then score, then the agent's confidence, to draw the risk–coverage curve.
 
 **Config hash.** The hash is taken over the parsed config, so comment edits do not change it and any value change
 does. The validator refuses a record whose hash does not match the config it is checked against. Adding checks 4,
@@ -275,8 +280,8 @@ Replayed records go to their own folder, never next to the originals, so the har
 twice. The exit code is 0 for a full match, 1 for any mismatch, 2 if replay could not run, and 3 for a log cut
 short by a crash where everything present matches.
 
-**Not covered yet:** replay does not rebuild `baro_filter` records.
-[PENDING: replay of baro_filter records from the saved BARO ranking; Rohit, task 2.4 follow-up]
+**Not covered:** replay of `baro_filter` records was not built. `scripts/replay.py` rebuilds `opspilot`-arm
+records only (`src/opspilot/audit/replay.py`), so the BARO filter's held-out records are not replayed.
 
 ## 3.8 Baselines: the BARO-agreement filter and multi-source BARO
 
@@ -297,15 +302,22 @@ diagnosis only when BARO ranks the diagnosis's root-cause service first.
 
 **Multi-source BARO.** Its inputs are written up in [mmbaro_inputs.md](../verifier/mmbaro_inputs.md). Trace columns
 map to services through Pavani's alias (D-6, section 9.2). RE3 has no series files for it (open point D-1).
-[PENDING: multi-source BARO wrapper built, and its open points D-1 to D-4 settled; Rohit]
+**The multi-source BARO arm was not run on the held-out set.** No multi-source BARO wrapper was built, so the
+report has no result for it, although the plan lists it in the Must tier (PROJECT_PLAN.md §2). Its open points D-1
+to D-4 were not settled. Single-source BARO (the filter's ranker) and the BARO-onset ablation (6.6a) were run.
 
 ## 3.9 Frozen configuration
 
-[RESULT: frozen verifier config hash, check set in the opspilot arm, and agent version at M2; Table 3.1; Rohit and Adhi, task 2.9]
+All parameters were frozen at M2, 2026-12-01T19:25:47Z, at harness commit `1024942a40fafa8bd51544a5d3274fcdb32e93c2`.
+The freeze record is [m2_freeze.json](../eval/m2_freeze.json) (SHA-256 `1cb79708be705faf761717fdb03c424eb0917da44e8a16b031deef10536c84a9`,
+the hash each held-out ledger entry names).
 
-At the time of writing, nothing is frozen. Every value in `configs/verifier.toml` and `configs/fault_signatures.toml`
-is provisional under D5. `python scripts/check_provisional_values.py` checks that D5's table still matches the
-configs.
+The frozen values are in **Table 3.1** ("what was frozen at M2"), which `03_system.md` item 9 cites; the table is in
+Adhi's `agent_sections.md` until it moves there. That table already has the verifier side (each arm's checks and
+config hash, verifier and ranker versions). The full version and hash list is Table 12.1
+(`12_reproducibility_appendix.md`, 12.3). One verifier detail is not in Table 3.1: the signature library's hash is
+pinned in `configs/verifier.toml [check5] library_sha256`, so it is part of the verifier config hash, which is taken
+over the parsed TOML, not the file bytes (`opspilot.eval.sealed`).
 
 ---
 
@@ -347,8 +359,7 @@ The sweep also sent no seed and no temperature, so every run used the server's d
 
 The team agreed on #49 not to use `7812a7` for any metric. The whole sweep is rerun, every case and every model,
 so no run is picked by its outcome. The sweep folder and logs are kept, with their hashes, as evidence. D11
-records this ([PR #55](https://github.com/Adhithyan245/OpsPilot/pull/55), open at the time of writing).
-[PENDING: D11 merged into docs/DECISIONS.md; Adhi and Sonika]
+records this ([DECISIONS.md](../DECISIONS.md), D11, 2026-11-19; [PR #55](https://github.com/Adhithyan245/OpsPilot/pull/55)).
 
 ### The context-guard bugs, in order
 
@@ -426,11 +437,16 @@ Rohit's read-only setup check (posted on #49):
   empty `path` on claims that need no path, and the retry message did not tell the model to drop the field; and
   15 of qwen3-8b's 18 non-reserved max_tokens runs ran away on turn 2.
 
-Which of these runs count as setup failures is a team decision
-[PENDING: setup-failure flags for sweep a09b6f (re2-tt-046, re2-ss-063, six borderline guard stops); Sonika and Adhi, D11].
+The team decided the flags in D11 ([DECISIONS.md](../DECISIONS.md), "Flags on the rerun"), before anyone saw
+accuracy. The cut qwen3-14b reply is recorded as an api_error that would otherwise have been max_tokens, with no
+rerun and no exclusion. The early qwen3-8b stop is flagged as setup-caused and not rerun. The six borderline stops
+are recorded as unresolved. The main analysis counts every run as recorded; the Gate 1 report adds a sensitivity
+analysis without the flagged runs. The flags are in `docs/eval/flags/a09b6f_flags.json`.
 Still open for Adhi: the reply reserve does not cover a full 16,000-token reply on qwen3-14b.
 
-[RESULT: run status counts and coverage ceiling per model on sweep a09b6f, after the setup-failure decision; Table 5.1; Adhi runs (task 1.4), Sonika metrics (task 1.8)]
+Run statuses and per-model results are in Table 5.1 ([05_results_stage1_gate1.md](05_results_stage1_gate1.md),
+from the Gate 1 decision record, section 2). Of 180 runs, 87 were submitted, 45 invalid_submission, 27 api_error,
+19 max_tokens and 2 no_submission. Submitted per model, of 60: gpt-oss-20b 28, qwen3-14b 38, qwen3-8b 21.
 
 ## 5.3a Pilot runner (G1a input)
 
@@ -445,8 +461,9 @@ sweep's attempt-1 diagnoses.
 - G1a counts only submitted attempt-1 diagnoses; non-submitted runs are reported apart.
 - The pilot model is the top sweep model or one of its family (D9(b)).
 
-At the time of writing the runner has not judged a real pilot case.
-[RESULT: G1a agreement rate on the pilot, with the count of pilot cases not in the rate; Table 5.4; Rohit pilot (task 1.7), Sonika Gate 1 report]
+The runner judged the pilot. G1a measured 70.6% agreement (12 of 17) on the 17 submitted attempt-1 diagnoses of
+gpt-oss-20b in the 32-case pilot; the other 15 were not submitted and are not in the rate. The full result is in
+[05_results_stage1_gate1.md](05_results_stage1_gate1.md), G1a.
 
 ---
 
@@ -660,18 +677,17 @@ one case. Multi-case runs go only through the pilot runner and the tuning harnes
 
 ### 12.3 Versions to record (verifier side)
 
-At the time of writing (not frozen):
+Frozen at M2 ([m2_freeze.json](../eval/m2_freeze.json)); these rows match Table 12.1
+(`12_reproducibility_appendix.md`, 12.3), which has the full list.
 
-| Item | Where | Value now |
+| Item | Where | Value at M2 |
 |---|---|---|
-| Verdict-record schema | `schemas/verdict_record.v1.json` | 1.1.0 on dev [PENDING: #57, 1.2.0; Rohit] |
-| Verifier version | `opspilot.verifier.VERIFIER_VERSION` | 0.1.0 on dev [PENDING: #57, 0.2.0; Rohit] |
-| Verifier config hash | `versions.verifier_config_sha256` in every record | changes with any value change |
+| Verdict-record schema | `schemas/verdict_record.v1.json` | 1.2.0; 1.3.0 for task 4.1 poisoned-overlay verdicts |
+| Verifier version | `opspilot.verifier.VERIFIER_VERSION` | 0.2.0 |
+| Verifier config hash | `versions.verifier_config_sha256` in every record | main arm and filter `685acb46…`, full system `8e2d267c…`, pilot `0e7d95f3…` (section 3.9) |
 | Signature library hash | `configs/verifier.toml [check5] library_sha256` | pinned; part of the config hash |
-| BARO ranker version | `opspilot.verifier.baro.RANKER_VERSION` | 0.5.0 on dev [PENDING: BARO-onset PR, 0.6.0; Rohit] |
+| BARO ranker version | `opspilot.verifier.baro.RANKER_VERSION` | 0.6.1 |
 | BARO source | `pyproject.toml` extra `baro` | RCAEval 1.12.0 |
-
-[RESULT: the full list of versions and hashes used in the held-out run; Table 12.1; Rohit and Adhi, Stage 3 run record]
 
 ### 12.5 Replaying a verdict
 
@@ -687,4 +703,19 @@ the saved agent run records, the store schema version, and every cited evidence 
 Exit code 0 means everything matched (section 3.7 lists the others). Replay writes to its own folder and a report
 beside it.
 
-[RESULT: replay match rate on the held-out verdicts; Table 12.2; Rohit, task 2.4 and 5.1]
+**Held-out replay (2026-12-06).** Every held-out audit log was replayed from the recorded checks (the default mode),
+with the frozen code: the main-arm driver's 216 logs and the full system's 101.
+
+**Table 12.2. Replay of the held-out verdicts.**
+
+| Arm | Audit logs | Exit 0 (matches and complete) | Verdict records rebuilt | Cited evidence IDs re-resolved |
+|---|---|---|---|---|
+| Main arm (driver) | 216 | 216 | 176 (attempt 1: 101, attempt 2: 57, attempt 3: 18) | 2532 of 2532 |
+| Full system | 101 | 101 | 101 | 2953 of 2953 |
+
+- The other 115 driver logs end with no diagnosis, so they have no record to rebuild; they still replay as
+  complete.
+- The store schema version matched in all 317 logs.
+- `baro_filter` records are not replayed (section 3.7).
+- The replay output went to a folder outside the held-out folders. The seven held-out folder digests were the same
+  before and after, and match the run's recorded list.
