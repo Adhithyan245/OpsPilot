@@ -39,8 +39,8 @@ wrong, what the design does about it, and what remains. Threats that are limitat
 - **The judge's confidence** is defined as the probability that the diagnosed service is correct. It is a
   self-reported number from an LLM and may be coarse or bunched; the number of distinct ranking values is reported
   per arm.
-- **Cost under $0.** Cost per accepted diagnosis cannot be computed, so RQ3 cannot be assessed on money. Latency
-  stands in only if the team decides it does (open, section 4.9).
+- **Cost under $0.** Cost per accepted diagnosis cannot be computed, so RQ3 cannot be assessed on money. The team
+  decided that time per accepted diagnosis stands in (D9 (f)); it is reported in section 8 as point estimates.
 - **BARO as a baseline.** The filter accepts only when BARO's top-1 service equals the diagnosed service, with ties
   abstaining and a pinned RCAEval version; a different filter rule (for example top-3) could behave differently.
 
@@ -62,7 +62,7 @@ wrong, what the design does about it, and what remains. Threats that are limitat
 
 - **Correlated cases.** The primary bootstrap resamples whole groups, because repeated injections of one fault are
   correlated; a case-level interval is reported only as a sensitivity check.
-- **Few groups.** The sweep has 41 groups and dev 47; the test group count is recorded only at Stage 3. With fewer
+- **Few groups.** The sweep has 41 groups and dev 47; the test set has 70 groups. With fewer
   than 10 groups no interval is reported.
 - **Multiple comparisons.** Several arms, models and metrics are compared. The success thresholds are fixed in
   advance (precision margins over both baselines, each with an interval excluding 0, and a poisoning rise limit),
