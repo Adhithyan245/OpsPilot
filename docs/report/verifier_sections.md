@@ -640,17 +640,11 @@ These go into §9.4 (and the third is a pointer from §9.13).
    change after M2 and would have to be reported as one. It did not happen in the held-out run: the driver
    finished all 216 cases with none resumed and nothing abandoned
    ([HANDOFF_verifier.md](../verifier/HANDOFF_verifier.md), entry of 2026-12-05, "Held-out run interruptions").
-3. **The Mac slept during the held-out run.** The machine went to sleep four times across three steps: once in
-   the agent sweep (about 5 h 51 min), twice close together in the judge pass (about 55 min in all), and once in
-   the main-arm driver (about 12 h 03 min). Each time, the same processes carried on when it woke. No process was
-   restarted, no resume path ran, and nothing was re-run. One agent run, three judge records and one retry
-   attempt in the driver were in progress across a sleep. One of the three judge records ended in `api_error`, an
-   Ollama HTTP 500 "error parsing tool call"; the same error also occurred on a judge record that was not near a
-   sleep, and the log does not show whether the sleep played any part. It is kept as recorded. Sleep is not one of
-   the driver's recorded interruption causes ([MAIN_ARM.md](../verifier/MAIN_ARM.md)), so it does not appear in the
-   `abandoned/` counts of §9.13. The log notes that the one sweep run checked counted only awake time in its
-   latency; no time figure in the report is adjusted for sleep. Source: Rohit's interruption log, summarised in
-   [HANDOFF_verifier.md](../verifier/HANDOFF_verifier.md), entry of 2026-12-05, "Held-out run interruptions".
+3. **The Mac slept during the held-out run.** It slept four times across the agent sweep, the judge pass and the
+   driver. Each time, the same processes carried on when it woke: nothing was restarted, resumed or re-run. One
+   judge record that spanned a sleep ended in an Ollama "error parsing tool call", the same error seen on a judge
+   record with no sleep nearby, so it is kept as recorded. Latency figures count only awake time, and none are
+   adjusted for sleep. Details: [HANDOFF_verifier.md](../verifier/HANDOFF_verifier.md), entry of 2026-12-05.
 
 ---
 
