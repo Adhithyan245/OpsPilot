@@ -7,30 +7,29 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<div class="progress" id="progress"></div>
-<header class="hdr">
-  <div class="hdr-in">
-    <a class="brand" href="#/overview" aria-label="OpsPilot home"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 4.5 5.6v6.1c0 4.6 3.1 8.4 7.5 9.8 4.4-1.4 7.5-5.2 7.5-9.8V5.6z" fill="currentColor"/><path d="m8.6 12.2 2.3 2.3 4.6-4.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="word">OpsPilot</span></a>
-    <nav class="nav" aria-label="Primary navigation">
-      <a href="#/overview" data-r="overview">Overview</a>
-      <a href="#/incident" data-r="incident">Incident</a>
-      <a href="#/investigate" data-r="investigate">Investigate</a>
-      <a href="#/verify" data-r="verify">Verify</a>
-      <a href="#/attack" data-r="attack">Attack lab</a>
-      <a href="#/audit" data-r="audit">Audit <b class="count" id="auditN" hidden>0</b></a>
-      <a href="#/postmortem" data-r="postmortem">Results</a>
-    </nav>
-    <div class="hdr-r">
-      <span class="pill-status" id="hPill"><i class="dot" id="hLed"></i><span id="hTxt">Connecting…</span></span>
-      <button class="btn ghost icon-btn" id="openPalette" title="Search (Ctrl K)" aria-label="Search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="kbd">Ctrl K</span></button>
-      <button class="btn dark" id="tourBtn"><svg class="i" viewBox="0 0 24 24"><polygon points="7 4 19 12 7 20 7 4" fill="currentColor"/></svg>Guided tour</button>
+<div class="shell">
+  <aside class="side" aria-label="OpsPilot navigation">
+    <a class="brand" href="#/home" aria-label="OpsPilot home"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 4.5 5.6v6.1c0 4.6 3.1 8.4 7.5 9.8 4.4-1.4 7.5-5.2 7.5-9.8V5.6z" fill="currentColor"/><path d="m8.6 12.2 2.3 2.3 4.6-4.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="word">OpsPilot<small>Diagnosis assurance</small></span></a>
+    <div class="ws"><span class="eyebrow">Workspace</span><b>Train Ticket · RCAEval RE2</b><small>dev cases only · read-only store</small></div>
+    <nav class="navlist" id="navlist"></nav>
+    <div class="sidefoot">
+      <div class="vstat" id="hPill"><i class="dot" id="hLed"></i><div><b id="hTxt">Connecting…</b><small id="sRight"></small></div></div>
+      <p>Demo extension · outside the study’s scope · dev cases only · no model calls</p>
     </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div class="crumb" id="crumb"></div>
+      <span class="env">Dev cases only</span>
+      <div class="tb-r">
+        <button class="search" id="openPalette" aria-label="Search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search diagnoses, services, actions</span><span class="kbd">Ctrl K</span></button>
+        <button class="btn dark" id="tourBtn"><svg class="i" viewBox="0 0 24 24"><polygon points="7 4 19 12 7 20 7 4" fill="currentColor"/></svg>Guided tour</button>
+      </div>
+    </header>
+    <main id="view" class="view" tabindex="-1"></main>
+    <footer class="foot"><span id="sLeft">Ready</span><span>OpsPilot verifies AI root-cause diagnoses against stored evidence · same input, same verdict</span></footer>
   </div>
-</header>
-
-<main id="view" class="view" tabindex="-1"></main>
-
-<footer class="foot"><span><b>OpsPilot</b> · deterministic verification for AI root-cause diagnoses</span><span id="sLeft">Ready</span><span id="sRight"></span><span>Demo extension · outside the study’s scope · dev cases only · no model calls</span></footer>
+</div>
 
 <div class="palette" id="palette" hidden>
   <div class="pbox" role="dialog" aria-label="Search">
