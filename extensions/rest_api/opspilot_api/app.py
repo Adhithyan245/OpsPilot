@@ -76,6 +76,9 @@ def handle(verifier: Verifier, method: str, path: str, body: bytes | None, *, ma
             return 200, verifier.evidence(case, ids, max_ids=max_evidence_ids)
         if method == "GET" and path == "/v1/demo/fixtures":
             return 200, demo_fixtures()
+        if method == "GET" and path == "/v1/demo/results":
+            from .results import results
+            return 200, results()
         if method == "GET" and path == "/v1/health":
             return 200, {"api_version": API_VERSION, **verifier.health()}
         if method == "GET" and path == "/v1/schemas/diagnosis":

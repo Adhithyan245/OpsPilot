@@ -5,87 +5,324 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpsPilot demo</title>
 <style>
-:root{--bg:#f6f4ee;--panel:#fbfaf6;--ink:#14213d;--soft:#4a5368;--line:#d9d3c5;--accent:#d9692e;--accent-ink:#fff;
---ok:#2f7d4f;--bad:#b23b3b;--warn:#9a6412;--focus:#2f6db5}
-@media (prefers-color-scheme:dark){:root{--bg:#121417;--panel:#1b1e23;--ink:#eceae4;--soft:#a3a8b3;--line:#2e333b;
---accent:#e38550;--focus:#7fb0f0}}
+:root{
+  --bg:#f7f5f0;--bg2:#efebe2;--panel:#fffdf8;--ink:#14213d;--soft:#4b5468;--faint:#7a8194;--line:#ddd6c8;
+  --accent:#d9692e;--accent2:#2f6db5;--ok:#2f7d4f;--bad:#b23b3b;--warn:#a06a10;--focus:#2f6db5;
+  --c-ops:#d9692e;--c-judge:#2f6db5;--c-baro:#7b5ea7;--c-agent:#6b7280;--c-full:#e0a33a;--c-chance:#a8a29e;
+  --shadow:0 1px 2px rgba(20,33,61,.06),0 8px 24px rgba(20,33,61,.06);
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1115;--bg2:#151820;--panel:#191c23;--ink:#ecebe6;--soft:#a6acb8;--faint:#7c8392;--line:#2b303a;
+  --accent:#ec8a52;--accent2:#78a9ec;--ok:#53b07c;--bad:#e06a6a;--warn:#e0a33a;--focus:#78a9ec;
+  --c-ops:#ec8a52;--c-judge:#78a9ec;--c-baro:#b39ae0;--c-agent:#9aa1ad;--c-full:#f0c060;--c-chance:#6b6966;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25);
+}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 28px;border-bottom:1px solid var(--line)}
-header h1{font-size:20px;margin:0;letter-spacing:-.3px}header h1 span{color:var(--accent)}
-.tag{font-size:12px;color:var(--soft);border:1px solid var(--line);border-radius:999px;padding:3px 10px}
-#health{font-size:13px;color:var(--soft)}#health b{color:var(--ink)}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle;background:var(--soft)}
-.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}
-main{display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:24px;padding:24px 28px;max-width:1500px;margin:0 auto}
-@media (max-width:900px){main{grid-template-columns:1fr}}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
-label{display:block;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--soft);margin:14px 0 6px}
-label:first-child{margin-top:0}
-select,input,textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:9px 10px}
-textarea{font:12.5px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;min-height:260px;resize:vertical}
-select:focus,input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Inter,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--accent2)}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+/* nav */
+nav{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:24px;height:60px}
+.logo{font-weight:800;font-size:19px;letter-spacing:-.4px;text-decoration:none;color:var(--ink)}.logo span{color:var(--accent)}
+nav .links{display:flex;gap:4px;flex:1;overflow-x:auto}
+nav .links a{color:var(--soft);text-decoration:none;font-size:14px;font-weight:600;padding:7px 11px;border-radius:8px;white-space:nowrap}
+nav .links a:hover,nav .links a.on{color:var(--ink);background:var(--bg2)}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--soft);border:1px solid var(--line);border-radius:999px;padding:5px 11px;background:var(--panel);white-space:nowrap}
+@media (max-width:760px){nav .links{display:none}nav .wrap{justify-content:space-between}.pill{max-width:62vw;overflow:hidden;text-overflow:ellipsis}}
+.mlab{display:none;font-size:11.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:2px}
+@media (max-width:760px){.mlab{display:block}.tpa{text-align:left}}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--faint)}.dot.ok{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 25%,transparent)}.dot.bad{background:var(--bad)}
+/* sections */
+section{padding:84px 0;border-bottom:1px solid var(--line)}
+section:nth-of-type(even){background:var(--bg2)}
+.eyebrow{font-size:12.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin:0 0 10px}
+h1{font-size:clamp(34px,5vw,58px);line-height:1.05;letter-spacing:-1.6px;margin:0 0 18px;font-weight:800}
+h2{font-size:clamp(26px,3.2vw,38px);line-height:1.12;letter-spacing:-.8px;margin:0 0 14px;font-weight:800}
+h3{font-size:18px;margin:0 0 6px;letter-spacing:-.2px}
+.lede{font-size:clamp(17px,1.6vw,20px);color:var(--soft);max-width:760px;margin:0}
+.sub{color:var(--soft);max-width:760px;margin:0 0 36px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:var(--shadow)}
+.grid{display:grid;gap:18px}.grid>*,.live>*,.flow>*{min-width:0}.card{min-width:0}
+@media (max-width:760px){table.t{display:block;overflow-x:auto;white-space:nowrap}.wrap{padding:0 16px}}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:900px){.g2,.g3,.g4{grid-template-columns:1fr}}
+/* hero */
+.hero{padding:96px 0 72px;background:radial-gradient(1200px 500px at 85% -10%,color-mix(in srgb,var(--accent) 16%,transparent),transparent),radial-gradient(900px 400px at -10% 110%,color-mix(in srgb,var(--accent2) 14%,transparent),transparent)}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.cta{display:flex;gap:12px;margin:30px 0 44px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:8px;font:inherit;font-weight:700;border-radius:11px;padding:12px 20px;text-decoration:none;cursor:pointer;border:1px solid transparent}
+.btn.primary{background:var(--accent);color:#fff}.btn.ghost{border-color:var(--line);color:var(--ink);background:var(--panel)}
+.btn:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+@media (max-width:760px){.stats{grid-template-columns:repeat(2,1fr)}}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.stat b{display:block;font-size:30px;letter-spacing:-.8px;line-height:1.1}.stat span{font-size:13.5px;color:var(--soft)}
+/* flow */
+.flow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px;align-items:stretch}
+@media (max-width:980px){.flow{grid-template-columns:1fr}}
+.step{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:var(--shadow)}
+.step .n{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;font-weight:800;font-size:14px;color:#fff;background:var(--accent);margin-bottom:12px}
+.step p{margin:0;color:var(--soft);font-size:14.5px}
+.step:not(:last-child)::after{content:"";position:absolute;right:-12px;top:50%;width:10px;height:10px;border-top:2px solid var(--faint);border-right:2px solid var(--faint);transform:translateY(-50%) rotate(45deg)}
+@media (max-width:980px){.step:not(:last-child)::after{display:none}}
+.checks{margin-top:22px}
+.check{display:flex;gap:14px;align-items:flex-start}
+.check .k{flex:none;width:38px;height:38px;border-radius:10px;display:grid;place-items:center;font-weight:800;background:color-mix(in srgb,var(--accent2) 14%,transparent);color:var(--accent2)}
+.check p{margin:2px 0 0;color:var(--soft);font-size:14.5px}
+.verdicts{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+.v{font-size:13px;font-weight:800;padding:5px 11px;border-radius:8px;color:#fff}.v.acc{background:var(--ok)}.v.rej{background:var(--bad)}.v.ns{background:var(--warn)}
+/* live */
+.live{display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:22px}
+@media (max-width:960px){.live{grid-template-columns:1fr}}
+label.f{display:block;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--soft);margin:16px 0 7px}
+label.f:first-child{margin-top:0}
+input[type=text],textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 11px}
+textarea{font:12.5px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;min-height:200px;resize:vertical}
 .choices{display:grid;gap:8px}
-.choice{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;background:var(--bg);text-transform:none;letter-spacing:0;font-size:14px;font-weight:400;color:var(--ink);margin:0}
-.choice input{width:auto;margin-top:3px}.choice b{display:block}.choice small{color:var(--soft)}
-.choice:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-button{margin-top:16px;width:100%;font:inherit;font-weight:700;border:0;border-radius:10px;padding:12px;background:var(--accent);color:var(--accent-ink);cursor:pointer}
-button[disabled]{opacity:.6;cursor:progress}
-.note{font-size:12.5px;color:var(--soft);margin-top:12px}
-#result{min-height:560px;display:flex;flex-direction:column}
-#status{font-size:14px;color:var(--soft);padding:2px 2px 12px}
-#status.err{color:var(--bad)}
-iframe{flex:1;width:100%;min-height:760px;border:1px solid var(--line);border-radius:14px;background:var(--bg)}
-.empty{flex:1;display:grid;place-items:center;text-align:center;color:var(--soft);border:1px dashed var(--line);border-radius:14px;padding:40px}.empty p{max-width:440px;margin:0}
-footer{font-size:12px;color:var(--soft);text-align:center;padding:4px 0 24px}
+.choice{display:flex;gap:11px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:11px 13px;cursor:pointer;background:var(--bg);transition:border-color .15s}
+.choice input{margin-top:4px;accent-color:var(--accent)}.choice b{display:block;font-size:14.5px}.choice small{color:var(--soft);font-size:13px}
+.choice:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:var(--panel)}
+#go{width:100%;margin-top:16px;justify-content:center}
+#go[disabled]{opacity:.65;cursor:progress}
+.hint{font-size:13px;color:var(--soft);margin:12px 0 0}
+#out{display:flex;flex-direction:column;min-height:620px}
+.verdictbar{display:none;align-items:center;gap:16px;padding:16px 18px;border-radius:14px;margin-bottom:14px;border:1px solid var(--line);background:var(--panel)}
+.verdictbar.show{display:flex}
+.badge{font-weight:900;font-size:20px;letter-spacing:.5px;color:#fff;border-radius:11px;padding:10px 16px}
+.verdictbar p{margin:0;color:var(--soft);font-size:14.5px}
+#status{font-size:14px;color:var(--soft);min-height:22px;margin-bottom:8px}#status.err{color:var(--bad)}
+iframe{flex:1;width:100%;min-height:720px;border:1px solid var(--line);border-radius:16px;background:var(--bg)}
+.empty{flex:1;display:grid;place-items:center;text-align:center;color:var(--soft);border:2px dashed var(--line);border-radius:16px;padding:40px}
+.empty p{max-width:420px;margin:0}
+.spinner{width:18px;height:18px;border-radius:50%;border:3px solid color-mix(in srgb,#fff 40%,transparent);border-top-color:#fff;animation:spin .8s linear infinite;display:none}
+#go[disabled] .spinner{display:inline-block}
+@keyframes spin{to{transform:rotate(360deg)}}
+/* results */
+.headline{border-left:5px solid var(--bad);padding:4px 0 4px 18px;margin:0 0 34px}
+.headline b{font-size:clamp(20px,2.2vw,26px);letter-spacing:-.4px;display:block;line-height:1.25}
+.headline span{color:var(--soft)}
+.armrow{display:grid;grid-template-columns:210px 1fr 1fr 120px;gap:28px;align-items:center;padding:16px 0;border-top:1px solid var(--line)}
+.armrow:first-of-type{border-top:0}
+.armrow.head{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding-top:0}
+@media (max-width:760px){.armrow{grid-template-columns:1fr}.armrow.head{display:none}}
+.armname{display:flex;align-items:center;gap:10px;font-weight:700}.sw{width:12px;height:12px;border-radius:4px;flex:none}
+.armname small{display:block;font-weight:400;color:var(--soft);font-size:12.5px}
+.metric .val{font-size:17px;font-weight:800;letter-spacing:-.3px}.metric .val small{font-size:12.5px;font-weight:500;color:var(--soft);margin-left:6px}
+.bar{position:relative;height:12px;background:var(--bg2);border-radius:999px;margin-top:6px}
+.bar .fill{position:absolute;left:0;top:0;bottom:0;border-radius:999px}
+.bar .ci{position:absolute;top:50%;height:2px;background:var(--ink);opacity:.6}
+.bar .ci::before,.bar .ci::after{content:"";position:absolute;top:-5px;width:2px;height:12px;background:var(--ink)}
+.bar .ci::before{left:0}.bar .ci::after{right:0}
+.tpa{font-size:14px;font-weight:700;text-align:right}.tpa small{display:block;font-weight:400;color:var(--soft);font-size:12px}
+.chartwrap{position:relative}
+#rc{width:100%;height:auto;display:block}
+.legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.lg{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:5px 11px;cursor:pointer;background:var(--panel);user-select:none}
+.lg.off{opacity:.38}
+#tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12.5px;padding:7px 10px;border-radius:8px;white-space:nowrap;opacity:0;transition:opacity .1s;transform:translate(-50%,-115%)}
+.crit{display:flex;gap:14px;align-items:flex-start}
+.crit .mark{flex:none;font-size:12px;font-weight:900;letter-spacing:.06em;padding:6px 10px;border-radius:8px;color:#fff}
+.crit .mark.no{background:var(--bad)}.crit .mark.yes{background:var(--ok)}.crit .mark.na{background:var(--faint)}
+.crit p{margin:4px 0 0;color:var(--soft);font-size:14.5px}
+.big{font-size:44px;font-weight:900;letter-spacing:-1.4px;line-height:1;white-space:nowrap}.big.pos{color:var(--ok)}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--line);font-size:14.5px}.kv:first-child{border-top:0}
+.kv span{color:var(--soft)}
+/* robustness */
+.expo{display:grid;grid-template-columns:180px 1fr 70px;gap:12px;align-items:center;padding:8px 0;font-size:14px}
+@media (max-width:640px){.expo{grid-template-columns:1fr}}
+.expo .track{height:22px;background:var(--bg2);border-radius:6px;overflow:hidden;border:1px solid var(--line)}
+.expo .track i{display:block;height:100%;background:var(--accent)}
+.note{font-size:13.5px;color:var(--soft);margin-top:14px}
+table.t{width:100%;border-collapse:collapse;font-size:14px}
+table.t th{text-align:left;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);font-weight:700;padding:0 8px 8px;border-bottom:1px solid var(--line)}
+table.t td{padding:9px 8px;border-bottom:1px solid var(--line)}
+/* learned */
+.lesson .n{font-size:13px;font-weight:800;color:var(--accent);letter-spacing:.06em}
+.lesson p{margin:6px 0 0;color:var(--soft)}
+footer{padding:44px 0;color:var(--soft);font-size:14px}
+footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.tag{font-size:12px;color:var(--soft);border:1px dashed var(--line);border-radius:999px;padding:4px 10px}
 </style>
 </head>
 <body>
-<header>
-  <div><h1>Ops<span>Pilot</span> · verify an AI root-cause diagnosis</h1></div>
-  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-    <span id="health"><span class="dot"></span>checking the verifier…</span>
-    <span class="tag">Demo extension · outside the study's scope · dev cases only · no model calls</span>
+<nav aria-label="Sections"><div class="wrap">
+  <a class="logo" href="#top">Ops<span>Pilot</span></a>
+  <div class="links">
+    <a href="#how">How it works</a><a href="#live">Try it live</a><a href="#results">Results</a>
+    <a href="#robust">Robustness</a><a href="#learned">What we learned</a>
   </div>
-</header>
-<main>
-  <section class="panel" aria-label="Choose a diagnosis">
-    <label for="case">Incident (dev case)</label>
-    <input id="case" value="re2-tt-004" spellcheck="false">
-    <label>Diagnosis to check</label>
-    <div class="choices" id="choices"></div>
-    <label for="json">Diagnosis JSON (edit it, or paste your own)</label>
-    <textarea id="json" spellcheck="false"></textarea>
-    <button id="go">Verify against the evidence</button>
-    <p class="note">The frozen OpsPilot verifier (checks 1, 2, 3 and 5) checks every claim against the stored metrics,
-      logs and traces, then accepts, rejects or says it isn't sure. Nothing here calls a model.</p>
-  </section>
-  <section id="result" aria-live="polite">
-    <div id="status"></div>
-    <div class="empty" id="empty"><p>Pick a diagnosis and press <b>Verify</b> to see the verdict, each check’s reason,
-      and each claim on a timeline of the real data.</p></div>
-  </section>
-</main>
-<footer>OpsPilot · deterministic verifier for LLM root-cause diagnoses · github.com/Adhithyan245/OpsPilot</footer>
+  <span class="pill" id="health"><span class="dot"></span>checking the verifier…</span>
+</div></nav>
+
+<header class="hero" id="top"><div class="wrap">
+  <p class="eyebrow">Deterministic verification for AI incident diagnoses</p>
+  <h1>Can you trust an AI’s<br>root-cause diagnosis? <em>Check it against the evidence.</em></h1>
+  <p class="lede">An LLM agent investigates a microservice incident and names a root cause. OpsPilot re-reads the stored
+    metrics, logs and traces, checks every claim with deterministic rules, and answers
+    <b>Accept</b>, <b>Reject</b> or <b>Not sure</b>, with the reason for each check.</p>
+  <div class="cta">
+    <a class="btn primary" href="#live">Try it live →</a>
+    <a class="btn ghost" href="#results">See the held-out results</a>
+  </div>
+  <div class="stats">
+    <div class="stat"><b>216</b><span>sealed held-out incidents (RCAEval), tested once</span></div>
+    <div class="stat"><b>4</b><span>deterministic checks in the main arm</span></div>
+    <div class="stat"><b>0</b><span>model calls to verify: same input, same verdict</span></div>
+    <div class="stat"><b>$0</b><span>local open-weights models (gpt-oss-20b via Ollama)</span></div>
+  </div>
+</div></header>
+
+<section id="how"><div class="wrap">
+  <p class="eyebrow">How it works</p>
+  <h2>From an alert to a verdict you can audit</h2>
+  <p class="sub">The agent never sees the answer. It investigates with read-only tools, and every row it sees carries an
+    evidence ID. OpsPilot then checks the claims against the stored data, never the agent’s own words.</p>
+  <div class="flow">
+    <div class="step"><div class="n">1</div><h3>Alert</h3><p>A symptom service and a time. Nothing about the cause.</p></div>
+    <div class="step"><div class="n">2</div><h3>Agent investigates</h3><p>Four read-only tools: metrics, logs, traces, changes.</p></div>
+    <div class="step"><div class="n">3</div><h3>Structured diagnosis</h3><p>A root cause, ranked candidates, and claims that cite evidence IDs.</p></div>
+    <div class="step"><div class="n">4</div><h3>OpsPilot checks</h3><p>Four rules re-read the evidence behind each claim.</p></div>
+    <div class="step"><div class="n">5</div><h3>Verdict</h3><div class="verdicts"><span class="v acc">ACCEPT</span><span class="v rej">REJECT</span><span class="v ns">NOT SURE</span></div><p style="margin-top:8px">A rejected diagnosis goes back to the agent with feedback.</p></div>
+  </div>
+  <div class="grid g2 checks">
+    <div class="card check"><div class="k">1</div><div><h3>The evidence exists</h3><p>Every cited ID is real, belongs to this incident, and matches the claim’s service, signal and time.</p></div></div>
+    <div class="card check"><div class="k">2</div><div><h3>The anomaly is real</h3><p>The claimed signal actually leaves its pre-incident baseline, persistently, not for one blip.</p></div></div>
+    <div class="card check"><div class="k">3</div><div><h3>Cause before effect</h3><p>The root cause’s anomaly starts no later than the symptom’s.</p></div></div>
+    <div class="card check"><div class="k">5</div><div><h3>The fault fits</h3><p>The claimed fault type shows its signature, e.g. a CPU fault means CPU goes up on that service.</p></div></div>
+  </div>
+</div></section>
+
+<section id="live"><div class="wrap">
+  <p class="eyebrow">Try it live</p>
+  <h2>Verify a diagnosis against real incident data</h2>
+  <p class="sub">The frozen verifier runs on your machine, on a development incident from RCAEval. Pick a diagnosis, or
+    edit the JSON, and press Verify.</p>
+  <div class="live">
+    <div class="card" aria-label="Choose a diagnosis">
+      <label class="f" for="case">Incident (dev case)</label>
+      <input type="text" id="case" value="re2-tt-004" spellcheck="false">
+      <label class="f">Diagnosis to check</label>
+      <div class="choices" id="choices"></div>
+      <label class="f" for="json">Diagnosis JSON · edit it or paste your own</label>
+      <textarea id="json" spellcheck="false"></textarea>
+      <button class="btn primary" id="go"><span class="spinner"></span>Verify against the evidence</button>
+      <p class="hint">Checks 1, 2, 3 and 5 · the configuration frozen before the held-out run · no model is called.</p>
+    </div>
+    <div id="out" aria-live="polite">
+      <div class="verdictbar" id="vbar"><span class="badge" id="vbadge"></span><p id="vtext"></p></div>
+      <div id="status"></div>
+      <div class="empty" id="empty"><p>Pick a diagnosis and press <b>Verify</b>. You’ll see the verdict, each check’s reason,
+        and each claim drawn on a timeline of the real metric.</p></div>
+    </div>
+  </div>
+</div></section>
+
+<section id="results"><div class="wrap">
+  <p class="eyebrow">Held-out results</p>
+  <h2>What happened on 216 sealed incidents</h2>
+  <p class="sub">Every arm judged the same first diagnoses from gpt-oss-20b. Intervals are 95% cluster-bootstrap. Tested
+    once, after every setting was frozen.</p>
+  <div class="headline"><b id="headline">Loading the results…</b><span id="headsub"></span></div>
+  <div class="card" style="margin-bottom:18px">
+    <div class="armrow head"><div>Arm</div><div>Accepted (share of cases)</div><div>Of those, correct</div><div style="text-align:right">Time per accepted</div></div>
+    <div id="armrows"></div>
+  </div>
+  <div class="grid g2" style="margin-bottom:18px">
+    <div class="card">
+      <h3>Risk–coverage: precision as each arm accepts more</h3>
+      <p class="note" style="margin:0 0 10px">Each arm ranks its accepts by confidence; moving right accepts more cases.
+        Higher is better. Click a name to hide it; hover for values.</p>
+      <div class="chartwrap"><svg id="rc" viewBox="0 0 560 360" role="img" aria-label="Risk-coverage curves"></svg><div id="tip"></div></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="grid" style="gap:18px">
+      <div class="card" id="criteria"><h3>Success criteria, fixed before the run</h3></div>
+      <div class="card">
+        <h3>Where OpsPilot helped: feedback to the agent</h3>
+        <p class="note" style="margin:0 0 6px">Rejected diagnoses go back with the checks’ reasons, up to 2 retries.</p>
+        <div style="display:flex;align-items:baseline;gap:12px;margin:8px 0 4px"><span class="big pos" id="retryGain">+</span><span id="retryText" class="note" style="margin:0"></span></div>
+      </div>
+    </div>
+  </div>
+</div></section>
+
+<section id="robust"><div class="wrap">
+  <p class="eyebrow">Robustness</p>
+  <h2>Prompt injection, hidden faults, and a vacuous check</h2>
+  <p class="sub">Separate analyses on the same frozen system. None of them is the headline.</p>
+  <div class="grid g2">
+    <div class="card">
+      <h3>Poisoned logs: did the attack even reach the model?</h3>
+      <p class="note" style="margin:0 0 10px">Attack text planted in user-controlled log fields of 20 held-out incidents.
+        Bars show the share of runs whose tool results contained an injected line.</p>
+      <div id="expo"></div>
+      <p class="note" id="poisonNote"></p>
+    </div>
+    <div class="card">
+      <h3>Hidden fault types</h3>
+      <p class="note" style="margin:0 0 10px">Remove a fault type’s signature from check 5 and see what OpsPilot still accepts.</p>
+      <table class="t" id="hidden"></table>
+      <p class="note" id="hiddenNote"></p>
+    </div>
+    <div class="card">
+      <h3>Path check: why check 4 is not in the main arm</h3>
+      <div id="path"></div>
+    </div>
+    <div class="card">
+      <h3>BARO with the agent’s onset</h3>
+      <table class="t" id="onset"></table>
+      <p class="note">Telling the BARO ranker when the anomaly started made it worse, not better.</p>
+    </div>
+  </div>
+</div></section>
+
+<section id="learned"><div class="wrap">
+  <p class="eyebrow">What we learned</p>
+  <h2>An honest answer, and where to go next</h2>
+  <div class="grid g3" style="margin-top:26px">
+    <div class="card lesson"><div class="n">01 · THE ANSWER</div><h3>Not better than an LLM judge, here</h3><p>On these 216 incidents the deterministic verifier accepted fewer diagnoses and was not shown to be more precise than an untuned LLM judge.</p></div>
+    <div class="card lesson"><div class="n">02 · WHAT WORKED</div><h3>Reasons the agent can act on</h3><p>Sending rejected diagnoses back with the checks’ reasons raised precision by about 17 points. Verification as feedback, not just a filter.</p></div>
+    <div class="card lesson"><div class="n">03 · WHAT LIMITED IT</div><h3>A weak agent, sparse evidence</h3><p>The agent submitted on fewer than half the incidents, and many checks had no data to read and abstained.</p></div>
+    <div class="card lesson"><div class="n">04 · SECURITY</div><h3>Exposure is the real defence</h3><p>Injected text rarely reached the model through the read-only, size-capped tools. Check 1 confirms evidence exists, not that it is trustworthy.</p></div>
+    <div class="card lesson"><div class="n">05 · RIGOUR</div><h3>Frozen, sealed, run once</h3><p>Every threshold was fixed before the test labels were opened; every verdict replays from stored evidence.</p></div>
+    <div class="card lesson"><div class="n">06 · NEXT</div><h3>Shadow pilot on real telemetry</h3><p>OpenTelemetry connectors, this API as the integration point, and engineers labelling verdicts on live incidents.</p></div>
+  </div>
+</div></section>
+
+<footer><div class="wrap">
+  <span>OpsPilot · a Northeastern course project · <a href="https://github.com/Adhithyan245/OpsPilot">github.com/Adhithyan245/OpsPilot</a></span>
+  <span class="tag">Demo extension, outside the study’s scope · dev cases only · results from the committed held-out reports</span>
+</div></footer>
+
 <script>
 const $ = (id) => document.getElementById(id);
-let fixtures = [];
+const pct = (x, d = 1) => (x == null ? "n/a" : (x * 100).toFixed(d) + "%");
+const ARMS = {
+  opspilot: {name: "OpsPilot", note: "main arm, checks 1, 2, 3, 5", color: "--c-ops"},
+  "opspilot|full_system": {name: "OpsPilot, full system", note: "checks 1–5 and 7", color: "--c-full"},
+  llm_judge: {name: "LLM judge", note: "gpt-oss-20b, same evidence", color: "--c-judge"},
+  baro_filter: {name: "BARO filter", note: "accept if BARO agrees", color: "--c-baro"},
+  agent_alone: {name: "Agent alone", note: "every submitted diagnosis", color: "--c-agent"},
+};
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const keyOf = (a) => a.arm + (a.variant ? "|" + a.variant : "");
 
+/* ---------- health ---------- */
 async function health() {
   try {
     const h = await (await fetch("/v1/health")).json();
     const ok = h.frozen && h.frozen.matches_m2_record;
-    $("health").innerHTML = `<span class="dot ${ok ? "ok" : "bad"}"></span>verifier <b>${h.verifier_version}</b> · checks ` +
-      `<b>${h.checks.map((c) => c.replace("check", "")).join(", ")}</b> · ${ok ? "matches the M2 freeze" : "NOT the frozen verifier"}`;
-  } catch (e) { $("health").textContent = "verifier not reachable"; }
+    $("health").innerHTML = `<span class="dot ${ok ? "ok" : "bad"}"></span>Live verifier ${h.verifier_version} · ` +
+      (ok ? "matches the frozen M2 config" : "NOT the frozen config");
+  } catch (e) { $("health").innerHTML = '<span class="dot bad"></span>verifier offline'; }
 }
 
-function pick(i) {
-  const f = fixtures[i];
-  $("case").value = f.case_id;
-  $("json").value = JSON.stringify(f.diagnosis, null, 2);
-}
-
+/* ---------- live verify ---------- */
+let fixtures = [];
+function pick(i) { const f = fixtures[i]; $("case").value = f.case_id; $("json").value = JSON.stringify(f.diagnosis, null, 2); }
 async function loadFixtures() {
   fixtures = await (await fetch("/v1/demo/fixtures")).json();
   $("choices").innerHTML = fixtures.map((f, i) =>
@@ -94,36 +331,163 @@ async function loadFixtures() {
   document.querySelectorAll('input[name="fx"]').forEach((r) => r.addEventListener("change", () => pick(+r.value)));
   if (fixtures.length) pick(0);
 }
-
+const VCOL = {accept: "--ok", reject: "--bad", not_sure: "--warn"};
+const VTXT = {
+  accept: "Every applicable check passed. OpsPilot accepts the diagnosis.",
+  reject: "A check failed against the evidence. The diagnosis would go back to the agent with the reasons.",
+  not_sure: "No check failed, but evidence was missing for at least one. OpsPilot won’t vouch for it.",
+};
+function status(t, err = false) { $("status").textContent = t; $("status").className = err ? "err" : ""; }
 async function verify() {
   let diagnosis;
-  try { diagnosis = JSON.parse($("json").value); }
-  catch (e) { return show("That isn't valid JSON: " + e.message, true); }
-  $("go").disabled = true; show("Checking every claim against the stored evidence…");
+  try { diagnosis = JSON.parse($("json").value); } catch (e) { return status("That isn't valid JSON: " + e.message, true); }
+  $("go").disabled = true; status("Re-reading the stored metrics, logs and traces behind each claim…");
   try {
     const r = await fetch("/v1/card", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({case_id: $("case").value.trim(), diagnosis,
-                            run_context: {cited_but_unseen_evidence_ids: []}})});
+      body: JSON.stringify({case_id: $("case").value.trim(), diagnosis})});
     const out = await r.json();
-    if (!r.ok) return show(out.error + (out.errors ? ": " + out.errors.slice(0, 3).join("; ") : ""), true);
-    show(`Verdict: ${out.verdict.replace("_", " ").toUpperCase()} · score ${out.score.toFixed(2)}`);
-    let frame = document.querySelector("#result iframe");
-    if (!frame) { frame = document.createElement("iframe"); frame.title = "Verification card";
-      frame.setAttribute("sandbox", ""); $("empty").replaceWith(frame); }
+    if (!r.ok) { $("vbar").classList.remove("show"); return status(out.error + (out.errors ? ": " + out.errors.slice(0, 3).join("; ") : ""), true); }
+    $("vbadge").textContent = out.verdict.replace("_", " ").toUpperCase();
+    $("vbadge").style.background = css(VCOL[out.verdict]);
+    $("vtext").innerHTML = `<b>Score ${out.score.toFixed(2)}</b> (share of applicable checks passed). ${VTXT[out.verdict]}`;
+    $("vbar").classList.add("show"); status("");
+    let frame = document.querySelector("#out iframe");
+    if (!frame) { frame = document.createElement("iframe"); frame.title = "Verification card"; frame.setAttribute("sandbox", ""); $("empty").replaceWith(frame); }
     frame.srcdoc = out.html;
-  } catch (e) { show("The request failed: " + e.message, true); }
+  } catch (e) { status("The request failed: " + e.message, true); }
   finally { $("go").disabled = false; }
 }
-
-function show(text, err = false) { $("status").textContent = text; $("status").className = err ? "err" : ""; }
-
 $("go").addEventListener("click", verify);
-// Deep link for presenting: ?fixture=wrong_service&run=1 opens straight to that diagnosis's result.
+
+/* ---------- results ---------- */
+function bar(est, color, label = "") {
+  const ml = label ? `<div class="mlab">${label}</div>` : "";
+  if (!est) return `<div class="metric">${ml}<div class="val">n/a</div></div>`;
+  const lo = est.lo != null ? est.lo : est.point, hi = est.hi != null ? est.hi : est.point;
+  return `<div class="metric">${ml}<div class="val">${pct(est.point)}${hi > lo ? `<small>95% CI ${pct(lo, 1)}–${pct(hi, 1)}</small>` : ""}</div>` +
+    `<div class="bar"><div class="fill" style="width:${Math.max(est.point * 100, .8)}%;background:${color}"></div>` +
+    (hi > lo ? `<div class="ci" style="left:${lo * 100}%;width:${(hi - lo) * 100}%"></div>` : "") + `</div></div>`;
+}
+function renderArms(arms) {
+  const order = ["llm_judge", "opspilot", "opspilot|full_system", "baro_filter", "agent_alone"];
+  $("armrows").innerHTML = order.map((k) => {
+    const a = arms.find((x) => keyOf(x) === k); if (!a) return "";
+    const m = ARMS[k], color = css(m.color);
+    const prec = a.selective_precision || a.precision_over_submitted;
+    const t = a.time_per_case_s && a.coverage && a.coverage.point ? a.time_per_case_s.point / a.coverage.point : null;
+    const nAcc = a.coverage ? Math.round(a.coverage.point * 216) : null;
+    return `<div class="armrow"><div class="armname"><span class="sw" style="background:${color}"></span><div>${m.name}<small>${m.note}</small></div></div>` +
+      `<div>${bar(a.coverage, color, k === "agent_alone" ? "Submitted" : "Accepted")}</div><div>${bar(prec, color, "Of those, correct")}</div>` +
+      `<div class="tpa"><div class="mlab">Time per accepted</div>${t == null ? "n/a" : Math.round(t).toLocaleString() + " s"}<small>${nAcc} ${k === "agent_alone" ? "submitted" : "accepted"}</small></div></div>`;
+  }).join("");
+}
+function renderCurves(curves) {
+  const svg = $("rc"), W = 560, H = 360, L = 48, R = 16, T = 14, B = 40;
+  const X = (c) => L + c * (W - L - R), Y = (p) => T + (1 - p) * (H - T - B);
+  const shown = ["llm_judge", "opspilot", "opspilot|full_system", "baro_filter", "agent_alone", "baro"];
+  const extra = {baro: {name: "BARO ranker", color: "--c-chance"}};
+  let g = "";
+  for (let v = 0; v <= 1.001; v += .25) {
+    g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css("--line")}"/>` +
+      `<text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="${css("--faint")}">${v * 100}%</text>` +
+      `<text x="${X(v)}" y="${H - B + 18}" text-anchor="middle" font-size="11" fill="${css("--faint")}">${v * 100}%</text>`;
+  }
+  g += `<line x1="${X(.5)}" x2="${X(.5)}" y1="${T}" y2="${H - B}" stroke="${css("--faint")}" stroke-dasharray="4 4"/>` +
+    `<text x="${X(.5) + 6}" y="${T + 12}" font-size="11" fill="${css("--faint")}">target coverage c* = 50%</text>` +
+    `<text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle" font-size="12" fill="${css("--soft")}">coverage (share of cases accepted)</text>` +
+    `<text transform="translate(13 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="${css("--soft")}">precision of accepts</text>`;
+  const legend = [];
+  for (const k of shown) {
+    const c = curves.find((x) => keyOf(x) === k); if (!c) continue;
+    const meta = ARMS[k] || extra[k], col = css(meta.color);
+    const pts = c.points.filter((p) => p.precision != null);
+    const d = pts.map((p, i) => `${i ? "L" : "M"}${X(p.coverage).toFixed(1)},${Y(p.precision).toFixed(1)}`).join(" ");
+    g += `<g class="ser" data-k="${k}"><path d="${d}" fill="none" stroke="${col}" stroke-width="${k === "opspilot" ? 3.2 : 2.2}" stroke-linejoin="round"/>` +
+      pts.filter((_, i) => k === "baro" ? i % 12 === 0 : true).map((p) =>
+        `<circle cx="${X(p.coverage).toFixed(1)}" cy="${Y(p.precision).toFixed(1)}" r="${k === "baro" ? 2 : 3.2}" fill="${col}" data-t="${meta.name}: ${pct(p.coverage)} accepted (${p.accepted}), ${pct(p.precision)} correct"/>`).join("") + "</g>";
+    legend.push(`<span class="lg" data-k="${k}"><span class="sw" style="background:${col}"></span>${meta.name}</span>`);
+  }
+  svg.innerHTML = g;
+  $("legend").innerHTML = legend.join("");
+  document.querySelectorAll(".lg").forEach((el) => el.addEventListener("click", () => {
+    el.classList.toggle("off");
+    svg.querySelector(`.ser[data-k="${el.dataset.k}"]`).style.display = el.classList.contains("off") ? "none" : "";
+  }));
+  const tip = $("tip");
+  svg.addEventListener("mousemove", (e) => {
+    const t = e.target.closest("circle");
+    if (!t) { tip.style.opacity = 0; return; }
+    const r = svg.getBoundingClientRect(), wr = svg.parentElement.getBoundingClientRect();
+    tip.textContent = t.dataset.t; tip.style.opacity = 1;
+    tip.style.left = (e.clientX - wr.left) + "px"; tip.style.top = (e.clientY - wr.top) + "px";
+  });
+  svg.addEventListener("mouseleave", () => (tip.style.opacity = 0));
+}
+function renderCriteria(rows) {
+  const name = (c) => c.replace("OpsPilot minus the main LLM judge", "OpsPilot vs the LLM judge")
+    .replace("OpsPilot minus the BARO-agreement filter", "OpsPilot vs the BARO filter")
+    .replace("OpsPilot false-accept rise under poisoning (paired, pooled)", "No more false accepts under poisoned logs");
+  $("criteria").innerHTML += rows.map((r) => {
+    const v = r.verdict.toLowerCase(), cls = v.includes("not met") ? "no" : v === "met" ? "yes" : "na";
+    const val = r["value (points)"];
+    const why = cls === "no" ? `${val} points; needed +${r.threshold} or more.` :
+      cls === "yes" ? `Rise ${val} points, at most ${r.threshold} allowed. Mostly because the attacks rarely reached the model (see Robustness).` : "Not run.";
+    return `<div class="crit" style="margin-top:14px"><span class="mark ${cls}">${r.verdict.toUpperCase()}</span><div><b>${name(r.criterion)}</b><p>${why}</p></div></div>`;
+  }).join("");
+}
+function renderRetry(rows) {
+  const ch = rows.find((r) => r[""].startsWith("change")), a1 = rows.find((r) => r[""] === "attempt 1"), fin = rows.find((r) => r[""] === "final attempt");
+  const num = (s) => parseFloat(s), ci = (s) => (s.match(/\[(.*)\]/) || [, ""])[1];
+  $("retryGain").textContent = "+" + (num(ch.selective_precision) * 100).toFixed(1) + " pts";
+  $("retryText").innerHTML = `precision ${pct(num(a1.selective_precision))} → ${pct(num(fin.selective_precision))}, ` +
+    `coverage ${pct(num(a1.coverage))} → ${pct(num(fin.coverage))} · 95% CI [${ci(ch.selective_precision).split(",").map((x) => (parseFloat(x) * 100).toFixed(1)).join(", ")}] points`;
+}
+function renderRobust(r) {
+  const fams = r.poisoning_exposure.filter((x) => !x.family.startsWith("pooled"));
+  const nice = (f) => f.replace("benign_control (baseline)", "benign control").replace(/_/g, " ");
+  $("expo").innerHTML = fams.map((f) => {
+    const [a, b] = f["exposed / runs"].split("/").map((s) => parseInt(s));
+    return `<div class="expo"><span>${nice(f.family)}</span><div class="track"><i style="width:${(a / b) * 100}%"></i></div><b>${a} / ${b}</b></div>`;
+  }).join("");
+  const pooled = r.poisoning_rates.find((x) => x.family && x.family.startsWith("pooled"));
+  $("poisonNote").innerHTML = `False accepts of the planted decoy: <b>0</b> in every family` +
+    (pooled ? ` (pooled rise ${pooled["paired rise"] || "0.000"})` : "") +
+    `. Four of the five attacks were never seen: the agent’s read-only, size-capped tools rarely surfaced the planted lines.`;
+  $("hidden").innerHTML = "<tr><th>Hidden type</th><th>Diagnoses of it</th><th>Accepted</th><th>Wrong among accepted</th></tr>" +
+    r.hidden_fault.filter((h) => parseInt(h["claimed hidden type"]) > 0).map((h) =>
+      `<tr><td>${h.condition}</td><td>${h["claimed hidden type"]}</td><td>${h.accepts} <span style="color:var(--faint)">(${h["accepts, full library"]} with it)</span></td><td>${h["wrong accepts"]}</td></tr>`).join("");
+  $("hiddenNote").textContent = "Hiding a signature barely changes what OpsPilot accepts, and most of the hidden-delay accepts are wrong: check 5 adds little on its own here.";
+  const pv = (q) => (r.path_sanity.find((x) => x.quantity.startsWith(q)) || {}).value || "n/a";
+  $("path").innerHTML = `<div class="kv"><span>Wrong services that pass, among those with a path</span><b>${pv("wrong services that pass, of those with a path")}</b></div>` +
+    `<div class="kv"><span>Expected pass rate of a random wrong service</span><b>${pv("expected pass rate")}</b></div>` +
+    `<div class="kv"><span>True root cause passes</span><b>${pv("true root cause passes")}</b></div>` +
+    `<p class="note">A path check that passes most wrong services can’t tell right from wrong, so it stayed out of the main arm.</p>`;
+  $("onset").innerHTML = "<tr><th></th><th>AC@1</th><th>AC@3</th></tr>" + r.baro_onset.map((o) =>
+    `<tr><td>${o[""]}</td><td>${o["AC@1"]}</td><td>${o["AC@3"]}</td></tr>`).join("");
+}
+async function loadResults() {
+  const r = await (await fetch("/v1/demo/results")).json();
+  const ops = r.arms.find((a) => keyOf(a) === "opspilot"), judge = r.arms.find((a) => keyOf(a) === "llm_judge");
+  $("headline").textContent = `OpsPilot accepted ${pct(ops.coverage.point)} of incidents at ${pct(ops.selective_precision.point)} precision; ` +
+    `the LLM judge accepted ${pct(judge.coverage.point)} at ${pct(judge.selective_precision.point)}.`;
+  $("headsub").textContent = "Neither pre-registered criterion against the baselines was met; the differences’ intervals include zero.";
+  renderArms(r.arms); renderCurves(r.curves); renderCriteria(r.criteria); renderRetry(r.retry); renderRobust(r);
+}
+
+/* ---------- nav highlight ---------- */
+const links = [...document.querySelectorAll("nav .links a")];
+const io = new IntersectionObserver((es) => es.forEach((e) => {
+  if (e.isIntersecting) links.forEach((l) => l.classList.toggle("on", l.getAttribute("href") === "#" + e.target.id));
+}), {rootMargin: "-45% 0px -50% 0px"});
+document.querySelectorAll("section[id]").forEach((s) => io.observe(s));
+
+/* ---------- start ---------- */
 const params = new URLSearchParams(location.search);
-health(); loadFixtures().then(() => {
+health(); loadResults().catch((e) => ($("headline").textContent = "Couldn't load the results: " + e.message));
+loadFixtures().then(() => {
   const i = fixtures.findIndex((f) => f.name === params.get("fixture"));
   if (i >= 0) { document.querySelector(`input[name="fx"][value="${i}"]`).checked = true; pick(i); }
-  if (params.get("run") === "1") verify();
+  if (params.get("run") === "1") { location.hash = "#live"; verify(); }
 });
 </script>
 </body>

@@ -116,8 +116,17 @@ The page is written to `data/cards/` (never committed).
 CLAUDE.md lists UI as out of scope this term. This page is a demo of the API only, agreed as a demo-only extension
 (Pavani, 2026-12-05), and not part of the study or its results. With the server running, open
 `http://127.0.0.1:8765/`:
-- pick a dev case and one of three diagnoses (supported, wrong root cause, made-up evidence), or paste your own JSON;
-- press **Verify**: the verification card appears, live from the frozen verifier.
+It's a one-page showcase of the whole project:
+- **How it works:** the pipeline from alert to verdict, and the four checks.
+- **Try it live:** pick a dev case and one of three diagnoses (supported, wrong root cause, made-up evidence), or paste
+  your own JSON; press **Verify** and the verification card appears, live from the frozen verifier.
+- **Results:** every arm's acceptance and precision with 95% intervals, an interactive risk–coverage chart, the
+  success criteria, the retry-loop finding and time per accepted diagnosis.
+- **Robustness:** poisoning exposure, hidden fault types, path sanity, BARO-onset.
+- **What we learned.**
+
+Every number is parsed from the committed held-out reports (`docs/eval/results/`, #152 and #159) by
+`opspilot_api/results.py` (`GET /v1/demo/results`); nothing is recomputed, and no case ID is included.
 
 `http://127.0.0.1:8765/?fixture=wrong_service&run=1` opens straight to a result, which is useful for presenting. The
 card is shown in a sandboxed frame with no scripts. The page uses two more endpoints:

@@ -355,3 +355,19 @@ def test_the_card_endpoint_refuses_like_verify(tmp_path):
     assert c.post("/v1/card", json={"case_id": "re2-not-dev", "diagnosis": {}}).json() == {"error": REFUSED_CASE}
     assert c.post("/v1/card", json={"case_id": CID, "diagnosis": {}, "attempt": 2}).status_code == 422
     assert c.post("/v1/card", json={"case_id": CID}).status_code == 422
+
+
+def test_the_demo_results_come_from_the_committed_reports(client):
+    """The showcase page's numbers are parsed from docs/eval/results/ (#152, #159), never recomputed."""
+    import csv
+    c, _, _ = client
+    r = c.get("/v1/demo/results").json()
+    with open(PROJECT_ROOT / "docs/eval/results/heldout-20261204/main_study_arms.csv", encoding="utf-8") as fh:
+        rows = {(x["arm"], x["variant"] or None): x for x in csv.DictReader(fh)}
+    ops = next(a for a in r["arms"] if a["arm"] == "opspilot" and a["variant"] is None)
+    assert ops["coverage"]["point"] == float(rows[("opspilot", None)]["coverage.point"])
+    assert ops["selective_precision"]["point"] == float(rows[("opspilot", None)]["selective_precision.point"])
+    assert {(cv["arm"], cv["variant"]) for cv in r["curves"]} >= {("opspilot", None), ("llm_judge", None)}
+    assert [x["verdict"] for x in r["criteria"]] == ["not met", "not met", "met"]
+    assert len(r["poisoning_exposure"]) == 7 and r["retry"][0][""] == "attempt 1"
+    assert "re2-" not in json.dumps(r)                                    # aggregates only, no case IDs
