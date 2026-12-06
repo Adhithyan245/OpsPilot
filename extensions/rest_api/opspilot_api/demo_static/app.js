@@ -48,8 +48,11 @@ function jsonHtml(v, depth = 0) {
 const S = {
   caseId: "re2-tt-004", health: null, fixtures: [], incident: null, results: null,
   ledger: [], last: null, current: null, currentLabel: "", selected: null, svcCache: {}, blamed: null,
-  pathHL: null, attack: {}, playing: false,
+  pathHL: null, attack: {}, playing: false, cases: null,
 };
+const SYSTEMS = {TT: "Train Ticket", OB: "Online Boutique", SS: "Sock Shop"};
+const sysName = (c) => SYSTEMS[c] || c;
+const inStore = (id) => !S.cases || S.cases.some((c) => c.case_id === id);
 const CHECKS = {check1: "Cited evidence exists and matches", check2: "Claimed anomaly is real",
   check3: "Cause starts before the symptom", check5: "Fault signature present",
   check4: "Directed anomalous path", check7: "Second independent source"};
@@ -71,13 +74,16 @@ async function boot() {
   api("/v1/demo/fixtures").then(async (f) => {
     S.fixtures = f; if (!S.current) { S.current = clone(f[0].diagnosis); S.currentLabel = f[0].label; }
     const q = new URLSearchParams(location.search), k = f.findIndex((x) => x.name === q.get("fixture"));
-    if (k >= 0) { pickFixture(k); if (q.get("run") === "1") { await sleep(60); runVerify({source: "link", label: f[k].label}); } }
+    if (k >= 0) { await pickFixture(k); if (q.get("run") === "1") { await sleep(60); runVerify({source: "link", label: f[k].label}); } }
     else rerender("verify", "inbox", "home");
   });
-  api("/v1/demo/incident?case_id=" + S.caseId).then((i) => {
-    S.incident = i;
-    rerender("incident", "home");
-  }).catch((e) => status("incident: " + e.message, true));
+  const want = new URLSearchParams(location.search).get("case");
+  api("/v1/demo/cases").then((c) => {
+    S.cases = c.cases; fillCases();
+    if (want && want !== S.caseId && inStore(want)) setCase(want);
+    rerender("verify");
+  }).catch(() => {});
+  loadIncident();
   route();
 }
 function rerender(...names) { if (names.includes(curRoute())) route(); }
@@ -91,7 +97,7 @@ const NAV = [
 ];
 const TITLE = Object.fromEntries(NAV.flatMap(([g, items]) => items.map(([r, t]) => [r, [g, t]])));
 function renderNav() {
-  const r = curRoute(), n = S.ledger.length, pending = S.fixtures.filter((f) => !latestFor(f.label)).length;
+  const r = curRoute(), n = S.ledger.length, pending = S.fixtures.filter((f) => !latestFor(f.label) && inStore(f.case_id)).length;
   $("navlist").innerHTML = NAV.map(([g, items]) => `<div class="navg">${g}</div>` + items.map(([k, t]) =>
     `<a class="nl ${k === r ? "on" : ""}" href="#/${k}" data-r="${k}">${ico(k)}<span>${t}</span>${k === "audit" && n ? `<b class="count" id="auditN">${n}</b>` : ""}${k === "inbox" && pending ? `<b class="count warn">${pending}</b>` : ""}</a>`).join("")).join("");
   const [g, t] = TITLE[r] || ["", ""];
@@ -138,7 +144,8 @@ const ACTION = {
 const vchip = (v) => v ? `<span class="chip ${v}">${v.replace("_", " ").toUpperCase()}</span>` : `<span class="chip wait">NOT VERIFIED</span>`;
 const latestFor = (label) => { for (let k = S.ledger.length - 1; k >= 0; k--) if (S.ledger[k].label === label) return S.ledger[k]; return null; };
 const checkDots = (checks) => `<span class="dots">${checks.map((c) => `<i class="cd ${c.status}" title="${esc(c.id)}: ${esc(c.status)}">${esc(c.id.slice(5))}</i>`).join("")}</span>`;
-function openEntry(e) {
+async function openEntry(e) {
+  if (e.case && e.case !== S.caseId && inStore(e.case)) await setCase(e.case);
   S.current = clone(e.diagnosis); S.currentLabel = e.label; S.buildNotes = null; S.blamed = e.rc && e.rc.service;
   go("verify");
   if (!(S.last && S.lastFor === JSON.stringify(S.current))) setTimeout(() => runVerify({source: "reopen", label: e.label}), 60);
@@ -147,7 +154,7 @@ async function verifyInbox() {
   if (!S.fixtures.length) return;
   status("verifying every pending diagnosis…");
   for (const f of S.fixtures) {
-    if (latestFor(f.label)) continue;
+    if (latestFor(f.label) || !inStore(f.case_id)) continue;
     try { const out = await verifyCall(clone(f.diagnosis), "inbox", f.label); S.last = out; S.lastFor = JSON.stringify(f.diagnosis); S.current = clone(f.diagnosis); S.currentLabel = f.label; }
     catch (e) { toast(`${f.label}: ${e.message}`, "bad"); }
     renderNav(); if (["home", "inbox"].includes(curRoute())) route();
@@ -162,7 +169,7 @@ function home() {
   const avg = L.length ? Math.round(L.reduce((a, e) => a + e.ms, 0) / L.length) : null;
   const replayed = L.filter((e) => e.replay), same = replayed.filter((e) => e.replay.same).length;
   const act = last && ACTION[last.verdict];
-  const pending = S.fixtures.filter((f) => !latestFor(f.label)).length;
+  const pending = S.fixtures.filter((f) => !latestFor(f.label) && inStore(f.case_id)).length;
   const ops = r && armOf(r, "opspilot"), jd = r && armOf(r, "llm_judge");
   const frozen = h && h.frozen && h.frozen.matches_m2_record;
   $("view").innerHTML = `<section class="screen" id="s-home">
@@ -252,7 +259,7 @@ function inbox() {
   $("ibRun").onclick = () => verifyInbox();
   document.querySelectorAll(".itable tr[data-key]").forEach((tr) => (tr.onclick = () => {
     const [t, v] = tr.dataset.key.split(/:(.*)/);
-    if (t === "f") { const k = fx.findIndex((f) => f.name === v), e = latestFor(fx[k].label); if (e) openEntry(e); else { pickFixture(k); setTimeout(() => runVerify({source: "inbox", label: fx[k].label}), 60); } }
+    if (t === "f") { const k = fx.findIndex((f) => f.name === v), e = latestFor(fx[k].label); if (e) openEntry(e); else pickFixture(k).then(() => setTimeout(() => runVerify({source: "inbox", label: fx[k].label}), 60));  }
     else openEntry(S.ledger.find((e) => e.n === +v));
   }));
 }
@@ -356,7 +363,7 @@ function drawDrawer() {
     const top = i.log_templates.slice(0, 12);
     d.innerHTML = `<div class="sh"><span class="k">Incident</span><span class="k">${esc(i.case.id)}</span></div><div class="body">
       <div class="callout">Click any service on the map to open its signals, logs and calls, then <b>blame it</b> and let OpsPilot decide.</div>
-      <dl class="kv"><dt>system</dt><dd>${esc(i.case.dataset)} · ${esc(i.case.system)} (Train Ticket)</dd><dt>window</dt><dd>${hhmm(i.case.start)}–${hhmm(i.case.end)}Z</dd>
+      <dl class="kv"><dt>system</dt><dd>${esc(i.case.dataset)} · ${esc(i.case.system)} (${esc(sysName(i.case.system))})</dd><dt>window</dt><dd>${hhmm(i.case.start)}–${hhmm(i.case.end)}Z</dd>
       <dt>alert</dt><dd style="color:var(--alert)">${esc(i.alert.service)} · ${hhmm(i.alert.ts)}Z</dd><dt>services</dt><dd>${i.case.services.length}</dd><dt>call edges</dt><dd>${i.edges.length} (${i.edges.filter((e) => e.n_errors).length} with errors)</dd>
       <dt>logs</dt><dd>${i.n_logs.toLocaleString("en-US")} lines</dd><dt>signals</dt><dd>metrics ${i.case.has_metrics ? "✓" : "—"} · logs ${i.case.has_logs ? "✓" : "—"} · traces ${i.case.has_traces ? "✓" : "—"}</dd></dl>
       <div><div class="h3">Loudest log templates</div>${top.map((t) => `<div class="tplrow"><span>${esc(t.service)} <span class="mask">template masked</span></span><span class="num" style="text-align:right">${(+t.count).toLocaleString("en-US")}</span></div>`).join("")}
@@ -498,7 +505,7 @@ function verify() {
     ${head("Operate · verification report", "Verification report", "The diagnosis, its claims pinned on the incident’s real metric timeline, every check against the stored evidence, the verdict and the recommended action.", `<button class="btn" id="expRep" disabled>Export report</button>${live()}`)}
     <div class="actionbar wide" id="actionbar" hidden></div>
     <aside class="pane vleft"><div class="sh"><span class="k">Diagnoses to verify</span><span class="k">${fx.length} on file</span></div>
-      <div id="dxList">${fx.map((f, k) => { const rc = f.diagnosis.root_cause || {}; return `<button class="dx ${S.currentLabel === f.label ? "on" : ""}" data-i="${k}"><div class="t">${esc(f.label)}<span class="kbd">${k + 1}</span></div><div class="m"><b>${esc(rc.service)}</b> · ${esc(rc.fault_type)} · conf ${Number(rc.confidence).toFixed(2)}</div><div class="m">${esc(f.hint)}</div></button>`; }).join("")}
+      <div id="dxList">${fx.map((f, k) => { const rc = f.diagnosis.root_cause || {}; return `<button class="dx ${S.currentLabel === f.label ? "on" : ""}" data-i="${k}"><div class="t">${esc(f.label)}<span class="kbd">${k + 1}</span></div><div class="m"><b>${esc(rc.service)}</b> · ${esc(rc.fault_type)} · conf ${Number(rc.confidence).toFixed(2)}</div><div class="m">${esc(f.hint)}</div><div class="m">${esc(f.case_id)}${inStore(f.case_id) ? "" : " · needs the full store"}</div></button>`; }).join("")}
       ${S.currentLabel && !fx.some((f) => f.label === S.currentLabel) ? `<button class="dx on"><div class="t">${esc(S.currentLabel)}</div><div class="m">from the map’s builder, the attack lab or your edits</div></button>` : ""}</div>
       <div class="sh"><span class="k">Diagnosis JSON · schema 1.0.0</span><span class="k">editable</span></div>
       <div class="ed"><textarea id="json" spellcheck="false" aria-label="Diagnosis JSON">${esc(S.current ? JSON.stringify(S.current, null, 2) : "")}</textarea></div>
@@ -517,8 +524,34 @@ function verify() {
   $("json").oninput = () => { S.currentLabel = "Edited diagnosis"; };
   if (S.last && S.lastFor === JSON.stringify(S.current)) paintResult(S.last, false);
 }
-function pickFixture(k) {
+function loadIncident() {
+  const id = S.caseId;
+  return api("/v1/demo/incident?case_id=" + id).then((i) => {
+    if (id !== S.caseId) return;
+    S.incident = i;
+    $("wsName").textContent = `${sysName(i.case.system)} · RCAEval ${i.case.dataset}`;
+    rerender("incident", "home", "investigate");
+  }).catch((e) => status("incident: " + e.message, true));
+}
+function fillCases() {
+  const sel = $("caseSel"), by = {};
+  for (const c of S.cases) (by[c.system] = by[c.system] || []).push(c);
+  sel.innerHTML = Object.keys(by).sort().map((s) => `<optgroup label="${esc(sysName(s))}">${by[s].map((c) => `<option value="${esc(c.case_id)}">${esc(c.case_id)}</option>`).join("")}</optgroup>`).join("");
+  sel.value = S.caseId;
+  sel.title = `${S.cases.length} dev case${S.cases.length === 1 ? "" : "s"} in this store`;
+}
+async function setCase(id) {
+  if (id === S.caseId && S.incident) return;
+  S.caseId = id; S.incident = null; S.svcCache = {}; S.selected = null; S.blamed = null; S.pathHL = null; S.buildNotes = null;
+  if ($("caseSel")) $("caseSel").value = id;
+  rerender("incident", "home", "investigate");
+  await loadIncident();
+}
+$("caseSel").onchange = (e) => setCase(e.target.value);
+async function pickFixture(k) {
   const f = S.fixtures[k]; if (!f) return;
+  if (!inStore(f.case_id)) { toast(`${f.case_id} isn't in this store: build the full store (docs/data/DATA_SETUP.md)`, "bad"); return; }
+  if (f.case_id !== S.caseId) await setCase(f.case_id);
   S.current = clone(f.diagnosis); S.currentLabel = f.label; S.buildNotes = null; S.blamed = f.diagnosis.root_cause.service;
   if (curRoute() === "verify") verify(); else go("verify");
 }
@@ -829,7 +862,7 @@ function paletteItems(q) {
     {t: "Play an investigation", h: "action", run: () => playInvestigation()},
     {t: "Launch every attack", h: "action", run: () => launchAll()},
     {t: "Replay every verification", h: "action", run: () => { go("audit"); setTimeout(replayAll, 60); }},
-    ...S.fixtures.map((f, k) => ({t: "Verify: " + f.label, h: "diagnosis", run: async () => { pickFixture(k); await sleep(40); runVerify({source: "palette", label: f.label}); }})),
+    ...S.fixtures.map((f, k) => ({t: "Verify: " + f.label, h: "diagnosis", run: async () => { await pickFixture(k); await sleep(40); runVerify({source: "palette", label: f.label}); }})),
     ...(S.incident ? S.incident.case.services.map((s) => ({t: s, h: "service", run: () => selectService(s)})) : []),
   ];
   const ql = q.toLowerCase().trim();
@@ -857,7 +890,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("tourbar").hidden) { tour.end(); return; }
   const tag = (document.activeElement || {}).tagName;
   if (tag === "TEXTAREA" || tag === "INPUT" || !$("palette").hidden) return;
-  if (curRoute() === "verify" && ["1", "2", "3"].includes(e.key)) pickFixture(+e.key - 1);
+  if (curRoute() === "verify" && ["1", "2", "3", "4"].includes(e.key)) pickFixture(+e.key - 1);
 });
 
 /* ================================================================== GUIDED TOUR */
@@ -866,19 +899,21 @@ const tour = (() => {
   const spot = (sel) => { document.querySelectorAll(".spot").forEach((x) => x.classList.remove("spot")); const el = sel && document.querySelector(sel); if (el) el.classList.add("spot"); };
   const steps = [
     {text: "OpsPilot sits between an AI SRE agent and the on-call engineer: every root-cause diagnosis is checked against stored evidence, without calling a model, before anyone acts on it.", go: "home", spot: ".lane", dwell: 7000},
-    {text: () => `A real incident from the RCAEval benchmark: Train Ticket, ${S.incident.case.services.length} services. The alert fires on ${S.incident.alert.service}.`, go: "incident", act: async () => { await sleep(300); selectService(S.incident.alert.service); }, spot: "#map", dwell: 7000},
+    {text: () => `A real incident from the RCAEval benchmark: ${sysName(S.incident.case.system)}, ${S.incident.case.services.length} services. The alert fires on ${S.incident.alert.service}.`, go: "incident", act: async () => { await sleep(300); selectService(S.incident.alert.service); }, spot: "#map", dwell: 7000},
     {text: "The agent investigates with four read-only tools. Every result carries evidence IDs; log text arrives masked because it is untrusted.", act: () => playInvestigation(), spot: "#term", dwell: 2500},
     {text: "Suppose the agent blames ts-route-service for a CPU fault, confidently. The map shows the path it claims the fault took.", go: "incident", act: async () => { await sleep(200); await selectService("ts-route-service"); S.pathHL = ["ts-route-service", "ts-travel-service", "ts-ui-dashboard"]; S.blamed = "ts-route-service"; drawMap(); }, spot: "#drawer", dwell: 6000},
     {text: "OpsPilot re-reads the evidence. The blamed CPU never leaves its normal range, so checks 2 and 5 fail: REJECT, and the reasons go back to the agent for a retry.", act: () => blame("ts-route-service", "cpu"), spot: "#verdict", dwell: 7500},
     {text: "Blame ts-order-service for a disk fault instead: writes jump far above baseline and checks 1, 2 and 5 pass. Check 3 can’t time the symptom, so the verdict is NOT SURE. OpsPilot doesn’t vouch without evidence.", act: () => blame("ts-order-service", "disk"), spot: "#verdict", dwell: 8500},
+    {text: "The same fault on another Train Ticket run, re2-tt-019: here the symptom's onset can be timed, all four checks pass, and the verdict is ACCEPT: safe to act on.", skip: () => !inStore("re2-tt-019"), go: "verify", act: async () => { const k = S.fixtures.findIndex((f) => f.name === "accepted"); await pickFixture(k); await sleep(80); await runVerify({source: "tour", label: S.fixtures[k].label}); }, spot: "#verdict", dwell: 8000},
     {text: "Now try to fool it: invented evidence, borrowed evidence, a rewritten timeline, a prompt injection. Each launch is a real verification; the scoreboard counts what it caught, rightly ignored, and missed.", act: () => launchAll(), spot: ".score", dwell: 6500},
     {text: "Every verdict is recorded with the SHA-256 of its input and the config it ran under. Replay re-runs them: same input, same verdict.", go: "audit", act: async () => { await sleep(200); await replayAll(); }, spot: ".atable", dwell: 6000},
     {text: () => { const r = S.results, o = armOf(r, "opspilot"), j = armOf(r, "llm_judge"); return `And the honest result, run once on ${r.cases} sealed incidents: OpsPilot ${P(o.selective_precision.point)} precision at ${P(o.coverage.point)} accepted vs the LLM judge’s ${P(j.selective_precision.point)} at ${P(j.coverage.point)}. It didn’t beat the baselines; the retry loop helped by ${retryGain(r)}.`; }, go: "postmortem", pre: () => loadResults(), spot: ".lead", dwell: 11000},
   ];
   async function show(i) {
-    const my = ++token; clearTimeout(timer); k = i;
+    const prev = k, my = ++token; clearTimeout(timer); k = i;
     if (k < 0) k = 0; if (k >= steps.length) return end();
     const s = steps[k];
+    if (s.skip && s.skip()) return show(k < prev ? k - 1 : k + 1);
     $("tourbar").hidden = false; $("tStep").textContent = `${k + 1} / ${steps.length}`; $("tProg").style.width = ((k + 1) / steps.length * 100) + "%";
     if (s.pre) await s.pre();
     $("tText").textContent = typeof s.text === "function" ? s.text() : s.text;
@@ -889,7 +924,7 @@ const tour = (() => {
     await sleep(80); spot(s.spot);
     if (!paused) timer = setTimeout(() => my === token && show(k + 1), s.dwell);
   }
-  function start() { paused = false; $("tPause").textContent = "❚❚"; if (!S.incident || !S.fixtures.length) { toast("Still loading the incident, try again in a moment"); return; } show(0); }
+  function start() { paused = false; $("tPause").textContent = "❚❚"; if (!S.incident || !S.fixtures.length) { toast("Still loading the incident, try again in a moment"); return; } (S.caseId === "re2-tt-004" ? Promise.resolve() : setCase("re2-tt-004")).then(() => show(0)); }
   function end() { token++; clearTimeout(timer); $("tourbar").hidden = true; spot(null); k = -1; }
   $("tNext").onclick = () => show(k + 1); $("tPrev").onclick = () => show(k - 1); $("tEnd").onclick = end;
   $("tPause").onclick = () => { paused = !paused; $("tPause").textContent = paused ? "▶" : "❚❚"; if (paused) clearTimeout(timer); else show(k + 1); };

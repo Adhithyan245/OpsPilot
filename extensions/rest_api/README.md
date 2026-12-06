@@ -129,8 +129,12 @@ command palette; **Guided tour** plays a two-minute walkthrough that drives ever
 - **Investigate:** the agent's read-only tools, run live with capped, masked output and their evidence IDs and result
   hashes; **Play an investigation** runs the first calls an agent would make, scripted (no model).
 - **Verify:** the claimed metric drawn over the incident window with its baseline band, alert, claimed onset and cited
-  readings; the cited evidence; the checks one by one; the verdict and the retry feedback. Keys 1-3 pick a diagnosis,
-  Ctrl+Enter verifies.
+  readings; the cited evidence; the checks one by one; the verdict and the retry feedback. Keys 1-4 pick a diagnosis,
+  Ctrl+Enter verifies. The four ready-made diagnoses: three verifier fixtures on `re2-tt-004` (supported, wrong
+  service, made-up evidence) and one on `re2-tt-019` assembled by the builder (`opspilot_api/demo_fixtures/`), the
+  same disk fault in `ts-order-service`. On `re2-tt-004` the supported one is Not sure (check 3 can't time the
+  symptom's onset, which is anomalous from the window's first point); on `re2-tt-019` all four checks pass and it is
+  accepted (`/?fixture=accepted&run=1`). Every verdict is made live; none is stored.
 - **Attack lab:** eight one-change attacks on the supported diagnosis (invented or borrowed evidence, wrong fault type,
   blaming the alerting service, a rewritten onset, no evidence, prompt injection, inflated confidence). Each is a real
   verification; six should be caught and two should be ignored, and the scoreboard reports what happened, misses
@@ -144,9 +148,12 @@ command palette; **Guided tour** plays a two-minute walkthrough that drives ever
   recomputed and no case ID is included.
 
 Only dev cases outside the reserved groups are served (the same refusal as `/v1/verify`); on this machine's store
-that is the cases that have been ingested. The page is `demo.html` plus `demo_static/app.css` and `app.js`, served at
+that is the cases that have been ingested. The **Case** picker in the top bar (or `/?case=re2-ob-010`) switches every
+screen to another of those dev cases. With only the Gate 0 case ingested, the picker has `re2-tt-004` alone and the
+`re2-tt-019` diagnosis is marked as needing the full store (docs/data/DATA_SETUP.md). Some store times reach the tools
+without a UTC offset; the demo endpoints add `+00:00` (`service.utc`) so the page doesn't read them as local time. The page is `demo.html` plus `demo_static/app.css` and `app.js`, served at
 `/static/` (only those files). Endpoints the page uses, all read-only:
-- `GET /v1/demo/fixtures`: the three dev diagnoses; `GET /v1/demo/results`: the held-out numbers;
+- `GET /v1/demo/fixtures`: the four dev diagnoses; `GET /v1/demo/results`: the held-out numbers;
 - `GET /v1/demo/cases`, `GET /v1/demo/incident?case_id=`, `GET /v1/demo/service?case_id=&name=`
   (`opspilot_api/workspace.py`);
 - `POST /v1/demo/tool`: one call of `get_alert`, `list_metrics`, `query_metrics`, `search_logs`, `get_trace_path` or
