@@ -111,7 +111,7 @@ function route() {
   SCREENS[r]();
 }
 window.addEventListener("hashchange", route);
-const live = () => `<span class="live"><i class="dot ok"></i>Live · ${esc(S.caseId)} · dev case</span>`;
+const live = (id = S.caseId) => `<span class="live"><i class="dot ok"></i>Live · ${esc(id)} · dev case</span>`;
 const head = (eyebrow, title, sub, right = live()) => `<header class="phead"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="phead-r">${right}</div></header>`;
 const ICONS = {
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/>',
@@ -157,7 +157,7 @@ async function verifyInbox() {
     if (latestFor(f.label) || !inStore(f.case_id)) continue;
     try { const out = await verifyCall(clone(f.diagnosis), "inbox", f.label); S.last = out; S.lastFor = JSON.stringify(f.diagnosis); S.current = clone(f.diagnosis); S.currentLabel = f.label; }
     catch (e) { toast(`${f.label}: ${e.message}`, "bad"); }
-    renderNav(); if (["home", "inbox"].includes(curRoute())) route();
+    renderNav(); if (["home", "inbox", "verify"].includes(curRoute())) route();
   }
   status("inbox verified"); toast("Every pending diagnosis verified", "ok");
 }
@@ -502,7 +502,7 @@ async function playInvestigation() {
 function verify() {
   const fx = S.fixtures;
   $("view").innerHTML = `<section class="screen" id="s-verify">
-    ${head("Operate · verification report", "Verification report", "The diagnosis, its claims pinned on the incident’s real metric timeline, every check against the stored evidence, the verdict and the recommended action.", `<button class="btn" id="expRep" disabled>Export report</button>${live()}`)}
+    ${head("Operate · verification report", "Verification report", "The diagnosis, its claims pinned on the incident’s real metric timeline, every check against the stored evidence, the verdict and the recommended action.", `<button class="btn" id="expRep" disabled>Export report</button>${live((S.current && S.current.case_id) || S.caseId)}`)}
     <div class="actionbar wide" id="actionbar" hidden></div>
     <aside class="pane vleft"><div class="sh"><span class="k">Diagnoses to verify</span><span class="k">${fx.length} on file</span></div>
       <div id="dxList">${fx.map((f, k) => { const rc = f.diagnosis.root_cause || {}; return `<button class="dx ${S.currentLabel === f.label ? "on" : ""}" data-i="${k}"><div class="t">${esc(f.label)}<span class="kbd">${k + 1}</span></div><div class="m"><b>${esc(rc.service)}</b> · ${esc(rc.fault_type)} · conf ${Number(rc.confidence).toFixed(2)}</div><div class="m">${esc(f.hint)}</div><div class="m">${esc(f.case_id)}${inStore(f.case_id) ? "" : " · needs the full store"}</div></button>`; }).join("")}
@@ -836,18 +836,20 @@ async function postmortem() {
       <h3 style="margin-top:18px">Path check · why check 4 stays out of the main arm</h3><table><tr><td>wrong services that pass, of those with a path</td><td class="num">${pv("wrong services that pass, of those with a path")}</td></tr><tr><td>random wrong service, expected pass rate</td><td class="num">${pv("expected pass rate")}</td></tr><tr><td>true root cause passes</td><td class="num">${pv("true root cause passes")}</td></tr></table></div>
     <div class="cell"><h3>Poisoned logs · did the attack reach the model?</h3><table><tr><th>Payload</th><th>Exposed runs</th><th class="num"></th><th class="num">False accepts</th></tr>${expo}</table><p class="note">Four of five attack families never surfaced through the read-only, size-capped tools. “Met” is mostly a finding about exposure.</p></div>
     <div class="cell"><h3>Hidden fault types · signature removed from check 5</h3><table><tr><th>Hidden</th><th class="num">Diagnoses</th><th class="num">Accepts (with → without)</th><th class="num">Wrong</th></tr>${hidden}</table><p class="note">Removing a signature barely changes accepts.</p></div></section>`;
-  drawRC(r.curves);
+  drawRC(r.curves, ops && ops.coverage.point);
 }
-function drawRC(curves) {
+function drawRC(curves, cOps) {
   const svg = $("rc"), W = 600, H = 320, L = 44, R = 10, T = 10, B = 30, X = (c) => L + c * (W - L - R), Y = (p) => T + (1 - p) * (H - T - B);
   let g = ""; for (let j = 0; j <= 4; j++) { const v = j / 4; g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#f1f1f3"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" fill="#a1a1aa" font-size="10">${v * 100}%</text><text x="${X(v)}" y="${H - 12}" text-anchor="middle" fill="#a1a1aa" font-size="10">${v * 100}%</text>`; }
   g += `<text x="${W - R}" y="${H - 1}" text-anchor="end" fill="#a1a1aa" font-size="10">coverage →</text>`;
   const lg = [];
   for (const k of ["baro", "agent_alone", "baro_filter", "opspilot|full_system", "llm_judge", "opspilot"]) {
     const c = curves.find((x) => armKey(x) === k); if (!c) continue; const [nm, col] = NAMES[k], pts = c.points.filter((p) => p.precision != null && p.coverage != null); if (!pts.length) continue;
-    g += `<g data-k="${k}"><path d="${pts.map((p, j) => `${j ? "L" : "M"}${X(p.coverage).toFixed(1)},${Y(p.precision).toFixed(1)}`).join("")}" fill="none" stroke="${col}" stroke-width="${k === "opspilot" ? 2.4 : 1.4}"><title>${nm}</title></path></g>`;
+    /* Steps, as the harness reads them (and Figure 2 of the report): a coverage between two ranked points takes the next point's precision. */
+    g += `<g data-k="${k}"><path d="${pts.map((p, j) => j ? `V${Y(p.precision).toFixed(1)}H${X(p.coverage).toFixed(1)}` : `M${X(p.coverage).toFixed(1)},${Y(p.precision).toFixed(1)}`).join("")}" fill="none" stroke="${col}" stroke-width="${k === "opspilot" ? 2.4 : 1.4}"><title>${nm}</title></path></g>`;
     lg.push(`<span data-k="${k}"><span class="sw" style="background:${col}"></span>${nm}</span>`);
   }
+  if (cOps != null) g += `<line x1="${X(cOps)}" x2="${X(cOps)}" y1="${T}" y2="${H - B}" stroke="#d97706" stroke-dasharray="4 3"/><text x="${X(cOps) + 5}" y="${T + 11}" fill="#d97706" font-size="10">c_ops = ${P(cOps)} (where the criteria were tested)</text>`;
   svg.innerHTML = g; $("rcLg").innerHTML = lg.reverse().join("");
   document.querySelectorAll("#rcLg > span[data-k]").forEach((s) => (s.onclick = () => { s.classList.toggle("off"); svg.querySelector(`g[data-k="${s.dataset.k}"]`).style.display = s.classList.contains("off") ? "none" : ""; }));
 }
